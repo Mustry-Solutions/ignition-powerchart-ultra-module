@@ -105,6 +105,7 @@ public final class Configurations {
     private final Map<String, Active> active = new ConcurrentHashMap<>();
     private final Rewrites rewrites;
     private final TableOwnership ownership;
+    private final ConfigurationChanges changes = new ConfigurationChanges();
 
     public Configurations(GatewayContext context) {
         this.context = context;
@@ -120,6 +121,18 @@ public final class Configurations {
 
     public NamedResourceHandler<ChartConfiguration> handler() {
         return handler;
+    }
+
+    /** Who is told once what runs under a configuration's name was replaced. */
+    public ConfigurationChanges changes() {
+        return changes;
+    }
+
+    /** Replaces what runs under a name, only if it is {@code was} still; its charts told when it was. */
+    private void replace(String key, Active was, Active now) {
+        if (active.replace(key, was, now)) {
+            changes.changed(Set.of(key));
+        }
     }
 
     public void startup() {
@@ -274,6 +287,7 @@ public final class Configurations {
     }
 
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
+        Map<String, Active> before = Map.copyOf(active);
         Map<String, Active> next = new ConcurrentHashMap<>();
         // (Which run, the names shared but for case and who owns which chart table, all from one snapshot.)
         Inventory inv = inventory(resources);
@@ -341,6 +355,8 @@ public final class Configurations {
         // Replace entries one by one, never leaving the map empty while charts read it.
         active.keySet().retainAll(next.keySet());
         active.putAll(next);
+        // (Applied: the charts of each name whose configuration was replaced read it again.)
+        changes.changed(ConfigurationChanges.changedNames(before, next));
         log.infof("%d PowerChart Ultra configuration(s) active: %s", active.size(),
             String.join(", ", active.values().stream().map(Active::name).sorted().toList()));
         // Tables are checked in the background, never on the platform's thread that hands over
@@ -375,6 +391,25 @@ public final class Configurations {
     /** The chart table a configuration stores in: its database connection and table prefix. */
     public static String storageKey(ChartConfiguration c) {
         return (c.databaseConnection() + "|" + c.tablePrefix()).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * What a chart is told of the chart table a configuration is set to store in: a text that is
+     * another one for another table and names neither its connection nor its prefix (16 hex
+     * characters of its {@link #storageKey}'s SHA-256); null when it is set to save no charts.
+     */
+    public static String chartTable(ChartConfiguration c) {
+        if (!c.savesCharts()) {
+            return null;
+        }
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(storageKey(c).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(h, 0, 8);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            // (Every Java platform has SHA-256.)
+            throw new IllegalStateException(e);
+        }
     }
 
     /**
@@ -417,7 +452,7 @@ public final class Configurations {
         } catch (Exception e) {
             log.warnf("Configuration '%s': %s", a.name(), e instanceof TableClaims.Owned ? e.getMessage()
                 : "tables could not be checked or created: " + e.getMessage());
-            active.replace(key, a, failedCheck(a, e));
+            replace(key, a, failedCheck(a, e));
         }
     }
 
@@ -610,6 +645,7 @@ public final class Configurations {
                 // Only if nothing replaced it meanwhile (an edit or delete during the test).
                 Active cleared = new Active(act.name(), act.config(), act.charts(), null);
                 if (active.replace(act.name().toLowerCase(Locale.ROOT), act, cleared)) {
+                    changes.changed(Set.of(act.name().toLowerCase(Locale.ROOT)));
                     of = cleared;
                 }
             }
@@ -640,6 +676,6 @@ public final class Configurations {
     /** Clears a stored problem after a successful use of the configuration's database. */
     public void markHealthy(String name) {
         find(name).filter(a -> a.problem() != null && a.charts() != null).ifPresent(a ->
-            active.replace(a.name().toLowerCase(Locale.ROOT), a, new Active(a.name(), a.config(), a.charts(), null)));
+            replace(a.name().toLowerCase(Locale.ROOT), a, new Active(a.name(), a.config(), a.charts(), null)));
     }
 }

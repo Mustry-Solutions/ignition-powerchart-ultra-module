@@ -195,7 +195,8 @@ Perspective session.
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once), what
       runs for each (`apply`, `Active`), the database checks of the status and Test Connection
       (`Probes`), each kept only for the very configuration it checked while that one still runs,
-      and the status.
+      and the status. `ConfigurationChanges`: the charts that follow a configuration by name, told
+      once what runs under it was replaced (`configChanged`).
     - `TableOwnership`: chart table ownership from every configuration record, disabled ones too,
       by the owner's key, a table passed on only once its owner verifiably left it (`keepsTable`);
       every claim read through `TableClaims.upgradedClaim` (the owner table's columns added, the
@@ -649,7 +650,12 @@ Protocol:
   `{gen, applied, subscribed, refused}`: `applied` false when a newer generation or load was
   applied already, `subscribed` how many pens are, `refused` the keys of the pens not subscribed
   (outside the roots, or not readable under the session's levels); a pen refused there never
-  appears in a batch, so this answer is the only place that says so.
+  appears in a batch, so this answer is the only place that says so. Once a change of a
+  configuration has applied (its settings edited, enabled, disabled, renamed away or to it, its
+  tables' check failed or recovered: what runs under its name replaced), each chart component
+  whose `configuration` prop names it (ignoring case) gets a `configChanged` event, no payload, and
+  reads `init` again; `init`'s `configuration.chartTable` is another text for another chart table
+  (a hash of its connection and prefix), null when none is set.
 - **Authorization.** Every request is checked on the gateway: the user comes from the
   session, the configuration from the component's props (read on the session queue), every
   tag path against the configuration's roots and historians. A request keeps one context
