@@ -128,10 +128,10 @@ class SavedChartRequestsTest {
         JsonObject listed = requests(s, ALICE).handle("charts.list", json("{}")).getAsJsonArray("items").get(0)
             .getAsJsonObject();
         assertEquals("roles", listed.get("visibility").getAsString());
-        assertFalse(listed.has("roles"), listed.toString());
+        assertEquals(List.of(), strings(listed));
         JsonObject opened = requests(s, ALICE).handle("charts.open", json(open)).getAsJsonObject("chart");
         assertEquals("Shift report", opened.get("title").getAsString());
-        assertFalse(opened.has("roles"), opened.toString());
+        assertEquals(List.of(), strings(opened));
         // (Its owner and an admin, who may share it, as before.)
         ChartUser admin = ChartUser.of("default", "dana", List.of("Administrator"));
         for (ChartUser u : List.of(BOB, admin)) {

@@ -370,7 +370,8 @@ public final class SavedChartRequests {
 
     /**
      * A chart as the list and its open tell it. The roles it is shared with go only to who may change
-     * it (its owner, an admin): another reader learns that it is shared with roles, not which.
+     * it (its owner, an admin): another reader learns that it is shared with roles, not which (an
+     * empty list, so the browser reads the same shape for everyone).
      */
     static JsonObject summary(ChartRecord r, ChartService.Access a) {
         JsonObject o = new JsonObject();
@@ -378,9 +379,7 @@ public final class SavedChartRequests {
         o.addProperty("title", r.title());
         o.addProperty("folder", r.folder());
         o.addProperty("visibility", r.visibility().key());
-        if (a.canEdit() || a.mine()) {
-            o.add("roles", Json.array(r.shareRoles()));
-        }
+        o.add("roles", Json.array(a.canEdit() || a.mine() ? r.shareRoles() : List.of()));
         o.addProperty("owner", r.ownerName());
         o.addProperty("mine", a.mine());
         o.addProperty("canEdit", a.canEdit());
