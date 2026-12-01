@@ -45,6 +45,35 @@ class ChartServiceTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void anOwnerNameIsCutToItsColumnAndAnIdentityTooLongForItsColumnIsRefused(TestDb db) throws Exception {
+        ChartService s = open(db);
+        // (A display name of 300 letters, of which each "e" with an accent takes two bytes.)
+        String display = "\u00e9".repeat(300);
+        ChartUser longName = new ChartUser("default", "erin", display, java.util.Set.of(), true);
+        ChartRecord c = Charts.create(s, longName, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
+        String owner = s.open(longName, c.id()).chart().ownerName();
+        assertEquals(127, owner.length(), owner);
+        assertTrue(owner.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= StoreSchema.MAX_STRING);
+        // (A character of two halves is never split.)
+        String pairs = "\ud83d\ude00".repeat(100);
+        String cut = ChartService.ownerName(pairs);
+        assertEquals(cut.codePoints().count() * 2, cut.length());
+        assertTrue(cut.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= StoreSchema.MAX_STRING);
+        assertEquals("Alice", ChartService.ownerName("Alice"));
+        // A username or identity provider name longer than its column: refused, nothing stored.
+        for (ChartUser u : List.of(new ChartUser("default", "u".repeat(256), "U", java.util.Set.of(), true),
+                new ChartUser("p".repeat(256), "erin", "Erin", java.util.Set.of(), true),
+                new ChartUser("default", "\u00e9".repeat(128), "U", java.util.Set.of(), true))) {
+            var e = assertThrows(ChartException.class, () -> Charts.create(s, u, "Long", "", Visibility.PRIVATE, List.of(), "{}"));
+            assertEquals(ChartException.Code.INVALID, e.code());
+            assertEquals(ChartException.Code.INVALID, assertThrows(ChartException.class,
+                () -> Charts.star(s, u, c.id(), true)).code());
+        }
+        assertEquals(1, Charts.list(s, longName).size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void saveOpenRenameShareAndDelete(TestDb db) throws Exception {
         ChartService s = open(db);
         ChartRecord c = Charts.create(s, ALICE, "  Line 1   flows ", " Plant / Line 1 /", Visibility.PRIVATE, List.of(),

@@ -234,8 +234,9 @@ public final class ChartService {
         ChartUser user = first.user();
         Visibility v = visibility == null ? Visibility.PRIVATE : visibility;
         mayCreate(first, v);
+        storable(user);
         long now = clock.getAsLong();
-        ChartRecord r = new ChartRecord(ids.get(), user.source(), user.userName(), user.displayName(),
+        ChartRecord r = new ChartRecord(ids.get(), user.source(), user.userName(), ownerName(user.displayName()),
             cleanTitle(title), cleanFolder(folder), v, v == Visibility.ROLES ? cleanRoles(roles) : List.of(),
             cleanState(state), now, now, user.userName(), 1, 0);
         if (r.visibility() == Visibility.ROLES && r.shareRoles().isEmpty()) {
@@ -266,6 +267,40 @@ public final class ChartService {
         }
     }
 
+    /**
+     * A user the chart table can name as stored: an identity provider name and a username of at most
+     * {@link StoreSchema#MAX_STRING} characters and as many UTF-8 bytes (what a String column holds on
+     * every database). They are who owns a chart and who changed it, so a longer one is refused,
+     * never cut: cut, two users could be one owner.
+     */
+    static void storable(ChartUser user) throws ChartException {
+        if (!fits(user.source()) || !fits(user.userName())) {
+            throw new ChartException(Code.INVALID, "Your user name or identity provider name is longer than the "
+                + "chart database keeps (" + StoreSchema.MAX_STRING + " characters, fewer with accented letters or "
+                + "symbols), so charts cannot be saved or starred under it.");
+        }
+    }
+
+    private static boolean fits(String s) {
+        return s == null || s.length() <= StoreSchema.MAX_STRING && bytes(s) <= StoreSchema.MAX_STRING;
+    }
+
+    /**
+     * The owner's name as it is shown (its display name), cut to what its column holds: at most
+     * {@link StoreSchema#MAX_STRING} characters and as many UTF-8 bytes, never in the middle of a
+     * character. Only shown, so a long one is cut rather than refused.
+     */
+    static String ownerName(String name) {
+        if (fits(name)) {
+            return name;
+        }
+        int end = Math.min(name.length(), StoreSchema.MAX_STRING);
+        while (end > 0 && (!fits(name.substring(0, end)) || Character.isHighSurrogate(name.charAt(end - 1)))) {
+            end--;
+        }
+        return name.substring(0, end);
+    }
+
     /** The rights given right before a write are still for the user it started for. */
     private static Rights sameUser(Rights r, ChartUser user) throws ChartException {
         r.user().requireSame(user);
@@ -282,6 +317,7 @@ public final class ChartService {
     public ChartRecord update(Guard guard, String id, Patch patch, long expectedRevision) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
+        storable(user);
         ChartRecord current = editable(first, id);
         if (expectedRevision != current.revision()) {
             throw new ChartException(Code.CONFLICT, "Someone else changed this chart. Open it again to see their version.");
@@ -330,6 +366,7 @@ public final class ChartService {
     public void delete(Guard guard, String id, long expectedRevision) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
+        storable(user);
         ChartRecord current = editable(first, id);
         if (expectedRevision != current.revision()) {
             throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
@@ -396,6 +433,7 @@ public final class ChartService {
         if (!user.authenticated()) {
             throw new ChartException(Code.FORBIDDEN, "Sign in to star charts.");
         }
+        storable(user);
         if (id == null || id.isBlank() || id.length() > 64) {
             throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
         }
