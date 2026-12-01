@@ -1,8 +1,8 @@
-import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, MAX_XLSX_CELL_TEXT, readTooLarge, safeText, textSize, textTooLarge, xlsxEntries, xlsxRefusal } from '../chart/exportData';
+import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, MAX_XLSX_CELL_TEXT, readTooLarge, safeText, SHEET_CHUNK, textSize, textTooLarge, xlsxEntries, xlsxRefusal } from '../chart/exportData';
 import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, ExportCancelled, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, runExport, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
-import { crc32, zip } from '../chart/zip';
-import { toCsv, unzipStored } from './exportFiles';
+import { crc32, Deflater, zip } from '../chart/zip';
+import { toCsv, unzipAll, unzipStored } from './exportFiles';
 import { boundAnswers, BoundPenDef, parseBoundPens } from '../chart/boundPens';
 import { GAP } from '../chart/series';
 import { penDependencies } from '../chart/calc';
@@ -20,13 +20,34 @@ describe('zip', () => {
         expect(crc32([new TextEncoder().encode('123456789')]).toString(16)).toBe('cbf43926');
     });
 
-    test('stored entries read back with their CRC', () => {
-        const bytes = concat(zip([{ name: 'a.txt', data: [new TextEncoder().encode('hello')] }, { name: 'b/c.xml', data: [new Uint8Array(0)] }]));
+    test('stored entries read back with their CRC', async () => {
+        const bytes = concat(await zip([{ name: 'a.txt', chunks: () => [new TextEncoder().encode('hello')] }, { name: 'b/c.xml', chunks: () => [new Uint8Array(0)] }]));
         const files = unzipStored(bytes);
         expect(new TextDecoder().decode(files.get('a.txt'))).toBe('hello');
         expect(files.get('b/c.xml')!.length).toBe(0);
         // End of central directory record.
         expect(new DataView(bytes.buffer).getUint32(bytes.length - 22, true)).toBe(0x06054b50);
+    });
+
+    test('an entry\'s chunks are each written before the next is made, its CRC and size counted as they go', async () => {
+        const enc = new TextEncoder();
+        let made = 0;
+        let written = 0;
+        const chunks = function* () {
+            for (let i = 0; i < 5; i++) {
+                // (Nothing made ahead: the chunk before was written already.)
+                expect(written).toBe(made);
+                made++;
+                yield enc.encode(`part ${i};`);
+            }
+        };
+        const counting = (): Deflater => {
+            const body: Uint8Array[] = [];
+            return { write: async (c) => { written++; body.push(c); }, end: async () => ({ body, deflated: false }) };
+        };
+        const files = unzipStored(concat(await zip([{ name: 'a.txt', chunks }], counting)));
+        expect(new TextDecoder().decode(files.get('a.txt'))).toBe('part 0;part 1;part 2;part 3;part 4;');
+        expect(written).toBe(5);
     });
 });
 
@@ -74,11 +95,11 @@ describe('export table, edge cases', () => {
         expect(toCsv(buildTable([neg], T0, T0), 'UTC')).toContain(',"\'-5"');
     });
 
-    test('xlsx: characters XML does not allow are left out, a character past U+FFFF kept', () => {
+    test('xlsx: characters XML does not allow are left out, a character past U+FFFF kept', async () => {
         const p = { name: 'Text', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0],
             v: ['a\ufffeb\uffffc\ud800d\udc00e\u0001f\ud83d\ude00g'] } };
         const info = { title: '', start: T0, end: T0, timeZone: 'UTC', exportedAt: T0, exportedBy: '' };
-        const files = unzipStored(concat(zip(xlsxEntries(buildTable([p], T0, T0), [p], info))));
+        const files = unzipStored(concat(await zip(xlsxEntries(buildTable([p], T0, T0), [p], info))));
         const data = new TextDecoder().decode(files.get('xl/worksheets/sheet2.xml'));
         expect(data).toContain('>abcdef\ud83d\ude00g</t>');
         expect(data).not.toMatch(/[\ufffe\uffff]/);
@@ -131,9 +152,9 @@ describe('export table', () => {
         expect(lines).toHaveLength(5);
     });
 
-    test('xlsx: a valid package with Chart and Data sheets and real dates', () => {
+    test('xlsx: a valid package with Chart and Data sheets and real dates', async () => {
         const info = { title: 'Line 1', start: T0, end: T0 + 2000, timeZone: 'Europe/Brussels', exportedAt: T0, exportedBy: 'alice' };
-        const files = unzipStored(concat(zip(xlsxEntries(buildTable(pens, T0, T0 + 2000), pens, info))));
+        const files = unzipStored(concat(await zip(xlsxEntries(buildTable(pens, T0, T0 + 2000), pens, info))));
         const names = [...files.keys()];
         expect(names).toEqual(expect.arrayContaining(['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml',
             'xl/styles.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']));
@@ -754,5 +775,54 @@ describe('an export from start to file', () => {
         await expect(x.run()).rejects.toBeInstanceOf(ExportTooLarge);
         expect(x.said).toEqual(['hold 0 0 0', 'release', 'export.start', 'export.page']);
         expect(x.saved).toEqual([]);
+    });
+});
+
+describe('a large xlsx file', () => {
+    // 150,000 rows of three numeric pens: about 25 MB of sheet XML.
+    const ROWS = 150_000;
+    const t = Array.from({ length: ROWS }, (_, i) => T0 + i * 1000);
+    const big = ['A', 'B', 'C'].map((name, k) => ({ name, unit: 'bar', source: `[default]${name}`,
+        data: { mode: 'raw' as const, t, v: t.map((_, i) => i * (k + 1) + 0.125) } }));
+    const info = { title: 'Big', start: T0, end: t[ROWS - 1], timeZone: 'UTC', exportedAt: T0, exportedBy: '' };
+
+    test('each sheet is made in chunks as it is written, none of it held whole by the writer', async () => {
+        const sizes: number[] = [];
+        let total = 0;
+        // (A deflater that keeps nothing: what the writer itself holds is the chunk on its way.)
+        const measuring = (): Deflater => ({
+            write: async (c) => { sizes.push(c.length); total += c.length; },
+            end: async () => ({ body: [], deflated: true })
+        });
+        await zip(xlsxEntries(buildTable(big, info.start, info.end), big, info), measuring);
+        expect(total).toBeGreaterThan(20 * SHEET_CHUNK);
+        expect(sizes.length).toBeGreaterThan(20);
+        // (A chunk is cut at the first row past SHEET_CHUNK characters: at most a row longer.)
+        expect(Math.max(...sizes)).toBeLessThan(SHEET_CHUNK + 1000);
+    });
+
+    test('written through CompressionStream, the file reads back whole with every row', async () => {
+        const flow: PenState[] = big.map((p, k) => ({ id: `p${k + 1}`, kind: 'tag', path: p.source, color: '#000', visible: true, axis: 'auto', line: 'linear' }));
+        const saved: Blob[] = [];
+        const r = exportRequest({
+            kind: 'xlsx', pens: flow, visible: flow, needed: new Set(flow.map((p) => p.id)), tags: flow.map((p) => ({ id: p.id, path: p.path! })), bound: [],
+            column: (p) => ({ name: big[Number(p.id.slice(1)) - 1].name, unit: 'bar', source: p.path! }), calculate: () => ({}),
+            info: { title: 'Big', start: info.start, end: info.end, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+            request: async <T>(op: string, payload: Record<string, unknown>): Promise<T> => {
+                if (op === 'export.start') return { token: 'x' } as unknown as T;
+                const k = Number(payload.pen ?? 0);
+                return { t, v: big[k]?.data.v ?? big[0].data.v, done: true } as unknown as T;
+            },
+            progress: () => undefined
+        });
+        await runExport(r, (file) => saved.push(file));
+        const bytes = new Uint8Array(await saved[0].arrayBuffer());
+        const files = unzipAll(bytes);
+        const sheet = new TextDecoder().decode(files.get('xl/worksheets/sheet2.xml'));
+        // Deflated: far smaller than its XML.
+        expect(bytes.length * 5).toBeLessThan(sheet.length);
+        expect(sheet.match(/<row /g)).toHaveLength(ROWS + 1);
+        expect(sheet).toContain(`<row r="${ROWS + 1}">`);
+        expect(sheet.endsWith('</sheetData></worksheet>')).toBe(true);
     });
 });

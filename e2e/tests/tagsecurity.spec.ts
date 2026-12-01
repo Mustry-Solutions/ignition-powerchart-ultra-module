@@ -7,10 +7,10 @@ import { expect, openChart, openTab, SESSION, signIn, test } from './helpers';
 const DOSE = '[default]PowerChartDemo/Secure/Dose';
 const FLOW = '[default]PowerChartDemo/Line1/Flow';
 
-/** A live six-hour link with the dose as a line (p1), the flow (p2) and the dose as hourly bars (p3). */
-function link(): string {
+/** A live six-hour link with the dose as a line (p1), the flow (p2) and the dose as hourly bars (p3); or only the dose. */
+function link(only = false): string {
     const state = {
-        pens: [
+        pens: only ? [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: DOSE }] : [
             { id: 'p1', kind: 'tag', color: '#2a78d6', path: DOSE },
             { id: 'p2', kind: 'tag', color: '#d62a2a', path: FLOW },
             { id: 'p3', kind: 'tag', color: '#2ad67a', path: DOSE, style: 'bar', bars: { every: 1, unit: 'hour', value: 'avg' } }
@@ -57,9 +57,9 @@ async function recorded(browser: Browser, user: string): Promise<{ context: Brow
  * differs from the page), so only what came for the link counts: the page's own chart has pens p1
  * and p2 too.
  */
-async function openLink(page: Page, seen: Seen): Promise<void> {
+async function openLink(page: Page, seen: Seen, only = false): Promise<void> {
     const before = seen.socket;
-    await page.goto(link());
+    await page.goto(link(only));
     await page.reload();
     await expect.poll(() => seen.socket).toBeGreaterThan(before);
     await expect(page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
@@ -127,5 +127,21 @@ test('a user whose security levels meet a tag\'s read permissions gets all of it
     await expect.poll(() => seen.received.join('\n').includes('mg/l'), { timeout: 30_000 }).toBe(true);
     await expect.poll(() => seen.received.join('\n').includes('Dosing pump recalibrated'), { timeout: 30_000 }).toBe(true);
     await expect.poll(() => liveValuesOf(seen.received, 'p1').length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await context.close();
+});
+
+test('a live chart whose every pen the gateway refuses expects no live messages: it does not subscribe again and again', async ({ browser }) => {
+    test.setTimeout(150_000);
+    const { context, page, seen } = await recorded(browser, 'bob');
+    await openLink(page, seen, true);
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Secure/Dose' })).toContainText('security levels do not allow reading this tag',
+        { timeout: 30_000 });
+    await expect.poll(() => seen.ops.filter((o) => o === 'live').length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(3000);
+    const asked = seen.ops.filter((o) => o === 'live').length;
+    // The gateway sends nothing for it; before, the silence subscribed again every 20 seconds.
+    await page.waitForTimeout(50_000);
+    expect(seen.ops.filter((o) => o === 'live').length).toBe(asked);
     await context.close();
 });

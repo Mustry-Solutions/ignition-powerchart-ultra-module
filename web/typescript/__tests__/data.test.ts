@@ -1,7 +1,8 @@
 import { formatValue } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
 import { appendLive, BAD, badPeriods, chartText, MAX_CHART_TEXT, LIVE_MAX_POINTS, OPEN_WINDOW, openSince, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
-import { boundAnswers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
+import { boundAnswers, boundNotesIn, MAX_BOUND_NOTES, parseAnnotations, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
+import { MAX_NOTE_TEXT } from '../chart/state';
 
 describe('aggregation sizing', () => {
     test('buckets follow the plot width within limits', () => {
@@ -603,3 +604,45 @@ describe('comparison resolution and edges', () => {
 });
 
 
+
+describe('bound colours and annotations', () => {
+    test('a bound pen\'s and a bound annotation\'s colour pass the chart\'s colour check (as a chart state\'s)', () => {
+        const pen = (color: unknown) => parseBoundPens([{ id: 'x', color, data: [] }])[0].color;
+        expect(pen('#2f6fb0')).toBe('#2f6fb0');
+        expect(pen(' rgb(10, 20, 30) ')).toBe('rgb(10, 20, 30)');
+        expect(pen('teal')).toBe('teal');
+        expect(pen('url(javascript:alert(1))')).toBeUndefined();
+        expect(pen('red; background: url(x)')).toBeUndefined();
+        expect(pen(42)).toBeUndefined();
+        const note = (color: unknown) => parseAnnotations([{ time: 1000, text: 'a', color }])[0].color;
+        expect(note('#0a0')).toBe('#0a0');
+        expect(note('expression(alert(1))')).toBeUndefined();
+        expect(note('')).toBeUndefined();
+    });
+
+    test('a bound annotation\'s text is cut as a chart note\'s', () => {
+        const [n] = parseAnnotations([{ time: 1000, text: 'x'.repeat(5000) }]);
+        expect(n.text.length).toBe(MAX_NOTE_TEXT);
+    });
+
+    test('the chart shows the newest 1,000 bound annotations touching the range, and says more are left out', () => {
+        const few = parseAnnotations([{ time: 1000, text: 'a' }, { time: 2000, text: 'b' }]);
+        // (Within the cap: the same list, whatever the range.)
+        expect(boundNotesIn(few, 5000, 6000)).toEqual({ notes: few, truncated: false });
+        const raw = Array.from({ length: 3000 }, (_, i) => ({ time: i * 1000, text: `n${i}` }));
+        // One long note from before the range reaching into it.
+        raw.push({ time: -5000, endTime: 1_600_000, text: 'long' } as never);
+        const all = parseAnnotations(raw);
+        // The range 1,500 s to 2,999 s touches 1,500 point notes and the long one.
+        const shown = boundNotesIn(all, 1_500_000, 3_000_000);
+        expect(shown.truncated).toBe(true);
+        expect(shown.notes).toHaveLength(MAX_BOUND_NOTES);
+        expect(shown.notes[0].text).toBe('n2000');
+        expect(shown.notes.at(-1)!.text).toBe('n2999');
+        // Fewer touching than the cap: all of those, nothing said.
+        const narrow = boundNotesIn(all, 1_550_000, 1_700_000);
+        expect(narrow.truncated).toBe(false);
+        // (In the binding's order: the long note came last.)
+        expect(narrow.notes.map((n) => n.text)).toEqual([...Array.from({ length: 151 }, (_, i) => `n${1550 + i}`), 'long']);
+    });
+});

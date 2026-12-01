@@ -97,6 +97,37 @@ export function startNotice<N>(n: { link: N | null; config: N | null; chart: N |
     return n.link ?? n.config ?? (opensSaved ? null : n.chart);
 }
 
+/** What of a configuration decides whether a chart takes it in place or starts again under it. */
+export interface ConfigIdentity {
+    exists: boolean;
+    savesCharts: boolean;
+    /**
+     * The chart table configured (an opaque text the gateway gives, the same while the database
+     * connection and table prefix are); null: none configured; absent: not said.
+     */
+    chartTable?: string | null;
+}
+
+/**
+ * How a chart takes its configuration read again after the gateway said it changed
+ * (`configChanged`): `switch` when it came or went, or its chart table did (its saved charts are
+ * another table's: as a switch of configuration), else `apply`, in place, the chart on screen kept.
+ * The chart table the gateway names decides, also while it is out of use for a moment (saving off,
+ * the same table); a gateway that does not name it: whether the configuration saves charts.
+ */
+export function configChange(before: ConfigIdentity | null, after: ConfigIdentity): 'switch' | 'apply' {
+    if (!before || before.exists !== after.exists) return 'switch';
+    if (before.chartTable !== undefined || after.chartTable !== undefined) {
+        return (before.chartTable ?? null) !== (after.chartTable ?? null) ? 'switch' : 'apply';
+    }
+    return before.savesCharts !== after.savesCharts ? 'switch' : 'apply';
+}
+
+/** What a chart says of its configuration: that it is missing, or why its settings are not valid; else null. */
+export function configProblem(c: { name: string; exists: boolean; problem?: string }): string | null {
+    return !c.exists || c.problem ? c.problem ?? `No configuration named '${c.name}'.` : null;
+}
+
 /** Statuses (and error codes) that mean a saved chart is gone for this user: deleted, unshared, or unknown. */
 export const LOST_STATUSES: ReadonlySet<string> = new Set(['removed', 'noAccess', 'notFound']);
 

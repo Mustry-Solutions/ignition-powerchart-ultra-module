@@ -185,7 +185,7 @@ export function LegendHead(p: LegendHeadProps) {
             )}
             {p.notes === 'truncated' && (
                 <span key="notes-more" className="pcu-legend__more" data-testid="pcu-notes-truncated"
-                    title="The historians have more notes in this range than the chart shows (the newest are shown): zoom in to see them all">
+                    title="There are more notes in this range than the chart shows (the newest are shown): zoom in to see them all">
                     Notes: more not shown</span>
             )}
         </>

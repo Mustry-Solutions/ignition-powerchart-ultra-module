@@ -31,6 +31,35 @@ All notable changes to PowerChart Ultra. The format follows
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
+### Browser: review round 26
+
+- Bound annotations (`annotations`) are shown as historian notes are: the newest 1,000 touching
+  the chart's range ("Notes: more not shown" when there are more), each text cut at 1,000
+  characters as a chart's own note. A bound pen's and a bound annotation's colour is kept only
+  when it is a colour as a pen's is (`#rrggbb`, `rgb()`, a colour's name); before, any text was
+  taken.
+- A live chart whose every pen the gateway refuses (outside the roots, not readable) no longer
+  subscribes again every 20 seconds: the gateway sends no message for it, and the chart now
+  expects none. A subscription that failed for now is still tried again.
+- A chart's history read that the gateway answered as busy, or that did not answer in time, is
+  read again after 10 seconds (then longer, up to a minute), also on a fixed range that never
+  loaded; before, only a live chart tried again and a fixed range stayed empty. The message says
+  it is trying again, and goes once the data comes.
+- An editor (a pen's settings, a calculated pen's draft, comparisons, chart settings) or a dialog
+  opened while a saved chart is on its way belongs to the chart still on screen: it closes, and its
+  submit is refused, once the saved chart comes. Before, it counted as the incoming chart's, so a
+  pen editor opened on one chart could change the pen of the same id on the chart that opened.
+- A chart takes a change of its configuration on the gateway page at once (with the gateway's
+  `configChanged` event): its pen limit, maximum range, state colours, alarms and who may save,
+  share and note, without losing the chart on screen (cut, and said, only when it no longer fits).
+  A configuration that is made or removed, or whose chart database or table prefix changed,
+  starts the chart again as a switch of configuration does. Before, an open chart kept the
+  settings it started with until the page was opened again.
+- An Excel export is compressed as each sheet is written, in chunks of about 1 MB, instead of
+  every sheet's XML being made whole first (about 190 bytes a numeric row, so 5 million rows held
+  about a gigabyte before compression). A browser without `CompressionStream` refuses an Excel file
+  past 256 MB and says to choose a shorter range or export CSV.
+
 ### Gateway: review round 25
 
 - A text edit, a move and a removal of one note now each wait for the one before over the whole
