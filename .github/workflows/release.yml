@@ -102,17 +102,23 @@ jobs:
       # `build` runs jest via `check`; the e2e job on the tagged commit already
       # passed on main (branch protection guarantees it), so the release build
       # signs the artifact rather than re-booting a gateway.
+      # The secrets reach the shell as environment variables, never pasted into the script, so a
+      # quote or a dollar sign in one is passed on as it is.
       - name: Build & sign the module
         env:
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: "false"
+          RELEASE_VERSION: ${{ steps.ver.outputs.version }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_CERT_ALIAS: ${{ secrets.SIGNING_CERT_ALIAS }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
         run: |
           ./gradlew clean build --no-daemon --stacktrace \
-            -PreleaseVersion="${{ steps.ver.outputs.version }}" \
+            -PreleaseVersion="$RELEASE_VERSION" \
             -Pignition.signing.keystoreFile="$RUNNER_TEMP/keystore.p12" \
-            -Pignition.signing.keystorePassword="${{ secrets.SIGNING_KEYSTORE_PASSWORD }}" \
+            -Pignition.signing.keystorePassword="$SIGNING_KEYSTORE_PASSWORD" \
             -Pignition.signing.certFile="$RUNNER_TEMP/cert.pem" \
-            -Pignition.signing.certAlias="${{ secrets.SIGNING_CERT_ALIAS }}" \
-            -Pignition.signing.certPassword="${{ secrets.SIGNING_CERT_PASSWORD }}"
+            -Pignition.signing.certAlias="$SIGNING_CERT_ALIAS" \
+            -Pignition.signing.certPassword="$SIGNING_CERT_PASSWORD"
 
       - name: Locate the signed .modl
         id: modl
