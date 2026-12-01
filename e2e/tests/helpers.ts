@@ -1,4 +1,5 @@
 import { Browser, BrowserContext, expect, Locator, Page, test as base } from '@playwright/test';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -121,6 +122,26 @@ export async function exclusive<T>(name: string, body: () => Promise<T>): Promis
 
 export function unique(prefix: string): string {
     return `${prefix} ${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
+}
+
+let timescaleStaged: boolean | undefined;
+
+/**
+ * Skips a test on the Mustry TimescaleDB historian when the stack's gateway has none: ops/lib.sh
+ * stages it only from a checkout of its own repository, which is private, and without one the stack
+ * runs on the Core historian alone. PCU_TIMESCALE=required (CI with the checkout) makes a missing
+ * historian a failure instead.
+ */
+export function needsTimescale(): void {
+    if (timescaleStaged === undefined) {
+        const staged = execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-ignition`, 'ls', '/external-modules'],
+            { encoding: 'utf8' });
+        timescaleStaged = staged.split('\n').includes('TimescaleDB-Historian.modl');
+    }
+    if (!timescaleStaged && process.env.PCU_TIMESCALE === 'required') {
+        throw new Error('PCU_TIMESCALE=required, but the gateway has no TimescaleDB historian staged (ops/lib.sh stage_tsdb_module).');
+    }
+    test.skip(!timescaleStaged, 'The stack has no TimescaleDB historian (no checkout of it beside this one, or TSDB_MODULE_DIR).');
 }
 
 /** The chart's start as text (YYYY-MM-DD HH:mm:ss in its time zone). */
