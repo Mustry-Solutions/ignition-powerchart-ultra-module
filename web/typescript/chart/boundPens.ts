@@ -17,6 +17,7 @@
  * And how often it has a row at least: gapAfter (ms, or text such as "15m", "2h"): rows further
  * apart than that have a gap between them, where the line breaks.
  */
+import { isoTime } from './format';
 import { boundLimitsOf, LimitSource } from './limits';
 import { BAD, chartTexts, GOOD, markGaps, PenData, UNCERTAIN, Value } from './series';
 import { MAX_NOTE_TEXT, Note, validColor } from './state';
@@ -102,28 +103,8 @@ function columnsOf(names: string[]): Columns {
 export type TimeUnit = 'ms' | 's';
 
 /**
- * ISO 8601 text a bound time is read from: a date (`2026-11-30`, UTC midnight) or a date and time
- * to the minute, second or a fraction (`2026-11-30T10:00:00.5`; a space for the `T` as SQL writes
- * it), with `Z` or an offset (`+01:00`, `+0100`), else the browser's time zone. Groups: year,
- * month, day, hour, minute, second.
- */
-const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-
-/** ISO 8601 text as an instant, or null when it is not such text or names a day or time there is not. */
-export function isoTime(s: string): number | null {
-    const m = ISO_TIME.exec(s);
-    if (!m) return null;
-    const [y, mo, d, h, mi, sec] = m.slice(1).map((x) => (x === undefined ? 0 : Number(x)));
-    // (Date.parse moves 31 February on to March: a day the calendar has not is no time.)
-    const day = new Date(Date.UTC(y, mo - 1, d));
-    if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59 || sec > 59) return null;
-    // (Written in the form every browser reads alike: a `T`, and an offset with its colon.)
-    const n = Date.parse(s.replace(' ', 'T').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
-    return Number.isFinite(n) ? n : null;
-}
-
-/**
- * A bound time: a number (or numeric text) in `unit` since the epoch, ISO 8601 text (ISO_TIME) or
+ * A bound time: a number (or numeric text) in `unit` since the epoch, ISO 8601 text (format.ISO_TIME,
+ * a date and time without a zone in the browser's time zone) or
  * a date. Any other text is no time (`Date.parse` reads '-5' as a day in 2001). The unit is never
  * guessed: 1 January 1972 in milliseconds is in 1972.
  */

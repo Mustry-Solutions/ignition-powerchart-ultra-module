@@ -3,6 +3,34 @@
  * dates and times in the chart's time zone with a 24-hour clock. Pure.
  */
 
+/**
+ * ISO 8601 text a time is read from: a date (`2026-11-30`, UTC midnight) or a date and time to the
+ * minute, second or a fraction (`2026-11-30T10:00:00.5`; a space for the `T` as SQL writes it),
+ * with `Z` or an offset (`+01:00`, `+0100`, or `+01` as PostgreSQL writes a `timestamptz` as text),
+ * else in the browser's time zone. Groups: year, month, day, hour, minute, second, zone.
+ */
+export const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
+
+/**
+ * ISO 8601 text (ISO_TIME) as an instant, or null when it is not such text or names a day, time or
+ * offset there is not. `zoned`: a date and time must name its zone (a date alone stays UTC midnight).
+ */
+export function isoTime(s: string, zoned = false): number | null {
+    const m = ISO_TIME.exec(s);
+    if (!m) return null;
+    const zone = m[7];
+    if (zoned && m[4] !== undefined && zone === undefined) return null;
+    const [y, mo, d, h, mi, sec] = m.slice(1, 7).map((x) => (x === undefined ? 0 : Number(x)));
+    // (Date.parse moves 31 February on to March: a day the calendar has not is no time.)
+    const day = new Date(Date.UTC(y, mo - 1, d));
+    if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59 || sec > 59) return null;
+    // (Written in the form every browser reads alike: a `T`, and an offset with its hours and minutes and their colon.)
+    const offset = zone === undefined || zone === 'Z' ? zone ?? '' : `${zone.slice(0, 3)}:${zone.length > 3 ? zone.slice(-2) : '00'}`;
+    if (offset.length > 1 && (Number(offset.slice(1, 3)) > 23 || Number(offset.slice(4)) > 59)) return null;
+    const n = Date.parse(s.slice(0, s.length - (zone?.length ?? 0)).replace(' ', 'T') + offset);
+    return Number.isFinite(n) ? n : null;
+}
+
 interface NumberPattern {
     prefix: string;
     suffix: string;
