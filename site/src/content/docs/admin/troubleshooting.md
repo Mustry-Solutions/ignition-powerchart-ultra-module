@@ -1,0 +1,63 @@
+---
+title: Troubleshooting
+description: What to check when a chart, a pen, saving or the gateway page does not behave as expected.
+---
+
+Start with two places: the **status** of the configuration on the gateway page (**Services >
+PowerChart Ultra**; click FAULTED for the reason), and the **gateway log**. A failure the chart shows
+with a reference has its details in the log under that reference.
+
+## The chart
+
+| Symptom | Check |
+|---|---|
+| "No PowerChart Ultra configuration named '...'" | The component's `configuration` prop names a configuration that does not exist, or is disabled. Create it under Services > PowerChart Ultra, or fix the prop. |
+| A configuration name is refused, or two show as faulted | Names are matched without case: `Plant` and `plant` are the same name. Rename or delete all but one. |
+| The component does not appear in the Designer's palette | The module is not running: check **Platform > System > Modules**, and restart the gateway after an install or upgrade. |
+| "The gateway is busy. Try again in a moment." | A historian holds query threads with reads it never ended, or the session has too many reads waiting. See [Limits and performance](/admin/performance/#queues). |
+| "A newer request replaced this one." | Normal: a newer read of the same chart took its place. |
+| The range says "limited by configuration" | The configuration's Maximum Range is shorter than the range asked for. |
+| A link opens with fewer pens or a shorter range, with a notice | The configuration's limits now are lower than when the link was made. |
+
+## Pens and data
+
+| Symptom | Check |
+|---|---|
+| A tag is not in the tag tree | It is outside the configuration's **Tag Browser Roots**, or in `[System]` while the roots are empty. |
+| A tag shows no history | Its history is not enabled, or its historian is not in **Allowed Historians**. On a trial gateway whose trial expired, the Core historian stores nothing. |
+| "No data in this range" | Nothing was stored for the pens in the range. Try a longer range. |
+| Gaps where the gateway was not down | The tag stores less often than its Max Time Between Samples, or a short Periodic rate with deadband 0 says it should store more often. See [gaps](/admin/historians/#gaps). |
+| No gap during an outage | The tag has neither Max Time Between Samples nor Periodic with deadband 0. Give it a Max Time Between Samples. |
+| "These bars may include bad-quality values" | The range held more than 2,000,000 values for that pen, so the bars come from the historian's aggregates. Pick a shorter range or a longer period. |
+| "Some periods have no bar" | The historian gave no usable aggregate for part of those periods. See the [bars reference](/reference/bars/). |
+| A bound pen does not show | The binding returns rows the chart cannot read: check the [format](/integrate/bound-pens/). Rows without a readable time are skipped and counted in the side panel. |
+| An export says a bound pen is not up to date | The pen's binding follows the visible range and had not caught up. Give its rows `start` and `end`, and try again. |
+
+## Saving, sharing, notes
+
+| Symptom | Check |
+|---|---|
+| Save is missing or refused | Sign in. Check **Roles That May Save**. A configuration without a database connection (status NO DATABASE) saves nothing. |
+| "Saving switches this configuration to other tables" on the gateway page | A changed Database Connection or Table Prefix would hide the saved charts. Tick **Switch Chart Storage** in the same Save only if that is what you want. |
+| The share dialog lists no roles | The identity provider has no user source (OpenID Connect, SAML). Type the roles. |
+| Favourites say they are unavailable | The database account may not create the favourites table. Saved charts still work; grant the right, then use Test Connection. |
+| A note does not show on another chart right away | The Core historian stores annotations through store and forward. Wait a moment. |
+| Notes cannot be added to the historian | Check **Roles That May Add Notes**. The note is kept with the chart instead. |
+| No alarm overlay | The configuration has no **Alarm Journal**, or the range is longer than 31 days. |
+| A chart's own users no longer see their charts | The identity provider was renamed: charts belong to the provider's name plus the user name. |
+| Perspective's login action fails on a new project | Perspective's login needs an identity provider on the project. |
+
+## Several charts on a page
+
+| Symptom | Check |
+|---|---|
+| Only one chart keeps its state in the address | Give each chart its own `urlKey`. The Designer warns on a duplicate. |
+| A saved chart opens in the wrong chart | Only the first full, editable chart with a `chartUrl` owns the page path. See [Several charts on a page](/integrate/several-charts/). |
+| A chart bound to a Time Range does not write its zoom back | The binding copies only From and To. Bind `range` to the Time Range's whole `value`. |
+
+## Still stuck
+
+Open an issue on [GitHub](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/issues)
+with the Ignition version, the module version, what you did, what you expected, and the lines of the
+gateway log around the time (with the reference the chart showed). Never post passwords or customer
+data.

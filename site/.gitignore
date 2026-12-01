@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+dist/
+.astro/
+
+# Written by scripts/sync-docs.mjs before every build, from ../README.md,
+# ../CHANGELOG.md and the module's sources: edit those, never the copies.
+src/content/docs/reference/props.md
+src/content/docs/reference/time-range.md
+src/content/docs/reference/configuration.md
+src/content/docs/reference/legend.md
+src/content/docs/reference/editors.md
+src/content/docs/reference/saved-charts.md
+src/content/docs/reference/bars.md
+src/content/docs/reference/limits.md
+src/content/docs/reference/calculated-pens.md
+src/content/docs/reference/url-state.md
+src/content/docs/features.md
+src/content/docs/admin/install.md
+src/content/docs/admin/gateway-configuration.md
+src/content/docs/integrate/bound-pens.md
+src/content/docs/integrate/sync.md
+src/content/docs/project/changelog.md
+src/content/docs/project/development.md
