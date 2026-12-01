@@ -4,6 +4,7 @@
  */
 import { BAD, GAP, PenData, Value } from './series';
 import { formatValue, stateName } from './format';
+import { MAX_STATE_COLORS, MAX_STATE_KEY } from './state';
 
 export interface Segment {
     start: number;
@@ -110,6 +111,44 @@ export function colorFor(v: Value, states: Record<string, string> | undefined, c
         }
     }
     return undefined;
+}
+
+/**
+ * The key a chart keeps a state's colour under: its value as stored ("1234", "Cleaning", "true"),
+ * never the text a lane shows for it ("1,234" with a number format, a state's name), which colorFor
+ * does not read as the value. The editor and the chart's colours use this one key.
+ */
+export function stateKey(v: Exclude<Value, null>): string {
+    return String(v);
+}
+
+/** The keys of a chart's own colours that name the state `v` (by its value or its label, as colorFor reads them). */
+export function ownStateKeys(v: Value, states: Record<string, string> | undefined, colors: Record<string, string> | undefined): string[] {
+    if (!colors || v === null) return [];
+    return Object.keys(colors).filter((k) => colorFor(v, states, { [k]: colors[k] }) !== undefined);
+}
+
+/**
+ * A chart's own state colours with one state's colour set (or, `color` undefined, taken away): any
+ * key of its own that names the state (an older chart's label, say) gives way to its key
+ * (stateKey). Refused, with why, where a saved chart or a link would not keep it (state.ts): a
+ * state longer than MAX_STATE_KEY characters, or more than MAX_STATE_COLORS colours on one pen.
+ */
+export function withStateColor(colors: Record<string, string> | undefined, state: { key: string; ownKeys: string[] },
+    color: string | undefined): { stateColors: Record<string, string> | undefined } | { refusal: string } {
+    const next = { ...(colors ?? {}) };
+    for (const k of state.ownKeys) delete next[k];
+    if (color !== undefined) {
+        if (state.key.length === 0 || state.key.length > MAX_STATE_KEY) {
+            return { refusal: state.key.length === 0 ? 'An empty text has no colour of its own.'
+                : `A colour is kept for a state of at most ${MAX_STATE_KEY} characters; this one has ${state.key.length}.` };
+        }
+        next[state.key] = color;
+        if (Object.keys(next).length > MAX_STATE_COLORS) {
+            return { refusal: `A pen keeps at most ${MAX_STATE_COLORS} state colours: reset one to set another.` };
+        }
+    }
+    return { stateColors: Object.keys(next).length ? next : undefined };
 }
 
 /** A colour as "#rrggbb" (a "#rgb" is widened), or undefined when it is none. */

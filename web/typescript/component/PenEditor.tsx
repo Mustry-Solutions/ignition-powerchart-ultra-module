@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
+import { withStateColor } from '../chart/discrete';
 import { EditorBox } from '../chart/editor';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
@@ -16,6 +17,8 @@ export interface PenEditorProps {
     count: number;
     /** Plots on the chart now. */
     plotCount: number;
+    /** Why the pen cannot go to a new plot below, if so (axes.newPlotRefusal). */
+    newPlotRefusal?: string | null;
     tz: string;
     box: EditorBox;
     /** What the pen's tag or binding offers as limits (undefined while a tag's info is read). */
@@ -45,7 +48,24 @@ export interface PenEditorProps {
  * (with its bars or state colours), its name, unit and format, its plot, axis and place in the
  * list, its limits and, for a calculated pen, its expression.
  */
-export class PenEditor extends React.Component<PenEditorProps> {
+export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: string | null }> {
+    state = { stateRefusal: null as string | null };
+
+    /** A state's colour set, or taken away (undefined), by the one rule a saved chart keeps (withStateColor). */
+    private stateColor(st: NonNullable<PenRow['states']>[number], color: string | undefined) {
+        const r = withStateColor(this.props.row.pen.stateColors, st, color);
+        if ('refusal' in r) {
+            this.setState({ stateRefusal: r.refusal });
+            return;
+        }
+        if (this.state.stateRefusal) this.setState({ stateRefusal: null });
+        this.props.onChange({ stateColors: r.stateColors });
+    }
+
+    componentDidUpdate(prev: PenEditorProps) {
+        if (prev.row.pen.id !== this.props.row.pen.id && this.state.stateRefusal) this.setState({ stateRefusal: null });
+    }
+
     render() {
         const p = this.props;
         const r = p.row;
@@ -115,17 +135,14 @@ export class PenEditor extends React.Component<PenEditorProps> {
                             <legend>State colours</legend>
                             {r.states!.map((st) => (
                                 <div key={st.key} className="pcu-states__row">
-                                    <input type="color" value={st.color} aria-label={`Colour of ${st.key}`} data-testid="pcu-state-color"
-                                        onChange={(e) => p.onChange({ stateColors: { ...(r.pen.stateColors ?? {}), [st.key]: e.target.value } })} />
-                                    <span className="pcu-states__name">{st.key}</span>
+                                    <input type="color" value={st.color} aria-label={`Colour of ${st.label}`} data-testid="pcu-state-color"
+                                        onChange={(e) => this.stateColor(st, e.target.value)} />
+                                    <span className="pcu-states__name">{st.label}</span>
                                     {st.own && <button type="button" className="pcu-link" title="Back to the configuration's or the automatic colour"
-                                        onClick={() => {
-                                            const next = { ...(r.pen.stateColors ?? {}) };
-                                            delete next[st.key];
-                                            p.onChange({ stateColors: Object.keys(next).length ? next : undefined });
-                                        }}>Reset</button>}
+                                        onClick={() => this.stateColor(st, undefined)}>Reset</button>}
                                 </div>
                             ))}
+                            {this.state.stateRefusal && <p className="pcu-error" role="alert" data-testid="pcu-state-refusal">{this.state.stateRefusal}</p>}
                         </fieldset>
                     )}
                 </SheetSection>
@@ -150,8 +167,9 @@ export class PenEditor extends React.Component<PenEditorProps> {
                                 <select className="pcu-input" value={r.plot || 1} data-testid="pcu-pen-plot"
                                     onChange={(e) => p.onPlot(parseInt(e.target.value, 10))}>
                                     {Array.from({ length: Math.max(1, p.plotCount) }, (_, k) => <option key={k + 1} value={k + 1}>Plot {k + 1}</option>)}
-                                    <option value={Math.max(1, p.plotCount) + 1}>New plot below</option>
-                                </select></label>
+                                    <option value={Math.max(1, p.plotCount) + 1} disabled={!!p.newPlotRefusal}>New plot below</option>
+                                </select>
+                                {p.newPlotRefusal && <span className="pcu-pened__help" data-testid="pcu-pen-plot-full">{p.newPlotRefusal}</span>}</label>
                         )}
                         <label className="pcu-pened__field">Axis
                             <select className="pcu-input" value={r.pen.axis} data-testid="pcu-pen-axis"

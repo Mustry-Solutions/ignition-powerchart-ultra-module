@@ -102,6 +102,29 @@ test.describe('plots', () => {
         await expect(page.getByTestId('pcu-plot-group').filter({ hasText: 'Line2/Flow' })).toHaveAttribute('data-plot', '1');
     });
 
+    test('a plot per pen: the wheel on one plot\'s axis scales that plot only, also once the link opens again', async ({ page }) => {
+        await openChart(page);
+        await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line2"]').click();
+        await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line2/Flow"]').click();
+        await plots(page, 'pen');
+        await expect(page.getByTestId('pcu-plots')).toContainText('3 plots');
+        // Line1/Flow and Line2/Flow, both m³/h, each on a plot of its own: the third plot's axis scaled.
+        const handle = page.locator('.pcu-axis-handle[data-plot="2"]');
+        const unit = (await handle.getAttribute('data-axis'))!.split('|').pop()!;
+        await expect(page.locator(`.pcu-axis-handle[data-axis$="|${unit}"]`)).toHaveCount(2);
+        const hb = (await handle.boundingBox())!;
+        const auto = await page.evaluate(() => location.hash);
+        await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+        for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -400);
+        await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(1);
+        await expect(handle.getByTestId('pcu-axis-auto')).toBeVisible();
+        // The link keeps it so.
+        await expect.poll(() => page.evaluate(() => location.hash)).not.toBe(auto);
+        await page.reload();
+        await expect(page.locator('.pcu-axis-handle[data-plot="2"]').getByTestId('pcu-axis-auto')).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(1);
+    });
+
     test('a fourth unit: a plot per unit with Undo; the Plots menu and Chart settings say the same', async ({ page }) => {
         await openChart(page);
         await toggleTag(page, '[default]PowerChartDemo/Line1/Temperature');
@@ -322,9 +345,18 @@ test.describe('ways to show a pen', () => {
         await expect(mode.getByTestId('pcu-pen-show-as')).toHaveValue('lane');
         const auto = mode.getByTestId('pcu-pen-states').locator('.pcu-states__row').filter({ hasText: 'Auto' });
         await expect(auto.getByTestId('pcu-state-color')).toHaveValue('#2e7d32');
+        const unset = await page.evaluate(() => location.hash);
         await auto.getByTestId('pcu-state-color').fill('#123456');
         await expect(auto.getByTestId('pcu-state-color')).toHaveValue('#123456');
         await expect(auto.getByRole('button', { name: 'Reset' })).toBeVisible();
+        // Kept by the state's value in the link: the colour is the chart's own once it opens again.
+        await expect.poll(() => page.evaluate(() => location.hash)).not.toBe(unset);
+        await page.reload();
+        await openTab(page, 'pens');
+        await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Mode' }).getByTestId('pcu-pen-states-swatch').click();
+        const again = page.getByTestId('pcu-pen-editor').getByTestId('pcu-pen-states').locator('.pcu-states__row').filter({ hasText: 'Auto' });
+        await expect(again.getByTestId('pcu-state-color')).toHaveValue('#123456');
+        await expect(again.getByRole('button', { name: 'Reset' })).toBeVisible();
     });
 });
 

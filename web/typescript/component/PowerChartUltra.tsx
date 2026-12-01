@@ -4,7 +4,7 @@ import {
 } from '@inductiveautomation/perspective-client';
 import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
-import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
+import { AxisLayout, dragAxis, newPlotRefusal, placePen, withAxisScale, zoomAxis } from '../chart/axes';
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
@@ -32,7 +32,7 @@ import { DialogState, SavedChartDialogs, SavedDialog } from './SavedChartDialogs
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
+    AxisScale, ChartState, HOUR, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
     Note, penLimit, PenLimitSource, PenState, sameChart, viewPen
 } from '../chart/state';
 import {
@@ -1512,28 +1512,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private onAxisDrag = (key: string, total: number, height: number, at: number, move: boolean, done: boolean) => {
-        const from = this.dragAxisStart[key] ?? this.state.chart.axes[key] ?? this.axisScale(key);
+        const from = this.dragAxisStart[key] ?? this.axisScale(key);
         if (!from) return;
         this.dragAxisStart[key] = from;
         // Up stretches the scale around the point pressed, down compresses it; Shift moves it.
         const next = move ? dragAxis(from, total, height) : zoomAxis(from, Math.exp((total / Math.max(1, height)) * 2), at);
-        if (total) {
-            this.setState({ chart: { ...this.state.chart, axes: { ...this.state.chart.axes, [key]: next } } });
-        }
+        if (total) this.setAxisScale(key, next);
         if (done) delete this.dragAxisStart[key];
     };
 
     private onAxisZoom = (key: string, factor: number, at: number) => {
-        const cur = this.state.chart.axes[key] ?? this.axisScale(key);
-        if (!cur) return;
-        this.setState({ chart: { ...this.state.chart, axes: { ...this.state.chart.axes, [key]: zoomAxis(cur, factor, at) } } });
+        const cur = this.axisScale(key);
+        if (cur) this.setAxisScale(key, zoomAxis(cur, factor, at));
     };
 
-    private onAxisReset = (key: string) => {
-        const axes = { ...this.state.chart.axes };
-        delete axes[key];
-        this.setState({ chart: { ...this.state.chart, axes } });
-    };
+    private onAxisReset = (key: string) => this.setAxisScale(key, null);
+
+    /** One axis's manual scale set or taken away, that axis's only (withAxisScale). */
+    private setAxisScale(key: string, scale: AxisScale | null) {
+        const c = this.state.chart;
+        this.setState({ chart: { ...c, axes: withAxisScale(c.axes, this.optionCache.layout?.axes ?? [], key, scale) } });
+    }
 
     private onClickTime = (at: number, add: boolean, rect = -1) => {
         const t = Math.round(at);
@@ -1588,21 +1587,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.toast('More than three units: shown a plot per unit.', { label: 'Undo', run: () => this.onPlots('single') });
     }
 
-    /** Puts a pen in a plot of its own choosing: the chart's plots become "as set per pen". */
+    /** Puts a pen in a plot of its own choosing: the chart's plots become "as set per pen" (see placePen). */
     private onPenPlot = (id: string, plot: number) => {
         const c = this.state.chart;
-        const layout = this.optionCache.layout;
-        // Pens keep the plot they are in now, so only the moved pen changes place.
-        const current = new Map<string, number>();
-        layout?.axes.forEach((a) => a.penIds.forEach((pid) => current.set(pid, a.plot + 1)));
-        // Plot numbers are renumbered from what is on screen (1, 2, 3, ...) before the move,
-        // so "a new plot" (one past the last) is never a plot that already holds pens.
-        const shown = layout?.plots ?? 1;
-        const pens = c.pens.map((p) => {
-            const now = current.get(p.id) ?? Math.min(p.plot ?? 1, shown);
-            return { ...p, plot: p.id === id ? Math.min(plot, shown + 1) : now };
-        });
-        this.setState({ chart: { ...c, pens, stacked: true, plotMode: 'custom', onePlot: undefined } });
+        const placed = placePen(c.pens, this.optionCache.layout ?? null, id, plot);
+        if ('refusal' in placed) {
+            this.toast(placed.refusal);
+            return;
+        }
+        this.setState({ chart: { ...c, pens: placed.pens, stacked: true, plotMode: 'custom', onePlot: undefined } });
     };
 
     private onRemoveTrace = (t: number) => {
@@ -2391,6 +2384,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (i < 0 || !row || this.props.props.readOnly) return null;
             const pen = chart.pens[i];
             return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
+                newPlotRefusal={newPlotRefusal(chart.pens, this.optionCache.layout, pen.id)}
                 limitSource={this.facts().limitSource(pen)} limits={this.facts().limitsSet(pen)} limitsInPast={this.rangeCoversPast()}
                 limitsNotApplied={this.facts().limitsApply(pen) ? undefined
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
