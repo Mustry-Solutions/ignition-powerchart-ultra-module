@@ -324,6 +324,67 @@ describe('the saved chart on screen', () => {
         expect(h.state.saved).toMatchObject({ canEdit: false, canShare: false, mine: false, starred: true, stars: 3, revision: 1 });
     });
 
+    test('what the user may do with the chart on screen follows the newest asked of a list and a check, whichever answers last', async () => {
+        const user = { authenticated: true, canSave: true, canShare: true, isAdmin: false };
+        const carol = { ...record('c', 4), owner: 'carol', mine: false, visibility: 'roles', roles: ['Ops'] };
+        const listed = (canEdit: boolean) => ({ items: [{ ...summary('c'), owner: 'carol', mine: false, canEdit, canShare: canEdit,
+            revision: 4, roles: canEdit ? ['Ops'] : [], visibility: 'roles' }], favourites: [] });
+        // (Sol, round 29) Back in the window a check goes out; the user loses the admin role; a list
+        // asked after it takes Save and Share away; the older check answers late, from before the change.
+        const h = harness();
+        h.state.saved = h.charts.toSaved(carol, T0);
+        const offered = () => chartActions(user, h.state.saved, true, false);
+        h.charts.focused();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve(listed(false));
+        await settle();
+        expect(offered()).toMatchObject({ save: false, share: false });
+        h.ops('charts.open')[0].resolve({ status: 'ok', chart: { ...carol, canEdit: true, canShare: true } });
+        await settle();
+        expect(offered()).toMatchObject({ save: false, share: false });
+        expect(h.state.saved).toMatchObject({ canEdit: false, canShare: false, roles: [] });
+
+        // The other way round: a check asked after a list wins over that list's late answer, whose
+        // charts are still shown.
+        const k = harness();
+        k.state.saved = k.charts.toSaved(carol, T0);
+        void k.charts.load();
+        void k.charts.check();
+        k.ops('charts.open')[0].resolve({ status: 'ok', chart: { ...carol, canEdit: false, canShare: false } });
+        await settle();
+        k.ops('charts.list')[0].resolve(listed(true));
+        await settle();
+        expect(k.state.saved).toMatchObject({ canEdit: false, canShare: false });
+        expect(k.state.charts![0]).toMatchObject({ id: 'c', canEdit: true });
+    });
+
+    test('an access answer asked about another chart, or under another configuration, is not taken for the chart on screen', async () => {
+        const carol = { ...record('c', 4), owner: 'carol', mine: false, visibility: 'roles', roles: ['Ops'] };
+        const listed = (canEdit: boolean) => ({ items: [{ ...summary('c'), owner: 'carol', mine: false, canEdit, canShare: canEdit,
+            revision: 4, roles: [], visibility: 'roles' }], favourites: [] });
+        const h = harness();
+        h.state.saved = h.charts.toSaved(carol, T0);
+        void h.charts.load();
+        // The same chart opened again meanwhile: its open is the newer word, the list's is not taken.
+        h.nextChart();
+        h.state.saved = h.charts.toSaved({ ...carol, canEdit: false, canShare: false }, T0);
+        h.ops('charts.list')[0].resolve(listed(true));
+        await settle();
+        expect(h.state.saved).toMatchObject({ canEdit: false, canShare: false });
+        // A list asked now is taken.
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve(listed(true));
+        await settle();
+        expect(h.state.saved).toMatchObject({ canEdit: true, canShare: true });
+        // After a switch of configuration the order starts again: a list asked under the new one is taken.
+        h.switchTo('other');
+        h.state.saved = h.charts.toSaved(carol, T0);
+        void h.charts.load();
+        h.ops('charts.list')[2].resolve(listed(false));
+        await settle();
+        expect(h.state.saved).toMatchObject({ canEdit: false, canShare: false });
+    });
+
     test('back in the window, the chart on screen is checked at most every 30 seconds', () => {
         const h = harness();
         h.state.saved = savedOf(h, 'a');
