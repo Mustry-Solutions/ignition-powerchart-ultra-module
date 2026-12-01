@@ -5,6 +5,20 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 31
+
+- A note store or removal still running at the gateway's deadline is answered with a timeout that
+  says it may still have been made and to look at the notes list before trying again, as the
+  browser says when it stops waiting itself. Before, the plain timeout ended the browser's wait and
+  its warning, and a retry could store a second note.
+- A save, rename, share, delete or star records its acknowledgement the moment its statement
+  succeeded, before the statement and connection are closed; a failure closing them is logged
+  under a reference. Before, such a failure after a successful insert answered as a storage
+  failure, and Save a copy asked again stored a second chart.
+- On the TimescaleDB historian, the search for the last value before a range reads nothing raw in
+  a window with no Count row (nothing stored there). Before, a tag with nothing stored in the year
+  before cost about 80 raw reads per pen per load.
+
 ### Gateway: review round 30
 
 - The module's tables are named in lower case in its SQL, as they are created. A table prefix
