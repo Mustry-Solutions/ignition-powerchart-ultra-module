@@ -7,8 +7,7 @@
  * The whole range moves by that one amount, both to read the earlier data and to draw it,
  * so the earlier range is always in order and maps back exactly. Pure.
  */
-import { isoTime } from './boundPens';
-import { formatBoxTime, formatValue, fromWallTime, MONTHS, wallTime } from './format';
+import { formatBoxTime, formatValue, fromWallTime, isoTime, MONTHS, wallTime } from './format';
 import { CompareOffset, compareShiftOk, MAX_COMPARE_SHIFT, MAX_COMPARISONS, MIN_COMPARE_SHIFT } from './state';
 import { GAP, PenData, Sample } from './series';
 import { EARLIEST } from './timeModel';
@@ -45,9 +44,13 @@ export function compareShift(start: number, c: CompareOffset, tz = 'UTC'): numbe
     return start - shiftCalendar(start, c, -1, tz);
 }
 
-/** Earlier data moved forward onto the visible range by the shift it was read with (a bar's period end too). */
+/**
+ * Earlier data moved forward onto the visible range by the shift it was read with (a bar's period
+ * end too, and the times its bars' quality was said for, so barFlagsAt reads them at its bars).
+ */
 export function shiftForward(d: PenData, shift: number): PenData {
-    return { ...d, t: d.t.map((t) => t + shift), ...(d.ends ? { ends: d.ends.map((e) => e + shift) } : {}) };
+    return { ...d, t: d.t.map((t) => t + shift), ...(d.ends ? { ends: d.ends.map((e) => e + shift) } : {}),
+        ...(d.barFlags ? { barFlags: d.barFlags.map((f) => ({ ...f, from: f.from + shift, to: f.to + shift })) } : {}) };
 }
 
 /** A comparison's line per position on the chart: dashes that stay apart when lines cross. */
@@ -174,13 +177,17 @@ export function shiftTo(t: number, start: number, tz: string): { ok: true; shift
     return { ok: true, shift };
 }
 
-/** The times of the compareTo prop: epoch ms or ISO text, at most four, in their order. */
+/**
+ * The times of the compareTo prop: epoch ms or ISO 8601 text, at most four, in their order. A date
+ * and time names its zone (`Z` or an offset), as one instant on every browser; a date alone is its
+ * UTC midnight; a date and time without a zone is no time (`isoTime`, `zoned`).
+ */
 export function parseCompareTimes(raw: unknown): number[] {
     const list = Array.isArray(raw) ? raw : raw === null || raw === undefined || raw === '' ? [] : [raw];
     const out: number[] = [];
     for (const x of list) {
         const t = typeof x === 'number' ? x : typeof x === 'string' && x.trim()
-            ? (/^-?\d+$/.test(x.trim()) ? Number(x.trim()) : isoTime(x.trim()) ?? NaN) : NaN;
+            ? (/^-?\d+$/.test(x.trim()) ? Number(x.trim()) : isoTime(x.trim(), true) ?? NaN) : NaN;
         if (Number.isFinite(t) && Math.abs(t) < 8.64e15 && !out.includes(t)) out.push(t);
         if (out.length >= MAX_COMPARISONS) break;
     }

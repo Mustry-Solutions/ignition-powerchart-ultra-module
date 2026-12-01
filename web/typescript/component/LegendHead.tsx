@@ -160,7 +160,10 @@ export function LegendHead(p: LegendHeadProps) {
                 </span>
             )}
             {/* A comparison whose earlier bars could not be read for some pens says so beside it (the pens' own bars still show). */}
-            {p.compareErrors.map((e) => (
+            {p.compareErrors.map((e) => e.incomplete ? (
+                <span key={`compare-incomplete-${e.key}`} className="pcu-legend__error" data-testid="pcu-compare-incomplete" data-key={e.key}
+                    title={`The bars of ${e.label.toLowerCase()} for ${e.names}: ${e.why}`}>⚠ {e.label}: periods without a bar</span>
+            ) : (
                 <span key={`compare-error-${e.key}`} className="pcu-legend__error" data-testid="pcu-compare-error" data-key={e.key}
                     title={`The bars of ${e.label.toLowerCase()} could not be read for ${e.names}: ${e.why}`}>⚠ {e.label}: {e.names}</span>
             ))}

@@ -434,7 +434,10 @@ Perspective session.
     `initial.pens` by the same rules as a state's pens (`viewPen`: text only as text, a colour only
     in a colour's form), and the one rule of a
     comparison's offset for the editor, a binding and a link (`compareShiftOk`: a second to a
-    century).
+    century); what a chart opens with is what the editor may set (`MAX_PLOTS` plots set by hand,
+    pens keeping any plot number a chart was given, `MAX_PLOT_NUMBER`; state colours of states up
+    to `MAX_STATE_KEY` characters, the longest text a chart keeps, at most `MAX_STATE_COLORS` per
+    pen; `MAX_AXIS_SCALES` manual scales).
   - `urlState.ts`: URL state (the state the address and a copied link keep, by one rule,
     `keptState`, pinned x-traces counted though they never mark a chart Changed, `sameInAddress`;
     an entry with a saved chart's id beside it, or an unsaved chart's marked `new`, `encodeEntry`,
@@ -462,7 +465,8 @@ Perspective session.
     rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`).
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points and cut text for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
-    guessed; time text only a number or ISO 8601, `ISO_TIME`, anything else no time; the range a
+    guessed; time text only a number or ISO 8601, `format.ISO_TIME`, without a zone in the
+    browser's, anything else no time; the range a
     binding gives for its rows, `coverOf`: none only when it has neither a `start` nor an `end`
     field, else (null too) a range or why it is none, `coverProblem`, which covers nothing; rows an
     export takes only when that range is exactly the one asked, `boundAnswers`; a dataset as
@@ -474,19 +478,29 @@ Perspective session.
     and `calc.penReads`, its split into history and bar reads).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
     digits below 1, `autoFormat`), the instant a day starts in a zone
-    by Java's rule, as the gateway's `Periods` has it (`startOfDay`), and a typed time to the
-    millisecond, a field left alone keeping its instant (`inputTime`).
+    by Java's rule, as the gateway's `Periods` has it (`startOfDay`), a typed time to the
+    millisecond, a field left alone keeping its instant (`inputTime`), and ISO 8601 text as an
+    instant for bound pens and `compareTo` (`ISO_TIME`, `isoTime`: an offset in hours alone too,
+    as PostgreSQL writes one; `zoned`, as `compareTo` reads it, a date and time without `Z` or an
+    offset no time).
   - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
     they are drawn.
-  - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar.
+  - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
+    earlier bars' quality flags moved with them, `shiftForward`).
   - `timeAxis.ts`: the time axis.
-  - `axes.ts`: axes and plot layouts.
+  - `axes.ts`: axes and plot layouts; each manual scale under its plot and unit (`axisKey`; the
+    unit alone, as charts kept it before, read where a plot has none of its own, `Axis.scaleKey`),
+    set for one axis only (`withAxisScale`); a pen put in a plot by hand, at most `MAX_PLOTS`
+    plots unless the chart shows more already, each plot's scales going with it as the plots are
+    numbered again (`placePen`, `newPlotRefusal`).
   - `traceLayout.ts`: trace layout.
   - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
-    facts handed in as a `ReadingContext`, and the trace the readout shows.
+    facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
+    quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
   - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
-    header, the comparisons its head has room for and the earlier bars that failed, the phone
+    header, the comparisons its head has room for and the earlier bars that failed or left
+    periods out (`compareErrors`, `incomplete`), the phone
     readout's rows, the pen an alarm is on by its whole path (`alarmPen`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
     points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`
@@ -494,7 +508,10 @@ Perspective session.
     rows, flags, lookup and pending edits, `noteKey`, or for one the historian keeps no id for what
     it holds, `historianKeys`; whether it can be changed here, not
     without an id nor cut short, `noteFixed`; a cut note's text with an ellipsis, `noteText`).
-  - `discrete.ts`: lanes, step-lane segments and state colours.
+  - `discrete.ts`: lanes, step-lane segments and state colours: the one key a colour is kept
+    under, the state's value (`stateKey`, never the text the lane shows), the pen's own keys that
+    name a state (`ownStateKeys`), and a colour set or reset by the editor within what a chart
+    keeps (`withStateColor`).
   - `flags.ts`: note flags.
   - `bars.ts`: bars per period in words, where the latest period of a range ends on the
     gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still
@@ -695,7 +712,8 @@ Perspective session.
   - `ChartCanvas.tsx`: the ECharts canvas and its pointer work (box zoom, pan, wheel, axis
     drag, traces, hover).
   - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
-  - `PenEditor.tsx`: a pen's settings in the editor sheet.
+  - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
+    rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why).
   - `LimitsEditor.tsx`: a pen's limits section in it.
   - `errors.ts`: a failed request's text and code, and the codes of a read that did not come
     through this time, read again after the backoff all loaders share (`TRANSIENT`, `backoff`),
