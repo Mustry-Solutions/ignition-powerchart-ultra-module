@@ -1,4 +1,4 @@
-import { formatValue } from '../chart/format';
+import { formatValue, isoTime } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
 import { appendLive, BAD, badPeriods, chartText, MAX_CHART_TEXT, LIVE_MAX_POINTS, OPEN_WINDOW, openSince, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
 import { boundAnswers, boundNotesIn, MAX_BOUND_NOTES, parseAnnotations, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
@@ -491,8 +491,15 @@ describe('bound pens', () => {
         expect(parseTime(' 2026-11-25T10:00:00Z ')).toBe(Date.UTC(2026, 10, 25, 10));
         // (Without a zone, the browser's own, as Date.parse reads it.)
         expect(parseTime('2026-11-25T10:00:00')).toBe(new Date(2026, 10, 25, 10).getTime());
+        // (An offset in hours alone, as PostgreSQL writes a timestamptz as text; Fable, round 32.)
+        expect(parseTime('2026-11-30 10:00:00+01')).toBe(Date.UTC(2026, 10, 30, 9));
+        expect(parseTime('2026-11-30 10:00:00.5-05')).toBe(Date.UTC(2026, 10, 30, 15, 0, 0, 500));
+        expect(parseTime('2026-11-30T10:00+0530')).toBe(Date.UTC(2026, 10, 30, 4, 30));
+        // (The same reading in the form every browser reads alike.)
+        expect(isoTime('2026-11-30 10:00:00+01')).toBe(Date.parse('2026-11-30T10:00:00+01:00'));
         for (const text of ['-5', '+5', 'Batch 12', 'Nov 25 2026', 'Wed, 25 Nov 2026 10:00:00 GMT', '2026-11', '2026-02-31',
-            '2026-11-25T24:00:00Z', '2026-11-25T10:60Z', '2026-11-25T10:00:00 Z', '2026-11-25T10']) {
+            '2026-11-25T24:00:00Z', '2026-11-25T10:60Z', '2026-11-25T10:00:00 Z', '2026-11-25T10', '2026-11-25T10:00+1',
+            '2026-11-25T10:00+25', '2026-11-25T10:00+01:60', '2026-11-25T10:00+01:0', '2026-11-25+01']) {
             expect([text, parseTime(text)]).toEqual([text, null]);
         }
         const { data, skipped } = parseRows([['-5', 1], ['Batch 12', 2], ['2026-11-25T10:00:00Z', 3], [String(Date.UTC(2026, 10, 25, 11)), 4]]);

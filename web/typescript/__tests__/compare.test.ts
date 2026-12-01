@@ -1,3 +1,4 @@
+import { isoTime } from '../chart/format';
 import { COMPARE_DASHES, compareChip, compareColor, comparisonsOf, compareShift, laneStrips, parseCompareTimes, shiftTo } from '../chart/compare';
 import { canonical, compareShiftOk, compareShiftsOf, defaultState, DAY, HOUR, MAX_COMPARE_SHIFT, MAX_COMPARISONS, MIN_COMPARE_SHIFT, normalizeState } from '../chart/state';
 import { base64urlEncode, decodeState, encodeState } from '../chart/urlState';
@@ -229,5 +230,15 @@ describe('compareTo text', () => {
         expect(parseCompareTimes(['2026-11-01T00:00:00Z', '1764000000000'])).toEqual([Date.UTC(2026, 10, 1), 1764000000000]);
         // ('-5' and a label read as dates by Date.parse in Chromium; a day the calendar has not is no time.)
         expect(parseCompareTimes(['- 5', 'last week', 'Tue, 01 Dec 2026 10:00:00 GMT', '2026-02-31'])).toEqual([]);
+    });
+
+    test('a date and time names its zone, so it is one instant in every browser (Sol, round 32); a date alone and epoch ms stay', () => {
+        expect(parseCompareTimes(['2026-11-20T08:00:00'])).toEqual([]);
+        expect(parseCompareTimes(['2026-11-20 08:00'])).toEqual([]);
+        expect(parseCompareTimes(['2026-11-20T08:00:00Z', '2026-11-19T08:00:00+01', '2026-11-18 08:00:00+01:00'])).toEqual(
+            [Date.UTC(2026, 10, 20, 8), Date.UTC(2026, 10, 19, 7), Date.UTC(2026, 10, 18, 7)]);
+        expect(parseCompareTimes(['2026-11-20', String(Date.UTC(2026, 10, 1))])).toEqual([Date.UTC(2026, 10, 20), Date.UTC(2026, 10, 1)]);
+        expect(isoTime('2026-11-20T08:00:00', true)).toBeNull();
+        expect(isoTime('2026-11-20', true)).toBe(Date.UTC(2026, 10, 20));
     });
 });
