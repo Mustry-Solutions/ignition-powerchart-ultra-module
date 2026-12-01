@@ -5,6 +5,21 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 27
+
+- A note write (an add, a change, a move's two writes, a removal) takes its place with its tag's
+  historian first, then reads the tag's permissions and historian again, then the last check and
+  the deadline, then writes. Before, it read the tag before its place, and with no historians
+  named that place can wait for a tag read: Read Permissions tightened meanwhile still stored.
+- `init` tells the configuration's read revision (`readRevision`, a hash): another once its
+  browse roots, allowed historians or alarm journal change, or its settings become valid or not;
+  the same for a description, a limit, a state colour or a role.
+- A configuration kept from saving (a chart table another configuration keeps or shares) is
+  reported changed to its charts only when its problem or settings change; before, its charts
+  were told `configChanged` on every edit of any configuration.
+- `ops/changelog-notes.py` exits 1, saying why, when the notes it would print pass 120,000
+  characters: GitHub refuses a release body past 125,000.
+
 ### Gateway: review round 26
 
 - A move of a note asked again (its first answer lost, or its removal of the old note not done)
