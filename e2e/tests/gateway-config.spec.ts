@@ -1,6 +1,7 @@
 import { execFileSync } from 'child_process';
 import { Locator, Page } from '@playwright/test';
-import { expect, gatewayLogin, openChart, test } from './helpers';
+import { expect, gatewayLogin, openChart, openTab, test } from './helpers';
+import { encodeStateForTest } from './state';
 
 // Services > PowerChart Ultra: the platform's resource grid, create wizard, edit drawer and
 // generated form on the configuration resource type.
@@ -586,4 +587,33 @@ test('gateway page: an edit of a configuration tells the charts on it, and no ot
     }
     await restricted.p.context().close();
     await other.p.context().close();
+});
+
+test('gateway page: a chart open on a configuration takes a lower pen limit at once, keeping what fits', async ({ page, browser }) => {
+    // A chart on 'restricted' (at most 3 pens) with 3 pens; Maximum Pens set to 2 on the gateway.
+    const chart = await (await browser.newContext()).newPage();
+    const paths = ['Flow', 'Pressure', 'Temperature'].map((x) => `[default]PowerChartDemo/Line1/${x}`);
+    await openChart(chart, `/restricted#pcu=${encodeStateForTest(paths)}`);
+    await openTab(chart, 'pens');
+    await expect(chart.getByTestId('pcu-pen')).toHaveCount(3);
+    await gatewayLogin(page);
+    const find = async () => (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/restricted`)).json;
+    const was = (await find()).config.maxPens;
+    const put = async (value: unknown) => {
+        const now = await find();
+        const r = await api(page, 'PUT', `/data/api/v1/resources/${TYPE}`, [{
+            name: now.name, signature: now.signature, enabled: now.enabled, description: now.description,
+            config: { ...now.config, maxPens: value }
+        }]);
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+    };
+    try {
+        await put(2);
+        await expect(chart.getByTestId('pcu-pen')).toHaveCount(2, { timeout: 20_000 });
+        await expect(chart.getByTestId('pcu-notice')).toContainText('a chart here has at most 2');
+        await expect(chart.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' })).toContainText(/points?/);
+    } finally {
+        await put(was ?? null);
+        await chart.context().close();
+    }
 });
