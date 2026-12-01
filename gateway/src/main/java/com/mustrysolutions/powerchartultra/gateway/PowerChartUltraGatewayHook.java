@@ -5,9 +5,9 @@ import static com.mustrysolutions.powerchartultra.common.PowerChartUltraModule.U
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -94,7 +94,10 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         QueryThreads queryThreads = new QueryThreads(spare -> q.setCorePoolSize(QUERY_THREADS + spare));
         work = pool("powerchart-ultra-work", 8, 2000);
         lookups = pool("powerchart-ultra-lookup", 2, 100);
-        scheduler = Executors.newSingleThreadScheduledExecutor(daemon("powerchart-ultra-live"));
+        // (A cancelled timer, a deadline answered early say, leaves the queue at once, not at its delay.)
+        ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(1, daemon("powerchart-ultra-live"));
+        timers.setRemoveOnCancelPolicy(true);
+        scheduler = timers;
         ReadQueue.Sessions reads = new ReadQueue.Sessions(queries);
         ReadQueue.Sessions workQueues = new ReadQueue.Sessions(work, ReadQueue.RUNNING);
         scheduler.scheduleWithFixedDelay(() -> {
