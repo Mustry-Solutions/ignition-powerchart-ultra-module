@@ -15,6 +15,10 @@ All notable changes to PowerChart Ultra. The format follows
 - Bars of days, weeks or months counted across a date the time zone skipped (Pacific/Apia,
   30 December 2011) no longer shift every later period by a day: each period starts on its date
   counted from the one before, as the browser has it, and only then becomes an instant.
+- The chart list's second read of the charts saved meanwhile (a list of more than one page) keeps
+  at most what it can still list, as it reads, and stops once the rest cannot hold a chart it
+  lists. Before, it kept every chart saved in those two minutes (a bulk save of thousands, say)
+  and sorted them all.
 - A live value refused as `Bad_Unauthorized` now stops its pen as `Bad_AccessDenied` does: the
   same two refusals as the check before the subscription.
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's

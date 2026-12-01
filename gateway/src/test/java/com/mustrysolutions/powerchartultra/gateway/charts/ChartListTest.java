@@ -181,6 +181,118 @@ class ChartListTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void aBulkSaveOfManyChartsWhileTheScanGoesOnIsMergedAndTheSecondReadStopsOnceNothingLaterCounts(TestDb db)
+            throws Exception {
+        long[] now = {10_000_000};
+        boolean[] tie = {false};
+        AtomicInteger ids = new AtomicInteger();
+        ChartStore store = Charts.store("pcu_", db, db);
+        ChartPermissions permissions = new ChartPermissions("Administrator", List.of(), List.of(), List.of());
+        ChartService s = new ChartService(store, permissions, () -> tie[0] ? now[0] : now[0]++,
+            () -> String.format("c%05d", ids.incrementAndGet()));
+        List<String> made = new ArrayList<>();
+        for (int i = 0; i < MADE; i++) {
+            made.add(Charts.create(s, BOB, "Chart " + i, "", Visibility.EVERYONE, List.of(), "{}").id());
+        }
+        // (Every chart saved again, oldest first, as the scan is about to read its second page, every fifth
+        // for the Lead role only: all of them now ahead of the scan, in the window it reads again. Then in one
+        // statement's moment, all at the same time: ties across every page.)
+        for (boolean ties : new boolean[] {false, true}) {
+            AtomicInteger asked = new AtomicInteger();
+            ChartService.Listing l = s.listing(ALICE, 600, () -> {
+                if (asked.incrementAndGet() == 2) {
+                    tie[0] = ties;
+                    try {
+                        for (int i = 0; i < MADE; i++) {
+                            Charts.update(s, BOB, made.get(i), i % 5 == 0
+                                ? new ChartService.Patch(null, null, Visibility.ROLES, List.of("Lead"), null)
+                                : new ChartService.Patch("Saved again " + ties, null, Visibility.EVERYONE, List.of(),
+                                    null));
+                        }
+                    } catch (ChartException e) {
+                        throw new AssertionError(e);
+                    } finally {
+                        tie[0] = false;
+                        now[0]++;
+                    }
+                }
+            });
+            // The newest 600 Alice may open as stored now, and one more: as reading every chart would give.
+            List<String> want = store.charts(made, () -> { }).stream().filter(r -> permissions.canRead(ALICE, r))
+                .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
+                .limit(601).map(ChartRecord::id).toList();
+            assertEquals(want, l.rows().stream().map(ChartRecord::id).toList(), "ties " + ties);
+            assertTrue(l.rows().stream().allMatch(r -> r.title().equals("Saved again " + ties)));
+            // (Two pages of the scan, then those saved meanwhile: at different times its second page holds
+            // 601 saved later than where it is, so it stops there; at one time it reads all three. Then the
+            // counts and the rows.)
+            assertEquals(ties ? 2 + 3 + 2 : 2 + 2 + 2, asked.get(), "ties " + ties);
+        }
+    }
+
+    /** A chart as the list reads it: its id and when it was last saved. */
+    private static ChartRecord saved(String id, long at) {
+        return new ChartRecord(id, "", "bob", "Bob", id, "", Visibility.EVERYONE, List.of(), "{}", at, at, "bob", 1, 0);
+    }
+
+    @org.junit.jupiter.api.Test
+    void theMergeOfTheSecondReadHoldsNoMoreThanItCanNeedAndGivesTheNewestAsLastRead() {
+        java.util.Random random = new java.util.Random(26);
+        Comparator<ChartRecord> newest = Comparator.comparingLong(ChartRecord::updatedAt).reversed()
+            .thenComparing(ChartRecord::id);
+        for (int round = 0; round < 500; round++) {
+            int keep = 1 + random.nextInt(30);
+            int page = 1 + random.nextInt(10);
+            // (What the scan kept: the newest it may open, saved before the window.)
+            List<ChartRecord> open = new ArrayList<>();
+            for (int i = 0; i < keep; i++) {
+                open.add(saved(String.format("o%03d", i), random.nextInt(1000)));
+            }
+            open.sort(newest);
+            // (The second read: some of those saved again, later, and others, at times with ties; each chart
+            // once, newest first; some the user may no longer open.)
+            Map<String, ChartRecord> last = new java.util.HashMap<>();
+            open.forEach(r -> last.put(r.id(), r));
+            List<ChartRecord> again = new ArrayList<>();
+            Set<String> closed = new java.util.HashSet<>();
+            for (ChartRecord r : open) {
+                if (random.nextBoolean()) {
+                    again.add(saved(r.id(), r.updatedAt() + 1 + random.nextInt(800)));
+                }
+            }
+            int others = random.nextInt(4 * keep);
+            for (int i = 0; i < others; i++) {
+                again.add(saved(String.format("n%03d", i), 500 + random.nextInt(600)));
+            }
+            again.sort(newest);
+            for (ChartRecord r : again) {
+                last.put(r.id(), r);
+                if (random.nextInt(4) == 0) {
+                    closed.add(r.id());
+                }
+            }
+            ChartService.Meanwhile merged = new ChartService.Meanwhile(open, keep);
+            int most = 0;
+            for (int from = 0; from < again.size(); from += page) {
+                List<ChartRecord> one = again.subList(from, Math.min(again.size(), from + page));
+                one.forEach(r -> merged.read(r, !closed.contains(r.id())));
+                most = Math.max(most, merged.size());
+                long at = one.get(one.size() - 1).updatedAt();
+                merged.readTo(at);
+                if (merged.settled(at)) {
+                    break;
+                }
+            }
+            List<String> want = last.values().stream().filter(r -> !closed.contains(r.id())).sorted(newest)
+                .limit(keep).map(ChartRecord::id).toList();
+            assertEquals(want, merged.newest().stream().map(ChartRecord::id).toList(), "round " + round);
+            // At most what the scan kept and as many settled as it keeps, with one page read between.
+            assertTrue(most <= 2 * keep + page, most + " held of " + keep);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void aScanOfChartsTheUserMayNotOpenKeepsNoneOfThem(TestDb db) throws Exception {
         ChartService s = service(db);
         for (int i = 0; i < MADE; i++) {
