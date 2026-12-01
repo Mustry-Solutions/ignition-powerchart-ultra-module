@@ -36,6 +36,18 @@ class ChartStateRulesTest {
     }
 
     @Test
+    void aChartWithMoreNotesThanAChartSavesIsRefusedAndSaysHowManyToRemove() {
+        StringBuilder notes = new StringBuilder();
+        for (int i = 0; i < ChartStateRules.MAX_NOTES; i++) {
+            notes.append(i == 0 ? "" : ",").append("{\"id\":\"n").append(i).append("\",\"text\":\"x\"}");
+        }
+        assertDoesNotThrow(() -> ChartStateRules.validate(3, LINE1, state("{\"notes\":[" + notes + "]}")));
+        ChartException e = refused(3, "{\"notes\":[" + notes + ",{\"id\":\"n500\",\"text\":\"x\"}]}");
+        assertEquals(ChartException.Code.INVALID, e.code());
+        assertTrue(e.getMessage().contains("remove 1"), e.getMessage());
+    }
+
+    @Test
     void aTagPenOutsideTheRootsIsRefusedAndSaysWhich() {
         ChartException e = refused(5, "{\"pens\":[{\"path\":\"[default]Line2/Flow\"}]}");
         assertEquals(ChartException.Code.INVALID, e.code());
