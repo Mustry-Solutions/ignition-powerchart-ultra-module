@@ -231,6 +231,15 @@ public final class ChartService {
     /** Saves a new chart owned by the user the guard names, allowed again right before the write. */
     public ChartRecord create(Guard guard, String title, String folder, Visibility visibility,
             List<String> roles, String state) throws ChartException {
+        return create(guard, title, folder, visibility, roles, state, r -> { });
+    }
+
+    /**
+     * As above, {@code made} told the chart the moment its statement succeeded, before the chart
+     * database's connection is closed (a failure closing it is logged, the chart saved all the same).
+     */
+    public ChartRecord create(Guard guard, String title, String folder, Visibility visibility,
+            List<String> roles, String state, Consumer<ChartRecord> made) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         Visibility v = visibility == null ? Visibility.PRIVATE : visibility;
@@ -247,7 +256,7 @@ public final class ChartService {
             store.insert(r, () -> {
                 Rights n = sameUser(guard.now(), user);
                 mayCreate(n, v);
-            });
+            }, () -> made.accept(r));
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
@@ -316,6 +325,12 @@ public final class ChartService {
      * revisions were kept, compared like any other).
      */
     public ChartRecord update(Guard guard, String id, Patch patch, long expectedRevision) throws ChartException {
+        return update(guard, id, patch, expectedRevision, r -> { });
+    }
+
+    /** As above, {@code made} told the chart as written the moment its statement succeeded (as {@link #create}). */
+    public ChartRecord update(Guard guard, String id, Patch patch, long expectedRevision, Consumer<ChartRecord> made)
+            throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         storable(user);
@@ -340,7 +355,8 @@ public final class ChartService {
             patch.state() == null ? current.state() : cleanState(patch.state()),
             current.createdAt(), clock.getAsLong(), user.userName(), current.revision() + 1, 0);
         try {
-            if (!store.update(next, current.revision(), () -> mayUpdate(sameUser(guard.now(), user), current, v, sharing))) {
+            if (!store.update(next, current.revision(), () -> mayUpdate(sameUser(guard.now(), user), current, v, sharing),
+                    () -> made.accept(next))) {
                 throw new ChartException(Code.CONFLICT,
                     "Someone else changed or deleted this chart. Open it again to see its current version.");
             }
@@ -368,7 +384,10 @@ public final class ChartService {
         delete(guard, id, expectedRevision, () -> { });
     }
 
-    /** As above, {@code made} run the moment the chart is deleted, before the user's own star is taken off. */
+    /**
+     * As above, {@code made} run the moment the chart is deleted (its statement succeeded, before the
+     * connection is closed), before the user's own star is taken off.
+     */
     public void delete(Guard guard, String id, long expectedRevision, Runnable made) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
@@ -380,7 +399,7 @@ public final class ChartService {
         }
         try {
             if (!store.markDeleted(current.id(), current.revision(), clock.getAsLong(), user.userName(),
-                    () -> mayEdit(sameUser(guard.now(), user), current))) {
+                    () -> mayEdit(sameUser(guard.now(), user), current), made)) {
                 throw new ChartException(Code.CONFLICT,
                     "Someone else changed or deleted this chart meanwhile. Open it again to see its current version.");
             }
@@ -389,12 +408,11 @@ public final class ChartService {
         } catch (Exception e) {
             throw storage("delete the chart", e);
         }
-        made.run();
         // The one who deleted it knows it is gone: their own star goes with it. Everyone else
         // keeps theirs, which says the chart was removed. (The chart is deleted either way: a
         // star that could not be taken off stays and can be taken off by hand.)
         try {
-            store.unstar(user.source(), user.userName(), current.id(), ChartStore.Check.NONE);
+            store.unstar(user.source(), user.userName(), current.id(), ChartStore.Check.NONE, () -> { });
         } catch (Exception ignored) {
             // Favourites unavailable: their own problem is shown in the chart list.
         }
@@ -440,7 +458,8 @@ public final class ChartService {
 
     /**
      * As above, {@code made} told the chart's own id the moment the star is as asked (stored, taken
-     * off, or there already), before anything else is read or written.
+     * off, or there already; a write's statement succeeded, before its connection is closed), before
+     * anything else is read or written.
      */
     public String star(Guard guard, String id, boolean on, Consumer<String> made) throws ChartException {
         Rights first = guard.now();
@@ -459,10 +478,9 @@ public final class ChartService {
                 // The star is on the chart's own id; a database that compares ids without case
                 // finds the chart by another spelling too.
                 String own = store.find(chartId).map(ChartRecord::id).orElse(chartId);
-                store.unstar(user.source(), user.userName(), own, same);
-                made.accept(own);
+                store.unstar(user.source(), user.userName(), own, same, () -> made.accept(own));
                 if (!own.equals(chartId)) {
-                    store.unstar(user.source(), user.userName(), chartId, same);
+                    store.unstar(user.source(), user.userName(), chartId, same, () -> { });
                 }
                 return own;
             } catch (ChartException e) {
@@ -501,14 +519,13 @@ public final class ChartService {
                     if (!n.permissions().canRead(n.user(), chart)) {
                         throw new ChartException(Code.NO_ACCESS, "You do not have access to this chart.");
                     }
-                });
+                }, () -> made.accept(own));
             } catch (ChartException e) {
                 throw e;
             } catch (Exception e) {
                 throw storage("star the chart", e);
             }
             if (done != ChartStore.Starred.MOVED) {
-                made.accept(own);
                 return own;
             }
         }

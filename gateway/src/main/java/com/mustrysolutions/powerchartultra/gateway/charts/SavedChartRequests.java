@@ -379,11 +379,12 @@ public final class SavedChartRequests {
         JsonObject state = obj(req, "state");
         Grant g = authority.now();
         ChartStateRules.validate(g.maxPens(), g.rules(), state);
-        // (Allowed again right before the write: it runs under what is granted then.)
+        // (Allowed again right before the write: it runs under what is granted then. Stored:
+        // acknowledged at once, before the chart database's connection is closed.)
+        Committed[] ack = {null};
         ChartRecord r = g.charts().create(guard(g, state), str(req, "title", ""), str(req, "folder", ""),
             Visibility.parse(str(req, "visibility", "private")), strings(req, "roles"),
-            state == null ? "{}" : state.toString());
-        Committed ack = committed(hidden(r));
+            state == null ? "{}" : state.toString(), made -> ack[0] = committed(hidden(made)));
         // (Stored: answered as stored, with what the grant at the answer lets it show.)
         return new Made(g, n -> {
             if (n.permissions().readStatus(n.user(), r) != ReadStatus.OK) {
@@ -392,7 +393,7 @@ public final class SavedChartRequests {
             JsonObject out = new JsonObject();
             out.add("chart", stars(full(r, ChartService.access(n.permissions(), n.user(), r)), r, false, 0));
             return out;
-        }, ack);
+        }, ack[0]);
     }
 
     /** Changes the chart at the revision it was read at ({@code revision}, required). */
@@ -413,11 +414,12 @@ public final class SavedChartRequests {
             p.has("visibility") ? Visibility.parse(str(p, "visibility")) : null,
             p.has("roles") ? strings(p, "roles") : null,
             state == null ? null : state.toString());
-        ChartRecord r = g.charts().update(guard(g, state), str(req, "id", ""), patch, revision);
-        // (Saved: answered as saved from here on, also when its star cannot be read in time. A user
-        // whose access changed meanwhile is told so by the list and the chart on screen, not by a
-        // failure of this save.)
-        Committed ack = committed(hidden(r));
+        // (Saved: acknowledged at once, before the connection is closed, and answered as saved from
+        // here on, also when its star cannot be read in time. A user whose access changed meanwhile
+        // is told so by the list and the chart on screen, not by a failure of this save.)
+        Committed[] ack = {null};
+        ChartRecord r = g.charts().update(guard(g, state), str(req, "id", ""), patch, revision,
+            made -> ack[0] = committed(hidden(made)));
         Stars st = starsOf(g, r.id()).of(r);
         return new Made(g, n -> {
             if (n.permissions().readStatus(n.user(), r) != ReadStatus.OK) {
@@ -426,7 +428,7 @@ public final class SavedChartRequests {
             JsonObject out = new JsonObject();
             out.add("chart", st.on(full(r, ChartService.access(n.permissions(), n.user(), r))));
             return out;
-        }, ack);
+        }, ack[0]);
     }
 
     /** Deletes the chart at the revision the user confirmed ({@code revision}, required). */

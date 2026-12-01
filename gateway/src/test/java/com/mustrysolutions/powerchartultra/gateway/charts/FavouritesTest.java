@@ -270,7 +270,7 @@ class FavouritesTest {
         }
         ChartRecord c = Charts.create(s, ALICE, "One more", "", Visibility.EVERYONE, List.of(), "{}");
         assertEquals(Code.INVALID, assertThrows(ChartException.class, () -> Charts.star(s, BOB, c.id(), true)).code());
-        store.unstar("default", "bob", "c0", ChartStore.Check.NONE);
+        store.unstar("default", "bob", "c0", ChartStore.Check.NONE, () -> { });
         Charts.star(s, BOB, c.id(), true);
     }
 

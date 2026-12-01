@@ -236,12 +236,77 @@ public final class ChartStore {
         return c;
     }
 
-    /** Stores a new chart, {@code check} passed right before. */
-    public void insert(ChartRecord r, Check check) throws Exception {
+    /**
+     * The connection and statements of one write, closed in the reverse order they were made. Once
+     * its statement has succeeded ({@link #made}), a failure closing them is logged under a reference
+     * and never thrown: the write was committed (the pool's connections commit each statement), so
+     * the request must not say it failed, or a Save a copy asked again stores a second chart.
+     */
+    private final class Writing implements AutoCloseable {
+        private final Connection c;
+        private final List<PreparedStatement> statements = new ArrayList<>();
+        private boolean made;
+
+        Writing() throws Exception {
+            this(ChartStore.this.open());
+        }
+
+        Writing(Connection c) {
+            this.c = c;
+        }
+
+        Connection connection() {
+            return c;
+        }
+
+        PreparedStatement prepare(String sql) throws SQLException {
+            PreparedStatement ps = ChartStore.prepare(c, sql);
+            statements.add(ps);
+            return ps;
+        }
+
+        /** The statement succeeded: {@code then} runs at once, before anything is closed. */
+        void made(Runnable then) {
+            made = true;
+            then.run();
+        }
+
+        @Override
+        public void close() throws SQLException {
+            SQLException failed = null;
+            for (int i = statements.size() - 1; i >= -1; i--) {
+                try {
+                    if (i >= 0) {
+                        statements.get(i).close();
+                    } else {
+                        c.close();
+                    }
+                } catch (SQLException e) {
+                    if (failed == null) {
+                        failed = e;
+                    } else {
+                        failed.addSuppressed(e);
+                    }
+                }
+            }
+            if (failed == null) {
+                return;
+            }
+            if (!made) {
+                throw failed;
+            }
+            Errors.logged(log, "A chart write was made, but closing its statement or connection failed afterwards",
+                failed);
+        }
+    }
+
+    /** Stores a new chart, {@code check} passed right before, {@code made} run the moment it is stored. */
+    public void insert(ChartRecord r, Check check, Runnable made) throws Exception {
         String sql = "INSERT INTO " + table + " (chart_id, owner_source, owner_user, owner_name, title, folder, "
             + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+        try (Writing w = new Writing()) {
+            PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.id());
             ps.setString(2, r.ownerSource());
             ps.setString(3, r.ownerUser());
@@ -258,6 +323,7 @@ public final class ChartStore {
             ps.setLong(14, r.deletedAt());
             check.run();
             ps.executeUpdate();
+            w.made(made);
         }
     }
 
@@ -412,13 +478,15 @@ public final class ChartStore {
     /**
      * Writes the chart if its stored revision is still {@code expectedRevision} (so its owner,
      * visibility and roles are still the ones the write was allowed on), {@code check} passed right
-     * before. Returns false when someone else changed or deleted it first.
+     * before, {@code made} run the moment it is written. Returns false when someone else changed or
+     * deleted it first.
      */
-    public boolean update(ChartRecord r, long expectedRevision, Check check) throws Exception {
+    public boolean update(ChartRecord r, long expectedRevision, Check check, Runnable made) throws Exception {
         String sql = "UPDATE " + table + " SET title = ?, folder = ?, visibility = ?, share_roles = ?, "
             + "chart_state = ?, updated_at = ?, updated_by = ?, revision = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
-        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+        try (Writing w = new Writing()) {
+            PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.title());
             ps.setString(2, r.folder());
             ps.setString(3, r.visibility().key());
@@ -430,26 +498,36 @@ public final class ChartStore {
             ps.setString(9, r.id());
             ps.setLong(10, expectedRevision);
             check.run();
-            return ps.executeUpdate() == 1;
+            return written(w, ps.executeUpdate() == 1, made);
         }
+    }
+
+    /** Whether the write was made, {@code made} run at once when it was. */
+    private static boolean written(Writing w, boolean done, Runnable made) {
+        if (done) {
+            w.made(made);
+        }
+        return done;
     }
 
     /**
      * Marks the chart deleted if its stored revision is still {@code expectedRevision}, {@code check}
      * passed right before. Its row stays, so a link to it says "removed". False when someone else
-     * changed or deleted it first.
+     * changed or deleted it first. {@code made} runs the moment it is deleted.
      */
-    public boolean markDeleted(String id, long expectedRevision, long now, String by, Check check) throws Exception {
+    public boolean markDeleted(String id, long expectedRevision, long now, String by, Check check, Runnable made)
+            throws Exception {
         String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
-        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+        try (Writing w = new Writing()) {
+            PreparedStatement ps = w.prepare(sql);
             ps.setLong(1, now);
             ps.setLong(2, now);
             ps.setString(3, by);
             ps.setString(4, id);
             ps.setLong(5, expectedRevision);
             check.run();
-            return ps.executeUpdate() == 1;
+            return written(w, ps.executeUpdate() == 1, made);
         }
     }
 
@@ -480,28 +558,33 @@ public final class ChartStore {
      * revision {@code revision} and not deleted, held by the statement itself (the row is written
      * only from that chart row), {@code check} passed right before. {@link Starred#MOVED} when the
      * chart was changed or deleted meanwhile: nothing was written, it is read and allowed again.
+     * {@code made} runs the moment the star is there (stored, or there already).
      */
-    public Starred star(String source, String user, String chartId, long revision, long now, Check check)
-            throws Exception {
+    public Starred star(String source, String user, String chartId, long revision, long now, Check check,
+            Runnable made) throws Exception {
         String key = favouriteKey(source, user, chartId);
-        try (Connection c = openFavourites()) {
+        try (Writing w = new Writing(openFavourites())) {
+            Connection c = w.connection();
             if (starred(c, key)) {
+                w.made(made);
                 return Starred.ALREADY;
             }
-            try (PreparedStatement ps = prepare(c, "INSERT INTO " + favouriteTable
-                    + " (favourite_id, user_source, user_name, chart_id, created_at) SELECT ?, ?, ?, chart_id, ? FROM "
-                    + table + " WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED)) {
-                ps.setString(1, key);
-                ps.setString(2, source);
-                ps.setString(3, user);
-                ps.setLong(4, now);
-                ps.setString(5, chartId);
-                ps.setLong(6, revision);
-                check.run();
-                return ps.executeUpdate() == 1 ? Starred.STORED : Starred.MOVED;
+            PreparedStatement ps = w.prepare("INSERT INTO " + favouriteTable
+                + " (favourite_id, user_source, user_name, chart_id, created_at) SELECT ?, ?, ?, chart_id, ? FROM "
+                + table + " WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED);
+            ps.setString(1, key);
+            ps.setString(2, source);
+            ps.setString(3, user);
+            ps.setLong(4, now);
+            ps.setString(5, chartId);
+            ps.setLong(6, revision);
+            check.run();
+            try {
+                return written(w, ps.executeUpdate() == 1, made) ? Starred.STORED : Starred.MOVED;
             } catch (SQLException e) {
                 // Starred at the same moment from another session: one row is all it takes.
                 if (starred(c, key)) {
+                    w.made(made);
                     return Starred.ALREADY;
                 }
                 throw e;
@@ -509,13 +592,18 @@ public final class ChartStore {
         }
     }
 
-    /** Takes a user's star off a chart, {@code check} passed right before; true when there was one. */
-    public boolean unstar(String source, String user, String chartId, Check check) throws Exception {
-        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c,
-                "DELETE FROM " + favouriteTable + " WHERE favourite_id = ?")) {
+    /**
+     * Takes a user's star off a chart, {@code check} passed right before, {@code made} run the moment
+     * it is off; true when there was one.
+     */
+    public boolean unstar(String source, String user, String chartId, Check check, Runnable made) throws Exception {
+        try (Writing w = new Writing(openFavourites())) {
+            PreparedStatement ps = w.prepare("DELETE FROM " + favouriteTable + " WHERE favourite_id = ?");
             ps.setString(1, favouriteKey(source, user, chartId));
             check.run();
-            return ps.executeUpdate() > 0;
+            boolean had = ps.executeUpdate() > 0;
+            w.made(made);
+            return had;
         }
     }
 
