@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { editConfiguration, exclusive, expect, gatewayLogin, openChart, openTab, preset, signIn, test, unique } from './helpers';
+import { editConfiguration, exclusive, expect, gatewayLogin, needsTimescale, openChart, openTab, preset, signIn, test, unique } from './helpers';
 
 test('calculated pen: derivative of a tag pen', async ({ page }) => {
     await openChart(page);
@@ -269,6 +269,7 @@ test('a note on a calculated pen whose tag pens are all hidden goes on the pen i
 });
 
 test('notes written by a script on the TimescaleDB historian show, and new ones are stored there', async ({ page }) => {
+    needsTimescale();
     await openChart(page, '/timescale');
     await signIn(page, 'alice');
     await preset(page, '7d');
@@ -299,6 +300,7 @@ test('notes written by a script on the TimescaleDB historian show, and new ones 
 });
 
 test('two notes of one id on two tags (an annotation copied to another historian) are two notes: each opens and is removed alone (Sol, round 31)', async ({ page, browser }) => exclusive('timescale-config', async () => {
+    needsTimescale();
     test.setTimeout(180_000);
     // The timescale configuration reads both historians for the while: a Core tag beside a Timescale one.
     const gateway = await browser.newPage();
@@ -414,6 +416,7 @@ test('a note near the newest end of a chart as long as its configuration allows 
 for (const [route, historian] of [['/trends', 'Core'], ['/timescale', 'TimescaleDB']] as const) {
     test(`a historian note changed and moved on the ${historian} historian is there once after a reload, as changed`, async ({ page }) => {
         // (The Core historian stored a changed note as a second one: after a reload both were listed.)
+        if (historian === 'TimescaleDB') needsTimescale();
         await openChart(page, route);
         await signIn(page, 'alice');
         await preset(page, '7d');
