@@ -390,6 +390,26 @@ describe('notes', () => {
         expect(h.state.hnotes.map((n) => n.id)).toEqual(['n9']);
     });
 
+    test('a note write the browser stopped waiting for may still have been made: the notes are read again, a new note\'s too (Fable, round 30)', async () => {
+        const late = Object.assign(new Error('The gateway did not answer in time: it may still have been made. Look at the notes list before you try again.'),
+            { code: 'timeout' });
+        const h = harness();
+        const added = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'x', time: T0, endTime: null });
+        h.ops('notes.save')[0].reject(late);
+        await expect(added).rejects.toThrow(/notes list/);
+        expect(h.ops('notes')).toHaveLength(1);
+        const removed = h.loader.deleteNote(note('n1', T0 - MIN));
+        h.ops('notes.delete')[0].reject(late);
+        await expect(removed).rejects.toThrow(/notes list/);
+        expect(h.ops('notes')).toHaveLength(2);
+        // (Not once another chart is on screen.)
+        const other = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'y', time: T0, endTime: null });
+        h.nextChart();
+        h.ops('notes.save')[1].reject(late);
+        await expect(other).rejects.toThrow(/notes list/);
+        expect(h.ops('notes')).toHaveLength(2);
+    });
+
     test('a note saved for the chart that was on screen before is not shown on the next one', async () => {
         const h = harness();
         const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'Other chart', time: T0 - MIN, endTime: null });

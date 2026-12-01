@@ -33,3 +33,22 @@ export function startAgain(e: unknown, failures: number): { wait: number; text: 
     const wait = backoff(failures);
     return { wait, text: `${errorText(e)} Trying again in ${Math.round(wait / 1000)} s.` };
 }
+
+/**
+ * The requests that change something on the gateway, by where the user sees whether it was made:
+ * one the browser stopped waiting for may still have been made, so its timeout says where to look
+ * before trying again. The saved-chart writes are the gateway's own list
+ * (`SavedChartRequests.writes`, whose `MAY_BE_DONE` says the same at its deadline); the note writes
+ * are stored in a tag's historian.
+ */
+export const WRITES: Readonly<Record<string, 'Charts tab' | 'notes list'>> = {
+    'charts.create': 'Charts tab', 'charts.update': 'Charts tab', 'charts.delete': 'Charts tab', 'charts.star': 'Charts tab',
+    'notes.save': 'notes list', 'notes.delete': 'notes list'
+};
+
+/** What a request `op` the browser stopped waiting for says (a write: that it may still have been made, and where to look). */
+export function timeoutText(op: string): string {
+    const where = Object.prototype.hasOwnProperty.call(WRITES, op) ? WRITES[op] : null;
+    return where ? `The gateway did not answer in time: it may still have been made. Look at the ${where} before you try again.`
+        : 'The gateway did not answer in time.';
+}
