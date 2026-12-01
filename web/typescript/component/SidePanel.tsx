@@ -12,28 +12,10 @@ import { ChartSort, clearable, Favourite, favouriteRows, byStars, goneWhen, SORT
 import { cutMiddle } from '../chart/names';
 import { textMeasurer } from './measure';
 import type { ChartSummary } from './SavedCharts';
-
-/** A screen used by touch only (no pointer that hovers): it is tapped, not clicked, and nothing is dragged. */
-const touchOnly = (): boolean => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches;
+import { TagTree, TREE_ICONS, treeKey } from './TagTree';
+import { TagListing, TagNode, TagTreeLoader } from './TagTreeLoader';
 
 export type { TagNodeInfo };
-
-/** A folder's children as the gateway shows them: a big folder only its first ones, by name. */
-export interface TagListing {
-    items: TagNode[];
-    /** More children than shown. */
-    truncated?: boolean;
-    /** How many are shown at most. */
-    shown?: number;
-}
-
-export interface TagNode {
-    path: string;
-    name: string;
-    folder: boolean;
-    hasChildren: boolean;
-    info?: TagNodeInfo;
-}
 
 export interface BoundRow {
     id: string;
@@ -109,23 +91,9 @@ export interface SidePanelProps {
     hidden?: boolean;
 }
 
-interface Folder {
-    open: boolean;
-    loading: boolean;
-    error?: string;
-    children?: TagNode[];
-    /** Only the first ones shown (this many): search finds the others. */
-    cut?: number;
-}
-
 interface State {
-    folders: Record<string, Folder>;
-    roots: TagNode[] | null;
-    rootsError: string | null;
-    query: string;
-    results: { items: TagNode[]; complete: boolean } | null;
-    searching: boolean;
-    searchError: string | null;
+    /** Counts the changes of the tag tree and search (TagTreeLoader), so the panel draws them. */
+    tagTree: number;
     chartFilter: string;
     chartSort: ChartSort;
     /** The panel's inner width as last drawn: a long chart title is cut to two lines of it. */
@@ -139,27 +107,30 @@ const VIS_ICON: Record<string, React.ReactElement> = {
     roles: <svg {...VIS_SVG}><circle cx="6" cy="5.5" r="2.3" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M1.8 13c.4-2.4 2.1-3.6 4.2-3.6s3.8 1.2 4.2 3.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="11.5" cy="6" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M11 9.6c1.8 0 3 1 3.3 3" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
 };
 
-/** Side panel: tag browser with search, the chart's pens, and saved charts with folders. */
+/**
+ * Side panel: tag browser with search (TagTree), the chart's pens, and saved charts with folders.
+ * It keeps the tag tree and search while it is open, whichever tab shows.
+ */
 export class SidePanel extends React.Component<SidePanelProps, State> {
-    state: State = {
-        folders: {}, roots: null, rootsError: null, query: '', results: null, searching: false, searchError: null,
-        chartFilter: '', chartSort: 'name', listW: 0
-    };
+    state: State = { tagTree: 0, chartFilter: '', chartSort: 'name', listW: 0 };
+    private tags = new TagTreeLoader({
+        browse: (path) => this.props.browse(path),
+        search: (query) => this.props.search(query),
+        changed: () => { if (this.mounted) this.setState((s) => ({ tagTree: s.tagTree + 1 })); }
+    });
     private measureTitle = textMeasurer('13px "Noto Sans", "Segoe UI", system-ui, sans-serif');
 
     private readWidth() {
         const w = this.aside.current?.clientWidth ?? 0;
         if (w && Math.abs(w - this.state.listW) > 2) this.setState({ listW: w });
     }
-    private searchTimer = 0;
-    private searchSeq = 0;
     private mounted = false;
     private aside = React.createRef<HTMLElement>();
     private unwatch: () => void = () => undefined;
 
     componentDidMount(): void {
         this.mounted = true;
-        this.loadRoots();
+        this.tags.start();
         // (Its lists scroll their last rows above anything the page floats over the panel's bottom.)
         this.unwatch = watchCover(() => this.aside.current, () => this.aside.current);
         this.readWidth();
@@ -167,210 +138,28 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     componentDidUpdate(prev: SidePanelProps): void {
         this.readWidth();
-        if (prev.generation !== this.props.generation) this.restart();
-    }
-
-    /** The tag tree and search as on a first open: roots read again, nothing open, no query. */
-    private restart() {
-        this.searchSeq++;
-        window.clearTimeout(this.searchTimer);
-        this.setState({ folders: {}, roots: null, rootsError: null, query: '', results: null, searching: false, searchError: null });
-        this.loadRoots();
-    }
-
-    /** Whether an answer asked at `generation` may still be shown. */
-    private current(generation: number | undefined): boolean {
-        return this.mounted && generation === this.props.generation;
+        // (Another configuration: the tag tree and search start again.)
+        if (prev.generation !== this.props.generation) this.tags.restart();
     }
 
     componentWillUnmount(): void {
         this.unwatch();
         this.mounted = false;
-        window.clearTimeout(this.searchTimer);
-    }
-
-    private loadRoots() {
-        const gen = this.props.generation;
-        this.props.browse(null).then(({ items: roots }) => {
-            if (!this.current(gen)) return;
-            this.setState({ roots, rootsError: null });
-            // A single root opens by itself.
-            if (roots.length === 1 && roots[0].folder) this.toggleFolder(roots[0].path);
-        }).catch((e: Error) => this.current(gen) && this.setState({ rootsError: e.message }));
-    }
-
-    private toggleFolder(path: string) {
-        const f = this.state.folders[path];
-        if (f && f.open) {
-            this.setState({ folders: { ...this.state.folders, [path]: { ...f, open: false } } });
-            return;
-        }
-        if (f && f.children) {
-            this.setState({ folders: { ...this.state.folders, [path]: { ...f, open: true } } });
-            return;
-        }
-        this.setState({ folders: { ...this.state.folders, [path]: { open: true, loading: true } } });
-        const gen = this.props.generation;
-        this.props.browse(path).then(({ items: children, truncated, shown }) => {
-            if (!this.current(gen)) return;
-            const cut = truncated ? shown ?? children.length : undefined;
-            this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, children, cut } } }));
-        }).catch((e: Error) => {
-            if (!this.current(gen)) return;
-            this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, error: e.message } } }));
-        });
-    }
-
-    private onQuery(query: string) {
-        // Results of an earlier query never land after the text changed.
-        this.searchSeq++;
-        this.setState({ query, results: null, searchError: null });
-        window.clearTimeout(this.searchTimer);
-        if (query.trim().length < 2) {
-            this.setState({ results: null, searching: false, searchError: null });
-            return;
-        }
-        this.searchTimer = window.setTimeout(() => {
-            const seq = ++this.searchSeq;
-            const gen = this.props.generation;
-            this.setState({ searching: true });
-            this.props.search(query.trim()).then((results) => {
-                if (this.current(gen) && seq === this.searchSeq) this.setState({ results, searching: false, searchError: null });
-            }).catch((e: Error) => {
-                if (this.current(gen) && seq === this.searchSeq) this.setState({ searching: false, searchError: e.message });
-            });
-        }, 300);
-    }
-
-    private renderTag(node: TagNode, depth: number, showPath = false, tabStop = false) {
-        const on = this.props.onPaths.has(node.path.toLowerCase());
-        const info = node.info;
-        // The tag's name leads, as the legend names its pen; its tooltip (a friendly name) is grey beside it.
-        const friendly = info?.friendlyName && info.friendlyName !== node.name ? info.friendlyName : '';
-        const title = `${node.name}${friendly ? ` (${friendly})` : ''}\n${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\nHistorian: ${info.historyProvider}` : ''}`
-            + `${info && !info.history ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: untick to remove' : 'Click to add to the chart, or drag it onto the chart'}`;
-        return (
-            <li key={node.path} role="none">
-                <div role="treeitem" aria-level={depth + 1} aria-selected={on} tabIndex={tabStop ? 0 : -1}
-                    className={`pcu-tree__row pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
-                    style={{ paddingLeft: 6 + depth * 16 }} title={title} data-testid="pcu-tag" data-path={node.path} aria-pressed={on}
-                    aria-disabled={this.props.readOnly || undefined}
-                    draggable={!this.props.readOnly}
-                    onDragStart={(e) => { e.dataTransfer.setData('application/x-pcu-tag', node.path); e.dataTransfer.setData('text/plain', node.path); e.dataTransfer.effectAllowed = 'copy'; }}
-                    onClick={() => { if (on) this.props.onRevealTag?.(node.path); else if (!this.props.readOnly) this.props.onToggleTag(node); }}
-                    onKeyDown={(e) => this.treeKey(e, () => { if (!this.props.readOnly) this.props.onToggleTag(node); })}>
-                    {this.guides(depth)}
-                    <span className="pcu-tree__caret" aria-hidden="true" />
-                    <input type="checkbox" className="pcu-tree__check pcu-tree__check--live" checked={on} tabIndex={-1} aria-hidden="true"
-                        disabled={this.props.readOnly} data-testid="pcu-tag-check"
-                        onClick={(e) => e.stopPropagation()} onChange={() => this.props.onToggleTag(node)} />
-                    {tagIcon(info)}
-                    <span className="pcu-tree__name">
-                        {node.name}
-                        {friendly && <span className="pcu-tree__friendly" data-testid="pcu-tag-friendly"> {friendly}</span>}
-                        {showPath && <span className="pcu-tree__path">{node.path}</span>}
-                    </span>
-                    {info?.unit && <span className="pcu-tree__unit">{info.unit}</span>}
-                    {info && !info.history && <span className="pcu-tree__flag" title="Not historised">live</span>}
-                    {on && <span className="pcu-sr">on the chart</span>}
-                </div>
-            </li>
-        );
-    }
-
-    /** Thin vertical lines that show which folder a row is in, as in a file tree. */
-    private guides(depth: number) {
-        return Array.from({ length: depth }, (_, i) => (
-            <span key={i} className="pcu-tree__guide" style={{ left: 14 + i * 16 }} aria-hidden="true" />
-        ));
-    }
-
-    /** Arrow keys move through the tree, Right and Left open and close a folder, Enter or Space picks. */
-    private treeKey(e: React.KeyboardEvent<HTMLElement>, pick: () => void, folder?: { open: boolean; toggle(): void }) {
-        const rows = Array.from((e.currentTarget.closest('.pcu-tree-wrap, .pcu-tree-results') ?? document)
-            .querySelectorAll<HTMLElement>('[role=treeitem]'));
-        const i = rows.indexOf(e.currentTarget as HTMLElement);
-        const focus = (k: number) => { const r = rows[Math.max(0, Math.min(rows.length - 1, k))]; if (r) r.focus(); };
-        if (e.key === 'ArrowDown') { e.preventDefault(); focus(i + 1); }
-        else if (e.key === 'ArrowUp') { e.preventDefault(); focus(i - 1); }
-        else if (e.key === 'Home') { e.preventDefault(); focus(0); }
-        else if (e.key === 'End') { e.preventDefault(); focus(rows.length - 1); }
-        else if (e.key === 'ArrowRight' && folder && !folder.open) { e.preventDefault(); folder.toggle(); }
-        else if (e.key === 'ArrowLeft' && folder && folder.open) { e.preventDefault(); folder.toggle(); }
-        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
-    }
-
-    private renderNodes(nodes: TagNode[], depth: number): React.ReactNode {
-        return (
-            <ul className="pcu-tree" role={depth === 0 ? 'tree' : 'group'} aria-label={depth === 0 ? 'Tags' : undefined}>
-                {nodes.map((n) => {
-                    if (!n.folder) return this.renderTag(n, depth);
-                    const f = this.state.folders[n.path];
-                    const open = !!f?.open;
-                    const provider = /^\[[^\]]+\]$/.test(n.path) || (depth === 0 && /^\[[^\]]+\]/.test(n.name));
-                    const toggle = () => this.toggleFolder(n.path);
-                    return (
-                        <li key={n.path} role="none">
-                            <div role="treeitem" aria-level={depth + 1} aria-expanded={open} tabIndex={depth === 0 ? 0 : -1}
-                                className="pcu-tree__row pcu-tree__folder" style={{ paddingLeft: 6 + depth * 16 }}
-                                data-testid="pcu-folder" data-path={n.path} title={n.path}
-                                onClick={toggle} onKeyDown={(e) => this.treeKey(e, toggle, { open, toggle })}>
-                                {this.guides(depth)}
-                                <span className={`pcu-tree__caret${open ? ' pcu-tree__caret--open' : ''}`} aria-hidden="true">
-                                    <svg viewBox="0 0 10 10" width="10" height="10"><path d="M3 1.5L7 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                                </span>
-                                {provider ? ICONS.provider : open ? ICONS.folderOpen : ICONS.folder}
-                                <span className="pcu-tree__name">{n.name}</span>
-                                {f?.loading && <span className="pcu-spinner" aria-label="Loading" />}
-                            </div>
-                            {open && f.error && <div className="pcu-error" style={{ paddingLeft: 40 + depth * 16 }}>{f.error}</div>}
-                            {open && f.children && (f.children.length
-                                ? this.renderNodes(f.children, depth + 1)
-                                : <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }}>Empty folder</div>)}
-                            {open && f.cut !== undefined && (
-                                <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }} data-testid="pcu-folder-cut">
-                                    {`First ${f.cut.toLocaleString('en-US')} shown: search to find the others.`}
-                                </div>
-                            )}
-                        </li>
-                    );
-                })}
-            </ul>
-        );
+        this.tags.close();
     }
 
     private renderTags() {
         const p = this.props;
-        const s = this.state;
+        const q = this.tags.state.query.trim().toLowerCase();
+        const bound = p.bound.filter((b) => !q || b.name.toLowerCase().includes(q));
         return (
             <div className="pcu-panel__body">
-                <input type="search" className="pcu-input pcu-search" placeholder="Search tags by name or path" value={s.query}
-                    aria-label="Search tags" data-testid="pcu-search" onChange={(e) => this.onQuery(e.target.value)} />
-                {!s.results && !s.searching && <p className="pcu-muted pcu-small pcu-tree__help" data-testid="pcu-tree-help">{touchOnly()
-                    // (A finger taps, and a tag is not dragged out of a sheet over the chart.)
-                    ? 'Tap a tag to put it on the chart. Untick it to take it off.'
-                    : 'Click a tag to put it on the chart, or drag it onto the chart. Untick it to take it off.'}</p>}
-                {s.results ? (
-                    <div>
-                        {s.searching && <div className="pcu-muted">Searching…</div>}
-                        {s.results.items.length === 0 && !s.searching
-                            && <SearchNone query={s.query} complete={s.results.complete} roots={(s.roots ?? []).map((r) => r.path)} />}
-                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Matching tags">{s.results.items.map((n, i) => this.renderTag(n, 0, true, i === 0))}</ul>
-                        {!s.results.complete && s.results.items.length > 0 && <div className="pcu-muted">Showing the first matches. Type more to narrow down.</div>}
-                    </div>
-                ) : s.searching ? <div className="pcu-muted">Searching…</div> : (
-                    <div className="pcu-tree-wrap">
-                        {s.rootsError && <div className="pcu-error">{s.rootsError}</div>}
-                        {!s.roots && !s.rootsError && <div className="pcu-muted">Loading tags…</div>}
-                        {s.roots && this.renderNodes(s.roots, 0)}
-                    </div>
-                )}
-                {s.searchError && <div className="pcu-error">{s.searchError}</div>}
-                {p.bound.some((b) => !s.query.trim() || b.name.toLowerCase().includes(s.query.trim().toLowerCase())) && (
+                <TagTree tree={this.tags} readOnly={p.readOnly} onPaths={p.onPaths} onToggleTag={p.onToggleTag} onRevealTag={p.onRevealTag} />
+                {bound.length > 0 && (
                     <div className="pcu-section">
                         <h4 className="pcu-h">Bound pens</h4>
                         <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Bound pens">
-                            {p.bound.filter((b) => !s.query.trim() || b.name.toLowerCase().includes(s.query.trim().toLowerCase())).map((b, bi) => {
+                            {bound.map((b, bi) => {
                                 const on = p.onBound.has(b.id);
                                 return (
                                     <li key={b.id} role="none">
@@ -380,7 +169,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                             style={{ paddingLeft: 6 }}
                                             title={`${plural(b.points, 'point')}${b.skipped ? `, ${plural(b.skipped, 'row')} without a readable time` : ''}\nFrom a binding on this view`}
                                             onClick={() => { if (on) p.onRevealBound?.(b.id); else if (!p.readOnly) p.onToggleBound(b.id); }}
-                                            onKeyDown={(e) => this.treeKey(e, () => { if (!p.readOnly) p.onToggleBound(b.id); })}>
+                                            onKeyDown={(e) => treeKey(e, () => { if (!p.readOnly) p.onToggleBound(b.id); })}>
                                             <input type="checkbox" className="pcu-tree__check pcu-tree__check--live" checked={on} tabIndex={-1} aria-hidden="true"
                                                 disabled={p.readOnly} data-testid="pcu-bound-check"
                                                 onClick={(e) => e.stopPropagation()} onChange={() => p.onToggleBound(b.id)} />
@@ -706,21 +495,6 @@ function stateStripes(colors: string[]): string {
     return `linear-gradient(to right, ${cs.map((c, k) => `${c} ${k * step}% ${(k + 1) * step}%`).join(', ')})`;
 }
 
-/**
- * What a search that found nothing says: no tag matches, or, when it stopped before it saw every
- * tag (a folder cut at its limit, its time up, a folder that could not be browsed), none in the
- * part it saw. A path typed outside the tags this chart may show says so too.
- */
-export function SearchNone(p: { query: string; complete: boolean; roots: string[] }): JSX.Element {
-    return (
-        <div className="pcu-muted" data-testid="pcu-search-none">
-            {p.complete ? <>No tags match "{p.query}".</>
-                : <>No tags match "{p.query}" in the tags searched, but the search stopped before it saw every tag. Open the folders to look further.</>}
-            {/^\[|\//.test(p.query) && p.roots.length > 0 && <> This chart shows tags under {p.roots.join(', ')} only.</>}
-        </div>
-    );
-}
-
 export function toHex(c: string): string {
     if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
     if (/^#[0-9a-f]{3}$/i.test(c)) return '#' + c.slice(1).split('').map((x) => x + x).join('').toLowerCase();
@@ -733,25 +507,10 @@ const ICON_PROPS = { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden':
 const GONE_ICON = <svg {...VIS_SVG}><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M3.8 12.2l8.4-8.4" stroke="currentColor" strokeWidth="1.3" /></svg>;
 
 const ICONS = {
-    provider: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--provider"><ellipse cx="8" cy="3.8" rx="5.5" ry="2.1" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M2.5 3.8v8.4c0 1.2 2.5 2.1 5.5 2.1s5.5-.9 5.5-2.1V3.8M2.5 8c0 1.2 2.5 2.1 5.5 2.1s5.5-.9 5.5-2.1" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>,
-    folder: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--folder"><path d="M1.5 4.2c0-.7.5-1.2 1.2-1.2h3.4l1.5 1.6h5.7c.7 0 1.2.5 1.2 1.2v6.4c0 .7-.5 1.2-1.2 1.2H2.7c-.7 0-1.2-.5-1.2-1.2z" fill="currentColor" opacity="0.85" /></svg>,
-    folderOpen: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--folder"><path d="M1.5 4.2c0-.7.5-1.2 1.2-1.2h3.4l1.5 1.6h5c.7 0 1.2.5 1.2 1.2v.9H4.3L2.2 12.6l-.7-.4z" fill="currentColor" opacity="0.6" /><path d="M4.1 7h10.6l-2 6.4H2z" fill="currentColor" opacity="0.85" /></svg>,
-    number: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M4 11l2.2-6M7.8 11L10 5M3.6 7.2h7.6M3.2 9h7.6" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" /></svg>,
-    bool: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="4.5" width="13" height="7" rx="3.5" fill="none" stroke="currentColor" strokeWidth="1.2" /><circle cx="11" cy="8" r="2" fill="currentColor" /></svg>,
-    text: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M4.5 11l2-6 2 6M5.2 9h2.6M10 8.2h2.2M10 10.2h2.2" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" /></svg>,
+    folder: TREE_ICONS.folder,
     bound: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M6.5 9.5l3-3M5 7.5L3.6 8.9a2.3 2.3 0 003.3 3.3L8.3 11M11 8.5l1.4-1.4a2.3 2.3 0 00-3.3-3.3L7.7 5.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>,
-    person: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--person"><circle cx="8" cy="5.2" r="2.7" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M2.8 14c.4-3 2.5-4.6 5.2-4.6s4.8 1.6 5.2 4.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>,
-    tag: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M2 3.2v4.3l6.3 6.3 5.5-5.5L7.5 2H3.2C2.5 2 2 2.5 2 3.2z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /><circle cx="5" cy="5" r="1.1" fill="currentColor" /></svg>
+    person: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--person"><circle cx="8" cy="5.2" r="2.7" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M2.8 14c.4-3 2.5-4.6 5.2-4.6s4.8 1.6 5.2 4.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
 };
-
-/** A tag's icon by its data type: number, boolean, text, or a plain tag when not known. */
-function tagIcon(info: TagNodeInfo | undefined): React.ReactElement {
-    const t = (info?.dataType ?? '').toLowerCase();
-    if (t.startsWith('bool')) return ICONS.bool;
-    if (t.includes('string') || t.includes('text') || t === 'document') return ICONS.text;
-    if (/int|float|double|long|short|byte|number/.test(t)) return ICONS.number;
-    return ICONS.tag;
-}
 
 /** What a pen shows in the range: its points (raw or aggregated), bars, or why there are none. */
 export function penStat(r: PenRow): string {

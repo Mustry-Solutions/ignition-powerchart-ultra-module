@@ -143,6 +143,25 @@ export class SavedCharts {
     private checkedAt = 0;
     /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
     private lists = new ReplyOrder();
+    /**
+     * The order of what the gateway says the user may do with the saved chart on screen, from a list
+     * and from a check alike: the newest asked wins (`accessKey`).
+     */
+    private access = new ReplyOrder();
+
+    /**
+     * What an access update asked now is about: the saved chart on screen as this chart generation
+     * shows it (a chart opened again counts anew, its open the newest word on it), or null without one.
+     */
+    private accessKey(): string | null {
+        const saved = this.host.state().saved;
+        return saved ? `${this.host.generation()}:${saved.id}` : null;
+    }
+
+    /** Whether an access update asked under `key` as read `seq` may be taken for the saved chart on screen now. */
+    private takesAccess(key: string | null, seq: number): boolean {
+        return key !== null && key === this.accessKey() && this.access.accept(key, seq);
+    }
 
     private starQueue(): StarQueue {
         const generation = this.generation;
@@ -163,6 +182,7 @@ export class SavedCharts {
         this.stars.close();
         this.stars = this.starQueue();
         this.lists.reset();
+        this.access.reset();
         this.checkedAt = 0;
         this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {} }));
     }
@@ -176,14 +196,18 @@ export class SavedCharts {
         const rev = this.stars.revision;
         const generation = this.generation;
         const seq = this.lists.issue();
+        const accessKey = this.accessKey();
+        const accessSeq = this.access.issue();
         try {
             const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; truncated?: boolean }>(
                 'charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
-            // The open chart's star and what the user may do with it follow the list, the gateway's word on them.
+            // The open chart's star and what the user may do with it follow the list, the gateway's word on
+            // them, unless a check asked after this list has said it already.
             const saved = this.host.state().saved;
-            const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
+            const found = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
+            const item = found && this.takesAccess(accessKey, accessSeq) ? found : undefined;
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
                 chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
             // The list may say that the saved chart on screen is gone (deleted or unshared by someone else).
@@ -203,19 +227,21 @@ export class SavedCharts {
 
     /**
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
-     * longer shared), it says so; when it can, what the user may do with it follows (withAccess).
-     * One read of that chart, nothing else.
+     * longer shared), it says so; when it can, what the user may do with it follows (withAccess),
+     * unless a list asked after this check has said it already. One read of that chart, nothing else.
      */
     async check(): Promise<void> {
         const saved = this.host.state().saved;
         if (!saved) return;
         this.checkedAt = Date.now();
         const gen = this.host.generation();
+        const accessKey = this.accessKey();
+        const accessSeq = this.access.issue();
         try {
             const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open', { id: saved.id });
             if (!this.host.mounted() || gen !== this.host.generation()) return;
             if (LOST_STATUSES.has(r.status)) this.host.lost(saved.id, r.status, true);
-            else if (r.status === 'ok' && r.chart) {
+            else if (r.status === 'ok' && r.chart && this.takesAccess(accessKey, accessSeq)) {
                 const c = r.chart;
                 this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
             }
