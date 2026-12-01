@@ -307,4 +307,105 @@ class NoteReadsTest {
         assertEquals(h / 2, NoteReads.nextWindow(h, NoteReads.MAX_NOTES + 1));
         assertEquals(NoteReads.MIN_WINDOW_MS, NoteReads.nextWindow(NoteReads.MIN_WINDOW_MS, 1_000_000));
     }
+
+    // ----- what an answer carries of each note -----
+
+    /** A point note on {@code tag} at {@code time} with {@code text}; {@code id} null: stored without one. */
+    private static Annotation note(TagRef tag, long time, String text, UUID id) {
+        Annotation.Builder b = Annotation.newBuilder().path(HistoryService.qualified(tag)).type(AnnotationType.NOTE)
+            .start(new Date(time)).data(text);
+        if (id != null) {
+            b.storageId(id);
+        }
+        return b.build();
+    }
+
+    @Test
+    void aNoteWithoutAStorageIdHasANullIdAndTwoOfThemStayTwo() throws Exception {
+        HistorianNotesTest.FakeStore store = new HistorianNotesTest.FakeStore();
+        UUID id = UUID.randomUUID();
+        store.stored.add(note(FLOW, 1_000, "kept by id", id));
+        store.stored.add(note(FLOW, 2_000, "a script's", null));
+        store.stored.add(note(FLOW, 3_000, "another script's", null));
+        var items = reads(store, Long.MAX_VALUE).query(List.of(FLOW), 0, 10_000, 0, 10_000).getAsJsonArray("items");
+        assertEquals(3, items.size());
+        assertEquals(id.toString(), items.get(0).getAsJsonObject().get("id").getAsString());
+        for (int i = 1; i < 3; i++) {
+            JsonObject o = items.get(i).getAsJsonObject();
+            assertTrue(o.has("id"), "the field is there");
+            assertTrue(o.get("id").isJsonNull(), "no id, never an empty one");
+        }
+    }
+
+    @Test
+    void aTextLongerThanAChartWritesIsCutAndSaidSo() throws Exception {
+        HistorianNotesTest.FakeStore store = new HistorianNotesTest.FakeStore();
+        String exact = "a".repeat(HistorianNotes.MAX_TEXT);
+        // (A character of two halves across the cut is left out whole.)
+        String split = "b".repeat(HistorianNotes.MAX_TEXT - 1) + "\uD83D\uDE00" + "c".repeat(5_000);
+        store.stored.add(note(FLOW, 1_000, exact, UUID.randomUUID()));
+        store.stored.add(note(FLOW, 2_000, "x".repeat(1_000_000), UUID.randomUUID()));
+        store.stored.add(note(FLOW, 3_000, split, UUID.randomUUID()));
+        var items = reads(store, Long.MAX_VALUE).query(List.of(FLOW), 0, 10_000, 0, 10_000).getAsJsonArray("items");
+        JsonObject whole = items.get(0).getAsJsonObject();
+        assertEquals(exact, whole.get("text").getAsString());
+        assertFalse(whole.has("cut"));
+        JsonObject longOne = items.get(1).getAsJsonObject();
+        assertEquals("x".repeat(HistorianNotes.MAX_TEXT), longOne.get("text").getAsString());
+        assertTrue(longOne.get("cut").getAsBoolean());
+        JsonObject halves = items.get(2).getAsJsonObject();
+        assertEquals("b".repeat(HistorianNotes.MAX_TEXT - 1), halves.get("text").getAsString());
+        assertTrue(halves.get("cut").getAsBoolean());
+    }
+
+    @Test
+    void anAnswerKeepsItsNewestNotesWithinItsTextBudget() throws Exception {
+        HistorianNotesTest.FakeStore store = new HistorianNotesTest.FakeStore();
+        // (Ten notes of 1,000 characters (and the type "note", 4 bytes) a second apart: room for three.)
+        for (int i = 0; i < 10; i++) {
+            store.stored.add(note(FLOW, (i + 1) * 1_000L, String.valueOf((char) ('a' + i)).repeat(5_000),
+                UUID.randomUUID()));
+        }
+        long room = 3 * (HistorianNotes.MAX_TEXT + 4) + 10;
+        NoteReads reads = new NoteReads((tag, from, to) -> store.query(HistoryService.qualified(tag), new Date(from),
+            new Date(to)), Long.MAX_VALUE, room);
+        JsonObject r = reads.query(List.of(FLOW), 0, 20_000, 0, 20_000);
+        var items = r.getAsJsonArray("items");
+        assertEquals(3, items.size());
+        assertEquals(8_000, items.get(0).getAsJsonObject().get("time").getAsLong());
+        assertEquals(10_000, items.get(2).getAsJsonObject().get("time").getAsLong());
+        assertTrue(r.get("truncated").getAsBoolean());
+        // (Multi-byte text counts by its bytes: a note of 1,000 three-byte characters takes three times the room.)
+        assertEquals(3_000 + 4, NoteReads.size(note(FLOW, 0, "\u20AC".repeat(2_000), null)));
+        assertEquals(4 + 4, NoteReads.size(note(FLOW, 0, "\uD83D\uDE00", null)));
+    }
+
+    @Test
+    void theFocusFillsTheTextBudgetFirstAndNoMarginNoteComesWhenItDoesNotFitWhole() throws Exception {
+        HistorianNotesTest.FakeStore store = new HistorianNotesTest.FakeStore();
+        // (Focus [10 s, 20 s]: five notes; the margin after it: five newer ones.)
+        for (int i = 0; i < 5; i++) {
+            store.stored.add(note(FLOW, 11_000 + i * 1_000L, "f".repeat(100), UUID.randomUUID()));
+            store.stored.add(note(FLOW, 21_000 + i * 1_000L, "m".repeat(100), UUID.randomUUID()));
+        }
+        long each = 100 + 4;
+        // Room for the focus and two of the margin: the margin's newest two come too.
+        JsonObject fits = new NoteReads((tag, from, to) -> store.query(HistoryService.qualified(tag), new Date(from),
+            new Date(to)), Long.MAX_VALUE, 7 * each).query(List.of(FLOW), 0, 30_000, 10_000, 20_000);
+        var items = fits.getAsJsonArray("items");
+        assertEquals(7, items.size());
+        assertEquals(11_000, items.get(0).getAsJsonObject().get("time").getAsLong());
+        assertEquals(24_000, items.get(5).getAsJsonObject().get("time").getAsLong());
+        assertTrue(fits.get("truncated").getAsBoolean());
+        // Room for three of the focus: its newest three, none of the margin.
+        JsonObject cut = new NoteReads((tag, from, to) -> store.query(HistoryService.qualified(tag), new Date(from),
+            new Date(to)), Long.MAX_VALUE, 3 * each).query(List.of(FLOW), 0, 30_000, 10_000, 20_000);
+        var some = cut.getAsJsonArray("items");
+        assertEquals(3, some.size());
+        for (var e : some) {
+            assertEquals("f".repeat(100), e.getAsJsonObject().get("text").getAsString());
+        }
+        assertEquals(13_000, some.get(0).getAsJsonObject().get("time").getAsLong());
+        assertTrue(cut.get("truncated").getAsBoolean());
+    }
 }

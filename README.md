@@ -204,7 +204,11 @@ activation, no fee per gateway.
   from the range's end in windows sized to how many they hold, and stops once it
   has the newest (or once the historians handed over 50,000 notes in one read): a
   year of notes every minute is not loaded whole. The legend says when some were
-  left out, and a zoom or pan to a part whose notes may be among them reads them again. Notes off (View menu) hides every note, the chart's own and bound
+  left out, and a zoom or pan to a part whose notes may be among them reads them again. The
+  gateway sends at most 1,000 characters of a note's text (the most a chart writes; a longer
+  one, from a script, is marked as cut) and at most 2 MB of note text in one answer, the
+  newest notes first; a note stored without an id (by a script) is sent with none. Neither
+  a cut note nor one without an id is edited on the chart. Notes off (View menu) hides every note, the chart's own and bound
   ones too.
 - **Legend** under the chart, naming every pen by its tag path (see *Legend*).
 - **Clean display** for dashboards (`display: "clean"`): only the plot, its

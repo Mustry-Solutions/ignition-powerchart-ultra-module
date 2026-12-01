@@ -355,7 +355,10 @@ Perspective session.
       shorter), a note in two windows kept once, a tag's older windows left unread once none could
       be kept, the read stopped at `READ_BUDGET` notes handed over; the notes of the focus (the
       range on screen) read first with the whole allowance, the margin only filling what they
-      leave (`Reading`).
+      leave (`Reading`); each note's text sent at most `HistorianNotes.MAX_TEXT` characters,
+      `cut: true` when longer (`shownText`), its id null without a storage id, and the answer's
+      note text within `MAX_ANSWER_TEXT` (2 MB) in UTF-8 bytes, the focus's newest first, a
+      margin note only once the whole focus fits (`withinText`).
     - `NoteMoves`: the changes of notes over the gateway, one change or removal at a time per note
       by its storage identity (`key`: the tag's provider path and the note id, the same over every
       configuration and session, no tag read; waited for until the deadline at most), a change also
@@ -809,7 +812,9 @@ Protocol:
   removal, in the same place). A notes read keeps the newest 1,000 over every
   tag as it reads (`truncated` says some were left out), those touching `focusStart` to
   `focusEnd` (optional, the range on screen; without them the whole range) first, the margin
-  only with room to spare; it reads each tag in windows newest first,
+  only with room to spare, within 2 MB of note text, each note's text at most 1,000 characters
+  (`cut: true` when longer; the id null for a note without a storage id: the chart edits
+  neither); it reads each tag in windows newest first,
   stops at 50,000 notes handed over and starts no window's read past its deadline. Once a moved
   note is stored at its new time, its id is the answer, also when the request then runs out of
   time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`).

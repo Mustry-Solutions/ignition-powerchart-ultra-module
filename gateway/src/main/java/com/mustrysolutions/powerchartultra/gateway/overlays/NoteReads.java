@@ -9,6 +9,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
+import com.inductiveautomation.ignition.common.gson.JsonNull;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annotation;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -39,13 +40,27 @@ final class NoteReads {
         List<Annotation> read(TagRef tag, long from, long to);
     }
 
+    /**
+     * The text of one answer's notes at most, in UTF-8 bytes ({@link #size}): each note's text as it
+     * goes out (at most {@link HistorianNotes#MAX_TEXT} characters, {@link #shownText}) and its
+     * type. Past it the newest notes are kept, the answer {@code truncated}.
+     */
+    static final long MAX_ANSWER_TEXT = 2L * 1024 * 1024;
+
     private final Windows windows;
     private final long deadline;
+    private final long maxText;
 
     /** Reads through {@code windows}, none started past {@code deadline}. */
     NoteReads(Windows windows, long deadline) {
+        this(windows, deadline, MAX_ANSWER_TEXT);
+    }
+
+    /** With a text budget of its own (tests): {@code maxText} per answer. */
+    NoteReads(Windows windows, long deadline, long maxText) {
         this.windows = windows;
         this.deadline = deadline;
+        this.maxText = maxText;
     }
 
     /** A note found, until the answer is put together: {@code seq} keeps the order it was read in. */
@@ -122,7 +137,11 @@ final class NoteReads {
      * (a range note, or one on their edge) kept once. Only the newest notes the allowance holds over
      * every tag are kept; a tag's older windows are left unread once some are known to be left out
      * and none of them could be among the kept ones. The read stops once the historians handed over
-     * {@link #READ_BUDGET} notes, and no window's read starts past the deadline. {@code truncated}
+     * {@link #READ_BUDGET} notes, and no window's read starts past the deadline. Each note's text
+     * goes out at most {@link HistorianNotes#MAX_TEXT} characters long, marked {@code cut} when it
+     * is longer; a note without a storage id has the id null. The notes kept go out the newest first
+     * while their text stays within the answer's budget ({@link #MAX_ANSWER_TEXT}), the focus's
+     * before the margin's, a margin note only once every note of the focus fits. {@code truncated}
      * says some of the range's notes are not in the answer.
      */
     public JsonObject query(List<TagRef> tags, long start, long end, long focusStart, long focusEnd) {
@@ -141,10 +160,13 @@ final class NoteReads {
         if (start < fs) {
             margin.add(new long[] {start, fs});
         }
-        List<Found> items = new ArrayList<>(focus);
-        if (!margin.isEmpty()) {
-            items.addAll(reading.pass(tags, margin, MAX_NOTES - focus.size(), new long[] {fs, fe}));
-        }
+        PriorityQueue<Found> rest = margin.isEmpty() ? new PriorityQueue<>(OLDEST_FIRST)
+            : reading.pass(tags, margin, MAX_NOTES - focus.size(), new long[] {fs, fe});
+        // (Within the text budget, the focus's newest first, then the margin's only once the whole
+        // focus fits: a margin note in the answer says the focus is in it whole.)
+        List<Found> items = new ArrayList<>();
+        long[] text = {0};
+        boolean whole = withinText(focus, items, text) && withinText(rest, items, text);
         items.sort(OLDEST_FIRST);
         JsonArray out = new JsonArray();
         for (Found n : items) {
@@ -153,8 +175,71 @@ final class NoteReads {
         JsonObject result = new JsonObject();
         result.add("items", out);
         result.add("failed", reading.failed);
-        result.addProperty("truncated", reading.truncated);
+        result.addProperty("truncated", reading.truncated || !whole);
         return result;
+    }
+
+    /**
+     * The notes of {@code found} added to {@code items}, the newest first, while their text
+     * ({@link #size}) keeps {@code text[0]} within the budget; false once one did not fit (it and
+     * every older one left out).
+     */
+    private boolean withinText(PriorityQueue<Found> found, List<Found> items, long[] text) {
+        List<Found> newestFirst = new ArrayList<>(found);
+        newestFirst.sort(OLDEST_FIRST.reversed());
+        for (Found n : newestFirst) {
+            long size = size(n.note());
+            if (text[0] + size > maxText) {
+                return false;
+            }
+            text[0] += size;
+            items.add(n);
+        }
+        return true;
+    }
+
+    /** What a note's text and type count towards an answer's text budget: their UTF-8 bytes as they go out. */
+    static long size(Annotation a) {
+        return utf8(shownText(a.getData())) + utf8(a.getType());
+    }
+
+    private static long utf8(String s) {
+        if (s == null) {
+            return 0;
+        }
+        long n = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x80) {
+                n += 1;
+            } else if (c < 0x800) {
+                n += 2;
+            } else if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                n += 4;
+                i++;
+            } else {
+                n += 3;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * A note's text as an answer carries it: at most {@link HistorianNotes#MAX_TEXT} characters (the
+     * most a chart writes), its first ones when longer, a character of two halves never split.
+     */
+    static String shownText(String text) {
+        if (text == null) {
+            return "";
+        }
+        if (text.length() <= HistorianNotes.MAX_TEXT) {
+            return text;
+        }
+        int end = HistorianNotes.MAX_TEXT;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(0, end);
     }
 
     /** One notes read over its passes: what the historians handed over, the tags that failed, whether some were left out. */
@@ -297,14 +382,26 @@ final class NoteReads {
     private static JsonObject json(Found n) {
         Annotation a = n.note();
         JsonObject o = new JsonObject();
-        o.addProperty("id", a.hasStorageId() ? a.getStorageId().toString() : "");
+        // (A note stored without an id, by a script or another historian, cannot be changed or removed by
+        // id: its id is null, so the chart never takes it for another or edits it.)
+        if (a.hasStorageId()) {
+            o.addProperty("id", a.getStorageId().toString());
+        } else {
+            o.add("id", JsonNull.INSTANCE);
+        }
         o.addProperty("path", n.tag().full());
         o.addProperty("type", a.getType() == null ? "" : a.getType());
         o.addProperty("time", n.time());
         if (a.getRangeEnd() != null && n.end() > n.time()) {
             o.addProperty("endTime", n.end());
         }
-        o.addProperty("text", a.getData() == null ? "" : a.getData());
+        String text = a.getData() == null ? "" : a.getData();
+        String shown = shownText(text);
+        o.addProperty("text", shown);
+        if (shown.length() < text.length()) {
+            // (Only its first characters: the chart shows it so and never writes it back.)
+            o.addProperty("cut", true);
+        }
         return o;
     }
 
