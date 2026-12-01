@@ -125,6 +125,24 @@ export type OpenOutcome =
     | { status: string }
     | { error: unknown };
 
+/**
+ * A write the gateway made (create, update, rename, share) whose chart this user can no longer open
+ * (a role or the configuration changed meanwhile): the gateway tells its id only, and the chart
+ * shows nothing of it and attaches no saved chart to what is on screen.
+ */
+export interface HiddenWrite {
+    hidden: true;
+    id: string;
+}
+
+/** A write's answer: the saved chart as written, or only that it was made (`HiddenWrite`). */
+export type Written = SavedChart | HiddenWrite;
+
+/** Whether a write's answer says only that it was made. */
+export function isHidden(w: Written): w is HiddenWrite {
+    return (w as HiddenWrite).hidden === true;
+}
+
 /** How a request about a saved chart went, and whether the chart it was made for is still the one on screen. */
 export type Outcome<T> = { ok: true; value: T; current: boolean } | { ok: false; error: unknown; current: boolean };
 
@@ -207,14 +225,16 @@ export class SavedCharts {
             // them, unless a check asked after this list has said it already.
             const saved = this.host.state().saved;
             const found = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
-            const item = found && this.takesAccess(accessKey, accessSeq) ? found : undefined;
+            // The list may say that the saved chart on screen is gone (deleted or unshared by someone
+            // else): the same word on it as what the user may do, so it too only from the newest asked.
+            const gone = saved && !found ? openChartGone(saved.id, r.items, r.favourites ?? []) : null;
+            const takes = (!!found || (!!gone && gone !== 'ask')) && this.takesAccess(accessKey, accessSeq);
+            const item = found && takes ? found : undefined;
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
                 chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
-            // The list may say that the saved chart on screen is gone (deleted or unshared by someone else).
-            if (saved && this.host.state().saved?.id === saved.id) {
-                const gone = openChartGone(saved.id, r.items, r.favourites ?? []);
+            if (saved && gone && this.host.state().saved?.id === saved.id) {
                 if (gone === 'ask') void this.check();
-                else if (gone) this.host.lost(saved.id, gone, false);
+                else if (takes) this.host.lost(saved.id, gone, false);
             }
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
@@ -227,8 +247,9 @@ export class SavedCharts {
 
     /**
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
-     * longer shared), it says so; when it can, what the user may do with it follows (withAccess),
-     * unless a list asked after this check has said it already. One read of that chart, nothing else.
+     * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
+     * neither once a list asked after this check has said it already. One read of that chart,
+     * nothing else.
      */
     async check(): Promise<void> {
         const saved = this.host.state().saved;
@@ -240,8 +261,11 @@ export class SavedCharts {
         try {
             const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open', { id: saved.id });
             if (!this.host.mounted() || gen !== this.host.generation()) return;
-            if (LOST_STATUSES.has(r.status)) this.host.lost(saved.id, r.status, true);
-            else if (r.status === 'ok' && r.chart && this.takesAccess(accessKey, accessSeq)) {
+            const lost = LOST_STATUSES.has(r.status);
+            if (!lost && (r.status !== 'ok' || !r.chart)) return;
+            if (!this.takesAccess(accessKey, accessSeq)) return;
+            if (lost) this.host.lost(saved.id, r.status, true);
+            else if (r.chart) {
                 const c = r.chart;
                 this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
             }
@@ -313,7 +337,7 @@ export class SavedCharts {
      * Saves the state on screen onto the saved chart (Save). Null: a save of that chart is on its way
      * already, so this one is not sent (it would carry the same revision, refused as a conflict).
      */
-    async save(saved: SavedChart, state: ChartState): Promise<Outcome<SavedChart> | null> {
+    async save(saved: SavedChart, state: ChartState): Promise<Outcome<Written> | null> {
         if (this.saving.has(saved.id)) return null;
         this.saving.add(saved.id);
         try {
@@ -324,18 +348,25 @@ export class SavedCharts {
     }
 
     /** Saves a chart's state (or changes its title, folder or sharing) onto the saved chart, at the revision it was read at. */
-    update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<SavedChart>> {
+    update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<Written>> {
         return this.about(saved.id, async () => {
-            const r = await this.host.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch });
-            return this.toSaved(r.chart, Date.now(), saved);
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.update', { id: saved.id, revision: saved.revision, patch });
+            return this.written(r, (c) => this.toSaved(c, Date.now(), saved));
         });
     }
 
+    /** A write's answer: the chart as written, or only its id once the gateway says it is hidden from this user. */
+    private written(r: { chart: any; hidden?: boolean }, saved: (c: any) => SavedChart): Written {
+        // (Nothing else of a hidden chart is read, whatever else came with it.)
+        if (r.hidden === true || r.chart?.hidden === true) return { hidden: true, id: String(r.chart?.id ?? '') };
+        return saved(r.chart);
+    }
+
     /** Saves a new chart (Save, or Save a copy of the saved one on screen). */
-    create(fields: { title: string; folder: string; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<SavedChart>> {
+    create(fields: { title: string; folder: string; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<Written>> {
         return this.about(this.host.state().saved?.id ?? null, async () => {
-            const r = await this.host.request<{ chart: any }>('charts.create', fields);
-            return this.toSaved(r.chart, Date.now());
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.create', fields);
+            return this.written(r, (c) => this.toSaved(c, Date.now()));
         });
     }
 

@@ -1,6 +1,6 @@
-import { ChartState, defaultState } from '../chart/state';
+import { ChartState, defaultState, MAX_NOTES } from '../chart/state';
 import { emptyHistory } from '../chart/timeModel';
-import { DialogState, SavedChartDialogs, SavedDialog } from '../component/SavedChartDialogs';
+import { DialogState, hiddenWrite, SavedChartDialogs, SavedDialog } from '../component/SavedChartDialogs';
 import { SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -255,5 +255,108 @@ describe('answers', () => {
         expect(h.state.dialog).toBeNull();
         expect(h.said.nav).toEqual(['n']);
         expect(h.said.events).toEqual(['onChartSaved']);
+    });
+});
+
+describe('a write the gateway made but this user can no longer open (hidden)', () => {
+    // (Sol, round 30) An admin saves someone else's private chart and loses the admin role before the
+    // answer: the gateway says only that it was made, with the chart's id.
+    const HIDDEN = (id: string) => ({ chart: { id, hidden: true } });
+
+    test('Save onto the saved chart on screen: it is detached, nothing of it is shown, a toast says why', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('c', 4);
+        const chart = h.state.chart;
+        h.dialogs.save();
+        h.ops('charts.update')[0].resolve(HIDDEN('c'));
+        await settle();
+        expect(h.state.saved).toBeNull();
+        expect(h.state.chart).toBe(chart);
+        expect(h.said.nav).toEqual([null]);
+        expect(h.said.toasts).toEqual([hiddenWrite('Saved.')]);
+        expect(h.said.events).toEqual([]);
+        expect(h.ops('charts.list')).toHaveLength(1);
+    });
+
+    test.each(['rename', 'share'] as const)('%s: the saved chart on screen is detached and the dialog closes', async (mode) => {
+        const h = harness();
+        h.state.saved = h.savedOf('c', 4);
+        h.dialogs.openSave(mode);
+        const p = h.dialogs.submitSave(VALUES);
+        // (Even with more of the chart beside it, as an older gateway sent: none of it is read.)
+        h.ops('charts.update')[0].resolve({ chart: { ...record('c', 5, 'Secret title'), hidden: true }, hidden: true });
+        await p;
+        expect(h.state.saved).toBeNull();
+        expect(h.state.dialog).toBeNull();
+        expect(h.said.nav).toEqual([null]);
+        expect(h.said.toasts).toHaveLength(1);
+        expect(h.said.toasts[0]).not.toContain('Secret title');
+        expect(h.said.toasts[0]).toMatch(/can no longer open that chart/);
+    });
+
+    test.each(['save', 'copy'] as const)('%s as a new chart: no saved chart is attached, nothing named, the address left as it is', async (mode) => {
+        const h = harness();
+        const before = mode === 'copy' ? h.savedOf('a') : null;
+        h.state.saved = before;
+        h.dialogs.openSave(mode);
+        const p = h.dialogs.submitSave({ ...VALUES, title: 'Flow' });
+        h.ops('charts.create')[0].resolve(HIDDEN('n'));
+        await p;
+        expect(h.state.saved).toBe(before);
+        expect(h.state.dialog).toBeNull();
+        expect(h.said.nav).toEqual([]);
+        expect(h.said.events).toEqual([]);
+        expect(h.said.toasts).toEqual([hiddenWrite(mode === 'copy' ? 'Saved as a copy.' : 'Saved.')]);
+    });
+
+    test('answered after another chart was put on screen: that chart is left alone, the toast names nothing', async () => {
+        const h = harness();
+        h.dialogs.openSave('save');
+        const p = h.dialogs.submitSave({ ...VALUES, title: 'Flow' });
+        h.show(h.savedOf('b', 2));
+        h.ops('charts.create')[0].resolve(HIDDEN('n'));
+        await p;
+        expect(h.state.saved).toMatchObject({ id: 'b', revision: 2 });
+        expect(h.said.toasts).toEqual([hiddenWrite('Saved.')]);
+    });
+});
+
+describe('a chart with more notes than a chart saves (Sol, round 30)', () => {
+    const notes = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `n${i.toString(36)}`, t: T0 - i * 1000, text: `note ${i}` }));
+
+    test('Save onto the saved chart is refused and nothing is sent; one note fewer saves', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.state.chart = { ...h.state.chart, notes: notes(MAX_NOTES + 1) };
+        h.dialogs.save();
+        await settle();
+        expect(h.ops('charts.update')).toHaveLength(0);
+        expect(h.state.notice).toEqual({ kind: 'error',
+            text: 'Not saved: This chart has 501 notes and a chart saves at most 500: remove 1 in the notes list to save it.' });
+        h.state.chart = { ...h.state.chart, notes: h.state.chart.notes.slice(1) };
+        h.dialogs.save();
+        expect(h.ops('charts.update')[0].payload.patch.state.notes).toHaveLength(500);
+    });
+
+    test.each(['save', 'copy'] as const)('%s as a new chart is refused in the dialog, which keeps what was typed', async (mode) => {
+        const h = harness();
+        h.state.saved = mode === 'copy' ? h.savedOf('a') : null;
+        h.state.chart = { ...h.state.chart, notes: notes(MAX_NOTES + 1) };
+        h.dialogs.openSave(mode);
+        const d = h.state.dialog;
+        await h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.create')).toHaveLength(0);
+        expect(h.state.dialog).toBe(d);
+        expect(h.state.dialogBusy).toBe(false);
+        expect(h.state.dialogError).toMatch(/^This chart has 501 notes/);
+    });
+
+    test('Rename and Share send no state, so they are not refused', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.state.chart = { ...h.state.chart, notes: notes(MAX_NOTES + 1) };
+        h.dialogs.openSave('rename');
+        void h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.update')).toHaveLength(1);
     });
 });
