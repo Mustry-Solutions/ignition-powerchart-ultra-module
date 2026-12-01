@@ -11,7 +11,7 @@ import { AlarmEvent } from '../chart/options';
 import { Note, PenState } from '../chart/state';
 import { historianKeys, noteText } from '../chart/penRows';
 import { EARLIEST, LATEST, MAX_SPAN } from '../chart/timeModel';
-import { errorText } from './errors';
+import { codeOf, errorText } from './errors';
 
 /** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
 export interface HistorianNote {
@@ -340,13 +340,14 @@ export class OverlayLoader {
     /**
      * A change or removal of a stored note the gateway refused or that failed: the note may no
      * longer be as the chart shows it (changed meanwhile, longer than a chart is sent, gone), so the
-     * notes are read again while the chart is still the one asked for, and the failure goes on.
+     * notes are read again while the chart is still the one asked for, and the failure goes on. So
+     * does any note write the browser stopped waiting for (`timeout`): it may still have been made.
      */
     private async refusedChange<T>(change: boolean, mine: () => boolean, write: Promise<T>): Promise<T> {
         try {
             return await write;
         } catch (e) {
-            if (change && mine()) this.notesAgain();
+            if ((change || codeOf(e) === 'timeout') && mine()) this.notesAgain();
             throw e;
         }
     }
