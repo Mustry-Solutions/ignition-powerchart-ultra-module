@@ -11,7 +11,7 @@ import { PenFacts } from './penFacts';
 import { gapText } from './readings';
 import { GAP, PenData, PenResult, windowOf } from './series';
 import { ShowAs } from './showAs';
-import { ChartState, Note, PenState } from './state';
+import { ChartState, Note, PenState, tagPath } from './state';
 
 export interface PenRow {
     pen: PenState;
@@ -193,15 +193,25 @@ export interface HistorianNoteIn {
 }
 
 /**
- * The keys the chart shows historian notes by, one per note in this order and each another:
- * `h:` and its storage id; for a note the historian keeps no id for, `h~` and what it holds
- * (tag, times, type, text), numbered when two hold the same.
+ * A stored historian note's identity, as the gateway knows it (`NoteMoves.key`): its tag, the path
+ * as `PathRules` reads it in lower case (tag paths compare without case), and its storage id in
+ * lower case. Two historians may hold notes of one id on two tags (an annotation copied): each
+ * note keeps its own. The one key for rows, flags, the note a key opens and the edits made here.
+ */
+export function noteKey(n: Pick<HistorianNoteIn, 'id' | 'path'>): string {
+    return `h:${tagPath(n.path).toLowerCase()}|${n.id.trim().toLowerCase()}`;
+}
+
+/**
+ * The keys the chart shows historian notes by, one per note in this order and each another: a
+ * stored note's identity (noteKey); for a note the historian keeps no id for, `h~` and what it
+ * holds (tag, times, type, text), numbered when two hold the same.
  */
 export function historianKeys(notes: HistorianNoteIn[]): string[] {
     const seen = new Map<string, number>();
     return notes.map((n) => {
-        if (n.id) return `h:${n.id}`;
-        const base = `h~${n.path.toLowerCase()}|${n.time}|${n.endTime ?? ''}|${n.type ?? ''}|${n.text}`;
+        if (n.id) return noteKey(n);
+        const base = `h~${tagPath(n.path).toLowerCase()}|${n.time}|${n.endTime ?? ''}|${n.type ?? ''}|${n.text}`;
         const k = seen.get(base) ?? 0;
         seen.set(base, k + 1);
         return k ? `${base}#${k}` : base;

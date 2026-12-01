@@ -9,7 +9,7 @@
  */
 import { AlarmEvent } from '../chart/options';
 import { Note, PenState } from '../chart/state';
-import { historianKeys, noteText } from '../chart/penRows';
+import { historianKeys, noteKey, noteText } from '../chart/penRows';
 import { EARLIEST, LATEST, MAX_SPAN } from '../chart/timeModel';
 import { codeOf, errorText } from './errors';
 
@@ -212,8 +212,8 @@ export class OverlayLoader {
     private notesTicker: ReturnType<typeof setInterval> | undefined;
     /**
      * Notes saved or deleted here, shown so at once: a historian may store an annotation a
-     * little later (store and forward), so a read right after can still miss it. Kept by the tag
-     * they are on, and only while the chart has a tag pen of it.
+     * little later (store and forward), so a read right after can still miss it. Kept by the note's
+     * identity (its tag and id, noteKey), and only while the chart has a tag pen of its tag.
      */
     private noteEdits = new Map<string, { note: HistorianNote | null; path: string; until: number }>();
     /** Counts the resets (a switch of configuration): a note write's answer from before one is not shown. */
@@ -286,8 +286,8 @@ export class OverlayLoader {
      */
     noteSaved(note: HistorianNote, replaced?: HistorianNote): void {
         const until = Date.now() + NOTE_EDIT_MS;
-        this.noteEdits.set(note.id, { note, path: note.path, until });
-        if (replaced && replaced.id !== note.id) this.noteEdits.set(replaced.id, { note: null, path: replaced.path, until });
+        this.noteEdits.set(noteKey(note), { note, path: note.path, until });
+        if (replaced && noteKey(replaced) !== noteKey(note)) this.noteEdits.set(noteKey(replaced), { note: null, path: replaced.path, until });
         this.host.update((s) => ({ hnotes: this.withNoteEdits(s.hnotes, false) }));
         this.notesAgain();
     }
@@ -354,8 +354,9 @@ export class OverlayLoader {
 
     /** A note was deleted here: gone at once, and read again. */
     noteDeleted(note: HistorianNote): void {
-        this.noteEdits.set(note.id, { note: null, path: note.path, until: Date.now() + NOTE_EDIT_MS });
-        this.host.update((s) => ({ hnotes: s.hnotes.filter((x) => x.id !== note.id) }));
+        const key = noteKey(note);
+        this.noteEdits.set(key, { note: null, path: note.path, until: Date.now() + NOTE_EDIT_MS });
+        this.host.update((s) => ({ hnotes: s.hnotes.filter((x) => !x.id || noteKey(x) !== key) }));
         this.notesAgain();
     }
 
@@ -547,15 +548,15 @@ export class OverlayLoader {
         const now = Date.now();
         const paths = this.host.view().notePaths;
         let out = items;
-        for (const [id, e] of [...this.noteEdits]) {
-            const found = items.find((n) => n.id === id);
+        for (const [key, e] of [...this.noteEdits]) {
+            const found = items.find((n) => n.id && noteKey(n) === key);
             // The historian caught up (or the edit is old, or on no tag of this chart): its answer counts.
             const caughtUp = read && (e.note ? found && found.text === e.note.text && found.time === e.note.time : !found);
             if (e.until < now || !onPaths(e.path, paths) || caughtUp) {
-                this.noteEdits.delete(id);
+                this.noteEdits.delete(key);
                 continue;
             }
-            out = out.filter((n) => n.id !== id);
+            out = out.filter((n) => !n.id || noteKey(n) !== key);
             if (e.note) out = [...out, e.note];
         }
         return out.sort((a, b) => a.time - b.time);
