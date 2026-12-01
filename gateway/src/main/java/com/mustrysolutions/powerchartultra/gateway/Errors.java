@@ -7,7 +7,7 @@ import com.inductiveautomation.ignition.common.util.LoggerEx;
 
 /**
  * Failures as the browser is told of them. A message written here for the person at the chart
- * ({@link Told}, and the module's own refusals) goes out as it is; the text of any other exception
+ * ({@link Told}, {@link Refused} and the chart refusals of its own) goes out as it is; the text of any other exception
  * (a database's, a historian's: it can name hosts and tables) stays in the gateway log, and the
  * browser gets a plain message with a short reference to the log entry ({@link #logged}).
  */
@@ -32,6 +32,19 @@ public final class Errors {
      */
     public static class Invalid extends Told {
         public Invalid(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * A refusal of the module's own on security grounds (a tag outside the roots, a historian not
+     * allowed, security levels or a configuration that changed while a request read): said as it
+     * is, as {@code forbidden}. It is a {@link SecurityException} so that whatever stops a read on
+     * one stops it on the other, but only these go out with their own message: a
+     * {@link SecurityException} from platform code is logged under a reference instead.
+     */
+    public static class Refused extends SecurityException {
+        public Refused(String message) {
             super(message);
         }
     }

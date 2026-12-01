@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
+import com.mustrysolutions.powerchartultra.gateway.Committed;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
@@ -105,7 +106,7 @@ public final class OverlayRequests {
             stillAllowed(access, tags, start, end, deadline);
             // (Read from the journal the configuration names now, or not sent.)
             if (!journal.equals(access.alarmJournal())) {
-                throw new SecurityException("The configuration's alarm journal changed while the alarms were read.");
+                throw new Errors.Refused("The configuration's alarm journal changed while the alarms were read.");
             }
             return out;
         });
@@ -129,9 +130,10 @@ public final class OverlayRequests {
      * may store notes by their id alone (the TimescaleDB historian removes a note by its id, and a
      * change by id can move it to another tag), so an id the browser sends is only ever written on
      * the tag it was found on. A note stored is answered as stored: the grant is asked right before
-     * each write, not again once the write is done ({@link HistoryRequests#queued}).
+     * each write, not again once the write is done ({@link HistoryRequests#written}): the answer is a
+     * {@link Committed}, sent as it is.
      */
-    public CompletableFuture<JsonObject> saveNote(Access access, String path, String id, long noteTime, long time,
+    public CompletableFuture<Committed> saveNote(Access access, String path, String id, long noteTime, long time,
             long endTime, String text, long until) throws ChartException {
         mayNote(access.writer());
         if (time <= 0) {
@@ -145,7 +147,7 @@ public final class OverlayRequests {
         if (change && noteTime <= 0) {
             throw new ChartException(Code.INVALID, "A change of a note names the note's time.");
         }
-        return requests.queued(access, until, (cancelled, deadline, done) -> {
+        return requests.written(until, (cancelled, deadline, done) -> {
             HistorianNotes notes = readers.notes(deadline);
             Allowed tag = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
             Long end = endTime > 0 ? endTime : null;
@@ -166,7 +168,7 @@ public final class OverlayRequests {
     }
 
     /** A note's save as the browser reads it: its id and type, and for a move not complete, why. */
-    private static JsonObject noteSaved(String id, String type, String incomplete) {
+    private static Committed noteSaved(String id, String type, String incomplete) {
         JsonObject out = new JsonObject();
         out.addProperty("id", id);
         out.addProperty("type", type);
@@ -174,21 +176,21 @@ public final class OverlayRequests {
             // (Moved, but the note at its old time may still be there: the answer says why.)
             out.addProperty("incomplete", incomplete);
         }
-        return out;
+        return new Committed(out);
     }
 
     /**
      * Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes: the note of that
      * id at that time on that tag. Answered as removed once it is, as a save is answered as stored.
      */
-    public CompletableFuture<JsonObject> deleteNote(Access access, String path, String id, long time, long until)
+    public CompletableFuture<Committed> deleteNote(Access access, String path, String id, long time, long until)
             throws ChartException {
         mayNote(access.writer());
         if (id == null || id.isBlank() || time <= 0) {
             throw new ChartException(Code.INVALID, "Which note to remove: its id and time.");
         }
         // (A write: its grant asked right before it, not again once it is done.)
-        return requests.queued(access, until, (cancelled, deadline, done) -> {
+        return requests.written(until, (cancelled, deadline, done) -> {
             HistorianNotes notes = readers.notes(deadline);
             Allowed tag = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
             try {
@@ -196,7 +198,7 @@ public final class OverlayRequests {
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
-            return new JsonObject();
+            return new Committed(new JsonObject());
         });
     }
 

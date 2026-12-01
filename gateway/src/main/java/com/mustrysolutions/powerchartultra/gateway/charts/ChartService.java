@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -364,6 +365,11 @@ public final class ChartService {
      * written only while its stored revision is still that one.
      */
     public void delete(Guard guard, String id, long expectedRevision) throws ChartException {
+        delete(guard, id, expectedRevision, () -> { });
+    }
+
+    /** As above, {@code made} run the moment the chart is deleted, before the user's own star is taken off. */
+    public void delete(Guard guard, String id, long expectedRevision, Runnable made) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         storable(user);
@@ -383,6 +389,7 @@ public final class ChartService {
         } catch (Exception e) {
             throw storage("delete the chart", e);
         }
+        made.run();
         // The one who deleted it knows it is gone: their own star goes with it. Everyone else
         // keeps theirs, which says the chart was removed. (The chart is deleted either way: a
         // star that could not be taken off stays and can be taken off by hand.)
@@ -428,6 +435,14 @@ public final class ChartService {
      * moved on meanwhile (made private, say), it is read and allowed again.
      */
     public String star(Guard guard, String id, boolean on) throws ChartException {
+        return star(guard, id, on, own -> { });
+    }
+
+    /**
+     * As above, {@code made} told the chart's own id the moment the star is as asked (stored, taken
+     * off, or there already), before anything else is read or written.
+     */
+    public String star(Guard guard, String id, boolean on, Consumer<String> made) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         if (!user.authenticated()) {
@@ -445,6 +460,7 @@ public final class ChartService {
                 // finds the chart by another spelling too.
                 String own = store.find(chartId).map(ChartRecord::id).orElse(chartId);
                 store.unstar(user.source(), user.userName(), own, same);
+                made.accept(own);
                 if (!own.equals(chartId)) {
                     store.unstar(user.source(), user.userName(), chartId, same);
                 }
@@ -470,6 +486,7 @@ public final class ChartService {
             ChartStore.Starred done;
             try {
                 if (store.isStarred(user.source(), user.userName(), own)) {
+                    made.accept(own);
                     return own;
                 }
                 if (store.stars(user.source(), user.userName()).size() >= MAX_FAVOURITES) {
@@ -491,6 +508,7 @@ public final class ChartService {
                 throw storage("star the chart", e);
             }
             if (done != ChartStore.Starred.MOVED) {
+                made.accept(own);
                 return own;
             }
         }

@@ -180,8 +180,11 @@ Perspective session.
 - `gateway`, one line per class; the packages depend one way (`tags` on nothing of ours, `charts`
   on `tags`, `history` on `tags`, `overlays` on `history` and `charts`):
   - `Errors`: what the browser is told of a failure (the module's own refusals as `Errors.Told`,
-    `Errors.Invalid` for a request that is not valid; any other failure's own text, a platform's
-    `IllegalArgumentException` too, in the gateway log under a reference).
+    `Errors.Invalid` for a request that is not valid, `Errors.Refused` on security grounds; any
+    other failure's own text, a platform's `IllegalArgumentException` and `SecurityException` too,
+    in the gateway log under a reference).
+  - `Committed`: a write's answer once it was made (its acknowledgement, recorded the moment it
+    committed), sent as it is; a read's answer is protected data instead (see the protocol).
   - `Json`: lenient readers of request payloads (a field missing or of another type reads as the
     default).
   - `PowerChartUltraGatewayHook`: registers the configuration resource type (`setup`), the gateway
@@ -246,8 +249,10 @@ Perspective session.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
       the roles a chart is shared with only to who may change it, `summary`;
       a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more;
-      each answer put together right before it is sent, `Answer.send`, and a write that was made
-      answered as made, its summary without its state once the grant no longer shows it, `hidden`).
+      reads and writes apart: a read's answer put together right before it is sent, `Read.send`; a
+      write's acknowledgement recorded the moment its statement commits, before the reads that
+      complete its answer, which falls back to it whatever fails, `Made.send`, a chart the grant no
+      longer shows told by its id alone, `{chart: {id, hidden: true}}`, `hidden`).
     - `ShareRoles`: the roles to share with, looked up on the lookup threads and waited for
       `LOOKUP_MS` (10 s) at most (`within`).
     - `ChartUser`: the session's user as the gateway sees it, never from what the browser sends;
@@ -258,7 +263,8 @@ Perspective session.
       long for one refused, `ChartService.ownerName`, `storable`). `ReadStatus`: what opening a saved chart came to,
       none but OK with its title or state. `ChartException`: a refused or failed chart action with
       its code.
-    - `StoreSchema`: the module's tables and their columns, only ever added to.
+    - `StoreSchema`: the module's tables and their columns, only ever added to, the table names in
+      lower case (as they are created, so a prefix with capitals works where names compare with case).
       `TablePrefix`: a table prefix checked against its strict pattern before any SQL is built.
   - `history/`:
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
@@ -303,8 +309,9 @@ Perspective session.
       the configuration and session checked against it, reading nothing (`stillAllowed`).
     - `HistoryRequests`: a history or bars request from arrival to answer with its deadline and
       checks (a bars answer's pens read again in one pass once all are in, by the request's own
-      deadline, its data a timeout when that pass cannot end by then), and any other read on the
-      queue (`queued`).
+      deadline, its data a timeout when that pass cannot end by then), any other read on the
+      queue (`queued`) and a note write (`written`: its `Committed` once made, at its deadline or
+      a later failure too).
     - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
       work threads for saved charts, browse, search and tag info, each place given back once at
       its read's end or deadline (a chart that shuts down purges
@@ -387,8 +394,12 @@ Perspective session.
       before its `onStartup` has made them is answered "not started yet".
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
-      then (`Once`); a saved-chart write that started says then that it may still have been made
-      (`SavedChartRequests.MAY_BE_DONE`).
+      then (`Once`); a write recorded as made (`Reply.committed`) is answered by its
+      acknowledgement then and on any later failure, one that started but is not known to be made
+      says that it may still have been (`SavedChartRequests.MAY_BE_DONE`).
+    - `Answers`: how answers go out: a read's through the read publisher (`read`, only while the
+      component still selects the configuration it arrived under), a write's `Committed` as it is
+      (`written`), a failure as the browser is told it (`failed`).
     - `LiveRequests`: a `live` request from arrival to subscription (its permission pass waited for
       by no thread, then the selection, configuration and levels asked again).
     - `PlatformResources`: the platform's historian and identity provider resources as the chart
@@ -825,11 +836,12 @@ Protocol:
   a conflict once the chart was saved since; a star is inserted from the chart row only while
   that row is still the revision allowed and not deleted (else read and allowed again). Every
   answer is put together right before it is sent, under the grant and the component's selection
-  then, reading nothing (`SavedChartRequests.Answer`): a list or an opened chart whose chart
+  then, reading nothing (`SavedChartRequests.Read`, `Made`): a list or an opened chart whose chart
   table, configuration or user changed since is refused as `stale`; a write that was made
-  (create, update, rename, share, delete, star) is answered as made, never as failed, the grant
-  then deciding only what it shows (the chart's summary without its state, `hidden: true`, once
-  the user may no longer read it or the grant changed). A configuration's problem is cleared by a
+  (create, update, rename, share, delete, star) is answered as made, never as failed (see Reads
+  and writes), the grant then deciding only what it shows (once the user may no longer read the
+  chart or the grant changed, nothing of it but its id: `{chart: {id, hidden: true}}`). A
+  configuration's problem is cleared by a
   list that went through only once its answer has gone, and only while the configuration still
   runs with the chart service that answered (`Configurations.markHealthy`). A write still running
   at the request's deadline is answered `timeout` saying it may still have been made.
@@ -913,8 +925,23 @@ Protocol:
   read fails as it is (a reference); "gives no sums" is said only of a read that succeeded
   without them. A line's slices the aggregates leave unsure are read one by one up to 200,000
   values and 50 reads per pen (`HistoryService.SETTLE_LIMIT`), the rest drawn uncertain.
+- **Reads and writes.** A request's answer is one of two kinds, apart in their types from the
+  request classes to `perspective/Answers`. A read's (history, bars, export pages, notes, alarms,
+  browse, search, tag info, a chart list or an opened chart, init) is protected data: its request
+  checks its own object right before it goes out, and the read publisher sends it only while the
+  component still selects the configuration it arrived under, else `stale`. A write's (a saved
+  chart created, changed or deleted, a star, a note stored or removed) is a `Committed`: the write
+  records its acknowledgement the moment its statement commits, before any read that only
+  completes its answer (a chart's star and count, its row), and from then on its request is
+  answered with it or with the write's fuller answer, never with a failure, `stale` or a timeout:
+  not at its deadline (`WorkRequests.Once`, `HistoryRequests.written`), not when a later read or
+  the final grant fails (any exception, the selection's change too), not once the component
+  switched configuration (the browser keeps such an answer off the chart it shows now). An
+  acknowledgement says only what may be told whatever the grant is then: a saved chart by its id
+  alone, a star without its count, a note by its id and type (with why a move is not complete).
 - **Failures.** A storage or unknown failure is answered with a plain message and a
-  reference; its own text is in the gateway log. Of a configuration's problem a chart is told
+  reference; its own text is in the gateway log, a platform's `SecurityException` too (the
+  module's own refusals, `Errors.Refused`, are told as they are). Of a configuration's problem a chart is told
   why its settings are not valid; anything else (a database's text, another configuration or
   chart table) only as "the gateway page says why" (`Configurations.Active.chartProblem`).
 

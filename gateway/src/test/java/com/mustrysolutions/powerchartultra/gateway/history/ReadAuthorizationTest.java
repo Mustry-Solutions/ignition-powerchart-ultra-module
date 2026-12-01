@@ -136,7 +136,7 @@ class ReadAuthorizationTest {
     void levelsThatCannotBeToldFailThePass() {
         CompletableFuture<Pass> pass = ReadAuthorization.recheck((tags, c) -> CompletableFuture.completedFuture(Map.of()),
             () -> {
-                throw new SecurityException("This chart's configuration no longer exists.");
+                throw new Errors.Refused("This chart's configuration no longer exists.");
             }, List.of(DOSE), System.currentTimeMillis() + 1_000);
         ExecutionException e = assertThrows(ExecutionException.class, () -> pass.get(1, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof SecurityException, e.toString());

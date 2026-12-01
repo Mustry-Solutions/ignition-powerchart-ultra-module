@@ -31,6 +31,7 @@ import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import com.inductiveautomation.ignition.common.tags.model.event.TagChangeEvent;
 import com.inductiveautomation.ignition.common.tags.model.event.TagChangeListener;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
@@ -505,7 +506,7 @@ class LiveFeedTest {
         LiveFeed.Grant grant = () -> {
             asked.incrementAndGet();
             if (why.get() != null) {
-                throw new SecurityException(why.get());
+                throw new Errors.Refused(why.get());
             }
             return t -> !t.full().contains("Dose");
         };
@@ -542,7 +543,7 @@ class LiveFeedTest {
         // A heartbeat carries nothing protected: it goes out without asking.
         int before = asked.get();
         assertTrue(feed.set(Map.of("level", pens.get("level")), 60_000, 3, "load", () -> {
-            throw new SecurityException("not asked for a heartbeat");
+            throw new Errors.Refused("not asked for a heartbeat");
         }));
         feed.stop();
         assertEquals(before, asked.get());

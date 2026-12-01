@@ -442,7 +442,7 @@ public final class HistorianNotes {
      * its reference.
      */
     private static String notMoved(String what, Exception e) {
-        if (e instanceof Errors.Told || e instanceof SecurityException || e instanceof HistoryService.TimedOut
+        if (e instanceof Errors.Told || e instanceof Errors.Refused || e instanceof HistoryService.TimedOut
                 || e instanceof ChartException) {
             String ref = Errors.noted(log, "A moved note's old one " + what, e);
             String why = Errors.messageOf(e);

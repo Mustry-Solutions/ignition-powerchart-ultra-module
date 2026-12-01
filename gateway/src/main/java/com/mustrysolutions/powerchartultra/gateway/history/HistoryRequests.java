@@ -29,6 +29,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Committed;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Allowed;
@@ -445,13 +446,12 @@ public final class HistoryRequests {
     }
 
     /**
-     * One write on the queue, as a {@link Read}, that can pass a point after which its request has
-     * an answer whatever comes next: it hands that answer to {@code done} there (a moved note once
-     * stored at its new time), and returns the final one when it ends.
+     * One write on the queue: it hands its acknowledgement to {@code committed} the moment it is made
+     * (a note stored, a moved note stored at its new time, a note removed), and returns its final
+     * answer when it ends (a move's says whether the note at its old time was removed).
      */
     public interface Write {
-        JsonObject write(BooleanSupplier cancelled, long deadline, Consumer<JsonObject> done)
-            throws Exception;
+        Committed write(BooleanSupplier cancelled, long deadline, Consumer<Committed> committed) throws Exception;
     }
 
     /**
@@ -461,24 +461,39 @@ public final class HistoryRequests {
      * configuration still allows the chart to read ({@link Access#rules}, asked again at the end).
      */
     public CompletableFuture<JsonObject> queued(Access access, long deadline, Read read) {
-        return queued(access, deadline, (Write) (cancelled, until, done) -> {
-            JsonObject o = read.read(cancelled, until);
+        return onQueue(deadline, (cancelled, done) -> {
+            JsonObject o = read.read(cancelled, deadline);
             access.rules();
             return o;
-        });
+        }, new AtomicReference<>());
     }
 
     /**
-     * As {@link #queued(Access, long, Read)} for a write: once it has handed an answer to its
-     * {@code done}, that answer goes out, not a failure, should it fail or its deadline pass before
-     * it ends (its final answer when it ends in time). The configuration is not asked again once it
-     * ends: a write asks it right before it writes, and its answer carries only what it did, so a
-     * note stored is answered as stored, also when the configuration changed or the user signed out
-     * meanwhile (asked to store it again, the chart would store a second note).
+     * A write on the session's queue, as {@link #queued(Access, long, Read)}: once it has handed its
+     * acknowledgement to {@code committed}, that goes out, not a failure, should it fail or its
+     * deadline pass before it ends (its final answer when it ends in time). The configuration is not
+     * asked again once it was made: a write asks it right before it writes, and its answer carries
+     * only what it did, so a note stored is answered as stored, also when the configuration changed
+     * or the user signed out meanwhile (asked to store it again, the chart would store a second
+     * note).
      */
-    public CompletableFuture<JsonObject> queued(Access access, long deadline, Write write) {
-        CompletableFuture<JsonObject> out = new CompletableFuture<>();
-        AtomicReference<JsonObject> done = new AtomicReference<>();
+    public CompletableFuture<Committed> written(long deadline, Write write) {
+        AtomicReference<Committed> made = new AtomicReference<>();
+        return onQueue(deadline, (cancelled, done) -> write.write(cancelled, deadline, c -> made.compareAndSet(null, c)),
+            made);
+    }
+
+    /** A task on the queue: given up when {@code cancelled} says so. */
+    private interface Task<T> {
+        T run(BooleanSupplier cancelled, AtomicReference<T> done) throws Exception;
+    }
+
+    /**
+     * Runs {@code task} on the session's queue, answered by its end or at {@code deadline} as timed
+     * out, whichever is first; {@code done}, once set, answers in place of a failure or the timeout.
+     */
+    private <T> CompletableFuture<T> onQueue(long deadline, Task<T> task, AtomicReference<T> done) {
+        CompletableFuture<T> out = new CompletableFuture<>();
         BooleanSupplier cancelled = () -> stopped.getAsBoolean() || out.isDone();
         reads.submit(() -> {
             if (cancelled.getAsBoolean()) {
@@ -488,7 +503,7 @@ public final class HistoryRequests {
                 if (System.currentTimeMillis() >= deadline) {
                     throw new HistoryService.TimedOut();
                 }
-                out.complete(write.write(cancelled, deadline, done::set));
+                out.complete(task.run(cancelled, done));
             } catch (Exception e) {
                 failed(out, done.get(), e);
             }
@@ -504,8 +519,8 @@ public final class HistoryRequests {
         return out;
     }
 
-    /** A queued read or write that failed: the answer a write gave already, else the failure. */
-    private static void failed(CompletableFuture<JsonObject> out, JsonObject done, Exception e) {
+    /** A queued read or write that failed: the acknowledgement a write gave already, else the failure. */
+    private static <T> void failed(CompletableFuture<T> out, T done, Exception e) {
         if (done != null) {
             out.complete(done);
         } else {
@@ -589,8 +604,12 @@ public final class HistoryRequests {
             // (A tag read that did not end by the request's deadline.)
             return error("timeout", "The tag provider did not answer in time.");
         }
-        if (e instanceof SecurityException) {
+        if (e instanceof Errors.Refused) {
             return error("forbidden", e.getMessage());
+        }
+        if (e instanceof SecurityException) {
+            // (The platform's: its text stays in the gateway log.)
+            return error("forbidden", Errors.logged(log, "The historian read was refused", e));
         }
         if (e instanceof HistoryService.Busy) {
             return error("busy", e.getMessage());
