@@ -1,6 +1,6 @@
 import { execFileSync } from 'child_process';
 import { Locator, Page } from '@playwright/test';
-import { expect, gatewayLogin, test } from './helpers';
+import { expect, gatewayLogin, openChart, test } from './helpers';
 
 // Services > PowerChart Ultra: the platform's resource grid, create wizard, edit drawer and
 // generated form on the configuration resource type.
@@ -548,4 +548,42 @@ test('gateway page: Switch Chart Storage confirms one Save only: a cancelled ref
             sql(`DROP TABLE IF EXISTS ${p}chart, ${p}owner, ${p}favourite`);
         }
     }
+});
+
+test('gateway page: an edit of a configuration tells the charts on it, and no other chart', async ({ page, browser }) => {
+    // (A chart on 'restricted' and one on 'default', each counting the configChanged events its session gets.)
+    const counted = async (route: string) => {
+        const p = await (await browser.newContext()).newPage();
+        const seen = { n: 0 };
+        p.on('websocket', (ws) => ws.on('framereceived', (f) => {
+            seen.n += (String(f.payload).match(/configChanged/g) || []).length;
+        }));
+        await openChart(p, route);
+        return { p, seen };
+    };
+    const restricted = await counted('/restricted');
+    const other = await counted('/trends');
+    await gatewayLogin(page);
+    const find = async () => (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/restricted`)).json;
+    const before = await find();
+    const was = before.config.maxExportPoints;
+    const put = async (value: unknown) => {
+        const now = await find();
+        const r = await api(page, 'PUT', `/data/api/v1/resources/${TYPE}`, [{
+            name: now.name, signature: now.signature, enabled: now.enabled, description: now.description,
+            config: { ...now.config, maxExportPoints: value }
+        }]);
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+    };
+    try {
+        await put(123_456);
+        await expect.poll(() => restricted.seen.n, { timeout: 20_000 }).toBeGreaterThan(0);
+        // (A moment for any event to the other chart to arrive too.)
+        await restricted.p.waitForTimeout(2000);
+        expect(other.seen.n).toBe(0);
+    } finally {
+        await put(was ?? null);
+    }
+    await restricted.p.context().close();
+    await other.p.context().close();
 });
