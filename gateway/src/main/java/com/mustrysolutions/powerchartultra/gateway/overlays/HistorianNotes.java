@@ -204,7 +204,10 @@ public final class HistorianNotes {
      * and the answer says so ({@link #KEPT}). Any other change reads the
      * note again: one a move or a removal on this gateway took away within that window (the
      * historian may list it still) is refused as gone ({@link #GONE}), one its historian does not
-     * have there as not there ({@link #NOT_THERE}), with nothing written. Then each write takes its
+     * have there as not there ({@link #NOT_THERE}), and one whose stored text is longer than
+     * {@link #MAX_TEXT} characters as one a chart cannot edit ({@link #TOO_LONG}; a move asked again
+     * reads the note at its old time again before its removal and keeps one that grew so meanwhile,
+     * {@link #LONG_KEPT}), with nothing written. Then each write takes its
      * place on the query threads, the tag's permissions and historian are read again
      * ({@code recheck}), and {@code guard} and the deadline asked right before it with nothing read
      * in between ({@link #written}).
@@ -239,7 +242,7 @@ public final class HistorianNotes {
                 // too, so nothing removes it meanwhile.)
                 return again(target, recheck, guard, one, wasId, noteTime, earlier, time, endTime, clean, stored);
             }
-            Annotation was = there(tag, one, wasId.toString(), noteTime);
+            Annotation was = editable(there(tag, one, wasId.toString(), noteTime));
             // (The note read: in the write's place the tag's permissions and historian read again, then
             // only the grant and the deadline before the write.)
             String type = typeKept(was.getType(), endTime != null);
@@ -268,6 +271,15 @@ public final class HistorianNotes {
             Saved kept = new Saved(earlier.id(), earlier.type(), KEPT);
             stored.accept(new Saved(earlier.id(), earlier.type(), null));
             return kept;
+        }
+        if (!moves.gone(one)) {
+            // (The note at its old time read again before its removal: one whose text grew past what
+            // a chart edits since the move was first asked is kept.)
+            Annotation old = found(target.tag(), wasId.toString(), wasTime);
+            if (old != null && tooLong(old)) {
+                stored.accept(new Saved(earlier.id(), earlier.type(), null));
+                return new Saved(earlier.id(), earlier.type(), LONG_KEPT);
+            }
         }
         return move(target, recheck, guard, one, wasId, wasTime, null, earlier.id(), earlier.type(), time, endTime,
             clean, stored);
@@ -370,6 +382,35 @@ public final class HistorianNotes {
         return was;
     }
 
+    /**
+     * The note as read in its turn, when a chart may change or remove it: not one whose text is longer
+     * than {@link #MAX_TEXT} characters (stored by a script or another tool), which a chart shows only
+     * in part and so would overwrite or remove unseen.
+     */
+    private static Annotation editable(Annotation was) {
+        if (tooLong(was)) {
+            throw new Errors.Invalid(TOO_LONG);
+        }
+        return was;
+    }
+
+    /** Whether a note's text is longer than a chart edits (and shows: it is then cut, {@code cut}). */
+    static boolean tooLong(Annotation a) {
+        return a.getData() != null && a.getData().length() > MAX_TEXT;
+    }
+
+    /** A change or removal of a note whose stored text is longer than a chart edits. */
+    static final String TOO_LONG = "This note's text is longer than " + MAX_TEXT + " characters (it was written "
+        + "elsewhere, by a script or another tool), so it cannot be changed or removed here: nothing was changed. "
+        + "Change it where it was written.";
+
+    /**
+     * A move asked again whose note at its old time now has a text longer than a chart edits: that
+     * note is kept beside the one at its new time.
+     */
+    static final String LONG_KEPT = "The note at its old time was kept: its text is now longer than " + MAX_TEXT
+        + " characters (changed elsewhere meanwhile), so it is not removed here. Read the notes again.";
+
     /** A change or removal of a note that a move or removal on this gateway took away. */
     static final String GONE = "This note was moved or removed meanwhile: nothing was changed. Read the notes "
         + "again.";
@@ -455,7 +496,7 @@ public final class HistorianNotes {
      * Removes the note {@code id} its tag's historian keeps at {@code time}: in the note's turn as a
      * change is made ({@link #change}), and in its original's when it is a recorded replacement, so
      * no move asked again removes that original meanwhile, the note read again (refused, nothing written, when it is
-     * gone or not there), then the write's place on the query threads taken, the tag's permissions
+     * gone or not there, or its text longer than a chart edits, {@link #TOO_LONG}), then the write's place on the query threads taken, the tag's permissions
      * and historian read again ({@code recheck}), and {@code guard} and the deadline right before
      * the write ({@link #written}).
      */
@@ -464,7 +505,7 @@ public final class HistorianNotes {
         UUID noteId = parseId(id);
         String one = NoteMoves.key(TagAccess.key(tag), noteId.toString());
         try (AutoCloseable turn = moves.enter(one, deadline)) {
-            there(tag, one, noteId.toString(), time);
+            editable(there(tag, one, noteId.toString(), time));
             Annotation a = removal(tag, noteId, time);
             check(written(target, recheck, guard, () -> store.store(List.of(a))));
             // (A change of it is refused as gone from now on, and no move asked again takes it as its
