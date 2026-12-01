@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ChartsNotAll, SearchNone } from '../component/SidePanel';
+import { ChartsNotAll } from '../component/SidePanel';
+import { SearchNone } from '../component/TagTree';
 
 const say = (query: string, complete: boolean, roots: string[] = []) =>
     renderToStaticMarkup(React.createElement(SearchNone, { query, complete, roots })).replace(/<[^>]+>/g, '').replace(/&quot;/g, '"');

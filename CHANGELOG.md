@@ -84,6 +84,25 @@ All notable changes to PowerChart Ultra. The format follows
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
+### Browser: review round 29
+
+- An export counts the rows of every bound pen it needs (numbers too, and the hidden inputs of its
+  calculations) against the 20,000,000 points a browser holds before it asks the gateway
+  anything; before, only their text was counted, and the historian's pages started from zero.
+- What the user may do with the saved chart on screen follows the newest asked of the chart list
+  and the check when the window gets the focus back: a check from before a role change that
+  answers after the list no longer brings Save and Share back. A switch of configuration starts
+  that order again.
+- The x-trace of a bar says it may include bad-quality values only when that bar's own period was
+  read from the historian's aggregates; a bar a refresh read whole no longer says so because an
+  older bar beside it was. The legend keeps the warning while any bar has it.
+- A change or removal of a historian note the gateway refuses (such as a note made longer than
+  1,000 characters meanwhile) keeps the dialog and its draft with the gateway's message, and the
+  chart reads its notes again, so the note shows as the historian holds it now.
+- The tag tree and search are their own part of the side panel (`TagTree`, `TagTreeLoader`), kept
+  while another tab shows. A folder closed while its children are read stays closed when they
+  come; before, their answer opened it again.
+
 ### Browser: review round 28
 
 - Historian notes the historian keeps no id for each show as their own note (before, all had one

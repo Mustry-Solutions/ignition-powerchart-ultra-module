@@ -308,14 +308,15 @@ export class OverlayLoader {
      * configuration are still the ones it was asked for. A change stored under a new id (a move)
      * replaces the note it was made from at once; unless the gateway says the move is not complete
      * (the note at its old time could not be removed): then both are shown, as both are stored, and
-     * that text is returned. Fails as the gateway says.
+     * that text is returned. Fails as the gateway says; a change it refused reads the notes again
+     * (refusedChange).
      */
     async saveNote(edit: HistorianNote | undefined, path: string, v: NoteText): Promise<string | null> {
         const mine = this.writeFor();
         const p = edit?.path ?? path;
         // (A change names the note's stored time: the gateway finds it there on its tag first.)
-        const r = await this.host.request<{ id: string; type?: string; incomplete?: string }>('notes.save', { path: p, id: edit?.id ?? '',
-            noteTime: edit?.time ?? 0, time: v.time, endTime: v.endTime ?? 0, text: v.text });
+        const r = await this.refusedChange(!!edit, mine, this.host.request<{ id: string; type?: string; incomplete?: string }>('notes.save', {
+            path: p, id: edit?.id ?? '', noteTime: edit?.time ?? 0, time: v.time, endTime: v.endTime ?? 0, text: v.text }));
         const incomplete = typeof r.incomplete === 'string' && r.incomplete ? r.incomplete : null;
         if (!mine()) return incomplete;
         // (The type the gateway stored: a type of a script's own stays that on a change.)
@@ -327,12 +328,27 @@ export class OverlayLoader {
 
     /**
      * Removes a note from its tag's historian, then from the chart at once (noteDeleted) while the
-     * chart and its configuration are still the ones it was asked for. Fails as the gateway says.
+     * chart and its configuration are still the ones it was asked for. Fails as the gateway says,
+     * and reads the notes again (refusedChange).
      */
     async deleteNote(n: HistorianNote): Promise<void> {
         const mine = this.writeFor();
-        await this.host.request('notes.delete', { path: n.path, id: n.id, time: n.time });
+        await this.refusedChange(true, mine, this.host.request('notes.delete', { path: n.path, id: n.id, time: n.time }));
         if (mine()) this.noteDeleted(n);
+    }
+
+    /**
+     * A change or removal of a stored note the gateway refused or that failed: the note may no
+     * longer be as the chart shows it (changed meanwhile, longer than a chart is sent, gone), so the
+     * notes are read again while the chart is still the one asked for, and the failure goes on.
+     */
+    private async refusedChange<T>(change: boolean, mine: () => boolean, write: Promise<T>): Promise<T> {
+        try {
+            return await write;
+        } catch (e) {
+            if (change && mine()) this.notesAgain();
+            throw e;
+        }
     }
 
     /** A note was deleted here: gone at once, and read again. */

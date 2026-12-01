@@ -471,7 +471,9 @@ Perspective session.
   - `bars.ts`: bars per period in words, where the latest period of a range ends on the
     gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still
     open, which replaces every kept bar ending after where it starts, `qualityMixed` and
-    `incomplete` kept only with the times they were said for (`mergeBars`, `barFlags`).
+    `incomplete` kept only with the times they were said for (`mergeBars`, `barFlags`), and what
+    was said of one bar's period alone, for its x-trace (`barFlagsAt`; the legend's word is the
+    pen's).
   - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`, a text value quoted as
     text, a number's exact digits a number, `Exact`; the xlsx without characters XML does not
     allow) and its size checks (points, cells, and the text values over the whole export,
@@ -597,7 +599,8 @@ Perspective session.
     `shownNotes`).
   - `SavedCharts.ts`: the same for saved charts and stars (list, open, save, delete, the order
     of their answers, star clicks kept across a reload; a clean display reads no list; the saved
-    chart on screen takes what the user may do with it from the list and a check, `withAccess`).
+    chart on screen takes what the user may do with it from the list and a check, `withAccess`,
+    the newest asked of either winning, for that chart as its generation shows it, `accessKey`).
   - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
     charts (Save, Save a copy, Rename, Share, Revert, Delete) and a saved chart found gone do on
     screen; each dialog keeps the chart it opened on (`Asked`), closes once that is no longer the
@@ -608,8 +611,9 @@ Perspective session.
     to a tag pen's historian or kept with the chart, remove; a change of a historian note that can
     no longer be stored there refused with why, its draft kept, `unsaved`); the dialog keeps the chart generation it
     opened on, closes once another chart is on screen (`changed`) and a submit of it is refused; a
-    write's answer closes or fails only the dialog that asked. The historian writes stay
-    `OverlayLoader`'s.
+    write's answer closes or fails only the dialog that asked, a refused one keeping its draft with
+    the gateway's message. The historian writes stay `OverlayLoader`'s (a change or removal it
+    refused reads the notes again, `refusedChange`).
   - `ConfigLink.ts`: a plain class with a host for the chart's configuration: the start (`init`,
     made again after the backoff), a switch of configuration (`switchConfiguration`, from a change
     of the `configuration` prop) and a `configChanged` event from the gateway (`gateway.ts`,
@@ -626,7 +630,8 @@ Perspective session.
     and its settings kept, and reads them again.
   - A switch of configuration (`ConfigLink.generation`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
-    opens again), and `SidePanel` starts its tag tree and search again (`treeGeneration`).
+    opens again), and `SidePanel` starts its tag tree and search again (`treeGeneration`,
+    `TagTreeLoader.restart`).
   - `ChartOutput.ts`: a plain class with a host for props.output: the range bindings read
     (`outputRange`, from as far back as a comparison needs), sampled while live (`liveStep`), held
     at an export's range (`capture`, `hold`, `release`; the export checks its bound pens against
@@ -647,8 +652,15 @@ Perspective session.
     View, Export and chart menus.
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
-  - `SidePanel.tsx`: the side panel's Tags (tree and search), Pens and Charts tabs (a list the
-    gateway cut says so, `ChartsNotAll`).
+  - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens and Charts
+    tabs (a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
+    is open, whichever tab shows.
+  - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
+    (what a search that found nothing says, `SearchNone`).
+  - `TagTreeLoader.ts`: a plain class for what they hold (roots, folders read and open, the query
+    and its results, a search once typing pauses): a folder closed while it is read stays closed
+    when its answer comes, one being read is not read twice, and nothing asked before a start
+    again (`restart`) or after the panel closed is shown.
   - `ChartCanvas.tsx`: the ECharts canvas and its pointer work (box zoom, pan, wheel, axis
     drag, traces, hover).
   - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
@@ -668,8 +680,9 @@ Perspective session.
     why), released also on failure; every column named once as it starts; stopped at once,
     `ExportCancelled`, when the chart switches configuration (`onSwitch`); its input (`exportRequest`: only the
     calculations the file needs, at most 20,000,000 calculated values); its reads (`readTags`,
-    with its read, file and text budgets, the text counted as pages arrive, the rows of every bound
-    pen the file needs first, hidden inputs of its calculations too, and calculated results after,
+    with its read, file and text budgets, the points and text counted as pages arrive, the rows of
+    every bound pen the file needs first (its points and text both, numbers too, before the gateway
+    is asked anything), hidden inputs of its calculations too, and calculated results after,
     all before the table is built) and its file (`runExport`).
   - `LegendHead.tsx`: the legend's head with the comparison and alarm lists, plain components
     the chart hands what they show.
