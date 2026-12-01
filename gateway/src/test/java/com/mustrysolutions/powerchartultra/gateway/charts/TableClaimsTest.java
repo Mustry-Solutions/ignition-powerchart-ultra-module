@@ -67,4 +67,24 @@ class TableClaimsTest {
         assertEquals("a\\%b\\\\c", TableClaims.escaped("a%b\\c", "\\"));
         assertEquals("pcu_owner", TableClaims.escaped("pcu_owner", ""));
     }
+
+    @Test
+    void aConfigurationsStandingIsWhatItsOwnerRowHolds() {
+        String key = "1d7f3c52-0b1e-4a8e-9b61-2f4c5d6e7a80";
+        assertEquals(TableClaims.Standing.NOT_ITS, TableClaims.standing(Optional.empty(), "plant", key));
+        assertEquals(TableClaims.Standing.KEYED,
+            TableClaims.standing(Optional.of(new TableClaims.Claim("Site", "id", key)), "plant", key));
+        // (Another key, whatever name it records, and any key for a configuration without one.)
+        assertEquals(TableClaims.Standing.NOT_ITS,
+            TableClaims.standing(Optional.of(new TableClaims.Claim("plant", "id", "other")), "plant", key));
+        assertEquals(TableClaims.Standing.NOT_ITS,
+            TableClaims.standing(Optional.of(new TableClaims.Claim("plant", "id", key)), "plant", null));
+        // From before keys: its exact name, its name in other letters, another name.
+        assertEquals(TableClaims.Standing.NAMED,
+            TableClaims.standing(Optional.of(new TableClaims.Claim("plant", "id")), "plant", key));
+        assertEquals(TableClaims.Standing.NAMED_OTHERWISE,
+            TableClaims.standing(Optional.of(new TableClaims.Claim("Plant", "id")), "plant", key));
+        assertEquals(TableClaims.Standing.NOT_ITS,
+            TableClaims.standing(Optional.of(new TableClaims.Claim("Lab", null)), "plant", key));
+    }
 }

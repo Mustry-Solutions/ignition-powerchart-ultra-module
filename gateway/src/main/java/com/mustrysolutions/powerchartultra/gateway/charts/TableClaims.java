@@ -179,6 +179,39 @@ public final class TableClaims {
         return name.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
     }
 
+    /**
+     * What a chart table's owner row, as stored now, says of the configuration {@code name} with the
+     * key {@code key} ({@link #standing}): read from the table each time it is asked, never remembered.
+     */
+    public enum Standing {
+        /** No claim of it: none, another key, or from before keys a name other than its own but for case. */
+        NOT_ITS,
+        /** Its key is recorded: it keeps its table through a rename. */
+        KEYED,
+        /** From before keys, its exact name: its key is not recorded there yet. */
+        NAMED,
+        /** From before keys, its name in other letters: its key is not recorded there. */
+        NAMED_OTHERWISE
+    }
+
+    /**
+     * The standing of the configuration {@code name} (its key {@code key}, null when it has none yet)
+     * by the claim {@code stored} as its owner row holds it now (empty: no claim).
+     */
+    public static Standing standing(Optional<Claim> stored, String name, String key) {
+        if (stored.isEmpty()) {
+            return Standing.NOT_ITS;
+        }
+        Claim c = stored.get();
+        if (c.key() != null) {
+            return c.key().equals(key) ? Standing.KEYED : Standing.NOT_ITS;
+        }
+        if (c.config().equals(name)) {
+            return Standing.NAMED;
+        }
+        return c.config().equalsIgnoreCase(name) ? Standing.NAMED_OTHERWISE : Standing.NOT_ITS;
+    }
+
     /** Whether {@code current} is the claim of the configuration {@code name} with the key {@code key}. */
     public static boolean ownClaim(Claim current, String name, String key) {
         if (current.key() != null) {

@@ -230,4 +230,72 @@ class TableOwnershipTest {
         ownership.recordKeys(now.get(), Set.of());
         assertEquals(PLANT_KEY, claim(db).orElseThrow().key());
     }
+
+    /**
+     * The background check of a running configuration's tables as the gateway makes it
+     * ({@code Configurations.checkTables}): its store claims the table, and what its owner row holds
+     * then is noted.
+     */
+    private static void backgroundCheck(TestDb db, TableOwnership ownership, Resource r,
+            java.util.function.Supplier<Inventory> records) throws Exception {
+        ownership.recorded(r.getResourceName(), Inventory.key(r), decoded(r).config(),
+            store(db, ownership, r, records).ensureSchema());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void anEnabledConfigurationWhoseClaimFromBeforeKeysHasItsNameInOtherLettersIsNotRenamedAfterItsCheck(TestDb db)
+            throws Exception {
+        // (Enabled "plant" on a table whose claim from before keys names "Plant": its store uses the
+        // table, the claim left as it is, since no record has that name exactly.)
+        oldSchema(db);
+        Resource plant = record("plant", PLANT_KEY, "plantDb", true);
+        java.util.concurrent.atomic.AtomicReference<Inventory> now = new java.util.concurrent.atomic.AtomicReference<>(
+            Inventory.of(List.of(plant), List.of(decoded(plant))));
+        TableOwnership ownership = new TableOwnership(name -> db.open(), db, () -> now.get().owners());
+        backgroundCheck(db, ownership, plant, now::get);
+        assertNull(claim(db).orElseThrow().key(), "the check succeeds without keying the claim");
+        // A rename to Site would leave the claim to a name no record has: refused with why, whatever
+        // the check found.
+        assertEquals(Optional.of("Not renamed: the chart table of 'plant' was claimed under the name 'Plant' before keys, "
+            + "which no configuration has exactly, so its key is not recorded there. Rename it to 'Plant' first: its key "
+            + "is then recorded, and it keeps its saved charts through any later rename."),
+            ownership.renameProblem("plant", "Site", PLANT_KEY, decoded(plant).config()));
+        // Renamed back to Plant, its next check records its key, and only then may it become Site.
+        assertEquals(Optional.empty(), ownership.renameProblem("plant", "Plant", PLANT_KEY, decoded(plant).config()));
+        Resource renamed = record("Plant", PLANT_KEY, "plantDb", true);
+        now.set(Inventory.of(List.of(renamed), List.of(decoded(renamed))));
+        backgroundCheck(db, ownership, renamed, now::get);
+        assertEquals(PLANT_KEY, claim(db).orElseThrow().key());
+        assertEquals(Optional.empty(), ownership.renameProblem("Plant", "Site", PLANT_KEY, decoded(renamed).config()));
+        // Site keeps its table and its charts: the claim holds its key.
+        Resource site = record("Site", PLANT_KEY, "plantDb", true);
+        now.set(Inventory.of(List.of(site), List.of(decoded(site))));
+        backgroundCheck(db, ownership, site, now::get);
+        TableClaims.Claim c = claim(db).orElseThrow();
+        assertEquals("Site", c.config());
+        assertEquals(PLANT_KEY, c.key());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aRenameReadsTheOwnerRowAgainWhateverAnEarlierCheckFound(TestDb db) throws Exception {
+        // (Plant's check found its key on its claim; then the owner table was restored from a backup
+        // taken before keys.)
+        oldSchema(db);
+        Resource plant = record("Plant", PLANT_KEY, "plantDb", true);
+        Resource twin = record("plant", "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b", "otherDb", false);
+        java.util.concurrent.atomic.AtomicReference<Inventory> now = new java.util.concurrent.atomic.AtomicReference<>(
+            Inventory.of(List.of(plant), List.of(decoded(plant))));
+        TableOwnership ownership = new TableOwnership(name -> db.open(), db, () -> now.get().owners());
+        backgroundCheck(db, ownership, plant, now::get);
+        assertEquals(PLANT_KEY, claim(db).orElseThrow().key());
+        db.exec("UPDATE pcu_owner SET config_key = NULL WHERE owner_slot = 1");
+        // (A record of its name but for case came meanwhile, so the claim cannot take its key now.)
+        now.set(Inventory.of(List.of(plant, twin), List.of(decoded(plant))));
+        assertTrue(ownership.renameProblem("Plant", "Site", PLANT_KEY, decoded(plant).config()).orElseThrow()
+            .startsWith("Not renamed: the chart table of 'Plant' was claimed under the name 'Plant' before keys, and the "
+                + "configurations 'Plant', 'plant' share that name"));
+        assertNull(claim(db).orElseThrow().key());
+    }
 }
