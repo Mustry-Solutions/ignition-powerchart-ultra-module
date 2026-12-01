@@ -15,6 +15,10 @@ All notable changes to PowerChart Ultra. The format follows
 - A live chart whose every pen the gateway refuses (outside the roots, not readable) no longer
   subscribes again every 20 seconds: the gateway sends no message for it, and the chart now
   expects none. A subscription that failed for now is still tried again.
+- A chart's history read that the gateway answered as busy, or that did not answer in time, is
+  read again after 10 seconds (then longer, up to a minute), also on a fixed range that never
+  loaded; before, only a live chart tried again and a fixed range stayed empty. The message says
+  it is trying again, and goes once the data comes.
 
 ### Gateway: review round 25
 

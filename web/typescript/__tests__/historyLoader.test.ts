@@ -22,7 +22,7 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
         chart: { start: T0 - span, end: T0, live: true }, data: {}, compare: {}, loading: 0, loaded: null
     };
     const sent: Sent[] = [];
-    const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0 };
+    const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0, recovered: 0 };
     let gen = 0;
     // (Deferred: updates wait to be committed together, as React batches them, their callbacks after.)
     const queued: Array<{ fn: (s: LoaderState) => Partial<LoaderState> | null; done?: () => void }> = [];
@@ -51,6 +51,7 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
         penName: (id) => id,
         toast: (t) => said.toasts.push(t),
         failed: (t) => said.failed.push(t),
+        recovered: () => { said.recovered++; },
         afterRead: () => { said.afterRead++; },
         covered: () => { said.covered++; }
     };
@@ -363,6 +364,64 @@ describe('history reads', () => {
         expect(h.ops('history')).toHaveLength(6);
         tick();
         expect(h.ops('history')).toHaveLength(7);
+    });
+
+    test('a whole read that did not come through (busy, timeout) is made again after the backoff, also on a fixed range never loaded; what it said goes once a read comes through', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 3 * 60 * MIN, end: T0 - 2 * 60 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[0].reject(Object.assign(new Error('The historian is busy.'), { code: 'busy' }));
+        await settle();
+        expect(h.said.failed).toEqual(['Could not load the data: The historian is busy. Trying again.']);
+        expect(h.state.loaded).toBeNull();
+        jest.advanceTimersByTime(9_999);
+        expect(h.ops('history')).toHaveLength(1);
+        jest.advanceTimersByTime(1 + 200);
+        expect(h.ops('history')).toHaveLength(2);
+        // No answer in time again: twice as long.
+        h.ops('history')[1].reject(Object.assign(new Error('The historian did not answer in time.'), { code: 'timeout' }));
+        await settle();
+        jest.advanceTimersByTime(19_999);
+        expect(h.ops('history')).toHaveLength(2);
+        jest.advanceTimersByTime(1 + 200);
+        expect(h.ops('history')).toHaveLength(3);
+        expect(h.said.recovered).toBe(0);
+        const third = h.ops('history')[2];
+        h.loader.onSeries(third.payload.seq, 'p1', raw([T0 - 150 * MIN], [7]));
+        third.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.v).toEqual([7]);
+        expect(h.said.recovered).toBe(1);
+        // Read: nothing more, and nothing more to take away.
+        jest.advanceTimersByTime(120_000);
+        h.loader.schedule(false);
+        expect(h.ops('history')).toHaveLength(3);
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[3].resolve({});
+        await settle();
+        expect(h.said.recovered).toBe(1);
+    });
+
+    test('a whole read refused is not made again on its own; one for another chart or range drops the read again owed', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 3 * 60 * MIN, end: T0 - 2 * 60 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[0].reject(Object.assign(new Error('Not allowed.'), { code: 'forbidden' }));
+        await settle();
+        expect(h.said.failed).toEqual(['Could not load the data: Not allowed.']);
+        jest.advanceTimersByTime(120_000);
+        expect(h.ops('history')).toHaveLength(1);
+        // Busy, then another chart before the wait is over: the read again is not made for it.
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[1].reject(Object.assign(new Error('busy'), { code: 'busy' }));
+        await settle();
+        h.nextChart();
+        jest.advanceTimersByTime(120_000);
+        expect(h.ops('history')).toHaveLength(2);
     });
 
     test('a fixed range whose read failed reads again when it changes', async () => {

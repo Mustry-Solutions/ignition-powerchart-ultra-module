@@ -944,6 +944,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         toast: (text) => this.toast(text)
     }, this.loadCount);
 
+    /** What the chart said when its history could not be read: taken away once a read comes through. */
+    private historyNotice: Notice | null = null;
+
     /** History, comparisons and live values: read and kept by the loader, written into this state. */
     private loader = new HistoryLoader({
         request: (op, payload) => this.request(op, payload),
@@ -957,7 +960,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return p ? this.facts().name(p) : id;
         },
         toast: (text) => this.toast(text),
-        failed: (text) => this.setState({ notice: { kind: 'error', text } }),
+        failed: (text) => {
+            const notice: Notice = { kind: 'error', text };
+            this.historyNotice = notice;
+            this.setState({ notice });
+        },
+        recovered: () => this.setState((s) => (s.notice && s.notice === this.historyNotice ? { notice: null } : null)),
         afterRead: () => this.overlays.afterRead(),
         covered: (end) => this.overlays.covered(end)
     }, this.loadCount);

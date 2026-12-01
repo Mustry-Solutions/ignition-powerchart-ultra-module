@@ -514,7 +514,9 @@ Perspective session.
     are drawn or held for a pen's history that is still on its way, `drawn`, held within
     `LIVE_HELD_PEN` points per pen and `LIVE_HELD_CHART` per chart, past which a pen's held values
     are dropped and read again as skipped ones, `boundHeld`; a live chart whose read failed waits 10 s and up to a minute before it reads
-    the same again; a pen the live subscription refused says so; a `truncated` live batch reads
+    the same again, and a whole read that said `busy` or `timeout` is made again after that wait
+    on a fixed range too, what the chart said of it taken away once a read comes through
+    (`recovered`); a pen the live subscription refused says so; a `truncated` live batch reads
     the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
     skipped are said once unless that read is raw and whole with values reaching across them,
     `skipped`, `holdsGap`; pens whose series said `busy` or `timeout`, or came not at all, are not
