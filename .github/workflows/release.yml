@@ -137,12 +137,13 @@ jobs:
             && echo "signature present (certificates.p7b + signatures.properties)" \
             || (echo "::error::.modl is not signed (missing certificates.p7b / signatures.properties)"; exit 1)
 
-      # The sample project as a ZIP that the gateway's project import takes as it is.
+      # The sample project as a ZIP that the gateway's project import takes as it is: the example
+      # views, without those only the e2e suite uses (ops/sample-zip.py).
       - name: Package the sample project
         id: sample
         run: |
           f="$PWD/build/PowerChart-Ultra-Sample-Project-${{ steps.ver.outputs.version }}.zip"
-          (cd sample/project && zip -qr -X "$f" .)
+          python3 ops/sample-zip.py "$f"
           unzip -l "$f" | grep -q 'project.json' || (echo "::error::sample ZIP has no project.json"; exit 1)
           echo "path=$f" >> "$GITHUB_OUTPUT"
 

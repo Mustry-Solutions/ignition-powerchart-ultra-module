@@ -24,6 +24,9 @@ All notable changes to PowerChart Ultra. The format follows
   else's private chart got its title, folder and owner back.
 - A `SecurityException` from the platform is told by a reference to the gateway log; only the
   module's own refusals go out with their text.
+- The release's sample project ZIP holds the example views only: `Late`, `LongText`, `Limited`,
+  `OwnRange`, `Pair`, `Pinned` and `Switch`, there for the end-to-end tests, stay in the
+  repository and are left out with their pages (`ops/sample-zip.py`).
 
 ### Gateway: review round 29
 
