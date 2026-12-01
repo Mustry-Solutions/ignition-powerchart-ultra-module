@@ -1,4 +1,4 @@
-import { expect, openChart, openTab, test } from './helpers';
+import { expect, needsTimescale, openChart, openTab, test } from './helpers';
 
 // Bars per period: one bar per hour (or day, ...), each the sum, average, ... of the values
 // stored in it, read from the historian on the gateway.
@@ -109,6 +109,7 @@ test('a comparison whose earlier bars could not be read for a pen says so beside
 // On the TimescaleDB historian, as on any other, bars within the pen's raw-read budget are read value
 // by value (a value a minute there): no count or share of good of its own decides what is read.
 test('bars on the TimescaleDB historian: every stored value read and counted, nothing said to be missing', async ({ page }) => {
+    needsTimescale();
     test.setTimeout(120_000);
     await openChart(page, '/timescale');
     await openTab(page, 'pens');
@@ -158,6 +159,7 @@ test('a text tag\'s bars count its stored values, and a sum of them says why not
 // The TimescaleDB historian answers no Count row for a range with nothing stored (a slice with
 // nothing in it has no row): an empty range, no bars, not a failure.
 test('bars of a range with nothing stored on the TimescaleDB historian are none, not a failure', async ({ page }) => {
+    needsTimescale();
     test.setTimeout(120_000);
     const start = Date.UTC(2024, 0, 10);
     const state = {
