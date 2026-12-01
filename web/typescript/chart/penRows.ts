@@ -57,6 +57,8 @@ export interface NoteRow {
     historian: boolean;
     /** From a binding on the view (batches and such): shown, not changed here. */
     readOnly?: boolean;
+    /** A historian note that cannot be changed here, whoever asks, and why (noteFixed). */
+    fixed?: string;
 }
 
 /** Which plot each pen is drawn in (1 = top), and the units on each plot, from the layout drawn. */
@@ -178,11 +180,48 @@ export function barSummary(d: PenData, view: BarView): NonNullable<PenRow['bars'
 
 /** A note from a pen's historian, as the notes list is handed it. */
 export interface HistorianNoteIn {
+    /** Its storage id; empty when the historian keeps none for it. */
     id: string;
     path: string;
+    type?: string;
     time: number;
     endTime?: number;
+    /** Its text, or the start of it when `cut`. */
     text: string;
+    /** The gateway sent only the start of its text: longer than a chart shows. */
+    cut?: boolean;
+}
+
+/**
+ * The keys the chart shows historian notes by, one per note in this order and each another:
+ * `h:` and its storage id; for a note the historian keeps no id for, `h~` and what it holds
+ * (tag, times, type, text), numbered when two hold the same.
+ */
+export function historianKeys(notes: HistorianNoteIn[]): string[] {
+    const seen = new Map<string, number>();
+    return notes.map((n) => {
+        if (n.id) return `h:${n.id}`;
+        const base = `h~${n.path.toLowerCase()}|${n.time}|${n.endTime ?? ''}|${n.type ?? ''}|${n.text}`;
+        const k = seen.get(base) ?? 0;
+        seen.set(base, k + 1);
+        return k ? `${base}#${k}` : base;
+    });
+}
+
+/**
+ * Why a historian note cannot be changed or removed here, whoever asks; null when it can be (by a
+ * user who may): one the historian keeps no id for cannot be named to it, and one cut short would
+ * be stored back without the rest of its text.
+ */
+export function noteFixed(n: Pick<HistorianNoteIn, 'id' | 'cut'>): string | null {
+    if (!n.id) return 'From the historian, which keeps no id for it: it cannot be changed or removed here.';
+    if (n.cut) return 'Longer than the chart shows: change it where it is stored.';
+    return null;
+}
+
+/** A historian note's text as the chart shows it: one cut short ends in an ellipsis. */
+export function noteText(n: Pick<HistorianNoteIn, 'text' | 'cut'>): string {
+    return n.cut && !n.text.endsWith('\u2026') ? `${n.text}\u2026` : n.text;
 }
 
 export interface NoteRowInput {
@@ -202,11 +241,12 @@ export interface NoteRowInput {
 /** The notes list: historian notes, the chart's own and a binding's, those that reach into the range. */
 export function noteRows(input: NoteRowInput): NoteRow[] {
     const { chart } = input;
+    const keys = historianKeys(input.historian);
     return [
-        ...input.historian.map((n) => {
+        ...input.historian.map((n, i) => {
             const pen = input.penOf(n);
-            return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? input.label(pen) : n.path,
-                color: pen?.color, historian: true };
+            return { id: keys[i], t: n.time, t2: n.endTime, text: noteText(n), pen: pen ? input.label(pen) : n.path,
+                color: pen?.color, historian: true, fixed: noteFixed(n) ?? undefined };
         }),
         ...input.own.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false })),
         // (Annotations from a binding, such as batches, are listed too; they are read only.)

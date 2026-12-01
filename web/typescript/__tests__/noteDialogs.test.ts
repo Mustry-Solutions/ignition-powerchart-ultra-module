@@ -24,7 +24,7 @@ function harness(o: { canNote?: boolean } = {}) {
     const state: NoteDialogState = { chart: defaultState(T0, 3_600_000), dialog: null, dialogBusy: false, dialogError: null, notice: null };
     const writes: Write[] = [];
     let gen = 0;
-    const canNote = o.canNote ?? true;
+    let canNote = o.canNote ?? true;
     const dialogs: NoteDialogs = new NoteDialogs({
         state: () => state,
         update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
@@ -41,7 +41,9 @@ function harness(o: { canNote?: boolean } = {}) {
     return {
         state, writes, dialogs,
         /** Another chart on screen: the generation moves on, and the component's update follows. */
-        show: () => { gen++; dialogs.changed(); }
+        show: () => { gen++; dialogs.changed(); },
+        /** The user may no longer store notes (a role or the configuration changed). */
+        revoke: () => { canNote = false; }
     };
 }
 
@@ -130,5 +132,49 @@ describe('the note dialog', () => {
         await removed;
         await settle();
         expect(h.state.dialog).toBeNull();
+    });
+
+    test('a change of a historian note refused once notes may no longer be stored keeps its draft and says why', async () => {
+        const h = harness();
+        const n = note('n1');
+        h.dialogs.openEdit(n);
+        const dialog = h.state.dialog;
+        h.revoke();
+        await h.dialogs.submit(values({ text: 'Filter changed again' }));
+        // Not written to the historian, and never made a note of the chart instead.
+        expect(h.writes).toEqual([]);
+        expect(h.state.chart.notes).toEqual([]);
+        expect(h.state.dialog).toBe(dialog);
+        expect(h.state.dialogBusy).toBe(false);
+        expect(h.state.dialogError).toBe('This note can no longer be saved: you may no longer change notes here.');
+        // Nor removed.
+        h.state.dialogError = null;
+        await h.dialogs.remove(n);
+        expect(h.writes).toEqual([]);
+        expect(h.state.dialogError).toMatch(/can no longer be saved/);
+        // A new note still falls back to the chart.
+        h.dialogs.openNew(T0 - 30_000, 'p1');
+        await h.dialogs.submit(values());
+        expect(h.state.chart.notes.map((x) => x.text)).toEqual(['Filter changed']);
+    });
+
+    test('a change of a historian note whose pen left the chart keeps its draft too', async () => {
+        const h = harness();
+        h.dialogs.openEdit(note('n1'));
+        await h.dialogs.submit(values({ penId: 'gone' }));
+        expect(h.writes).toEqual([]);
+        expect(h.state.chart.notes).toEqual([]);
+        expect(isNoteDialog(h.state.dialog)).toBe(true);
+        expect(h.state.dialogError).toBe('This note can no longer be saved: its pen is no longer on the chart.');
+    });
+
+    test('a historian note without a storage id, or cut short, is not opened to change', () => {
+        const h = harness();
+        h.dialogs.openEdit(note(''));
+        expect(h.state.dialog).toBeNull();
+        h.dialogs.openEdit({ ...note('n2'), cut: true });
+        expect(h.state.dialog).toBeNull();
+        h.dialogs.openEdit(note('n3'));
+        expect(isNoteDialog(h.state.dialog)).toBe(true);
     });
 });

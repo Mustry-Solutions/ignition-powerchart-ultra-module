@@ -506,16 +506,17 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {p.notes.slice().sort((a, b) => a.t - b.t).map((n) => (
                         <li key={n.id} data-testid="pcu-note-item">
                             <span className="pcu-notes__dot" style={{ background: n.color ?? '#52514e' }} aria-hidden="true" />
-                            <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote || n.readOnly}
-                                title={n.readOnly ? 'From the view (a binding): change it at its source'
+                            <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote || n.readOnly || !!n.fixed}
+                                title={n.readOnly ? 'From the view (a binding): change it at its source' : n.fixed ? n.fixed
                                     : n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian: you may not change notes here') : 'Kept with this chart'}
                                 onClick={() => p.onNoteOpen(n.id)}>
                                 <span className="pcu-notes__time">{formatLong(n.t, p.tz)}{n.t2 ? ` to ${formatLong(n.t2, p.tz)}` : ''}</span>
                                 <span className="pcu-notes__text">{n.text}</span>
                                 <span className="pcu-notes__pen">{n.pen || 'This chart'}</span>
                                 {/* (The reason in words, not a tooltip a finger cannot open.) */}
-                                {(n.readOnly || (n.historian && !p.canNote)) && <span className="pcu-notes__why" data-testid="pcu-note-why">
-                                    {n.readOnly ? 'Change it where the binding reads it' : p.signedIn ? 'From the historian: your role may not change it here' : 'From the historian: sign in to change notes'}</span>}
+                                {(n.readOnly || n.fixed || (n.historian && !p.canNote)) && <span className="pcu-notes__why" data-testid="pcu-note-why">
+                                    {n.readOnly ? 'Change it where the binding reads it' : n.fixed ? n.fixed
+                                        : p.signedIn ? 'From the historian: your role may not change it here' : 'From the historian: sign in to change notes'}</span>}
                             </button>
                             {!n.historian && !p.readOnly && <button type="button" className="pcu-icon" aria-label="Remove note" onClick={() => p.onNoteRemove(n.id)}>×</button>}
                         </li>
