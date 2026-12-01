@@ -44,9 +44,13 @@ export function compareShift(start: number, c: CompareOffset, tz = 'UTC'): numbe
     return start - shiftCalendar(start, c, -1, tz);
 }
 
-/** Earlier data moved forward onto the visible range by the shift it was read with (a bar's period end too). */
+/**
+ * Earlier data moved forward onto the visible range by the shift it was read with (a bar's period
+ * end too, and the times its bars' quality was said for, so barFlagsAt reads them at its bars).
+ */
 export function shiftForward(d: PenData, shift: number): PenData {
-    return { ...d, t: d.t.map((t) => t + shift), ...(d.ends ? { ends: d.ends.map((e) => e + shift) } : {}) };
+    return { ...d, t: d.t.map((t) => t + shift), ...(d.ends ? { ends: d.ends.map((e) => e + shift) } : {}),
+        ...(d.barFlags ? { barFlags: d.barFlags.map((f) => ({ ...f, from: f.from + shift, to: f.to + shift })) } : {}) };
 }
 
 /** A comparison's line per position on the chart: dashes that stay apart when lines cross. */

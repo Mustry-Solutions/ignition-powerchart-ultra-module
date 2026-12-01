@@ -144,25 +144,37 @@ export function laneHead(p: RenderPen, label: PenLabel, width: number, measure: 
     return { label: fitLabel(label, width - keyWidth(key) - 4, measure.bold).text, key, more: states.length - key.length };
 }
 
-/** A comparison whose earlier bars could not be read for some pens: said beside it in the legend's head. */
+/**
+ * A comparison whose earlier bars could not be read for some pens, or (`incomplete`) were read
+ * with periods left out (BARS_INCOMPLETE): said beside it in the legend's head, so a period left
+ * out never reads as one with no data.
+ */
 export interface CompareError {
     key: string;
     label: string;
     names: string;
     why: string;
+    incomplete?: boolean;
 }
 
 /**
  * The comparisons whose earlier bars failed for a visible bar pen, each with the pens' names and
- * the first error. Only bars read for the pen's setting and the comparison's shift count.
+ * the first error; then those whose earlier bars for a visible bar pen left periods out. Only bars
+ * read for the pen's setting and the comparison's shift count.
  */
 export function compareErrors(comparisons: Comparison[], pens: PenState[], compareBars: Record<string, Record<string, CompareBars>>,
     barsKey: (p: PenState) => string | null, name: (p: PenState) => string): CompareError[] {
-    return comparisons.flatMap((c) => {
-        const failed = pens.filter((p) => p.visible && barsKey(p) !== null).map((p) => ({ p, b: compareBars[c.key]?.[p.id] }))
-            .filter(({ p, b }) => b && b.error && b.spec === barsKey(p) && b.shift === c.shift);
-        return failed.length ? [{ key: c.key, label: c.label, names: failed.map(({ p }) => name(p)).join(', '), why: failed[0].b!.error!.message }] : [];
+    const read = (c: Comparison) => pens.filter((p) => p.visible && barsKey(p) !== null).map((p) => ({ p, b: compareBars[c.key]?.[p.id] }))
+        .filter(({ p, b }) => b && b.spec === barsKey(p) && b.shift === c.shift);
+    const failed = comparisons.flatMap((c) => {
+        const bad = read(c).filter(({ b }) => b!.error);
+        return bad.length ? [{ key: c.key, label: c.label, names: bad.map(({ p }) => name(p)).join(', '), why: bad[0].b!.error!.message }] : [];
     });
+    const incomplete = comparisons.flatMap((c) => {
+        const cut = read(c).filter(({ b }) => !b!.error && b!.data?.incomplete);
+        return cut.length ? [{ key: c.key, label: c.label, names: cut.map(({ p }) => name(p)).join(', '), why: BARS_INCOMPLETE, incomplete: true }] : [];
+    });
+    return [...failed, ...incomplete];
 }
 
 /**

@@ -1,4 +1,5 @@
 import { Comparison } from '../chart/compare';
+import { BARS_INCOMPLETE } from '../chart/bars';
 import { alarmPen, compareErrors, headComparisons, laneHead, LegendInput, legendPens, readoutRows } from '../chart/legend';
 import { PenLabel } from '../chart/names';
 import { RenderPen } from '../chart/options';
@@ -128,6 +129,16 @@ describe('the legend\'s head', () => {
         // Read for another shift (daylight saving time moved it) or setting: not said.
         expect(compareErrors([day], pens, { day: { f: { error: err, spec: 'bars f', shift: day.shift + H } } }, key, (p) => p.id)).toEqual([]);
         expect(compareErrors([day], pens, { day: { f: { error: err, spec: 'old', shift: day.shift } } }, key, (p) => p.id)).toEqual([]);
+    });
+
+    test('a comparison whose earlier bars left periods out says so, never like a period with no data', () => {
+        const day = cmp('day', 'Previous day', 24 * H);
+        const pens = [tag('f', '[default]Line1/Flow'), tag('g', '[default]Line1/Gas')];
+        const key = (p: PenState) => `bars ${p.id}`;
+        const bars = (incomplete: boolean) => ({ mode: 'agg' as const, t: [T0 - H], v: [1], ends: [T0], ...(incomplete ? { incomplete: true } : {}) });
+        const out = compareErrors([day], pens, { day: { f: { data: bars(true), spec: 'bars f', shift: day.shift },
+            g: { data: bars(false), spec: 'bars g', shift: day.shift } } }, key, (p) => p.id.toUpperCase());
+        expect(out).toEqual([{ key: 'day', label: 'Previous day', names: 'F', why: BARS_INCOMPLETE, incomplete: true }]);
     });
 });
 
