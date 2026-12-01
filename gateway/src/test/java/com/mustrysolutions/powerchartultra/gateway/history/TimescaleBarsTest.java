@@ -156,12 +156,14 @@ class TimescaleBarsTest {
     void noCountRowIsAnEmptyRangeOnlyOnAHistorianThatLeavesEmptySlicesOut() {
         HistoryService history = new HistoryService(historian.manager());
         add(DAY + 30 * 86_400_000L, 1, GOOD);
-        // (Over 40 days, two slices of a count; the first holds nothing and has no row.)
+        // (Over 40 days, two slices of a count; the first holds nothing and has no row, which the
+        // platform answers with no value and Bad_NotFound.)
         assertEquals(0, history.countPoints(TAG, DAY, DAY + H, HistorianType.TIMESCALEDB));
         assertEquals(1, history.countPoints(TAG, DAY, DAY + 40 * 86_400_000L, HistorianType.TIMESCALEDB));
-        // Of a historian nothing is known of, no row is a count it cannot give.
-        assertEquals(-1, history.countPoints(TAG, DAY, DAY + H, HistorianType.UNKNOWN));
-        assertEquals(-1, history.countPoints(TAG, DAY, DAY + H));
+        // Of a historian nothing is known of, that row is an empty slice, as the Core historian's
+        // for a text tag: a count of 0, after which the range is read raw all the same.
+        assertEquals(0, history.countPoints(TAG, DAY, DAY + H, HistorianType.UNKNOWN));
+        assertEquals(0, history.countPoints(TAG, DAY, DAY + H));
         assertTrue(HistorianType.TIMESCALEDB.omitsEmptySlices());
         assertFalse(HistorianType.CORE.omitsEmptySlices());
         assertFalse(HistorianType.UNKNOWN.omitsEmptySlices());
