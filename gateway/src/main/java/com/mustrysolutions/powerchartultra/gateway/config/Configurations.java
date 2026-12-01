@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.config;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -93,6 +94,17 @@ public final class Configurations {
             return Configurations.readRevision(config, invalid);
         }
 
+        /**
+         * Whether a chart is told the same of this as of {@code other}: the same name, settings and
+         * problem, saving on or off alike, valid or not alike. Its charts are told a configuration
+         * changed only when it is not ({@link ConfigurationChanges#changedNames}).
+         */
+        public boolean sameForCharts(Active other) {
+            return other != null && name.equals(other.name) && config.equals(other.config)
+                && Objects.equals(problem, other.problem) && (charts == null) == (other.charts == null)
+                && invalid == other.invalid;
+        }
+
         /** (A configuration that is not valid, a browse root that is no tag path: refused with why on every use, as before.) */
         @Override
         public PathRules pathRules() {
@@ -141,9 +153,12 @@ public final class Configurations {
         return changes;
     }
 
-    /** Replaces what runs under a name, only if it is {@code was} still; its charts told when it was. */
+    /**
+     * Replaces what runs under a name, only if it is {@code was} still; its charts told when it was
+     * and what they are told of it changed.
+     */
     private void replace(String key, Active was, Active now) {
-        if (active.replace(key, was, now)) {
+        if (active.replace(key, was, now) && !now.sameForCharts(was)) {
             changes.changed(Set.of(key));
         }
     }
@@ -313,26 +328,35 @@ public final class Configurations {
         });
         this.ambiguous = twice;
         Set<Active> built = Collections.newSetFromMap(new IdentityHashMap<>());
+        Map<String, Recovery> recovering = new HashMap<>();
         Map<String, String> keys = new HashMap<>();
+        Set<String> sharedBefore = sharingTables(before.values());
         for (DecodedResource<ChartConfiguration> r : inv.runnable()) {
             String name = r.name();
+            String lower = name.toLowerCase(Locale.ROOT);
             String key = Inventory.key(r.resource());
+            keys.put(lower, key);
             // (Switch Chart Storage is no setting: see clearSwitchTicks.)
             ChartConfiguration c = r.config().settled();
-            Active previous = active.get(name.toLowerCase(Locale.ROOT));
-            // Reused only when it works as configured (a configuration kept from saving, by a
-            // shared table say, is built again so it recovers once the cause is gone), under the
-            // same key (one given on upgrade is claimed with).
-            if (previous != null && previous.config().equals(c) && (previous.charts() != null || !c.savesCharts())
-                    && Objects.equals(builtKeys.get(name.toLowerCase(Locale.ROOT)), key)) {
-                next.put(name.toLowerCase(Locale.ROOT), previous);
-                keys.put(name.toLowerCase(Locale.ROOT), key);
+            Active previous = active.get(lower);
+            boolean same = previous != null && previous.config().equals(c) && Objects.equals(builtKeys.get(lower), key);
+            // Reused when it works as configured, under the same key (one given on upgrade is claimed with).
+            if (same && (previous.charts() != null || !c.savesCharts())) {
+                next.put(lower, previous);
                 continue;
             }
+            // A configuration kept from saving is built again, so it recovers once the cause is gone.
             Active a = build(name, key, c);
+            if (same && a.charts() != null && !sharedBefore.contains(lower)) {
+                // Kept by a chart table another configuration keeps, its settings and key the same: the
+                // one kept from saving runs on until the new one's tables check, which decides what
+                // runs (checkTables), so its charts are told only once what they are told changes.
+                recovering.put(lower, new Recovery(previous, a));
+                next.put(lower, previous);
+                continue;
+            }
             built.add(a);
-            next.put(name.toLowerCase(Locale.ROOT), a);
-            keys.put(name.toLowerCase(Locale.ROOT), key);
+            next.put(lower, a);
         }
         builtKeys.keySet().retainAll(keys.keySet());
         keys.forEach((n, k) -> {
@@ -344,13 +368,7 @@ public final class Configurations {
         });
         // Two configurations on one chart table would share charts under different admin
         // and save roles: neither stores charts until one of them changes. Nothing is moved.
-        Map<String, List<Active>> byTable = new HashMap<>();
-        for (Active a : next.values()) {
-            if (a.config().savesCharts()) {
-                byTable.computeIfAbsent(storageKey(a.config()), k -> new ArrayList<>()).add(a);
-            }
-        }
-        for (List<Active> same : byTable.values()) {
+        for (List<Active> same : byTable(next.values()).values()) {
             if (same.size() < 2) {
                 continue;
             }
@@ -368,17 +386,23 @@ public final class Configurations {
         // Replace entries one by one, never leaving the map empty while charts read it.
         active.keySet().retainAll(next.keySet());
         active.putAll(next);
-        // (Applied: the charts of each name whose configuration was replaced read it again.)
-        changes.changed(ConfigurationChanges.changedNames(before, next));
+        // (Applied: the charts of each name whose configuration they are told of changed read it again.)
+        changes.changed(ConfigurationChanges.changedNames(before, next, Active::sameForCharts));
         log.infof("%d PowerChart Ultra configuration(s) active: %s", active.size(),
             String.join(", ", active.values().stream().map(Active::name).sorted().toList()));
         // Tables are checked in the background, never on the platform's thread that hands over
         // the change: an unreachable database would hold it until the connection times out.
         for (Active a : next.values()) {
             if (built.contains(a) && a.charts() != null) {
-                executor().execute(() -> checkTables(a));
+                executor().execute(() -> checkTables(a, a));
             }
         }
+        recovering.forEach((lower, r) -> {
+            // (Not when it shares a table now: it stays kept from saving, with that problem.)
+            if (next.get(lower) == r.running()) {
+                executor().execute(() -> checkTables(r.rebuilt(), r.running()));
+            }
+        });
         // (A resource copied in or restored from an older backup can still carry its description
         // as an attribute.)
         List<DecodedResource<ChartConfiguration>> all = inv.decoded();
@@ -475,16 +499,66 @@ public final class Configurations {
      * configuration owns keeps it from saving; a database that fails is shown on the gateway page
      * and in the chart, and retried on the next use. Only if nothing replaced it meanwhile.
      */
-    private void checkTables(Active a) {
+    private void checkTables(Active a, Active running) {
         String key = a.name().toLowerCase(Locale.ROOT);
+        Exception failure = null;
         try {
             a.charts().ensureStorage();
             ownership.recorded(builtKeys.get(key), a.config());
         } catch (Exception e) {
-            log.warnf("Configuration '%s': %s", a.name(), e instanceof TableClaims.Owned ? e.getMessage()
-                : "tables could not be checked or created: " + e.getMessage());
-            replace(key, a, failedCheck(a, e));
+            failure = e;
         }
+        Active now = afterCheck(a, running, failure);
+        if (failure != null && now != null) {
+            log.warnf("Configuration '%s': %s", a.name(), failure instanceof TableClaims.Owned ? failure.getMessage()
+                : "tables could not be checked or created: " + failure.getMessage());
+        }
+        if (now != null) {
+            replace(key, running, now);
+        }
+    }
+
+    /**
+     * A configuration kept from saving built again with the same settings and key ({@code rebuilt}),
+     * while the one kept from saving runs on ({@code running}) until the new one's tables check.
+     */
+    private record Recovery(Active running, Active rebuilt) {}
+
+    /**
+     * What runs once the tables of {@code checked} were checked ({@code failure} null when they
+     * were in order), in place of {@code running} (itself, or the configuration kept from saving it
+     * was built again for); null when {@code running} stays: it is {@code checked} and in order, or
+     * {@code checked} failed as {@code running} was kept from saving, so its charts are told
+     * nothing.
+     */
+    static Active afterCheck(Active checked, Active running, Exception failure) {
+        if (failure == null) {
+            return checked == running ? null : checked;
+        }
+        Active failed = failedCheck(checked, failure);
+        return checked != running && failed.sameForCharts(running) ? null : failed;
+    }
+
+    /** The running configurations of each chart table, by its {@link #storageKey}. */
+    private static Map<String, List<Active>> byTable(Collection<Active> running) {
+        Map<String, List<Active>> byTable = new HashMap<>();
+        for (Active a : running) {
+            if (a.config().savesCharts()) {
+                byTable.computeIfAbsent(storageKey(a.config()), k -> new ArrayList<>()).add(a);
+            }
+        }
+        return byTable;
+    }
+
+    /** The names (lower case) of the running configurations that share a chart table with another. */
+    private static Set<String> sharingTables(Collection<Active> running) {
+        Set<String> out = new HashSet<>();
+        for (List<Active> same : byTable(running).values()) {
+            if (same.size() > 1) {
+                same.forEach(a -> out.add(a.name().toLowerCase(Locale.ROOT)));
+            }
+        }
+        return out;
     }
 
     /**

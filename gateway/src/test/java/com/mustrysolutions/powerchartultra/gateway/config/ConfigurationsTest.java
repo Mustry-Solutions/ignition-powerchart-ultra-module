@@ -219,6 +219,48 @@ class ConfigurationsTest {
         assertEquals("belongs to configuration 'Site'", off.problem());
     }
 
+    @Test
+    void aConfigurationKeptFromSavingIsReportedChangedOnlyWhenItsProblemOrSettingsChange() throws Exception {
+        Configurations.Active rebuilt = plant("db", null);
+        Configurations.Active kept = Configurations.failedCheck(rebuilt,
+            new TableClaims.Owned("belongs to configuration 'Site'"));
+        // Built again on another apply, its table still kept by Site: what runs stays, nothing to tell.
+        Configurations.Active again = plant("db", null);
+        assertEquals(null, Configurations.afterCheck(again, kept, new TableClaims.Owned("belongs to configuration 'Site'")));
+        // Kept for another reason now: that runs, and its charts are told.
+        Configurations.Active other = Configurations.afterCheck(again, kept,
+            new TableClaims.Owned("belongs to configuration 'Line2'"));
+        assertTrue(other != null && other.charts() == null && other.problem().contains("Line2"));
+        // Its database fails instead: that runs with its store, and is told.
+        Configurations.Active down = Configurations.afterCheck(again, kept, new java.sql.SQLException("down"));
+        assertTrue(down != null && down.charts() == again.charts() && down.problem().contains("down"), down.problem());
+        // Its table checks: it saves again, and is told.
+        assertTrue(Configurations.afterCheck(again, kept, null) == again);
+        // (A configuration checked as it runs: in order, it stays; failed, it is replaced as before.)
+        assertEquals(null, Configurations.afterCheck(rebuilt, rebuilt, null));
+        assertEquals("belongs to configuration 'Site'", Configurations.afterCheck(rebuilt, rebuilt,
+            new TableClaims.Owned("belongs to configuration 'Site'")).problem());
+
+        // What its charts are told: the same for the same settings, problem and saving; another otherwise.
+        assertTrue(kept.sameForCharts(Configurations.failedCheck(again,
+            new TableClaims.Owned("belongs to configuration 'Site'"))));
+        assertFalse(kept.sameForCharts(again), "saving on");
+        assertFalse(kept.sameForCharts(other), "another problem");
+        assertFalse(rebuilt.sameForCharts(plant("other", null)), "other settings");
+        assertFalse(kept.sameForCharts(Configurations.Active.invalid("Plant", kept.config(), kept.problem())),
+            "not valid");
+        assertTrue(rebuilt.sameForCharts(again), "another store on the same table");
+        assertFalse(rebuilt.sameForCharts(null));
+        // An apply reports only the names whose charts are told something else.
+        java.util.Map<String, Configurations.Active> before = java.util.Map.of("plant", kept, "line", rebuilt);
+        java.util.Map<String, Configurations.Active> same = java.util.Map.of("plant", Configurations.failedCheck(again,
+            new TableClaims.Owned("belongs to configuration 'Site'")), "line", rebuilt);
+        assertEquals(java.util.Set.of(), ConfigurationChanges.changedNames(before, same,
+            Configurations.Active::sameForCharts));
+        assertEquals(java.util.Set.of("plant", "line"), ConfigurationChanges.changedNames(before,
+            java.util.Map.of("plant", other), Configurations.Active::sameForCharts));
+    }
+
     // ----- a database check is kept only for the configuration it checked -----
 
     /** A configuration named Plant on {@code db}, with a chart store that is never used here. */
