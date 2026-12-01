@@ -24,7 +24,10 @@ import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
  *       below 192 are left out, an uncertain one counted); Sum, Minimum, Maximum and Average of
  *       every stored number, from UTC rollups for a slice of 5 minutes or more (each rollup in the
  *       slice its start falls in, a late value not in its rollup yet); a slice with nothing stored
- *       has no row, its Count's too, so a range with nothing stored has none (8.3.6, measured).</li>
+ *       has no row, its Count's too, so a range with nothing stored has none (8.3.6, measured).
+ *       A read of the Count alone comes through the platform as measured on 8.3.6: a row for every
+ *       slice, one the historian gave no row for with no value and {@code Bad_NotFound}, and a
+ *       value stored at the read's end itself left out.</li>
  *   <li>{@link Kind#CORE}, measured on 8.3.6: Count counts every sample, bad ones too, as Sum,
  *       Minimum, Maximum and SimpleAverage take them; PctGood a fraction, weighed by time; a slice
  *       with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075, Minimum 505, ...)
@@ -115,18 +118,20 @@ final class AggregatingHistorian {
     }
 
     /**
-     * A count of the range in {@code n} slices, the last one through {@code to}: on the TimescaleDB
-     * historian a slice with nothing stored has no row, so a range with nothing stored none at all.
+     * A count of the range in {@code n} slices, the last one through {@code to} (on the TimescaleDB
+     * historian up to {@code to}, left out): there a slice with nothing stored has no row, which
+     * the platform answers with a row of no value and {@code Bad_NotFound}.
      */
     private void counts(int n, long from, long to, StreamingDatasetWriter w) throws Exception {
         long slice = Math.max(1, (to - from) / n);
         w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, n);
         for (int k = 0; k < n; k++) {
             long b = from + k * slice;
-            long end = k == n - 1 ? to + 1 : b + slice;
+            long end = k < n - 1 ? b + slice : kind == Kind.TIMESCALEDB ? to : to + 1;
             long all = samples.stream().filter(s -> s.t() >= b && s.t() < end).count();
             long ok = samples.stream().filter(s -> s.t() >= b && s.t() < end && counted(s)).count();
             if (all == 0 && kind == Kind.TIMESCALEDB) {
+                w.write(new Object[] {new Date(b), null}, new QualityCode[] {QualityCode.Good, QualityCode.Bad_NotFound});
                 continue;
             }
             w.write(new Object[] {new Date(b), ok}, new QualityCode[] {QualityCode.Good, QualityCode.Good});
