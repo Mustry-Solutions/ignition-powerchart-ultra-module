@@ -288,17 +288,21 @@ seed_config_resources() {
 }
 
 # Wait until the sample project's setup script reports the demo users, tags and history
-# are in place (it writes the memory tag [default]PowerChartDemo/_SetupDone).
+# are in place (it writes the memory tag [default]PowerChartDemo/_SetupDone). With the
+# TimescaleDB historian staged, also its demo tags and history, which the script writes after.
 wait_for_demo() {
-  local tries="${1:-60}"
+  local tries="${1:-60}" ready="PowerChart demo ready"
+  if [[ -f "${MODULES_DIR}/TimescaleDB-Historian.modl" ]]; then
+    ready="PowerChart Timescale demo ready"
+  fi
   info "Waiting for the sample project to create demo users, tags and history ..."
   for ((i = 1; i <= tries; i++)); do
-    if docker logs "${CONTAINER_NAME}" 2>&1 | grep -q "PowerChart demo ready"; then
+    if docker logs "${CONTAINER_NAME}" 2>&1 | grep -q "${ready}"; then
       ok "Demo data ready."
       return 0
     fi
     sleep 5
   done
-  warn "The demo setup did not report ready after $((tries * 5))s. Check 'ops/logs.sh'."
+  warn "The demo setup did not report '${ready}' after $((tries * 5))s. Check 'ops/logs.sh'."
   return 1
 }

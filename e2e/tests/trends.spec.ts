@@ -225,7 +225,11 @@ test('pinned x-traces close together keep every value readable', async ({ page }
     await plot.click({ position: { x: width * 0.5 + 60, y: 150 }, modifiers: ['Alt'] });
     await expect(page.locator('.pcu-trace--pinned')).toHaveCount(3);
     await checkTraces(page, (await page.getByTestId('pcu-canvas').boundingBox())!.width + (await page.getByTestId('pcu-canvas').boundingBox())!.x);
-    // Moving the pointer over the chart leaves the pinned values where they are.
+    // Moving the pointer over the chart leaves the pinned values where they are. (Live paused first:
+    // a live hour moves on a pixel every few seconds, and the pinned values with it.)
+    await page.getByTestId('pcu-live').click();
+    await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.pcu-trace--pinned')).toHaveCount(3);
     const pinnedBoxes = () => page.locator('.pcu-trace--pinned .pcu-trace__box').evaluateAll((els) =>
         els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
     await page.mouse.move(1, 1);
