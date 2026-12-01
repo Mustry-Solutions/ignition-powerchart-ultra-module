@@ -7,6 +7,7 @@
  * The whole range moves by that one amount, both to read the earlier data and to draw it,
  * so the earlier range is always in order and maps back exactly. Pure.
  */
+import { isoTime } from './boundPens';
 import { formatBoxTime, formatValue, fromWallTime, MONTHS, wallTime } from './format';
 import { CompareOffset, compareShiftOk, MAX_COMPARE_SHIFT, MAX_COMPARISONS, MIN_COMPARE_SHIFT } from './state';
 import { GAP, PenData, Sample } from './series';
@@ -179,7 +180,7 @@ export function parseCompareTimes(raw: unknown): number[] {
     const out: number[] = [];
     for (const x of list) {
         const t = typeof x === 'number' ? x : typeof x === 'string' && x.trim()
-            ? (/^-?\d+$/.test(x.trim()) ? Number(x.trim()) : Date.parse(x.trim())) : NaN;
+            ? (/^-?\d+$/.test(x.trim()) ? Number(x.trim()) : isoTime(x.trim()) ?? NaN) : NaN;
         if (Number.isFinite(t) && Math.abs(t) < 8.64e15 && !out.includes(t)) out.push(t);
         if (out.length >= MAX_COMPARISONS) break;
     }

@@ -223,3 +223,11 @@ describe('a comparison pointed at in the legend', () => {
         expect(isCompareBox('p1', 0)).toBe(false);
     });
 });
+
+describe('compareTo text', () => {
+    test('read only as epoch ms or ISO 8601, never the browser\'s loose date reading', () => {
+        expect(parseCompareTimes(['2026-11-01T00:00:00Z', '1764000000000'])).toEqual([Date.UTC(2026, 10, 1), 1764000000000]);
+        // ('-5' and a label read as dates by Date.parse in Chromium; a day the calendar has not is no time.)
+        expect(parseCompareTimes(['- 5', 'last week', 'Tue, 01 Dec 2026 10:00:00 GMT', '2026-02-31'])).toEqual([]);
+    });
+});
