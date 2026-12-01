@@ -18,10 +18,14 @@ async function saveNew(page: Page, title: string, vis: 'private' | 'everyone'): 
     return page.url().split('#')[0].split('/').pop()!;
 }
 
-/** Opens one of the user's charts from the Charts tab. */
+/** Opens one of the user's charts from the Charts tab (one already on screen stays as it is). */
 async function openFromList(page: Page, id: string, title: string): Promise<void> {
     await openTab(page, 'charts');
-    await page.getByTestId('pcu-charts-mine').locator(`[data-testid=pcu-chart-item][data-id="${id}"]`).click();
+    const item = page.getByTestId('pcu-charts-mine').locator(`[data-testid=pcu-chart-item][data-id="${id}"]`);
+    // (A click on the chart on screen opens it again: it is replaced once the gateway answers, and a
+    // dialog opened before that closes with it. Its title is the same meanwhile, so nothing here
+    // could wait for that.)
+    if (!/\bpcu-chart--current\b/.test(await item.getAttribute('class') ?? '')) await item.click();
     await expect(page.getByTestId('pcu-title')).toContainText(title);
 }
 
