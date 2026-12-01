@@ -99,6 +99,47 @@ class WorkRequestsTest {
     }
 
     @Test
+    void aWriteStillRunningAtItsDeadlineSaysItMayHaveBeenMadeAndOneNotStartedSaysNothingWas() throws Exception {
+        ReadQueue queue = new ReadQueue(threads, ReadQueue.RUNNING);
+        WorkRequests work = new WorkRequests(queue, scheduler, System::currentTimeMillis);
+        Map<String, String> said = new ConcurrentHashMap<>();
+        java.util.function.Function<String, WorkRequests.Reply> told = id -> new WorkRequests.Reply() {
+            @Override
+            public void ok(JsonObject data) {
+                said.put(id, "ok");
+            }
+
+            @Override
+            public void error(String code, String message) {
+                said.put(id, code + ": " + message);
+            }
+        };
+        long start = System.currentTimeMillis();
+        // (Three saves whose chart database never answers: they hold the session's three places.)
+        for (int i = 0; i < 3; i++) {
+            work.submit(start + 300, "may be done", told.apply("save" + i), out -> {
+                try {
+                    userSource.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }, () -> false, out -> out.error("timeout", "not started"));
+        }
+        // (A fourth waits for a place until its deadline, the same: it never starts.)
+        work.submit(start + 300, "may be done", told.apply("waiting"), out -> out.ok(new JsonObject()), () -> false,
+            out -> out.error("timeout", "not started"));
+        long until = System.currentTimeMillis() + 5_000;
+        while (said.size() < 4 && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
+        for (int i = 0; i < 3; i++) {
+            assertEquals("timeout: may be done", said.get("save" + i));
+        }
+        assertTrue(said.get("waiting").startsWith("timeout: ") && !said.get("waiting").contains("may be done"),
+            said.get("waiting"));
+    }
+
+    @Test
     void aRequestAnsweredInTimeIsAnsweredOnceAndItsDeadlineSaysNothing() throws Exception {
         ReadQueue queue = new ReadQueue(threads, ReadQueue.RUNNING);
         WorkRequests work = new WorkRequests(queue, scheduler, System::currentTimeMillis);

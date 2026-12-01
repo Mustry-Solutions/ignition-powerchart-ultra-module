@@ -80,25 +80,37 @@ final class WorkRequests {
         this.clock = clock;
     }
 
-    /**
-     * Runs {@code run} on the queue, answered at {@code deadline} at the latest. Refused at once
-     * when the queue has no room (busy); once {@code gone} says so before it starts it never runs,
-     * and {@code dropped} says why (or nothing).
-     */
+    /** As below, its deadline's answer {@link #LATE}. */
     void submit(long deadline, Reply to, Consumer<Reply> run, BooleanSupplier gone, Consumer<Reply> dropped) {
+        submit(deadline, LATE, to, run, gone, dropped);
+    }
+
+    /**
+     * Runs {@code run} on the queue, answered at {@code deadline} at the latest, with a timeout that
+     * says {@code late} once the run has started ({@link #LATE} while it has not: it then never starts,
+     * and so a write in it never begins past its deadline). Refused at once when the queue has no room
+     * (busy); once {@code gone} says so before it starts it never runs, and {@code dropped} says why
+     * (or nothing).
+     */
+    void submit(long deadline, String late, Reply to, Consumer<Reply> run, BooleanSupplier gone,
+            Consumer<Reply> dropped) {
         Once once = new Once(to);
+        AtomicBoolean started = new AtomicBoolean();
         // (A millisecond past it: the queue gives back the places whose deadline has come.)
         long wait = Math.max(0, deadline - clock.getAsLong()) + 1;
         try {
             ScheduledFuture<?> timer = scheduler.schedule(() -> {
-                once.error("timeout", LATE);
+                once.error("timeout", started.get() ? late : LATE);
                 queue.tick();
             }, wait, TimeUnit.MILLISECONDS);
             once.answered = () -> timer.cancel(false);
         } catch (RejectedExecutionException e) {
             // (The module is stopping: the queue's own deadline still gives the place back.)
         }
-        queue.submit(() -> run.accept(once), () -> once.error("busy", BUSY),
+        queue.submit(() -> {
+            started.set(true);
+            run.accept(once);
+        }, () -> once.error("busy", BUSY),
             () -> gone.getAsBoolean() || clock.getAsLong() >= deadline, () -> dropped.accept(once), deadline);
     }
 }
