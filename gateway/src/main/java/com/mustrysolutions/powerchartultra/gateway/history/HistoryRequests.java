@@ -334,7 +334,9 @@ public final class HistoryRequests {
                     : error("timeout", "The historian did not answer in time.")), deadline);
         }
         // Once every pen is in, the tags of those read are read again in one pass under the
-        // session's levels then, waited for by no thread, before each is checked as it goes out.
+        // session's levels then, waited for by no thread, before each is checked as it goes out:
+        // by the request's own deadline (5 s at most), so a pass that cannot end by then answers
+        // the pens it was for as timed out.
         return whenAnswered(answers, deadline, new AtomicInteger()).thenCompose(v -> {
             List<TagRef> read = new ArrayList<>();
             synchronized (series) {
@@ -345,7 +347,7 @@ public final class HistoryRequests {
                 }
             }
             return ReadAuthorization.recheck(access, () -> access.rules().clearance(), read,
-                System.currentTimeMillis() + ReadAuthorization.CHECK_MS)
+                Math.min(deadline, System.currentTimeMillis() + ReadAuthorization.CHECK_MS))
                 .handle((pass, failed) -> barsAnswer(access, load, seq, start, until, pens, series, pass, failed));
         });
     }

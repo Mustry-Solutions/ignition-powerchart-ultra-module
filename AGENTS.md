@@ -292,8 +292,9 @@ Perspective session.
       levels then (`recheck`, waited for by no thread; on a read's own thread `afterRead`), then
       the configuration and session checked against it, reading nothing (`stillAllowed`).
     - `HistoryRequests`: a history or bars request from arrival to answer with its deadline and
-      checks (a bars answer's pens read again in one pass once all are in), and any other read on
-      the queue (`queued`).
+      checks (a bars answer's pens read again in one pass once all are in, by the request's own
+      deadline, its data a timeout when that pass cannot end by then), and any other read on the
+      queue (`queued`).
     - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
       work threads for saved charts, browse, search and tag info, each place given back once at
       its read's end or deadline (a chart that shuts down purges
@@ -735,7 +736,8 @@ Protocol:
   result holds for the levels it was read under (a read whose levels changed while it was pending is
   made again under the new ones), the final check refuses levels other than those, and an answer
   that waited (a bars answer for all its pens, a live batch) has its tags read again in one bounded
-  pass under the levels then (`recheck`, 5 s at most) before it goes out. Browse, search and tag
+  pass under the levels then (`recheck`, 5 s at most, for bars also by the request's deadline)
+  before it goes out. Browse, search and tag
   info before reading and
   after (browse and search: what they collected, in one read after all their other reads, by the
   request's deadline), with the same levels again right before the answer; a live subscription
