@@ -120,8 +120,15 @@ export class LiveSubscription {
         const gen = this.gen;
         this.host.request<LiveAnswer>('live', { loadId: this.count.loadId, gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
             .then((a) => {
+                if (gen !== this.gen || a?.applied === false) return;
                 // (The pens the gateway would not subscribe, of this generation as it was applied.)
-                if (gen === this.gen && a?.applied !== false && Array.isArray(a?.refused)) this.refused(a.refused, gen);
+                if (Array.isArray(a?.refused)) this.refused(a.refused, gen);
+                // Not one pen subscribed (every one refused): the gateway sends no message, so
+                // none is expected and the silence is not a lost connection.
+                if (a?.subscribed === 0 && this.expect) {
+                    this.expect = false;
+                    this.watchLive(false);
+                }
             }, (e) => {
                 if (gen !== this.gen) return;
                 // A refusal (too many pens, no configuration) says why and is not retried;

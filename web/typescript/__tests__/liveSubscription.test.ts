@@ -224,4 +224,42 @@ describe('message numbers and the heartbeat', () => {
         expect(h.told.lost).toBe(0);
         h.live.dispose();
     });
+
+    test('a subscription the gateway answers with no pen subscribed (every one refused) expects no message; a transient failure keeps its retry', async () => {
+        const h = harness();
+        h.live.sync([A], 1000);
+        h.sent[0].resolve({ gen: 1, applied: true, subscribed: 0, refused: ['p1'] });
+        await settle();
+        expect(h.told.refused).toEqual([['p1']]);
+        // The gateway sends nothing for it: the silence subscribes nothing again, and is no loss.
+        jest.advanceTimersByTime(10 * LIVE_LATE_MS);
+        expect(h.told.resubscribe).toBe(0);
+        h.live.heard(1);
+        expect(h.told.lost).toBe(0);
+        // A pen beside it that is subscribed: messages are expected again.
+        h.live.sync([A, B], 1000);
+        h.sent[1].resolve({ gen: 2, applied: true, subscribed: 1, refused: ['p1'] });
+        await settle();
+        jest.advanceTimersByTime(LIVE_LATE_MS + 5000);
+        expect(h.told.resubscribe).toBe(1);
+        h.live.dispose();
+        // An older generation's answer of none subscribed does not stop the watch of a newer one.
+        const o = harness();
+        o.live.sync([A], 1000);
+        o.live.sync([A, B], 1000);
+        o.sent[0].resolve({ gen: 1, applied: true, subscribed: 0, refused: ['p1'] });
+        await settle();
+        jest.advanceTimersByTime(LIVE_LATE_MS + 5000);
+        expect(o.told.resubscribe).toBe(1);
+        o.live.dispose();
+        // A subscription that failed for now (busy) is still tried again.
+        const f = harness();
+        f.live.sync([A], 1000);
+        f.sent[0].reject(Object.assign(new Error('busy'), { code: 'busy' }));
+        await settle();
+        expect(f.told.failed).toEqual([['p1']]);
+        jest.advanceTimersByTime(10_000);
+        expect(f.told.resubscribe).toBe(1);
+        f.live.dispose();
+    });
 });

@@ -527,8 +527,9 @@ Perspective session.
   - `LiveSubscription.ts`: a plain class for the live subscription that `HistoryLoader` hands
     the pens to subscribe: its generations and the pens a batch is for (`owns`), the numbered
     messages and their heartbeat (a number skipped or a silence past `LIVE_LATE_MS`: the history
-    is read again, `heard`), and subscribing again after a silence or a failure (10 s, then up to
-    a minute; a refusal is said and not retried).
+    is read again, `heard`; none expected once the gateway answers that no pen is subscribed),
+    and subscribing again after a silence or a failure (10 s, then up to a minute; a refusal is
+    said and not retried).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a stream's range
     wholly after now empty until it starts, nothing read; a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
