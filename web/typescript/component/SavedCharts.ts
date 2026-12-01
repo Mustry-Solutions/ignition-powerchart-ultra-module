@@ -300,6 +300,8 @@ export class SavedCharts {
             const value = await run();
             return { ok: true, value, current: current() };
         } catch (error) {
+            // (A write that ran out of time may still have been made: the list is read again, so it says.)
+            if (codeOf(error) === 'timeout') void this.load();
             return { ok: false, error, current: current() };
         }
     }
