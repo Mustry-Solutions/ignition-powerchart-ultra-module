@@ -210,9 +210,12 @@ Perspective session.
       owner's key recorded on a claim from before keys only by the exact name it records, which
       no other record shares but for case, `TableOwners.names`), for a running store, a disabled
       configuration (`recordKeys`) and a rename alike (`renameProblem`, over every record as
-      stored then and with the new name: refused while its table cannot be brought up to date or
-      keyed, while its name is shared but for case, or while the claim has it only in other
-      letters, unless the rename gives it back that name).
+      stored then and with the new name, by the owner row read again then on its own connection,
+      `TableClaims.standing`, never by what a check found before: refused while its table cannot be
+      brought up to date or keyed, while its name is shared but for case, or while the claim has it
+      only in other letters, unless the rename gives it back that name); a key noted as recorded
+      only once the owner row a store's check read holds it (`recorded`), which spares only
+      `recordKeys` a read.
     - `Rewrites`: the module's own changes to stored configurations, each written onto the latest
       revision only (`rewrite`): a key given once to a record without one (`giveKeys`), the
       description move on upgrade (`legacyDescription`), Switch Chart Storage cleared.
@@ -241,7 +244,9 @@ Perspective session.
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
       by its owner by `Names`; `Owned`; `exists`, the owner table by its exact name in the
-      connection's own catalog and schema); `TableOwnership` decides.
+      connection's own catalog and schema; `standing`, what the owner row as stored says of a
+      configuration: its key, its exact name, its name in other letters, or not its own);
+      `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
     - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
       read of the charts saved meanwhile (`Meanwhile`) and the statement budget (`Statements`,
@@ -272,7 +277,8 @@ Perspective session.
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
       (`Writer`); a line's slices its aggregates leave unsure told by their stored values within a
       budget (`settle`); the last value before a range by the historian's type (`lastBefore`: a
-      window with no Count row on a historian that `omitsEmptySlices` holds nothing, read no further).
+      window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
+      holds nothing, read no further; each window counted through its last millisecond, `lastIn`).
     - `Series`: one pen's points, columnar as they go to the browser, with their qualities (good,
       uncertain, bad, gap); a text value past `MAX_CHART_TEXT` (256) cut with its length and CRC-32
       (`chartText`) as it enters a chart's series, a history read's, a lane's slices or the live
@@ -1098,7 +1104,10 @@ Protocol:
   and the other Good codes below 192 are not counted, an Uncertain one is (a slice of only bad
   samples gives Count 0 and PctGood 0 beside a Sum and an Average of them, and a slice with nothing
   stored no row at all, its Count's too, so a range with nothing stored has no Count row, 8.3.6,
-  measured);
+  measured; through `TagHistoryManager` a read of the Count alone gets a row for every slice all
+  the same, one the historian gave no row for with no value and `Bad_NotFound`, a slice of only
+  bad samples `0.0` Good, and a value stored at the read's end itself is left out of its Count,
+  while a raw read includes it, 8.3.6, measured);
   Sum, Minimum, Maximum and Average of a slice of 5 minutes or more from its rollups (5-minute
   buckets under an hour, hours above), on UTC, each in the slice its start falls in, the slices
   starting at the read's start, and a rollup starting at the read's end as one slice more. A

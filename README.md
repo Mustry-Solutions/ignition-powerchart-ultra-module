@@ -335,8 +335,9 @@ enabled or disabled, also when its old name is given to a new configuration and 
 configuration reaches the same database through a second connection. Two records with one key (a
 configuration folder copied by hand) do not run, and the gateway page says why: delete the copy,
 or remove the `uuid` from its `resource.json` so it gets a key of its own. A rename first brings
-the configuration's chart table up to date and records its key there; while its database does not
-answer, the rename is refused with why, and the table stays its own. A table claimed before keys
+the configuration's chart table up to date and records its key there, reading the table again at
+every rename whatever the gateway found before; while its database does not answer, the rename is
+refused with why, and the table stays its own. A table claimed before keys
 takes a key only from the configuration of exactly the name it records: while another
 configuration has that name but for case, or none has it exactly, no key is written and the rename
 that would write it is refused, saying what to rename or delete first.
