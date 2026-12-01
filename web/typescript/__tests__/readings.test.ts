@@ -5,7 +5,8 @@ import { RenderPen } from '../chart/options';
 import {
     compareSample, compareValue, gapText, readAt, reading, ReadingContext, ReadingPen, readoutReading, sampleNote, traceView
 } from '../chart/readings';
-import { mergeBars } from '../chart/bars';
+import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, mergeBars } from '../chart/bars';
+import { shiftForward } from '../chart/compare';
 import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
 
 const MIN = 60_000;
@@ -205,6 +206,24 @@ describe('one reading for the x-trace and the phone readout', () => {
         expect(row.value).toBe(box('p1').value);
         expect(row.compare).toEqual([expect.objectContaining({ id: 'p1:cmp', when: 'Previous day', value: '8.0 m³/h', noReading: false })]);
         expect(readoutReading(mode, t, c, '[default]mode')).toMatchObject({ value: 'Cleaning', noReading: false });
+    });
+
+    test('an earlier bar made of the historian\'s own sums says so in its box and its readout row, of its own period only', () => {
+        // The current range raw; a day earlier above the raw budget: the bars of 10:00 to 11:00 a day
+        // earlier read whole, the later ones from aggregates (barFlags, as a refresh keeps them).
+        const day = 24 * H;
+        const at = [T0 - H - day, T0 - H / 2 - day];
+        const earlier = shiftForward({ mode: 'agg', t: at, v: [5, 6], ends: at.map((x) => x + H / 2), qualityMixed: true, incomplete: true,
+            barFlags: [{ from: T0 - H / 2 - day, to: T0 - day, qualityMixed: true, incomplete: true }] }, day);
+        const bars = pen({ mode: 'agg', t: [T0 - H, T0 - H / 2], v: [7, 8], ends: [T0 - H / 2, T0] }, {
+            style: 'bar', compare: [{ index: 0, label: 'Previous day', tag: '-1d', data: earlier, shift: day, source: 'preset' }] });
+        const c = ctx({}, { p1: { bound: false, unit: 'm³/h', bars: { every: 30, unit: 'minute', value: 'sum' } } });
+        const boxAt = (t: number) => traceView(t, true, [bars], layout, g, c, { label, phone: false }).boxes.find((b) => b.id === 'p1:cmp')!;
+        expect(boxAt(T0 - 10 * MIN).title).toContain(BARS_QUALITY_MIXED);
+        expect(boxAt(T0 - 10 * MIN).title).toContain(BARS_INCOMPLETE);
+        expect(boxAt(T0 - 50 * MIN).title).not.toContain(BARS_QUALITY_MIXED);
+        expect(readoutReading(bars, T0 - 10 * MIN, c, '[default]p1').compare![0].title).toContain(BARS_QUALITY_MIXED);
+        expect(readoutReading(bars, T0 - 50 * MIN, c, '[default]p1').compare![0].title).not.toContain(BARS_QUALITY_MIXED);
     });
 
     test('on a phone a step lane has no box (its state is in the readout); the readout keeps how it was read in the tooltip', () => {
