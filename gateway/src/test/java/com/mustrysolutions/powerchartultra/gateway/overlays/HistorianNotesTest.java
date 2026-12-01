@@ -455,6 +455,57 @@ class HistorianNotesTest {
         }
     }
 
+    /** A note's text replaced in the historian, as a script or another tool would (its id and times kept). */
+    private static void writtenElsewhere(FakeStore store, String id, String text) {
+        store.stored.replaceAll(x -> idOf(x).equals(id) ? Annotation.newBuilder().copy(x).data(text).build() : x);
+    }
+
+    @Test
+    void aNoteLongerThanAChartEditsIsNeitherChangedNorRemoved() throws Exception {
+        String longText = "x".repeat(HistorianNotes.MAX_TEXT + 1);
+        for (boolean upsert : new boolean[] {false, true}) {
+            FakeStore store = new FakeStore();
+            store.upsert = upsert;
+            HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
+            String id = notes.add(at(FLOW), null, 2000, null, "Short", SAME, ANY).id();
+            // (A script makes it longer after the chart read it, so the chart's editor shows the short text.)
+            writtenElsewhere(store, id, longText);
+            // A text edit, a move and a removal are refused, nothing written.
+            for (long to : new long[] {2000, 3000}) {
+                var e = assertThrows(Errors.Invalid.class,
+                    () -> notes.change(at(FLOW), id, 2000, to, null, "Edited", SAME, ANY, NO_ONE));
+                assertEquals(HistorianNotes.TOO_LONG, e.getMessage());
+            }
+            assertEquals(HistorianNotes.TOO_LONG, assertThrows(Errors.Invalid.class,
+                () -> notes.delete(at(FLOW), id, 2000, SAME, ANY)).getMessage());
+            assertEquals(1, store.stored.size(), "upsert " + upsert);
+            assertEquals(longText, store.stored.get(0).getData());
+            // (Exactly the most a chart edits: changed as before.)
+            writtenElsewhere(store, id, "y".repeat(HistorianNotes.MAX_TEXT));
+            notes.change(at(FLOW), id, 2000, 2000, null, "Edited", SAME, ANY, NO_ONE);
+            assertEquals("Edited", store.stored.get(0).getData());
+        }
+    }
+
+    @Test
+    void aMoveAskedAgainKeepsTheOldNoteWhenItsTextGrewPastWhatAChartEdits() throws Exception {
+        FakeStore store = new FakeStore();
+        NoteMoves moves = new NoteMoves(System::currentTimeMillis);
+        String[] was = {null};
+        HistorianNotes.Saved first = movedNotRemoved(store, moves, was);
+        // (Made longer elsewhere between the move and its retry.)
+        String longText = "z".repeat(HistorianNotes.MAX_TEXT + 1);
+        writtenElsewhere(store, was[0], longText);
+        HistorianNotes.Saved again = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE, moves)
+            .change(at(FLOW), was[0], 2000, 3000, null, "Moved", SAME, ANY, NO_ONE);
+        assertEquals(first.id(), again.id());
+        assertEquals(HistorianNotes.LONG_KEPT, again.incomplete());
+        // Both notes kept, the longer one as it was.
+        assertEquals(2, store.stored.size());
+        assertEquals(longText, store.stored.stream().filter(a -> idOf(a).equals(was[0])).findFirst().orElseThrow()
+            .getData());
+    }
+
     @Test
     void aMoveAskedAgainWhoseReplacementIsNoLongerListedKeepsTheOldNote() throws Exception {
         FakeStore store = new FakeStore();
