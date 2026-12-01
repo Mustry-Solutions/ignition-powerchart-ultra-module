@@ -4,7 +4,7 @@
  * now" jumps to the present and follows it. There is no separate realtime mode. Pure.
  */
 import { BAR_SETTLE_MS } from './bars';
-import { ChartState, DAY, defaultState, HOUR, PenLimitSource, penLimitNotice, withinPenLimit } from './state';
+import { ChartState, DAY, defaultState, HOUR, notesNotice, PenLimitSource, penLimitNotice, withinPenLimit } from './state';
 import { parseTime, RangeExpr, resolveRange, spanWords } from './timeRange';
 
 export const MIN_SPAN = 1000;
@@ -410,5 +410,7 @@ export function adaptNotice(source: PenLimitSource, snapshot: ChartState, adapte
         const max = spanWords(longestSpan(limits.maxRange));
         parts.push(`${what} ${spanWords(adapted.cutSpan)} and a chart here shows at most ${max}: it shows the last ${max}.`);
     }
+    const notes = notesNotice(source, snapshot.notes.length);
+    if (notes) parts.push(notes);
     return parts.length ? parts.join(' ') : null;
 }

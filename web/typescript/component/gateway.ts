@@ -5,6 +5,7 @@
  * says the configuration the chart uses was changed on the gateway: the chart reads it again.
  */
 import { AbstractUIElementStore, ComponentStoreDelegate, JsObject } from '@inductiveautomation/perspective-client';
+import { timeoutText } from './errors';
 
 export class GatewayError extends Error {
     constructor(public code: string, message: string) {
@@ -26,8 +27,6 @@ export type SeriesListener = (seq: number, key: string, series: unknown, loadId?
  */
 export const REQUEST_TIMEOUT_MS = 150_000;
 
-/** The saved-chart writes: one the browser stopped waiting for may still have been made on the gateway. */
-const WRITES = new Set(['charts.create', 'charts.update', 'charts.delete']);
 
 export class PowerChartDelegate extends ComponentStoreDelegate {
     private seq = 0;
@@ -45,9 +44,8 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
         return new Promise<T>((resolve, reject) => {
             const timer = window.setTimeout(() => {
                 this.pending.delete(id);
-                reject(new GatewayError('timeout', WRITES.has(op)
-                    ? 'The gateway did not answer in time: it may still have been made. Look at the Charts tab before you try again.'
-                    : 'The gateway did not answer in time.'));
+                // (A write may still have been made: errors.ts WRITES.)
+                reject(new GatewayError('timeout', timeoutText(op)));
             }, timeoutMs);
             this.pending.set(id, { resolve, reject, timer });
             try {

@@ -10,11 +10,19 @@
  * on their own.
  */
 import { Asked, lostChart, savedTarget, stillAsked } from '../chart/actions';
-import { ChartState } from '../chart/state';
+import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
 import { errorText } from './errors';
-import { SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
+import { isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
+
+/**
+ * What the chart says of a write that was made but whose chart this user can no longer open (the
+ * gateway's hidden answer): `done` ("Saved."), then that nothing of it is shown.
+ */
+export function hiddenWrite(done: string): string {
+    return `${done} You can no longer open that chart (your roles or the configuration changed), so what is on screen stays as an unsaved chart.`;
+}
 
 /** A dialog about the chart on screen as a saved chart, with the chart it was opened on. */
 export type SavedDialog =
@@ -139,15 +147,24 @@ export class SavedChartDialogs {
     private async saveExisting(): Promise<void> {
         const saved = this.host.state().saved!;
         const state = this.host.state().chart;
+        const refused = notesRefusal(state);
+        if (refused) {
+            this.host.update({ notice: { kind: 'error', text: `Not saved: ${refused}` } });
+            return;
+        }
         // (A second click while the first save is on its way is not sent again.)
         const r = await this.host.savedCharts.save(saved, state);
         if (!this.host.mounted() || !r) return;
         if (r.ok && !r.current) {
             // Another chart is on screen now: the reply belongs to the one that was saved.
-            this.host.toast('Saved.');
+            this.host.toast(isHidden(r.value) ? hiddenWrite('Saved.') : 'Saved.');
             void this.host.savedCharts.load();
         } else if (r.ok) {
             const next = r.value;
+            if (isHidden(next)) {
+                this.detach(hiddenWrite('Saved.'));
+                return;
+            }
             this.host.focusIntent(next.id);
             this.host.update({ saved: { ...next, state }, notice: null });
             this.host.toast('Saved.');
@@ -172,8 +189,13 @@ export class SavedChartDialogs {
         const saved = s.saved;
         const fresh = d.mode === 'save' || d.mode === 'copy';
         if (!fresh && !saved) return;
-        this.host.update({ dialogBusy: true, dialogError: null });
         const state = s.chart;
+        const refused = fresh ? notesRefusal(state) : null;
+        if (refused) {
+            this.host.update({ dialogBusy: false, dialogError: refused });
+            return;
+        }
+        this.host.update({ dialogBusy: true, dialogError: null });
         const r = fresh
             ? await this.host.savedCharts.create({ title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state })
             : await this.host.savedCharts.update(saved!, d.mode === 'rename'
@@ -187,20 +209,33 @@ export class SavedChartDialogs {
         if (r.ok && !r.current) {
             // Another chart is on screen now: the list shows what was done.
             this.host.update(close);
-            this.host.toast(fresh ? `${done} "${r.value.title}" is in the Charts tab.` : done);
+            this.host.toast(isHidden(r.value) ? hiddenWrite(done) : fresh ? `${done} "${r.value.title}" is in the Charts tab.` : done);
             void this.host.savedCharts.load();
             return;
         }
-        if (r.ok) {
+        if (r.ok && isHidden(r.value)) {
+            // Made, but nothing of it is shown: a new chart is not attached, and the saved chart on
+            // screen (renamed or shared) is no longer one this user can open.
+            this.host.update(close);
             if (fresh) {
-                const next = { ...r.value, state };
+                this.host.toast(hiddenWrite(done));
+                void this.host.savedCharts.load();
+            } else {
+                this.detach(hiddenWrite(done));
+            }
+            return;
+        }
+        if (r.ok) {
+            const value = r.value as SavedChart;
+            if (fresh) {
+                const next = { ...value, state };
                 this.host.focusIntent(next.id);
                 this.host.update({ ...close, saved: next, notice: null, history: emptyHistory(state) });
                 this.host.navigate(next.id, true);
                 this.host.fire('onChartSaved', { chartId: next.id, title: next.title });
             } else {
                 // Rename and share do not save the chart on screen: keep the saved state as it was.
-                this.host.update({ ...close, saved: { ...r.value, state: saved!.state } });
+                this.host.update({ ...close, saved: { ...value, state: saved!.state } });
             }
             this.host.toast(done);
             void this.host.savedCharts.load();
@@ -268,6 +303,18 @@ export class SavedChartDialogs {
     }
 
     // ----- gone -----
+
+    /**
+     * The saved chart on screen was written but can no longer be opened by this user: what is on
+     * screen stays, as an unsaved chart (its title, star and link go), and the toast says why.
+     */
+    private detach(text: string): void {
+        this.host.update({ saved: null, notice: null });
+        this.host.navigate(null, false);
+        this.host.scheduleUrl();
+        this.host.toast(text);
+        if (this.host.listsCharts()) void this.host.savedCharts.load();
+    }
 
     /**
      * The saved chart on screen was deleted (or unshared) by someone else: said as a link to it

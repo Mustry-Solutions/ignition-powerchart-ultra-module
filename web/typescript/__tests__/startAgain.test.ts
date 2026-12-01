@@ -1,4 +1,4 @@
-import { startAgain } from '../component/errors';
+import { startAgain, timeoutText, WRITES } from '../component/errors';
 
 /** A gateway's refusal as the delegate gives it (gateway.ts GatewayError: a message with its code). */
 class GatewayError extends Error {
@@ -25,5 +25,23 @@ describe('a start that failed', () => {
         expect(startAgain(new GatewayError('forbidden', 'Not allowed.'), 0)).toBeNull();
         expect(startAgain(new GatewayError('error', 'The request failed.'), 0)).toBeNull();
         expect(startAgain(new Error('no code'), 0)).toBeNull();
+    });
+});
+
+describe('a request the browser stopped waiting for (Fable, round 30)', () => {
+    test('a write says it may still have been made and where to look: saved charts and stars in the Charts tab, notes in the notes list', () => {
+        for (const op of ['charts.create', 'charts.update', 'charts.delete', 'charts.star']) {
+            expect(timeoutText(op)).toBe('The gateway did not answer in time: it may still have been made. Look at the Charts tab before you try again.');
+        }
+        for (const op of ['notes.save', 'notes.delete']) {
+            expect(timeoutText(op)).toBe('The gateway did not answer in time: it may still have been made. Look at the notes list before you try again.');
+        }
+        expect(Object.keys(WRITES).sort()).toEqual(['charts.create', 'charts.delete', 'charts.star', 'charts.update', 'notes.delete', 'notes.save']);
+    });
+
+    test('a read says only that it was not answered', () => {
+        for (const op of ['charts.list', 'charts.open', 'history', 'notes', 'toString', '__proto__']) {
+            expect(timeoutText(op)).toBe('The gateway did not answer in time.');
+        }
     });
 });

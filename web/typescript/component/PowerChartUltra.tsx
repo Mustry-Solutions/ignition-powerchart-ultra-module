@@ -1725,22 +1725,33 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /**
+     * The saved chart whose Share button takes the keyboard focus once it has drawn (focusIntent):
+     * read from the session once (undefined until then), null when there is none.
+     */
+    private pendingFocus: string | null | undefined = undefined;
+
+    /**
      * Where the keyboard focus goes once a saved chart has drawn: Share (Save is gone then). Kept in
      * the session too, for when saving a new chart opens its page and the component starts again.
      */
     private focusIntent(chartId: string) {
+        this.pendingFocus = chartId;
         try { window.sessionStorage.setItem('pcu-focus-share', chartId); } catch { /* private mode */ }
     }
 
     private applyFocusIntent() {
-        let id: string | null = null;
-        try { id = window.sessionStorage.getItem('pcu-focus-share'); } catch { return; }
+        if (this.pendingFocus === undefined) {
+            // (Once, from the session: a component started again by the page a new chart opens.)
+            try { this.pendingFocus = window.sessionStorage.getItem('pcu-focus-share'); } catch { this.pendingFocus = null; }
+        }
+        const id = this.pendingFocus;
         if (!id || this.state.saved?.id !== id) return;
         const root = this.wrapEl?.closest('.pcu');
         // Share; on a phone, where Share is first in the chart menu, that menu's button.
         const el = ['pcu-share', 'pcu-chart-menu'].map((id) => root?.querySelector<HTMLButtonElement>(`button[data-testid="${id}"]`))
             .find((b) => b && !b.disabled && b.offsetParent !== null);
         if (!el) return;
+        this.pendingFocus = null;
         try { window.sessionStorage.removeItem('pcu-focus-share'); } catch { /* private mode */ }
         // (Unless the user has already moved on to a field of their own.)
         const a = document.activeElement;

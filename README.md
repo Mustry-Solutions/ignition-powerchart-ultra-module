@@ -427,7 +427,18 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   opens it sees that it is shared with roles.
 - A title or folder path has at most 200 characters, and at most 255 bytes as
   stored (so fewer with accented letters or symbols). A chart's state is at most
-  60 kB as stored: many chart notes or many long tag paths make it grow.
+  60 kB as stored: many chart notes or many long tag paths make it grow. A chart
+  keeps at most 500 notes of its own: the note editor adds no more, and Save and
+  Save a copy refuse a chart with more and say how many to remove in the notes list.
+  A saved chart or a link with more (made before this limit, or by hand) opens with
+  all of them (up to 5,000) and says so, so no note is lost by opening and saving it.
+- A save, rename or share the gateway made but that you can no longer open (your
+  roles or the configuration changed meanwhile) shows nothing of that chart: a new
+  chart stays unsaved, and the saved chart on screen stays as an unsaved chart. A
+  toast says it was done.
+- A save, rename, share, delete or star, or a note added, changed or removed, that
+  the browser stopped waiting for may still have been made: it says so and where to
+  look (the Charts tab, the notes list) before you try again, and reads that list again.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
@@ -648,7 +659,7 @@ times… or from Chart settings.
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
 | `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text and `color` a colour, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
-| `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rrggbb`, `rgb()`, `rgba()` or a colour's name), else the default. |
+| `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name), else the default. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
@@ -1024,7 +1035,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `name` | no | Shown in the legend, x-trace and export. Default: the id. |
 | `unit` | no | Engineering unit; pens with the same unit share an axis. |
 | `format` | no | Number format such as `#,##0.0`, `0.00`, `0.0%`. |
-| `color` | no | A colour: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name. Default (also for anything else): the next palette colour. |
+| `color` | no | A colour: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name. Default (also for anything else): the next palette colour. |
 | `visible` | no | Default `true`: on the chart when it opens. `false`: it waits in the side panel under *Bound pens*. |
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |

@@ -1,5 +1,5 @@
 import { encodeStateForTest } from './state';
-import { SESSION, chartAction, expect, expressionMode, fromText, openChart, plots, preset, sessionAs, setRange, signIn, test, toggleTag, unique } from './helpers';
+import { SESSION, chartAction, expect, expressionMode, fromText, openChart, openTab, plots, preset, sessionAs, setRange, signIn, test, toggleTag, unique } from './helpers';
 
 test('an unsaved chart travels as a link', async ({ page, browser }) => {
     await openChart(page);
@@ -231,4 +231,44 @@ test('a typed start to now (one-digit hour, month and day) keeps its fixed start
     await other.page.goto(link);
     await check(other.page);
     await other.context.close();
+});
+
+test('a link with more notes than a chart saves opens with all of them and says so; Save asks for one fewer first', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const now = Date.now();
+    const notes = Array.from({ length: 501 }, (_, i) => ({ t: now - 60_000 - i * 5000, text: `Note ${i}` }));
+    const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: '[default]PowerChartDemo/Tank/Level' }],
+        start: now - 3_600_000, end: now, live: false, notes };
+    const link = `${SESSION}/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`;
+    const { context, page } = await sessionAs(browser, 'alice');
+    await page.goto(link);
+    await expect(page.getByTestId('pcu-notice')).toContainText(
+        'This link has 501 notes, and a chart saves at most 500: remove 1 in the notes list to save it.', { timeout: 30_000 });
+    await openTab(page, 'pens');
+    // (The chart's own notes: those it can remove; the demo's historian may have notes there too.)
+    const own = page.getByTestId('pcu-notes').getByRole('button', { name: 'Remove note' });
+    await expect(own).toHaveCount(501);
+    // Save refuses the chart as it is, and the dialog says why.
+    await page.getByTestId('pcu-save').click();
+    const title = unique('Notes');
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByRole('alert')).toContainText('This chart has 501 notes and a chart saves at most 500');
+    await page.keyboard.press('Escape');
+    // One note fewer saves, and the saved chart opens again with all 500.
+    await own.first().click();
+    await expect(own).toHaveCount(500);
+    await page.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-title')).toContainText(title);
+    await expect(page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    await page.reload();
+    await expect(page.getByTestId('pcu-title')).toContainText(title, { timeout: 60_000 });
+    await openTab(page, 'pens');
+    await expect(own).toHaveCount(500);
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('Chart deleted');
+    await context.close();
 });
