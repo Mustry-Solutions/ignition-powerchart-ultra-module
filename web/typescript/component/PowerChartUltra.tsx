@@ -5,7 +5,7 @@ import {
 import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
-import { BoundPenDef, parseAnnotations, parseBoundPens } from '../chart/boundPens';
+import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
     compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
@@ -33,7 +33,7 @@ import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
     ChartState, HOUR, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
-    penLimit, PenLimitSource, PenState, sameChart, viewPen
+    Note, penLimit, PenLimitSource, PenState, sameChart, viewPen
 } from '../chart/state';
 import {
     adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
@@ -749,6 +749,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private notesCache: { key: unknown[]; value: ShownNotes } = { key: [], value: shownNotes(false, { historian: [], own: [], bound: [] }, []) };
 
+    private annotationsCache: { raw: unknown; notes: Note[] } = { raw: undefined, notes: [] };
+
+    /** The binding's annotations shown over the chart's range (at most `MAX_BOUND_NOTES`, `boundNotesIn`). */
+    private boundNotes(): { notes: Note[]; truncated: boolean } {
+        const raw = this.props.props.annotations;
+        if (raw !== this.annotationsCache.raw) this.annotationsCache = { raw, notes: parseAnnotations(raw) };
+        const { chart } = this.state;
+        return boundNotesIn(this.annotationsCache.notes, chart.start, chart.end);
+    }
+
     /**
      * The notes on screen, the one set the plot, the note flags and the notes list are made from:
      * the historians', the chart's own and a binding's annotations, none while Notes is off (the
@@ -756,10 +766,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private shownNotes(): ShownNotes {
         const s = this.state;
-        const raw = this.props.props.annotations;
-        const key = [s.showNotes, s.hnotes, s.chart.notes, raw, s.chart.pens];
+        const bound = this.boundNotes().notes;
+        const key = [s.showNotes, s.hnotes, s.chart.notes, bound, s.chart.pens];
         if (key.every((k, i) => k === this.notesCache.key[i])) return this.notesCache.value;
-        const value = shownNotes(s.showNotes, { historian: s.hnotes, own: s.chart.notes, bound: parseAnnotations(raw) }, s.chart.pens);
+        const value = shownNotes(s.showNotes, { historian: s.hnotes, own: s.chart.notes, bound }, s.chart.pens);
         this.notesCache = { key, value };
         return value;
     }
@@ -1915,7 +1925,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 },
                 show: (a: number, b: number, active: boolean) => this.showPeriod(a, b, active)
             } : null;
-        const notes = s.notesError && s.showNotes && !clean ? { error: s.notesError } : s.notesTruncated && s.showNotes && !clean ? 'truncated' as const : null;
+        const notes = s.notesError && s.showNotes && !clean ? { error: s.notesError } : (s.notesTruncated || this.boundNotes().truncated) && s.showNotes && !clean ? 'truncated' as const : null;
         const head = { comparisons: visible ? comparisons : [], compareErrors: failed, alarms, notes };
         if (!headShows(head)) return null;
         return <LegendHead {...head} shown={shown} what={what} tz={this.tz} focusRef={this.focusOnOpen}
