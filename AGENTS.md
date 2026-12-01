@@ -575,6 +575,12 @@ Perspective session.
     opened on, closes once another chart is on screen (`changed`) and a submit of it is refused; a
     write's answer closes or fails only the dialog that asked. The historian writes stay
     `OverlayLoader`'s.
+  - A `configChanged` event from the gateway (`gateway.ts`, `onConfigChanged`) reads the
+    configuration again (`init`) and takes it in place (`PowerChartUltra.configChanged`): the
+    user's permissions, its problem, its limits (the chart on screen cut only when it no longer
+    fits, `chart/timeModel.ts` `adaptOnScreen`), state colours, alarms and the saved charts' list;
+    one that came or went, or whose chart table changed (`chartTable` when the gateway names it,
+    else whether it saves charts), is a switch of configuration (`chart/actions.ts` `configChange`).
   - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
     opens again), and `SidePanel` starts its tag tree and search again on the same generation.

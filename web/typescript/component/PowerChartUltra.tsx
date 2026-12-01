@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actions';
+import { chartActions, configChange, configProblem, openRefused, startNotice, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
@@ -36,7 +36,7 @@ import {
     Note, penLimit, PenLimitSource, PenState, sameChart, viewPen
 } from '../chart/state';
 import {
-    adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
+    adaptChart, adaptNotice, adaptOnScreen, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
     pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, viewBlank, zoom, zoomOut
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
@@ -68,6 +68,8 @@ interface ConfigInfo {
     name: string;
     exists: boolean;
     savesCharts: boolean;
+    /** The chart table configured, as an opaque text (null: none; see configChange). */
+    chartTable?: string | null;
     problem?: string;
     /** The configuration's limits; null: no limit (pens: the gateway's limit, see penLimit). */
     maxPens: number | null;
@@ -297,7 +299,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
             this.unsubscribe.push(d.onLive((s, g, r, f, n, l) => this.loader.onLive(s, g, r, f, n, l)),
-                d.onSeries((seq, key, s, loadId) => this.loader.onSeries(seq, key, s, loadId)));
+                d.onSeries((seq, key, s, loadId) => this.loader.onSeries(seq, key, s, loadId)),
+                d.onConfigChanged(() => void this.configChanged()));
         }
         window.addEventListener('hashchange', this.address.onHashChange);
         window.addEventListener('popstate', this.address.onPopState);
@@ -402,6 +405,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.futureTicker);
         window.clearInterval(this.limitsTicker);
         window.clearTimeout(this.startTimer);
+        window.clearTimeout(this.configTimer);
         this.areaObserver?.disconnect();
         this.loader.dispose();
         this.bars.dispose();
@@ -677,6 +681,75 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             ? { dialog: null, dialogBusy: false, dialogError: null, pointPen: null } : null));
     }
 
+    /** What the chart said of its configuration's problem (start, configChanged), while it says it. */
+    private configNotice: Notice | null = null;
+    /** Counts the reads of the configuration after the gateway said it changed: only the newest is taken. */
+    private configReads = 0;
+    private configTimer = 0;
+    private configFailures = 0;
+
+    /**
+     * The gateway says the configuration the chart uses changed (`configChanged`): its init is read
+     * again and taken in place (configChange): the user's permissions, the configuration's problem,
+     * its limits (the chart on screen cut only when it no longer fits, adaptOnScreen, and said),
+     * state colours, alarms and the saved charts' list, the chart on screen kept. A configuration
+     * that came or went, or whose chart table changed, is taken as a switch of configuration. A
+     * chart still starting starts again; a read that did not come through is made again after the
+     * backoff.
+     */
+    private async configChanged(): Promise<void> {
+        if (!this.mounted) return;
+        window.clearTimeout(this.configTimer);
+        if (this.state.phase !== 'ready') {
+            this.switchConfiguration();
+            return;
+        }
+        const configGen = this.configGen;
+        const read = ++this.configReads;
+        const current = () => this.mounted && configGen === this.configGen && read === this.configReads;
+        let init: { user: Me; configuration: ConfigInfo };
+        try {
+            init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
+        } catch (e) {
+            if (!current()) return;
+            const again = startAgain(e, this.configFailures);
+            if (again) {
+                this.configFailures++;
+                this.configTimer = window.setTimeout(() => void this.configChanged(), again.wait);
+            }
+            return;
+        }
+        if (!current()) return;
+        this.configFailures = 0;
+        const before = this.state.config;
+        const config = init.configuration;
+        if (configChange(before, config) === 'switch') {
+            this.switchConfiguration();
+            return;
+        }
+        const problem = configProblem(config);
+        const configNotice: Notice | null = problem ? { kind: 'error', text: problem } : null;
+        const limits = this.limitsOf(config);
+        const shown = this.state.chart;
+        const cut = adaptOnScreen(shown, limits, Date.now());
+        const cutText = cut ? adaptNotice('chart', shown, cut, limits) : null;
+        const said = this.configNotice;
+        this.configNotice = configNotice;
+        this.setState((s) => {
+            // (A problem of the configuration is said first; what was cut of the chart after. A notice
+            // of something else stays, unless one of these replaces it.)
+            const notice = configNotice ?? (cutText ? { kind: 'info' as const, text: cutText } : s.notice === said ? null : s.notice);
+            return { user: init.user, config, notice, ...(cut && s.chart === shown ? { chart: cut.state } : {}) } as Pick<State, 'user' | 'config' | 'notice' | 'chart'>;
+        }, () => {
+            if (!this.mounted) return;
+            if (before?.alarms !== config.alarms) this.overlays.alarmsSwitched();
+            // (Its limits may allow more or less: what is read follows the configuration now.)
+            this.scheduleQuery(false);
+            this.scheduleBars(false);
+            if (this.listsCharts()) void this.savedCharts.load();
+        });
+    }
+
     /** Starts in a row that did not come through, for the backoff, and the start made again after it. */
     private startFailures = 0;
     private startTimer = 0;
@@ -691,8 +764,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
             if (!current()) return;
             config = init.configuration;
-            configNotice = !config.exists || config.problem
-                ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
+            const problem = configProblem(config);
+            configNotice = problem ? { kind: 'error', text: problem } : null;
+            this.configNotice = configNotice;
             this.setState({ user: init.user, config, notice: configNotice });
         } catch (e) {
             if (!current()) return;

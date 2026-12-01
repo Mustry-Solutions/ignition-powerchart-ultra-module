@@ -1,7 +1,7 @@
 import { ChartState, defaultState } from '../chart/state';
 import { formatInput } from '../chart/format';
 import {
-    adaptChart, adaptNotice, EARLIEST, emptyHistory, finalReadDue, followClock, goToNow, keptRange, LATEST, MAX_SPAN, pan, parseSpan,
+    adaptChart, adaptNotice, adaptOnScreen, EARLIEST, emptyHistory, finalReadDue, followClock, goToNow, keptRange, LATEST, MAX_SPAN, pan, parseSpan,
     pickRange, popHistory, pushHistory, restore, setLive, setRange, shiftHalf, tick, zoom, zoomOut
 } from '../chart/timeModel';
 import { resolveRange } from '../chart/timeRange';
@@ -191,6 +191,21 @@ describe('a chart snapshot opened under the configuration now', () => {
         // (An expression that no longer reads keeps the range it had.)
         const bad = adaptChart(saved({ start: NOW - 2 * H, end: NOW - H, live: false, expr: { from: 'now-x', to: 'now' } }), rules(20, D), NOW);
         expect([bad.state.start, bad.state.end, bad.state.expr]).toEqual([NOW - 2 * H, NOW - H, undefined]);
+    });
+
+    test('the chart on screen under a configuration changed in place: kept as it is while it fits, else cut and said', () => {
+        const shown = saved({ pens: pens(5), start: NOW - 2 * D, end: NOW - D, live: false, expr: { from: 'now-2d', to: 'now-1d' } });
+        // (It fits: nothing worked out again, not even its expression.)
+        expect(adaptOnScreen(shown, rules(10, 7 * D), NOW + H)).toBeNull();
+        expect(adaptOnScreen(shown, rules(5, D), NOW)).toBeNull();
+        // Maximum Pens down to 3: its first three pens, said as for the chart.
+        const fewer = adaptOnScreen(shown, rules(3, 7 * D), NOW)!;
+        expect(fewer.state.pens.map((p) => p.id)).toEqual(['p0', 'p1', 'p2']);
+        expect(adaptNotice('chart', shown, fewer, rules(3, 7 * D))).toContain('3');
+        // Maximum range down to 12 hours: its last 12 hours.
+        const shorter = adaptOnScreen(shown, rules(10, 12 * H), NOW)!;
+        expect([shorter.state.start, shorter.state.end]).toEqual([NOW - D - 12 * H, NOW - D]);
+        expect(adaptNotice('chart', shown, shorter, rules(10, 12 * H))).toBe('This chart covers 1 day and a chart here shows at most 12 hours: it shows the last 12 hours.');
     });
 
     test('pens past the limit are left out, together with the range; both are said', () => {
