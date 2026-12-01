@@ -112,6 +112,47 @@ describe('the sync group', () => {
         a.link.leave();
         week.link.leave();
     });
+
+    test('a maximum range lowered in place cuts only that chart: the group keeps its range, a Time Range too', () => {
+        // Two charts synced on the last 30 days; one's configuration is lowered to 7 days.
+        const page = {};
+        const a = chart(page);
+        const b = chart(page);
+        a.link.join();
+        a.state.chart = { ...a.state.chart, start: T0 - 30 * 24 * H, end: T0, live: true };
+        a.link.share();
+        b.link.join();
+        expect(b.state.chart.end - b.state.chart.start).toBe(30 * 24 * H);
+        const before = a.state.chart;
+        const cut = a.link.onLimits(before, { maxPens: 8, maxRange: 7 * 24 * H, tz: 'UTC' }, T0)!;
+        expect(cut.cutSpan).toBe(30 * 24 * H);
+        a.state.chart = cut.state;
+        expect(a.state.chart.end - a.state.chart.start).toBe(7 * 24 * H);
+        // (Its state changed: the chart shares as it does after any change.)
+        a.link.share();
+        expect(b.state.chart.end - b.state.chart.start).toBe(30 * 24 * H);
+        expect(a.link.limited(a.state.chart)).toBe(true);
+        expect(a.link.fullOf(a.state.chart).start).toBe(T0 - 30 * 24 * H);
+        // A chart that joins later still takes the group's 30 days.
+        const c = chart(page);
+        c.link.join();
+        expect(c.state.chart.end - c.state.chart.start).toBe(30 * 24 * H);
+        // A limit it fits leaves it as it is.
+        expect(b.link.onLimits(b.state.chart, { maxPens: 8, maxRange: 31 * 24 * H, tz: 'UTC' }, T0)).toBeNull();
+        [a, b, c].forEach((x) => x.link.leave());
+    });
+
+    test('a maximum range lowered in place on a chart bound to a Time Range writes nothing back to it', () => {
+        const page = {};
+        const tr = timeRange(page, 'now-30d', 'now');
+        const c = chart(page, { group: '', range: tr.value() });
+        c.link.follow();
+        const before = c.state.chart;
+        c.state.chart = c.link.onLimits(before, { maxPens: 8, maxRange: 7 * 24 * H, tz: 'UTC' }, T0)!.state;
+        c.link.reflect(before);
+        expect(tr.reflected).toEqual([]);
+        expect(c.state.chart.end - c.state.chart.start).toBe(7 * 24 * H);
+    });
 });
 
 describe('a Time Range component', () => {
