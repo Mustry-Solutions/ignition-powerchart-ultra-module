@@ -90,8 +90,8 @@ public final class HistorianNotes {
 
     /**
      * The last checks right before a note is written, once its place on the query threads is
-     * taken: the grant as it is now, for the tag as it was last allowed ({@code target}). Reads
-     * nothing, so nothing waits between it and the write.
+     * taken and the tag read again ({@link Recheck}): the grant as it is now, for the tag as it was
+     * last allowed ({@code target}). Reads nothing, so nothing waits between it and the write.
      */
     @FunctionalInterface
     public interface Guard {
@@ -101,7 +101,8 @@ public final class HistorianNotes {
     /**
      * The tag's read permissions under the session's levels now and its historian read again (one
      * bounded read), still the historian {@code target} was allowed on: the tag as allowed now.
-     * Asked after the last read a change or removal makes before each of its writes.
+     * Asked before each write once its place on the query threads is taken, after every other read
+     * the write makes (the historian its place is taken by too).
      */
     @FunctionalInterface
     public interface Recheck {
@@ -109,23 +110,31 @@ public final class HistorianNotes {
     }
 
     /**
-     * One write to the historian: its place on the query threads taken first, by the historian the
-     * tag was allowed on (no tag read, so nothing waits after it), then {@code guard} and the
-     * deadline, then the write. A write whose grant went or whose request has answered never starts.
+     * One write to the historian, in this order: its place on the query threads taken first, by the
+     * historian the tag was allowed on (with none named, by the tag's historian as last read from
+     * it, which may wait for a tag read), then the tag's permissions and historian read again
+     * ({@code recheck}), then {@code guard} and the deadline, then the write: so whatever the place
+     * waited for, the write is allowed by what holds after it, and nothing is read between the last
+     * check and the write. A write whose grant went or whose request has answered never starts.
      */
-    private List<QualifiedValue> written(Allowed target, Guard guard, Supplier<List<QualifiedValue>> call)
-            throws Exception {
+    private List<QualifiedValue> written(Allowed target, Recheck recheck, Guard guard,
+            Supplier<List<QualifiedValue>> call) throws Exception {
         AutoCloseable place = threads.enter(target.tag(), target.historian(), deadline);
         try {
-            guard.check(target);
-            if (pastDeadline()) {
-                throw new HistoryService.TimedOut();
-            }
+            allowedNow(target, recheck, guard);
         } catch (Exception e) {
             leave(place);
             throw e;
         }
         return inPlace(place, call);
+    }
+
+    /** In a write's place: the tag read again, then the grant and the deadline, nothing read after. */
+    private void allowedNow(Allowed target, Recheck recheck, Guard guard) throws Exception {
+        guard.check(recheck.again(target));
+        if (pastDeadline()) {
+            throw new HistoryService.TimedOut();
+        }
     }
 
     private static <T> T inPlace(AutoCloseable place, Supplier<T> call) {
@@ -161,15 +170,17 @@ public final class HistorianNotes {
     /**
      * Stores a new note on a tag ({@code target}: the tag and the historian it was allowed on): a
      * point note at {@code time}, or a range note to {@code endTime}, of {@code type} (see
-     * {@link #typeKept}; null: a note or a range as it is). {@code guard} is asked right before the
-     * write (see {@link #written}). Returns the note's id and type.
+     * {@link #typeKept}; null: a note or a range as it is). Once its place on the query threads is
+     * taken, {@code recheck} reads the tag again and {@code guard} is asked right before the write
+     * (see {@link #written}). Returns the note's id and type.
      */
-    public Saved add(Allowed target, String type, long time, Long endTime, String text, Guard guard) throws Exception {
+    public Saved add(Allowed target, String type, long time, Long endTime, String text, Recheck recheck, Guard guard)
+            throws Exception {
         String clean = checked(time, endTime, text);
         String kept = typeKept(type, endTime != null);
         UUID storageId = UUID.randomUUID();
         Annotation note = note(target.tag(), storageId, kept, time, endTime, clean, false);
-        check(written(target, guard, () -> store.store(List.of(note))));
+        check(written(target, recheck, guard, () -> store.store(List.of(note))));
         return new Saved(storageId.toString(), kept, null);
     }
 
@@ -193,9 +204,10 @@ public final class HistorianNotes {
      * and the answer says so ({@link #KEPT}). Any other change reads the
      * note again: one a move or a removal on this gateway took away within that window (the
      * historian may list it still) is refused as gone ({@link #GONE}), one its historian does not
-     * have there as not there ({@link #NOT_THERE}), with nothing written. Then the tag's permissions
-     * and historian are read again ({@code recheck}), and {@code guard} and the deadline asked right
-     * before each write with nothing read in between.
+     * have there as not there ({@link #NOT_THERE}), with nothing written. Then each write takes its
+     * place on the query threads, the tag's permissions and historian are read again
+     * ({@code recheck}), and {@code guard} and the deadline asked right before it with nothing read
+     * in between ({@link #written}).
      *
      * <p>A historian stores an annotation it is handed as a new one, also one with the id of a note
      * it keeps (the Core historian then lists both, 8.3.6); only one marked as updated replaces the
@@ -225,21 +237,19 @@ public final class HistorianNotes {
             if (earlier != null) {
                 // (Asked again: its replacement taken as recorded, before anything is read, in its turn
                 // too, so nothing removes it meanwhile.)
-                return again(recheck.again(target), recheck, guard, one, wasId, noteTime, earlier, time, endTime,
-                    clean, stored);
+                return again(target, recheck, guard, one, wasId, noteTime, earlier, time, endTime, clean, stored);
             }
             Annotation was = there(tag, one, wasId.toString(), noteTime);
-            // (The note read: the tag's permissions and historian read again, then only the grant and
-            // the deadline before the write.)
-            Allowed now = recheck.again(target);
+            // (The note read: in the write's place the tag's permissions and historian read again, then
+            // only the grant and the deadline before the write.)
             String type = typeKept(was.getType(), endTime != null);
             if (sameTimes(was, time, endTime)) {
                 Annotation note = note(tag, wasId, type, time, endTime, clean, true);
-                check(written(now, guard, () -> store.store(List.of(note))));
+                check(written(target, recheck, guard, () -> store.store(List.of(note))));
                 return new Saved(wasId.toString(), type, null);
             }
             UUID newId = UUID.randomUUID();
-            return move(now, recheck, guard, one, wasId, noteTime, note(tag, newId, type, time, endTime, clean, false),
+            return move(target, recheck, guard, one, wasId, noteTime, note(tag, newId, type, time, endTime, clean, false),
                 newId.toString(), type, time, endTime, clean, stored);
         }
     }
@@ -251,15 +261,15 @@ public final class HistorianNotes {
      * removal on this gateway took that away; else the note is kept, and the answer says the move is
      * not complete ({@link #KEPT}).
      */
-    private Saved again(Allowed now, Recheck recheck, Guard guard, String one, UUID wasId, long wasTime,
+    private Saved again(Allowed target, Recheck recheck, Guard guard, String one, UUID wasId, long wasTime,
             NoteMoves.Accepted earlier, long time, Long endTime, String clean, Consumer<Saved> stored)
             throws Exception {
-        if (!moves.gone(one) && (moves.gone(earlier.key()) || found(now.tag(), earlier.id(), time) == null)) {
+        if (!moves.gone(one) && (moves.gone(earlier.key()) || found(target.tag(), earlier.id(), time) == null)) {
             Saved kept = new Saved(earlier.id(), earlier.type(), KEPT);
             stored.accept(new Saved(earlier.id(), earlier.type(), null));
             return kept;
         }
-        return move(now, recheck, guard, one, wasId, wasTime, null, earlier.id(), earlier.type(), time, endTime,
+        return move(target, recheck, guard, one, wasId, wasTime, null, earlier.id(), earlier.type(), time, endTime,
             clean, stored);
     }
 
@@ -273,15 +283,16 @@ public final class HistorianNotes {
     /**
      * A move in its turn: the replacement {@code fresh} stored (null: stored before, asked again),
      * recorded, then the note at its old time removed (once only: not when a removal on this gateway
-     * took it away already).
+     * took it away already). Both writes in one place on the query threads, each after the tag is
+     * read again and the grant and the deadline asked.
      */
-    private Saved move(Allowed now, Recheck recheck, Guard guard, String one, UUID wasId, long wasTime,
+    private Saved move(Allowed target, Recheck recheck, Guard guard, String one, UUID wasId, long wasTime,
             Annotation fresh, String id, String type, long time, Long endTime, String clean, Consumer<Saved> stored)
             throws Exception {
         boolean removed = moves.gone(one);
-        Annotation old = removal(now.tag(), wasId, wasTime);
+        Annotation old = removal(target.tag(), wasId, wasTime);
         String[] incomplete = {null};
-        written(now, guard, () -> {
+        written(target, recheck, guard, () -> {
             if (fresh != null) {
                 check(store.store(List.of(fresh)));
             }
@@ -294,10 +305,7 @@ public final class HistorianNotes {
             // the grant and the deadline asked again right before it. Refused, the note stays at its
             // old time too.)
             try {
-                guard.check(recheck.again(now));
-                if (pastDeadline()) {
-                    throw new HistoryService.TimedOut();
-                }
+                allowedNow(target, recheck, guard);
             } catch (Exception e) {
                 incomplete[0] = notMoved("was not removed", e);
                 return List.of();
@@ -447,8 +455,9 @@ public final class HistorianNotes {
      * Removes the note {@code id} its tag's historian keeps at {@code time}: in the note's turn as a
      * change is made ({@link #change}), and in its original's when it is a recorded replacement, so
      * no move asked again removes that original meanwhile, the note read again (refused, nothing written, when it is
-     * gone or not there), the tag's permissions and historian read again ({@code recheck}), then
-     * {@code guard} and the deadline right before the write.
+     * gone or not there), then the write's place on the query threads taken, the tag's permissions
+     * and historian read again ({@code recheck}), and {@code guard} and the deadline right before
+     * the write ({@link #written}).
      */
     public void delete(Allowed target, String id, long time, Recheck recheck, Guard guard) throws Exception {
         TagRef tag = target.tag();
@@ -456,9 +465,8 @@ public final class HistorianNotes {
         String one = NoteMoves.key(TagAccess.key(tag), noteId.toString());
         try (AutoCloseable turn = moves.enter(one, deadline)) {
             there(tag, one, noteId.toString(), time);
-            Allowed now = recheck.again(target);
             Annotation a = removal(tag, noteId, time);
-            check(written(now, guard, () -> store.store(List.of(a))));
+            check(written(target, recheck, guard, () -> store.store(List.of(a))));
             // (A change of it is refused as gone from now on, and no move asked again takes it as its
             // replacement.)
             moves.removed(one, noteId.toString());
