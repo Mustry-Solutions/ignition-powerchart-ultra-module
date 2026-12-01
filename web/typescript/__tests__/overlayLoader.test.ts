@@ -313,6 +313,31 @@ describe('notes', () => {
         expect(h.state.hnotes).toEqual([]);
     });
 
+    test('a change or removal of a stored note the gateway refuses reads the notes again, as they are now; a new note\'s refusal does not', async () => {
+        const refusal = 'This note is longer than 1,000 characters in the historian now: change or remove it there.';
+        const h = harness();
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [note('n1', T0 - MIN)], failed: [] });
+        await settle();
+        const added = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'x', time: T0, endTime: null });
+        h.ops('notes.save')[0].reject(new Error('Not allowed.'));
+        await expect(added).rejects.toThrow('Not allowed.');
+        expect(h.ops('notes')).toHaveLength(1);
+        const changed = h.loader.saveNote(h.state.hnotes[0], '[default]Tank/Level', { text: 'Valve shut', time: T0 - MIN, endTime: null });
+        h.ops('notes.save')[1].reject(new Error(refusal));
+        await expect(changed).rejects.toThrow(refusal);
+        expect(h.ops('notes')).toHaveLength(2);
+        // (The note as the historian holds it now: cut short, so it is no longer offered to change.)
+        h.ops('notes')[1].resolve({ items: [{ ...note('n1', T0 - MIN), cut: true }], failed: [] });
+        await settle();
+        expect(h.state.hnotes[0]).toMatchObject({ id: 'n1', cut: true });
+        const removed = h.loader.deleteNote(h.state.hnotes[0]);
+        h.ops('notes.delete')[0].reject(new Error(refusal));
+        await expect(removed).rejects.toThrow(refusal);
+        expect(h.ops('notes')).toHaveLength(3);
+        expect(h.state.hnotes.map((x) => x.id)).toEqual(['n1']);
+    });
+
     test('a note saved or deleted before a switch of configuration is not shown when its answer comes after', async () => {
         const h = harness();
         const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'Old config', time: T0 - MIN, endTime: null });
