@@ -80,6 +80,19 @@ public final class Configurations {
                 + ": the gateway page (Services > PowerChart Ultra) says why.";
         }
 
+        /**
+         * What a chart is told of what decides what it may read and see under this configuration
+         * (its read policy): a short text that is another one once its browse roots, its allowed
+         * historians or its alarm journal (and with it whether alarms can be shown) change, or once
+         * it becomes valid or not valid (every read refused); never for a description, a limit, a
+         * state colour or a permission to save, share or note. Names none of them (16 hex characters
+         * of a SHA-256, {@link Configurations#readRevision}), so the browser can tell a change of
+         * read policy from any other edit.
+         */
+        public String readRevision() {
+            return Configurations.readRevision(config, invalid);
+        }
+
         /** (A configuration that is not valid, a browse root that is no tag path: refused with why on every use, as before.) */
         @Override
         public PathRules pathRules() {
@@ -399,12 +412,30 @@ public final class Configurations {
      * characters of its {@link #storageKey}'s SHA-256); null when it is set to save no charts.
      */
     public static String chartTable(ChartConfiguration c) {
-        if (!c.savesCharts()) {
-            return null;
-        }
+        return c.savesCharts() ? shortHash(storageKey(c)) : null;
+    }
+
+    /**
+     * The read policy of a configuration as a chart is told it ({@link Active#readRevision}): its
+     * browse roots and allowed historians (each compared ignoring case and order, as the read rules
+     * do), its alarm journal, and whether its settings are valid.
+     */
+    public static String readRevision(ChartConfiguration c, boolean invalid) {
+        return shortHash(String.join("\n", "roots", policyList(c.browseRoots()), "historians",
+            policyList(c.historianProviders()), "journal", c.alarmJournal(), "invalid", Boolean.toString(invalid)));
+    }
+
+    /** A list of the read policy in one form: lower case, sorted, each once. */
+    private static String policyList(List<String> entries) {
+        return String.join("\t", new java.util.TreeSet<>(entries.stream()
+            .map(e -> e.strip().toLowerCase(Locale.ROOT)).toList()));
+    }
+
+    /** 16 hex characters of the text's SHA-256: another for another text, naming none of it. */
+    private static String shortHash(String text) {
         try {
             byte[] h = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(storageKey(c).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             return java.util.HexFormat.of().formatHex(h, 0, 8);
         } catch (java.security.NoSuchAlgorithmException e) {
             // (Every Java platform has SHA-256.)

@@ -648,6 +648,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             c.addProperty("savesCharts", a.charts() != null);
             // (Another for another chart table, null for none set: the browser tells a switch of table.)
             c.addProperty("chartTable", Configurations.chartTable(cfg));
+            // (Another once what decides what the chart may read and see changed: its roots, historians
+            // or alarm journal. The browser then reads its data, tag info and tag tree again.)
+            c.addProperty("readRevision", a.readRevision());
             if (a.problem() != null) {
                 // (A database's own text, another configuration or chart table: for the gateway page,
                 // where it is shown; the chart says where to look. Why its settings are not valid it says.)
@@ -675,6 +678,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
         } else {
             c.addProperty("problem", notText ? ConfigSelection.NOT_TEXT : services.configurations().notRunning(name));
+            c.addProperty("readRevision", (String) null);
             u.addProperty("canSave", false);
             u.addProperty("canShare", false);
             u.addProperty("canStar", false);

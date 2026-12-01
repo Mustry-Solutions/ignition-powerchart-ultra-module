@@ -67,6 +67,51 @@ class ConfigurationChangesTest {
             ConfigurationChanges.changedNames(before, after));
     }
 
+    /** Settings with these roots, historians and alarm journal, and the rest as given. */
+    private static ChartConfiguration policy(List<String> roots, List<String> historians, String journal, String admin,
+            List<String> saveRoles, Integer maxPens, Integer maxRangeDays, Integer maxExportPoints, String connection,
+            List<String> stateColors) {
+        return new ChartConfiguration(connection, "pcu_", admin, saveRoles, List.of(), historians, roots, maxPens,
+            maxRangeDays, journal, maxExportPoints, List.of(), stateColors);
+    }
+
+    @Test
+    void aChartIsToldItsReadPolicyAsATextThatChangesWithItsRootsHistoriansAndJournalOnly() {
+        List<String> roots = List.of("[default]Line1", "[default]Line2");
+        List<String> historians = List.of("Core");
+        ChartConfiguration base = policy(roots, historians, "Journal", "Administrator", List.of(), 10, 30, 100_000,
+            "PlantDB", List.of());
+        String revision = Configurations.readRevision(base, false);
+        assertEquals(16, revision.length());
+        assertFalse(revision.contains("line") || revision.contains("core") || revision.contains("journal"));
+        assertEquals(revision, new Configurations.Active("plant", base, null, null).readRevision());
+        // Another for each part of what decides what a chart may read and see.
+        assertNotEquals(revision, Configurations.readRevision(policy(List.of("[default]Line1"), historians, "Journal",
+            "Administrator", List.of(), 10, 30, 100_000, "PlantDB", List.of()), false), "a root removed");
+        assertNotEquals(revision, Configurations.readRevision(policy(roots, List.of("Core", "Timescale"), "Journal",
+            "Administrator", List.of(), 10, 30, 100_000, "PlantDB", List.of()), false), "a historian allowed");
+        assertNotEquals(revision, Configurations.readRevision(policy(roots, List.of(), "Journal", "Administrator",
+            List.of(), 10, 30, 100_000, "PlantDB", List.of()), false), "every historian");
+        assertNotEquals(revision, Configurations.readRevision(policy(roots, historians, "Other journal",
+            "Administrator", List.of(), 10, 30, 100_000, "PlantDB", List.of()), false), "another journal");
+        assertNotEquals(revision, Configurations.readRevision(policy(roots, historians, "", "Administrator", List.of(),
+            10, 30, 100_000, "PlantDB", List.of()), false), "no alarms");
+        assertNotEquals(revision, Configurations.readRevision(base, true), "not valid: every read refused");
+        // A root's list moved to a historian's place is another policy too.
+        assertNotEquals(Configurations.readRevision(policy(List.of("Core"), List.of(), "", "", List.of(), null, null,
+            null, "", List.of()), false), Configurations.readRevision(policy(List.of(), List.of("Core"), "", "",
+            List.of(), null, null, null, "", List.of()), false));
+        // The same for the same policy, written in other letters or another order, as the read rules compare.
+        assertEquals(revision, Configurations.readRevision(policy(List.of("[DEFAULT]line2", " [default]Line1 "),
+            List.of("core"), "Journal", "Administrator", List.of(), 10, 30, 100_000, "PlantDB", List.of()), false));
+        // The same whatever else changes: limits, state colours, roles, the chart table. (A description is
+        // kept beside the settings, in the resource, and is no part of them.)
+        assertEquals(revision, Configurations.readRevision(policy(roots, historians, "Journal", "Engineer",
+            List.of("Operator"), 3, 7, 5_000, "OtherDB", List.of("Cleaning = #2f6fb0")), false));
+        assertEquals(revision, Configurations.readRevision(policy(roots, historians, "Journal", "Administrator",
+            List.of(), null, null, null, "", List.of()), false));
+    }
+
     private static ChartConfiguration config(String connection, String prefix) {
         return new ChartConfiguration(connection, prefix, "", List.of(), List.of(), List.of(), List.of(), 5, 5, "", 5000,
             null);
