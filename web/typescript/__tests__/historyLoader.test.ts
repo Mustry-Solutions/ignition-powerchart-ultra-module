@@ -434,6 +434,47 @@ describe('history reads', () => {
         expect(h.said.recovered).toBe(1);
     });
 
+    test('the chart\'s clock reads a range ending after now, but not while a failed read waits, nor ever one the gateway refused', async () => {
+        const h = harness();
+        // Today, to 16:00 at noon.
+        h.state.chart = { start: T0 - 12 * 60 * MIN, end: T0 + 4 * 60 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', raw([T0 - MIN], [1]));
+        h.ops('history')[0].resolve({});
+        await settle();
+        // The clock, 30 s later: read.
+        jest.advanceTimersByTime(30_000);
+        expect(h.loader.clockRead()).toBe(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(2);
+        h.ops('history')[1].reject(Object.assign(new Error('busy'), { code: 'busy' }));
+        await settle();
+        // Every 5 s through the backoff: the clock reads nothing; the loader's own read again comes after it.
+        jest.advanceTimersByTime(5000);
+        expect(h.loader.clockRead()).toBe(false);
+        jest.advanceTimersByTime(4000);
+        expect(h.loader.clockRead()).toBe(false);
+        expect(h.ops('history')).toHaveLength(2);
+        jest.advanceTimersByTime(1001);
+        expect(h.ops('history')).toHaveLength(3);
+        // That read is refused: neither the loader nor the clock asks it again.
+        h.ops('history')[2].reject(Object.assign(new Error('Not allowed here.'), { code: 'forbidden' }));
+        await settle();
+        for (let i = 0; i < 24; i++) {
+            jest.advanceTimersByTime(5000);
+            h.loader.clockRead();
+        }
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(3);
+        // Another range is read, and the clock reads that one again.
+        h.state.chart = { start: T0 - 6 * 60 * MIN + 120_000, end: T0 + 4 * 60 * MIN, live: false };
+        expect(h.loader.clockRead()).toBe(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(4);
+        h.loader.dispose();
+    });
+
     test('a refresh that did not come through is not read again once the chart shows another range: that range is read as usual', async () => {
         const h = harness();
         h.state.chart = { start: T0 - 3 * 60 * MIN, end: T0 - 2 * 60 * MIN, live: false };
@@ -1051,6 +1092,58 @@ describe('live values that may have been lost', () => {
         const ok = await after(raw([T0 - MIN, T0 + 1000, T0 + 2000, T0 + 3000], [1, 1, 3, 5]));
         expect(ok.state.data.p1.data!.overrun).toBeUndefined();
         expect(ok.said.toasts).toEqual([]);
+    });
+
+    test('a read for skipped values that did not come through stays owed through the backoff, then reads the window again', async () => {
+        const h = await ready();
+        h.loader.onLive({ p1: { ...raw([T0 + 1000], [1]), truncated: true } }, h.gen, [], [], 1);
+        h.loader.onLive({ p1: raw([T0 + 3000], [5]) }, h.gen, [], [], 2);
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+        expect(h.ops('history')).toHaveLength(2);
+        h.ops('history')[1].reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
+        await settle();
+        expect(h.said.failed).toHaveLength(1);
+        // 30 s of live ticks and batches: before the backoff (10 s) nothing; after it, one read of the window now.
+        let n = 3;
+        for (let i = 0; i < 6; i++) {
+            jest.advanceTimersByTime(5000);
+            h.state.chart = { start: Date.now() - 10 * MIN, end: Date.now(), live: true };
+            h.loader.onLive({ p1: raw([Date.now()], [n]) }, h.gen, [], [], n++);
+            h.loader.schedule(false);
+            if (i === 0) expect(h.ops('history')).toHaveLength(2);
+        }
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(3);
+        const again = h.ops('history')[2];
+        expect(again.payload.end).toBeGreaterThanOrEqual(T0 + 10_000);
+        // (The window then: its span, to the millisecond a timer set while timers run is late.)
+        expect(Math.abs(again.payload.end - again.payload.start - 10 * MIN)).toBeLessThanOrEqual(2);
+        // Still marked until a read holds the skipped time.
+        expect(h.state.data.p1.data!.overrun).toBe(true);
+        h.loader.onSeries(again.payload.seq, 'p1', raw([T0 - MIN, T0 + 1000, T0 + 2000, T0 + 3000], [1, 1, 3, 5]));
+        again.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.overrun).toBeUndefined();
+        expect(h.said.recovered).toBe(1);
+        expect(h.said.toasts).toEqual([]);
+        h.loader.dispose();
+    });
+
+    test('a forced read of a live chart that did not come through is made again after the backoff for the same span and pens only', async () => {
+        const h = await ready();
+        // A skipped message number: the window is read again, and that read is busy.
+        h.loader.onLive({}, h.gen, [], [], 1);
+        h.loader.onLive({}, h.gen, [], [], 3);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(2);
+        h.ops('history')[1].reject(Object.assign(new Error('busy'), { code: 'busy' }));
+        await settle();
+        // The span changed meanwhile: what the new span needs is read, not the old refresh forced.
+        h.state.chart = { start: Date.now() - 5 * MIN, end: Date.now(), live: true };
+        jest.advanceTimersByTime(10_000);
+        // (A shorter span within what was loaded raw needs no read.)
+        expect(h.ops('history')).toHaveLength(2);
+        h.loader.dispose();
     });
 
     test('a truncated batch of an older subscription, or after live was switched off, reads nothing again', async () => {

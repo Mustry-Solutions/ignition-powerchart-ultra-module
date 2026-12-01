@@ -265,11 +265,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.bars.tick();
             if (c.live || this.state.loading > 0) return;
             const loaded = this.state.loaded;
+            // (Not while a read that did not come through waits to be made again, nor for one the
+            // gateway refused: HistoryLoader.clockRead.)
             if (c.end > now) {
-                if (now - (loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
-            } else if (finalReadDue(c, loaded && loaded.start === c.start ? loaded.asOf ?? null : null, now, this.finalHistory)) {
+                if (now - (loaded?.asOf ?? 0) >= 30_000) this.loader.clockRead();
+            } else if (finalReadDue(c, loaded && loaded.start === c.start ? loaded.asOf ?? null : null, now, this.finalHistory)
+                && this.loader.clockRead()) {
                 this.finalHistory = { start: c.start, end: c.end };
-                this.scheduleQuery(true);
             }
         }, 5_000);
         // Limits read from a tag follow it: its alarm setpoints and engineering range are read
