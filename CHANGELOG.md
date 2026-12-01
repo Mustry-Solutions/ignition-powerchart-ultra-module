@@ -121,6 +121,30 @@ All notable changes to PowerChart Ultra. The format follows
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
+### Browser: review round 32
+
+- The pen editor refuses, with why, what a saved chart or a link would not keep: a 13th plot set
+  by hand, a state colour for a state longer than 300 characters, a 51st state colour on one pen.
+  Before, a 13th plot opened again merged into the 12th, and a colour on a state longer than 100
+  characters opened in its automatic colour. A chart opens with what it holds: plots set by hand
+  past 12 (a chart that has them keeps them and moves pens between them) and state colours of any
+  state a lane shows (up to 300 characters, the longest text a chart keeps).
+- A state colour is kept under the state's value (`1234`), not the text the lane shows (`1,234`
+  with a number format), so a colour set on a numeric state applies. A colour set on an older
+  chart under the shown text gives way to the value's when it is set again.
+- A manual axis scale belongs to its plot: with a plot per pen or plots set by hand, a wheel or a
+  drag on one plot's axis scales that plot only. Before, two plots of one unit (`bar`, one near 10,
+  the other near 1,000) shared one scale. A chart scaled before keeps its scale on every plot of
+  that unit until one of them is changed.
+- An earlier bar of a comparison made from the historian's own sums says so in its x-trace box and
+  phone readout row, of that bar's period only, and a comparison whose earlier bars left periods
+  out says so in the legend's head. Before, such a bar said nothing, and a period left out looked
+  like a period with no data.
+- `compareTo` reads a date and time only with `Z` or an offset: `2026-11-20T08:00:00` was another
+  instant in each browser's time zone. A date alone (midnight UTC) and epoch milliseconds stay.
+- ISO 8601 times take an offset in hours alone (`2026-11-30 10:00:00+01`, as PostgreSQL writes a
+  `timestamptz` as text), in bound pens and `compareTo` alike.
+
 ### Browser: review round 31
 
 - A historian note is known by its tag and its storage id, as the gateway knows it. Two notes of
