@@ -10,7 +10,7 @@
  * on their own.
  */
 import { Asked, lostChart, savedTarget, stillAsked } from '../chart/actions';
-import { ChartState } from '../chart/state';
+import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
 import { errorText } from './errors';
@@ -147,6 +147,11 @@ export class SavedChartDialogs {
     private async saveExisting(): Promise<void> {
         const saved = this.host.state().saved!;
         const state = this.host.state().chart;
+        const refused = notesRefusal(state);
+        if (refused) {
+            this.host.update({ notice: { kind: 'error', text: `Not saved: ${refused}` } });
+            return;
+        }
         // (A second click while the first save is on its way is not sent again.)
         const r = await this.host.savedCharts.save(saved, state);
         if (!this.host.mounted() || !r) return;
@@ -184,8 +189,13 @@ export class SavedChartDialogs {
         const saved = s.saved;
         const fresh = d.mode === 'save' || d.mode === 'copy';
         if (!fresh && !saved) return;
-        this.host.update({ dialogBusy: true, dialogError: null });
         const state = s.chart;
+        const refused = fresh ? notesRefusal(state) : null;
+        if (refused) {
+            this.host.update({ dialogBusy: false, dialogError: refused });
+            return;
+        }
+        this.host.update({ dialogBusy: true, dialogError: null });
         const r = fresh
             ? await this.host.savedCharts.create({ title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state })
             : await this.host.savedCharts.update(saved!, d.mode === 'rename'

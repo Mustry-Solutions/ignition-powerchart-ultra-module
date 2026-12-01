@@ -10,7 +10,7 @@
  * React, so its races are tested on their own.
  */
 import { noteFixed } from '../chart/penRows';
-import { ChartState, newNoteId } from '../chart/state';
+import { ChartState, newNoteId, noteLimitRefusal } from '../chart/state';
 import type { NotePen } from './Dialogs';
 import { errorText } from './errors';
 import type { HistorianNote, NoteText } from './OverlayLoader';
@@ -115,7 +115,12 @@ export class NoteDialogs {
             return;
         }
         if (!pen) {
-            // No tag pen to put it on: the note stays with this chart.
+            // No tag pen to put it on: the note stays with this chart, within what a chart saves.
+            const full = noteLimitRefusal(this.host.state().chart);
+            if (full) {
+                this.host.update({ dialogBusy: false, dialogError: full });
+                return;
+            }
             const notes = this.host.state().chart.notes;
             const id = newNoteId(notes, Date.now());
             this.host.update({ dialog: null, chart: { ...this.host.state().chart,

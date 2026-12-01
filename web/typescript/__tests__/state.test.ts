@@ -1,6 +1,8 @@
-import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
+import { barSpecOf, canonical, defaultState, MAX_NOTES, MAX_OPEN_NOTES, MAX_PENS_IN_STATE, MAX_TIME, noteLimitRefusal, notesRefusal, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
     tagPath, viewPen, withinPenLimit } from '../chart/state';
 import { resolveRange } from '../chart/timeRange';
+import { adaptChart, adaptNotice } from '../chart/timeModel';
+import { decodeState, encodeState } from '../chart/urlState';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -285,5 +287,46 @@ describe('every range expression the picker keeps', () => {
         // As typed when it is in the kept form already.
         expect(resolveRange('2026-11-05 08:00', 'now', 'Europe/Brussels', NOW)).toMatchObject({ expr: { from: '2026-11-05 08:00' } });
         expect(resolveRange('2026-11-05', 'now', 'Europe/Brussels', NOW)).toMatchObject({ expr: { from: '2026-11-05' } });
+    });
+});
+
+describe('a chart\'s own notes past what it saves (Sol, round 30)', () => {
+    const withNotes = (n: number) => normalizeState({ notes: Array.from({ length: n }, (_, i) => ({ t: NOW - i * 1000, text: `note ${i}` })) }, NOW);
+    const limits = { maxPens: 20, maxRange: Infinity, tz: 'UTC' };
+
+    test('501 notes stay whole as stored and read back, through a link, and opening says Save needs one fewer', () => {
+        const s = withNotes(MAX_NOTES + 1);
+        expect(s.notes).toHaveLength(501);
+        // As the gateway stores it and hands it back.
+        const reopened = normalizeState(JSON.parse(JSON.stringify(s)), NOW);
+        expect(reopened.notes).toHaveLength(501);
+        expect(reopened.notes.map((n) => n.id)).toEqual(s.notes.map((n) => n.id));
+        // As a copied link.
+        const linked = decodeState(encodeState(s), NOW);
+        expect(linked.ok && linked.state.notes).toHaveLength(501);
+        const a = adaptChart(reopened, limits, NOW);
+        expect(a.state.notes).toHaveLength(501);
+        expect(adaptNotice('saved', reopened, a, limits)).toBe(
+            'This saved chart has 501 notes, and a chart saves at most 500: remove 1 in the notes list to save it.');
+        expect(adaptNotice('link', reopened, a, limits)).toMatch(/^This link has 501 notes/);
+        expect(notesRefusal(s)).toBe('This chart has 501 notes and a chart saves at most 500: remove 1 in the notes list to save it.');
+    });
+
+    test('500 notes save and open without a word; the editor adds no 501st', () => {
+        const s = withNotes(MAX_NOTES);
+        expect(notesRefusal(s)).toBeNull();
+        expect(adaptNotice('saved', s, adaptChart(s, limits, NOW), limits)).toBeNull();
+        expect(noteLimitRefusal(s)).toBe('A chart keeps at most 500 notes: remove one in the notes list to add another.');
+        expect(noteLimitRefusal(withNotes(MAX_NOTES - 1))).toBeNull();
+    });
+
+    test('only a link made by hand past what any stored chart holds is cut, and the chart says so', () => {
+        const s = withNotes(MAX_OPEN_NOTES + 1000);
+        expect(s.notes).toHaveLength(MAX_OPEN_NOTES);
+        expect(adaptNotice('link', s, adaptChart(s, limits, NOW), limits)).toBe(
+            `This link has ${MAX_OPEN_NOTES} notes or more (the first ${MAX_OPEN_NOTES} are shown), and a chart saves at most 500:`
+            + ` remove ${MAX_OPEN_NOTES - 500} or more in the notes list to save it.`);
+        // (A stored chart is at most 60 kB, and a note at least 18 bytes of it: every one opens whole.)
+        expect(Math.floor(60_000 / JSON.stringify({ t: 0, text: '' }).length)).toBeLessThan(MAX_OPEN_NOTES);
     });
 });
