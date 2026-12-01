@@ -5,6 +5,7 @@ import { RenderPen } from '../chart/options';
 import {
     compareSample, compareValue, gapText, readAt, reading, ReadingContext, ReadingPen, readoutReading, sampleNote, traceView
 } from '../chart/readings';
+import { mergeBars } from '../chart/bars';
 import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
 
 const MIN = 60_000;
@@ -101,6 +102,22 @@ describe('a reading: its value', () => {
         expect(mixed.note).toMatch(/may include bad-quality values/);
         const exact = reading(pen({ mode: 'raw', t: [T0 - H], v: [30], ends: [T0] }, { style: 'bar' }), T0 - 30 * MIN, c);
         expect(exact.note).not.toMatch(/bad-quality/);
+    });
+
+    test('a bar a refresh read whole says nothing of an older read\'s aggregates kept beside it; that bar still does', () => {
+        // (Sol, round 29) Hourly bars over three hours, first read from the historian's aggregates;
+        // a refresh reads the latest period from its stored values, whole.
+        const hours = (from: number, v: number[]): PenData => ({ mode: 'raw', t: v.map((_, i) => from + i * H),
+            v, ends: v.map((_, i) => from + (i + 1) * H) });
+        const merged = mergeBars({ ...hours(T0 - 3 * H, [1, 2, 3]), qualityMixed: true }, hours(T0 - H, [4]), T0 - H, T0 - 3 * H);
+        const c = ctx({ chart: { start: T0 - 3 * H, end: T0, live: false } },
+            { p1: { bound: false, unit: 'm³/h', bars: { every: 1, unit: 'hour', value: 'sum' } } });
+        const p = pen(merged, { style: 'bar' });
+        expect(reading(p, T0 - 30 * MIN, c).note).not.toMatch(/bad-quality/);
+        expect(reading(p, T0 - 90 * MIN, c).note).toMatch(/may include bad-quality values/);
+        expect(reading(p, T0 - 150 * MIN, c).note).toMatch(/may include bad-quality values/);
+        // The pen as a whole still holds such bars: its flag stays for the legend.
+        expect(merged.qualityMixed).toBe(true);
     });
 
     test('beyond a limit: a mark after the value, and the limit in words', () => {
