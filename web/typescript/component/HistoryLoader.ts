@@ -419,14 +419,22 @@ export class HistoryLoader {
                 this.failures++;
                 // A read that did not come through this time (busy, no answer in time) is made again
                 // after the backoff, also on a fixed range that never loaded (a live chart's clock
-                // reads it again on its own, after the same wait); a refusal is not.
+                // reads it again on its own, after the same wait); a refusal is not. A read of a
+                // range already loaded (a refresh: the final read once its end settled, a range
+                // ending later than now) stays owed through the wait: read again while the chart
+                // still shows that range for the same pens, though what was loaded before covers it.
                 const passing = TRANSIENT.includes(codeOf(e));
                 if (passing && gen === this.host.generation()) {
                     this.clearRetry();
+                    const failed = { start: chart.start, end: chart.end, key };
                     this.retryTimer = setTimeout(() => {
                         this.retryTimer = null;
-                        if (!this.host.mounted() || gen !== this.host.generation() || this.host.state().chart.live) return;
-                        this.schedule(false);
+                        if (!this.host.mounted() || gen !== this.host.generation()) return;
+                        const v = this.host.view();
+                        if (v.chart.live) return;
+                        const same = v.chart.start === failed.start && v.chart.end === failed.end && this.inFlight === null
+                            && JSON.stringify(v.pens.map((p) => [p.id, p.path, p.discrete])) === failed.key;
+                        this.schedule(same);
                     }, wait);
                 }
                 this.failedSaid = true;
