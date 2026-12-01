@@ -33,9 +33,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * <p>Nothing allowed earlier is kept across a wait: the {@link Authority} is asked when a request
  * starts, again on the connection a write uses right before its statement (after every read the
  * write made, through {@link ChartService.Guard}: the write runs under what it gives then, the
- * user's current permissions included, and only before the request's deadline), and once more
+ * user's current permissions included, and only before the request's deadline), once more
  * after the chart database has been read, right before the answer is put together, which then
- * reads nothing. A list reads the user's stars, then the charts the user may open newest first in
+ * reads nothing, and again right before it is sent. A list reads the user's stars, then the charts the user may open newest first in
  * bounded pages, keeping only those it may list and one more, then the star counts of the charts it
  * answers with, then the rows of those charts and the starred ones again, each once
  * ({@link ChartService#listing}), the counts and the rows in batches of at most
@@ -43,8 +43,12 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * one row; before each of its statements after the first, every batch included, it asks for its
  * deadline and its {@link Grant} again, stale once that changed. That last
  * {@link Grant} decides what goes out: a chart the user may no longer read is said by its status
- * only, a list holds only the charts the user may read now. A request whose chart table or user
- * changed meanwhile is refused as stale.
+ * only, a list holds only the charts the user may read now. The grant is asked once more right
+ * before the answer is sent ({@link Answer#send}, reading nothing): a list or an open whose chart
+ * table, configuration or user changed since it was put together is refused as stale. A write that
+ * was made is answered as made, never as failed: the grant then decides only what the answer shows
+ * (the chart's summary as written, without its state, once the user may no longer read it or the
+ * grant changed, {@link #hidden}).
  */
 public final class SavedChartRequests {
 
@@ -99,7 +103,28 @@ public final class SavedChartRequests {
         return op.startsWith("charts.");
     }
 
+    /** Whether the request changes the chart table (a save, rename, share, delete or star). */
+    public static boolean writes(String op) {
+        return switch (op) {
+            case "charts.create", "charts.update", "charts.delete", "charts.star" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * What the browser is told of a write still running at the request's deadline: its statement
+     * may still commit, so it is not said to have failed.
+     */
+    public static final String MAY_BE_DONE = "The gateway did not finish this change in time, so it may still "
+        + "have been made: look at the Charts tab before you try again.";
+
+    /** The request run and its answer put together at once, as {@link Answer#send} would send it now. */
     public JsonObject handle(String op, JsonObject req) throws Exception {
+        return answer(op, req).send(true);
+    }
+
+    /** The request run: its answer, to be put together right before it is sent ({@link Answer#send}). */
+    public Answer answer(String op, JsonObject req) throws Exception {
         return switch (op) {
             case "charts.list" -> list();
             case "charts.open" -> open(req);
@@ -109,6 +134,91 @@ public final class SavedChartRequests {
             case "charts.star" -> star(req);
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
+    }
+
+    /** An answer put together under a grant, reading nothing. */
+    @FunctionalInterface
+    interface Shown {
+        JsonObject under(Grant now) throws ChartException;
+    }
+
+    /**
+     * A saved-chart answer as it goes out, put together right before it is sent under the grant then,
+     * reading nothing ({@link #send}). A read (a list, an open) goes out only while that grant is the
+     * one it was put together under: the same chart table, configuration and user, else it is refused
+     * as stale. A write that was made is answered as made, whatever comes: the grant then decides only
+     * what the answer shows ({@code stored}, what may be said of it in any case, once the grant changed).
+     */
+    public final class Answer {
+        private final Grant before;
+        private final ChartService charts;
+        private final Shown shown;
+        private final JsonObject stored;
+
+        private Answer(Grant before, ChartService charts, Shown shown, JsonObject stored) {
+            this.before = before;
+            this.charts = charts;
+            this.shown = shown;
+            this.stored = stored;
+        }
+
+        /** The chart table the answer was read from or written to (its service). */
+        public ChartService charts() {
+            return charts;
+        }
+
+        /**
+         * The answer to send now; {@code selected} false once the component selects another
+         * configuration: a read is then refused as stale, a write that was made answered as made.
+         */
+        public JsonObject send(boolean selected) throws ChartException {
+            if (stored == null) {
+                if (!selected) {
+                    throw new ChartException(ChartException.Code.STALE,
+                        "The chart's configuration changed while this request waited.");
+                }
+                return shown.under(again(before));
+            }
+            if (!selected) {
+                return stored;
+            }
+            try {
+                return shown.under(again(before));
+            } catch (ChartException e) {
+                // (Made under the grant it had: only what it shows follows the grant now.)
+                return stored;
+            }
+        }
+    }
+
+    /**
+     * A read's answer {@code out}, put together under {@code n}: sent while the grant is still that
+     * one (the same chart service and so its table and permissions, and the same user and roles).
+     */
+    private Answer read(Grant g, Grant n, JsonObject out) {
+        return new Answer(g, n.charts(), last -> {
+            if (last.charts() != n.charts() || !last.user().equals(n.user())) {
+                throw new ChartException(ChartException.Code.STALE,
+                    "The configuration or your roles changed while this was read. Try again.");
+            }
+            return out;
+        }, null);
+    }
+
+    /** A write's answer: {@code shown} under the grant then, {@code stored} once that changed. */
+    private Answer made(Grant g, Shown shown, JsonObject stored) {
+        return new Answer(g, g.charts(), shown, stored);
+    }
+
+    /**
+     * A chart a write made, as it may be told whatever the grant is now: its summary as written,
+     * without its state, the roles it is shared with or what the user may do with it.
+     */
+    static JsonObject hidden(ChartRecord r) {
+        JsonObject o = new JsonObject();
+        o.add("chart", summary(r, new ChartService.Access(false, false, false)));
+        o.addProperty("hidden", true);
+        return o;
     }
 
     /**
@@ -146,7 +256,7 @@ public final class SavedChartRequests {
      * The charts the user may open (at most {@link #MAX_LISTED}, the newest, {@code truncated} when
      * there are more), and their favourites.
      */
-    JsonObject list() throws Exception {
+    Answer list() throws Exception {
         Grant g = authority.now();
         // (The stars, then the charts newest first until one more than is listed, then their star
         // counts, then the rows of every chart the answer may tell read again: one row, the last
@@ -203,10 +313,10 @@ public final class SavedChartRequests {
         if (!counted) {
             out.addProperty("favouritesProblem", l.favouritesProblem());
         }
-        return out;
+        return read(g, n, out);
     }
 
-    JsonObject open(JsonObject req) throws Exception {
+    Answer open(JsonObject req) throws Exception {
         Grant g = authority.now();
         String id = str(req, "id", "");
         // (The star first, then the chart: what goes out is the chart as read last.)
@@ -219,10 +329,10 @@ public final class SavedChartRequests {
         if (o.chart() != null && status == ReadStatus.OK) {
             out.add("chart", st.of(o.chart()).on(full(o.chart(), ChartService.access(n.permissions(), n.user(), o.chart()))));
         }
-        return out;
+        return read(g, n, out);
     }
 
-    JsonObject create(JsonObject req) throws Exception {
+    Answer create(JsonObject req) throws Exception {
         JsonObject state = obj(req, "state");
         Grant g = authority.now();
         ChartStateRules.validate(g.maxPens(), g.rules(), state);
@@ -230,14 +340,19 @@ public final class SavedChartRequests {
         ChartRecord r = g.charts().create(guard(g, state), str(req, "title", ""), str(req, "folder", ""),
             Visibility.parse(str(req, "visibility", "private")), strings(req, "roles"),
             state == null ? "{}" : state.toString());
-        Grant n = again(g);
-        JsonObject out = new JsonObject();
-        out.add("chart", stars(full(r, ChartService.access(n.permissions(), n.user(), r)), r, false, 0));
-        return out;
+        // (Stored: answered as stored, with what the grant at the answer lets it show.)
+        return made(g, n -> {
+            if (n.permissions().readStatus(n.user(), r) != ReadStatus.OK) {
+                return hidden(r);
+            }
+            JsonObject out = new JsonObject();
+            out.add("chart", stars(full(r, ChartService.access(n.permissions(), n.user(), r)), r, false, 0));
+            return out;
+        }, hidden(r));
     }
 
     /** Changes the chart at the revision it was read at ({@code revision}, required). */
-    JsonObject update(JsonObject req) throws Exception {
+    Answer update(JsonObject req) throws Exception {
         JsonObject p = obj(req, "patch");
         if (p == null) {
             throw new Errors.Invalid("Nothing to change.");
@@ -256,18 +371,20 @@ public final class SavedChartRequests {
             state == null ? null : state.toString());
         ChartRecord r = g.charts().update(guard(g, state), str(req, "id", ""), patch, revision);
         Stars st = starsOf(g, r.id()).of(r);
-        Grant n = again(g);
-        if (n.permissions().readStatus(n.user(), r) != ReadStatus.OK) {
-            throw new ChartException(ChartException.Code.NO_ACCESS,
-                "Saved, but your access to this chart changed meanwhile: it is no longer shown.");
-        }
-        JsonObject out = new JsonObject();
-        out.add("chart", st.on(full(r, ChartService.access(n.permissions(), n.user(), r))));
-        return out;
+        // (Saved: answered as saved. A user whose access changed meanwhile is told so by the list and
+        // the chart on screen, not by a failure of this save.)
+        return made(g, n -> {
+            if (n.permissions().readStatus(n.user(), r) != ReadStatus.OK) {
+                return hidden(r);
+            }
+            JsonObject out = new JsonObject();
+            out.add("chart", st.on(full(r, ChartService.access(n.permissions(), n.user(), r))));
+            return out;
+        }, hidden(r));
     }
 
     /** Deletes the chart at the revision the user confirmed ({@code revision}, required). */
-    JsonObject delete(JsonObject req) throws Exception {
+    Answer delete(JsonObject req) throws Exception {
         String id = str(req, "id", "");
         long revision = lng(req, "revision", -1);
         if (revision < 0) {
@@ -277,7 +394,7 @@ public final class SavedChartRequests {
         g.charts().delete(guard(g, null), id, revision);
         JsonObject out = new JsonObject();
         out.addProperty("id", id);
-        return out;
+        return made(g, n -> out, out);
     }
 
     /**
@@ -285,7 +402,7 @@ public final class SavedChartRequests {
      * the count is read afterwards, and when that read fails the answer goes without a count
      * ({@code stars} null) and says why ({@code countProblem}), never as a failed star.
      */
-    JsonObject star(JsonObject req) throws Exception {
+    Answer star(JsonObject req) throws Exception {
         String id = str(req, "id", "").trim();
         boolean on = bool(req, "on", true);
         Grant g = authority.now();
@@ -303,16 +420,24 @@ public final class SavedChartRequests {
             log.debugf("Star count of chart %s could not be read: %s", own, e.toString());
             countProblem = messageOf(e);
         }
-        Grant n = again(g);
-        JsonObject out = new JsonObject();
-        out.addProperty("id", own);
-        out.addProperty("starred", on);
-        boolean readable = chart != null && n.permissions().canRead(n.user(), chart);
-        out.addProperty("stars", readable && count != null ? ChartService.shownStars(chart, count) : null);
-        if (countProblem != null) {
-            out.addProperty("countProblem", countProblem);
-        }
-        return out;
+        ChartRecord read = chart;
+        Integer counted = count;
+        String problem = countProblem;
+        JsonObject stored = new JsonObject();
+        stored.addProperty("id", own);
+        stored.addProperty("starred", on);
+        stored.addProperty("stars", (Number) null);
+        return made(g, n -> {
+            JsonObject out = new JsonObject();
+            out.addProperty("id", own);
+            out.addProperty("starred", on);
+            boolean readable = read != null && n.permissions().canRead(n.user(), read);
+            out.addProperty("stars", readable && counted != null ? ChartService.shownStars(read, counted) : null);
+            if (problem != null) {
+                out.addProperty("countProblem", problem);
+            }
+            return out;
+        }, stored);
     }
 
 

@@ -349,7 +349,8 @@ class ChartListTest {
         ChartRecord open = Charts.create(s, BOB, "Open", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.star(s, ALICE, shared.id(), true);
         // (The grant is asked when the list starts, then before each statement after the first: the
-        // candidates, the star counts, the rows read again; then for the answer. Bob makes the chart
+        // candidates, the star counts, the rows read again; then for the answer, and right before it is
+        // sent. Bob makes the chart
         // private once the scan has read it shared: before the counts, then before the rows.)
         for (int at : new int[] {3, 4}) {
             Charts.update(s, BOB, shared.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null));
@@ -369,7 +370,7 @@ class ChartListTest {
             }, Long.MAX_VALUE, System::currentTimeMillis, 10);
             JsonObject out = list.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject());
             assertEquals(1, made.get(), "made private during the list");
-            assertEquals(5, grants.get());
+            assertEquals(6, grants.get());
             // Neither listed nor told among her stars: by its id and status only.
             assertFalse(out.toString().contains("secret"), out.toString());
             assertEquals(List.of(open.id()), ids(out.getAsJsonArray("items")));

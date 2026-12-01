@@ -355,7 +355,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 }
             }
         };
-        new WorkRequests(work, services.scheduler(), System::currentTimeMillis).submit(r.deadline(), quiet,
+        // (A saved-chart write still running at its deadline may still be stored: said so, so that a
+        // save is not simply made again.)
+        String late = SavedChartRequests.writes(op) ? SavedChartRequests.MAY_BE_DONE : WorkRequests.LATE;
+        new WorkRequests(work, services.scheduler(), System::currentTimeMillis).submit(r.deadline(), late, quiet,
             out -> run(op, req, r, search, out),
             () -> stopped || replaced.getAsBoolean(),
             out -> {
@@ -394,6 +397,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         try {
             selection.check(sel);
             authorization.sameUser(r);
+            if (SavedChartRequests.handles(op) && !"charts.shareRoles".equals(op)) {
+                savedCharts(op, req, r, out);
+                return;
+            }
             // (History, bars, export pages, notes and alarms answer once read; the rest at once.)
             CompletableFuture<JsonObject> later = dispatchLater(op, req, r);
             if (later != null) {
@@ -421,17 +428,26 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
     }
 
+    /**
+     * A saved-chart request ({@link SavedChartRequests}): its answer put together right before it is
+     * sent, under the grant and the component's selection then, reading nothing in between (a read
+     * whose chart table, configuration or user changed meanwhile is refused as stale; a write that was
+     * made is answered as made). Only after it has gone, a configuration whose chart database just
+     * answered a list is marked healthy: that may wait for the configurations' monitor, which no
+     * answer waits for.
+     */
+    private void savedCharts(String op, JsonObject req, ChartRequest r, WorkRequests.Reply out) throws Exception {
+        SavedChartRequests.Answer a = new SavedChartRequests(authorization.charts(r), r.deadline()).answer(op, req);
+        out.ok(a.send(selection.isCurrent(r.selection())));
+        if ("charts.list".equals(op)) {
+            services.configurations().markHealthy(r.selection().name(), a.charts());
+        }
+    }
+
     private JsonObject dispatch(String op, JsonObject req, ChartRequest r, long search) throws Exception {
         long deadline = r.deadline();
         if ("charts.shareRoles".equals(op)) {
             return shareRolesAnswer(r);
-        }
-        if (SavedChartRequests.handles(op)) {
-            JsonObject out = new SavedChartRequests(authorization.charts(r), deadline).handle(op, req);
-            if ("charts.list".equals(op)) {
-                services.configurations().markHealthy(r.selection().name());
-            }
-            return out;
         }
         return switch (op) {
             case "init" -> init(r.selection());

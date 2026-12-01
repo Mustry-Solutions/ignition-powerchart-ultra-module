@@ -783,9 +783,14 @@ public final class Configurations {
         return m.contains("'" + db + "'") ? m : "Database connection '" + db + "': " + m;
     }
 
-    /** Clears a stored problem after a successful use of the configuration's database. */
-    public void markHealthy(String name) {
-        find(name).filter(a -> a.problem() != null && a.charts() != null).ifPresent(a ->
+    /**
+     * Clears a stored problem after a successful use of the configuration's database through
+     * {@code used}: only while the configuration of that name still runs with that chart service, so a
+     * use under a configuration replaced since clears nothing of the one now. Called once the answer
+     * of that use has gone out (it may wait for the monitor {@link #apply} holds).
+     */
+    public void markHealthy(String name, ChartService used) {
+        find(name).filter(a -> a.problem() != null && a.charts() != null && a.charts() == used).ifPresent(a ->
             replace(a.name().toLowerCase(Locale.ROOT), a, new Active(a.name(), a.config(), a.charts(), null)));
     }
 }

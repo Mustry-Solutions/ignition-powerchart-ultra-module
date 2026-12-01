@@ -282,6 +282,104 @@ class SavedChartRequestsTest {
         assertEquals(ChartException.Code.STALE, e.code());
     }
 
+    // ----- what goes out is asked right before it is sent -----
+
+    @Test
+    void aListOrOpenWhoseChartTableChangedBeforeItIsSentIsRefusedAsStale() throws Exception {
+        ChartService s = service();
+        ChartRecord c = Charts.create(s, BOB, "Bob's plans", "", Visibility.EVERYONE, List.of(), "{}");
+        for (String op : List.of("charts.list", "charts.open")) {
+            SavedChartRequests r = granted(s, ALICE);
+            SavedChartRequests.Answer a = r.answer(op, json("{\"id\":\"" + c.id() + "\"}"));
+            // (The same configuration switched to another chart table after the answer was put together.)
+            adminRoleChanged("otherdb|pcu_");
+            var e = assertThrows(ChartException.class, () -> a.send(true));
+            assertEquals(ChartException.Code.STALE, e.code(), op);
+            // (Its permissions only: stale too, as the scan is.)
+            granted(s, ALICE);
+            SavedChartRequests.Answer b = r.answer(op, json("{\"id\":\"" + c.id() + "\"}"));
+            adminRoleChanged("db|pcu_");
+            assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class, () -> b.send(true)).code(), op);
+            // (Another user signed in: stale.)
+            granted(s, ALICE);
+            SavedChartRequests.Answer d = r.answer(op, json("{\"id\":\"" + c.id() + "\"}"));
+            grant.set(new SavedChartRequests.Grant(s, "db|pcu_", BOB, 5, RULES));
+            assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class, () -> d.send(true)).code(), op);
+            // (The component selects another configuration: stale.)
+            granted(s, ALICE);
+            SavedChartRequests.Answer f = r.answer(op, json("{\"id\":\"" + c.id() + "\"}"));
+            assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class, () -> f.send(false)).code(), op);
+            // (Nothing changed: sent, the list and the chart as read.)
+            granted(s, ALICE);
+            assertTrue(r.answer(op, json("{\"id\":\"" + c.id() + "\"}")).send(true).toString().contains("Bob's plans"));
+            // (The answer names the chart service it read from: the delegate marks that one healthy.)
+            assertTrue(r.answer(op, json("{\"id\":\"" + c.id() + "\"}")).charts() == s);
+        }
+    }
+
+    @Test
+    void aWriteThatWasMadeIsAnsweredAsMadeWhateverTheGrantIsWhenItIsSent() throws Exception {
+        ChartService s = service();
+        SavedChartRequests r = granted(s, ALICE);
+        // A new chart, then the chart table switched before the answer goes: answered as stored, its
+        // summary without its state.
+        SavedChartRequests.Answer created = r.answer("charts.create",
+            json("{\"title\":\"Flows\",\"state\":{\"pens\":[{\"path\":\"[default]Line1/Flow\"}]}}"));
+        adminRoleChanged("otherdb|pcu_");
+        JsonObject out = created.send(true);
+        assertTrue(out.get("hidden").getAsBoolean(), out.toString());
+        JsonObject chart = out.getAsJsonObject("chart");
+        assertEquals("Flows", chart.get("title").getAsString());
+        assertFalse(chart.has("state"), out.toString());
+        assertFalse(chart.get("canEdit").getAsBoolean());
+        assertEquals(1, Charts.list(s, ALICE).size());
+        String id = chart.get("id").getAsString();
+        long revision = chart.get("revision").getAsLong();
+        // The same once the component selects another configuration.
+        granted(s, ALICE);
+        SavedChartRequests.Answer renamed = r.answer("charts.update",
+            json("{\"id\":\"" + id + "\",\"revision\":" + revision + ",\"patch\":{\"title\":\"Renamed\"}}"));
+        out = renamed.send(false);
+        assertTrue(out.get("hidden").getAsBoolean(), out.toString());
+        assertEquals("Renamed", out.getAsJsonObject("chart").get("title").getAsString());
+        // A star stored, then another user signed in: answered as stored, without a count.
+        granted(s, ALICE);
+        SavedChartRequests.Answer starred = r.answer("charts.star", json("{\"id\":\"" + id + "\",\"on\":true}"));
+        grant.set(new SavedChartRequests.Grant(s, "db|pcu_", BOB, 5, RULES));
+        out = starred.send(true);
+        assertTrue(out.get("starred").getAsBoolean(), out.toString());
+        assertTrue(out.get("stars").isJsonNull(), out.toString());
+        assertTrue(s.isStarred(ALICE, id));
+        // A delete the same.
+        granted(s, ALICE);
+        SavedChartRequests.Answer deleted = r.answer("charts.delete",
+            json("{\"id\":\"" + id + "\",\"revision\":" + (revision + 1) + "}"));
+        adminRoleChanged("otherdb|pcu_");
+        assertEquals(id, deleted.send(true).get("id").getAsString());
+        assertEquals(ReadStatus.REMOVED, s.open(ALICE, id).status());
+    }
+
+    @Test
+    void aSaveAfterWhichTheUserMayNoLongerReadTheChartIsAnsweredAsSaved() throws Exception {
+        ChartService s = service();
+        ChartRecord c = Charts.create(s, BOB, "Bob's", "", Visibility.PRIVATE, List.of(), "{\"pens\":[]}");
+        SavedChartRequests r = granted(s, CAROL);
+        // (Carol, an admin, saves Bob's chart; the admin role changes once the save is stored.)
+        SavedChartRequests.Answer a = r.answer("charts.update", json("{\"id\":\"" + c.id() + "\",\"revision\":"
+            + c.revision() + ",\"patch\":{\"state\":{\"pens\":[]}}}"));
+        adminRoleChanged("db|pcu_");
+        JsonObject out = a.send(true);
+        assertTrue(out.get("hidden").getAsBoolean(), out.toString());
+        assertFalse(out.getAsJsonObject("chart").has("state"), out.toString());
+        assertEquals(c.revision() + 1, s.open(BOB, c.id()).chart().revision());
+        // (Still an admin: the whole chart.)
+        SavedChartRequests r2 = granted(s, CAROL);
+        JsonObject full = r2.handle("charts.update", json("{\"id\":\"" + c.id() + "\",\"revision\":"
+            + (c.revision() + 1) + ",\"patch\":{\"title\":\"Bob's, kept\"}}"));
+        assertFalse(full.has("hidden"), full.toString());
+        assertTrue(full.getAsJsonObject("chart").has("state"), full.toString());
+    }
+
     // ----- one row per answer, and writes allowed right before they write -----
 
     @Test
