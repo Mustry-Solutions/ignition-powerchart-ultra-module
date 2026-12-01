@@ -137,9 +137,12 @@ public final class ChartService {
         return permissions;
     }
 
-    /** Creates or extends the tables now. */
-    public void ensureStorage() throws Exception {
-        store.ensureSchema();
+    /**
+     * Creates or extends the tables now and claims the chart table; returns the claim as its owner
+     * row holds it then ({@link ChartStore#ensureSchema}).
+     */
+    public Optional<TableClaims.Claim> ensureStorage() throws Exception {
+        return store.ensureSchema();
     }
 
     /** Why favourites are unavailable (their table could not be created), null when they work. */

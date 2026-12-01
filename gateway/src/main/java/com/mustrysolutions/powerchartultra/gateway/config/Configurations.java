@@ -509,8 +509,7 @@ public final class Configurations {
         String key = a.name().toLowerCase(Locale.ROOT);
         Exception failure = null;
         try {
-            a.charts().ensureStorage();
-            ownership.recorded(builtKeys.get(key), a.config());
+            ownership.recorded(a.name(), builtKeys.get(key), a.config(), a.charts().ensureStorage());
         } catch (Exception e) {
             failure = e;
         }
