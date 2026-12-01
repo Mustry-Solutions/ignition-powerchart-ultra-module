@@ -20,6 +20,8 @@ All notable changes to PowerChart Ultra. The format follows
 - A note added, changed or removed is answered as done once the historian stored it. Before, the
   configuration was asked again after the store: an edit of it or a sign-out meanwhile answered
   the stored note as refused, and the chart's next try stored it a second time.
+- A configuration's problem cleared by a status check or a successful use is replaced under the
+  same lock as an applied change, so an edit applied at that moment is never undone by it.
 
 ### Gateway: review round 27
 

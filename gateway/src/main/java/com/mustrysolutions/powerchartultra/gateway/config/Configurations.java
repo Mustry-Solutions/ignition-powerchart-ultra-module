@@ -155,12 +155,18 @@ public final class Configurations {
 
     /**
      * Replaces what runs under a name, only if it is {@code was} still; its charts told when it was
-     * and what they are told of it changed.
+     * and what they are told of it changed. On the monitor {@link #apply} holds, so a replace never
+     * falls between its read of what runs and its write of what runs next, which would undo it.
+     * True when it replaced.
      */
-    private void replace(String key, Active was, Active now) {
-        if (active.replace(key, was, now) && !now.sameForCharts(was)) {
+    private synchronized boolean replace(String key, Active was, Active now) {
+        if (!active.replace(key, was, now)) {
+            return false;
+        }
+        if (!now.sameForCharts(was)) {
             changes.changed(Set.of(key));
         }
+        return true;
     }
 
     public void startup() {
@@ -749,8 +755,7 @@ public final class Configurations {
             if (act.problem() != null) {
                 // Only if nothing replaced it meanwhile (an edit or delete during the test).
                 Active cleared = new Active(act.name(), act.config(), act.charts(), null);
-                if (active.replace(act.name().toLowerCase(Locale.ROOT), act, cleared)) {
-                    changes.changed(Set.of(act.name().toLowerCase(Locale.ROOT)));
+                if (replace(act.name().toLowerCase(Locale.ROOT), act, cleared)) {
                     of = cleared;
                 }
             }

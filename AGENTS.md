@@ -193,7 +193,8 @@ Perspective session.
     to each chart in `Services`; `shutdown` lets the query threads drain 5 s before it stops them.
   - `config/`:
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once), what
-      runs for each (`apply`, `Active`), the database checks of the status and Test Connection
+      runs for each (`apply`, `Active`; every later swap of one through `replace`, on the monitor
+      `apply` holds), the database checks of the status and Test Connection
       (`Probes`), each kept only for the very configuration it checked while that one still runs,
       and the status; what a chart is told of its read policy (`Active.readRevision`) and whether
       it is told the same of two (`Active.sameForCharts`); a configuration kept from saving by a
