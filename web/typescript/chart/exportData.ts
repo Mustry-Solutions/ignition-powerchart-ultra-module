@@ -95,7 +95,7 @@ export function fileTooLarge(maxPoints: number): string {
         + 'choose a shorter range or fewer pens.';
 }
 
-/** Why an export stops once it read more than MAX_EXPORT_CELLS points (of every tag it reads, shown or not). */
+/** Why an export stops once it holds more than MAX_EXPORT_CELLS points (of every tag it reads and every bound pen it needs, shown or not). */
 export function readTooLarge(): string {
     return `More than ${MAX_EXPORT_CELLS.toLocaleString('en')} points read for this export: choose a shorter range or fewer pens.`;
 }

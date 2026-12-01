@@ -25,7 +25,8 @@ export interface ExportRequest {
     pens: Array<{ id: string; name: string; unit: string; source: string; kind: string; data?: PenData }>;
     /**
      * The rows of every bound pen the file needs: those in the file and the hidden inputs of its
-     * calculations, held before anything is read (their text counts first, MAX_EXPORT_TEXT).
+     * calculations, held before anything is read (their points count first against
+     * MAX_EXPORT_CELLS, their text against MAX_EXPORT_TEXT), each binding's rows once.
      */
     bound: PenData[];
     /**
@@ -158,7 +159,9 @@ export function exportRequest(c: ExportChart): ExportRequest {
         kind: c.kind,
         tags: c.tags,
         pens: c.visible.map((p) => ({ id: p.id, ...c.column(p), kind: p.kind, data: p.kind === 'bound' ? rowsOf(p) : undefined })),
-        bound: c.pens.filter((p) => p.kind === 'bound' && c.needed.has(p.id)).map(rowsOf).filter((d): d is PenData => d !== undefined),
+        // (Two pens of one binding hold its rows once.)
+        bound: [...new Set(c.pens.filter((p) => p.kind === 'bound' && c.needed.has(p.id)).map(rowsOf))]
+            .filter((d): d is PenData => d !== undefined),
         calculate: (raw) => {
             const inputs: Record<string, PenResult> = {};
             c.pens.forEach((p) => {
@@ -187,6 +190,7 @@ const MAX_PAGES = 100_000;
 
 /** What the reads of one export have used: points of every tag, and of the tags that are columns of the file. */
 interface ReadCount {
+    /** Points held for the export: the bound rows it needs, then every page read (MAX_EXPORT_CELLS). */
     read: number;
     columns: number;
     /** Characters of text values held (MAX_EXPORT_TEXT), bound rows in the file included. */
@@ -315,12 +319,16 @@ function tooLarge(e: unknown): unknown {
  * The raw points of the export's tag pens (shown ones and inputs of calculated ones), the
  * export limit in force (the gateway's word on it, when it says one: at the start, then with each
  * page, the lowest of them) and the characters of text values held: the rows of every bound pen
- * the file needs (hidden inputs of its calculations too), counted first, and what was read.
+ * the file needs (hidden inputs of its calculations too), counted first, and what was read. The
+ * bound rows' points count first against the points a browser can hold too, numbers as well as
+ * text, so an export they already fill asks the gateway nothing.
  */
 export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'bound' | 'info' | 'maxPoints' | 'request' | 'progress'>):
     Promise<{ raw: Record<string, PenData>; maxPoints: number | null; text: number }> {
     const raw: Record<string, PenData> = {};
     let maxPoints = r.maxPoints;
+    const held = r.bound.reduce((n, d) => n + d.t.length, 0);
+    if (held > MAX_EXPORT_CELLS) throw new ExportTooLarge(readTooLarge());
     let text = r.bound.reduce((n, d) => n + textSize(d), 0);
     if (text > MAX_EXPORT_TEXT) throw new ExportTooLarge(textTooLarge());
     if (r.tags.length) {
@@ -334,7 +342,7 @@ export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'bound' 
         }
         // (The gateway's limit as it is now, when it says one.)
         if (start.maxPoints !== undefined) maxPoints = start.maxPoints;
-        const count: ReadCount = { read: 0, columns: 0, maxPoints, text };
+        const count: ReadCount = { read: held, columns: 0, maxPoints, text };
         for (let i = 0; i < r.tags.length; i++) {
             const t = r.tags[i];
             const pen = r.pens.find((p) => p.id === t.id);
