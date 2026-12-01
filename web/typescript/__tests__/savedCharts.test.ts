@@ -498,3 +498,19 @@ describe('a switch of configuration', () => {
         expect(h.said.toasts).toEqual([]);
     });
 });
+
+describe('a save the browser stopped waiting for', () => {
+    test('a create or update that ran out of time reads the list again, since it may have been made; another failure does not', async () => {
+        const h = harness();
+        const created = h.charts.create({ title: 'x', folder: '', visibility: 'private', roles: [], state: defaultState(T0, 3_600_000) });
+        h.ops('charts.create')[0].reject(Object.assign(new Error('late'), { code: 'timeout' }));
+        expect((await created).ok).toBe(false);
+        await settle();
+        expect(h.ops('charts.list')).toHaveLength(1);
+        const updated = h.charts.update(savedOf(h, 'a'), { title: 'y' });
+        h.ops('charts.update')[0].reject(Object.assign(new Error('no'), { code: 'conflict' }));
+        expect((await updated).ok).toBe(false);
+        await settle();
+        expect(h.ops('charts.list')).toHaveLength(1);
+    });
+});
