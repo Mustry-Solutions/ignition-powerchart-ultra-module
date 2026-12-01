@@ -1,7 +1,10 @@
 import { Page } from '@playwright/test';
-import { chartAction, expect, openChart, openTab, sessionAs, test, unique } from './helpers';
+import { chartAction, exclusive, expect, openChart, openTab, sessionAs, test, unique } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
+
+// (Bob's removed stars are his, not a test's: Clear removed takes off all of them. The tests that
+// count them hold `bob-stars`, so a copy of this file running beside them changes none.)
 
 /** Saves what is on screen as a new chart; returns its id. */
 async function saveNew(page: Page, title: string, vis: 'private' | 'everyone'): Promise<string> {
@@ -128,7 +131,7 @@ test('star from the title and the list, the count across users, sort by it, unst
     await alice.context.close();
 });
 
-test('a star to a chart made private says "no access", one to a deleted chart "removed", never the title', async ({ browser }) => {
+test('a star to a chart made private says "no access", one to a deleted chart "removed", never the title', async ({ browser }) => exclusive('bob-stars', async () => {
     const alice = await sessionAs(browser, 'alice');
     const secret = unique('E2E fav secret');
     const doomed = unique('E2E fav doomed');
@@ -203,9 +206,9 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await remove(alice.page, id, secret);
     await bob.context.close();
     await alice.context.close();
-});
+}));
 
-test('removed stars say when, and Clear removed takes them off, not one without access', async ({ browser }) => {
+test('removed stars say when, and Clear removed takes them off, not one without access', async ({ browser }) => exclusive('bob-stars', async () => {
     const alice = await sessionAs(browser, 'alice');
     const a = unique('E2E fav gone a');
     const b = unique('E2E fav gone b');
@@ -267,7 +270,7 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     await remove(alice.page, keptId, kept);
     await bob.context.close();
     await alice.context.close();
-});
+}));
 
 test('a chart open in one session and deleted in another says so there, and keeps the view as an unsaved chart', async ({ browser }) => {
     const alice = await sessionAs(browser, 'alice');
@@ -295,7 +298,7 @@ test('a chart open in one session and deleted in another says so there, and keep
     await alice.context.close();
 });
 
-test('a star is pending until the gateway answers, and one not answered before a reload is sent again after it', async ({ browser }) => {
+test('a star is pending until the gateway answers, and one not answered before a reload is sent again after it', async ({ browser }) => exclusive('bob-stars', async () => {
     const alice = await sessionAs(browser, 'alice');
     const title = unique('E2E fav reload');
     const id = await saveNew(alice.page, title, 'everyone');
@@ -345,7 +348,7 @@ test('a star is pending until the gateway answers, and one not answered before a
     await again.context.close();
     await bob.context.close();
     await alice.context.close();
-});
+}));
 
 test('a star the gateway refuses goes back and says so at the star', async ({ browser }) => {
     const alice = await sessionAs(browser, 'alice');

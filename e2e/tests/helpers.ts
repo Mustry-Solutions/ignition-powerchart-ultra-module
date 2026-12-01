@@ -1,4 +1,7 @@
 import { Browser, BrowserContext, expect, Locator, Page, test as base } from '@playwright/test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 export const SESSION = '/data/perspective/client/powerchart';
 export const PASSWORD = 'Trend-Demo-2026';
@@ -81,6 +84,39 @@ export async function toggleTag(page: Page, path: string): Promise<void> {
         await expect(f).toHaveAttribute('aria-expanded', 'true');
     }
     await page.locator(`[data-testid=pcu-tag][data-path="${path}"]`).getByTestId("pcu-tag-check").click();
+}
+
+/**
+ * Runs `body` while no other test on this gateway runs one under the same name, in any worker: for
+ * tests whose state belongs to a user rather than to the test, such as Bob's removed stars, which
+ * Clear removed takes off all at once, also those of a copy of the test running beside it
+ * (`--repeat-each` with more than one worker). A holder that has gone frees it at once.
+ */
+export async function exclusive<T>(name: string, body: () => Promise<T>): Promise<T> {
+    const gateway = (process.env.E2E_BASE_URL ?? 'http://localhost:9188').replace(/[^A-Za-z0-9]+/g, '-');
+    const file = path.join(os.tmpdir(), `pcu-e2e-${gateway}-${name}.lock`);
+    for (;;) {
+        try {
+            fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
+            break;
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        }
+        let holder = 0;
+        try {
+            holder = Number(fs.readFileSync(file, 'utf8'));
+            if (holder) process.kill(holder, 0);
+        } catch (e) {
+            // (Its holder has gone, or wrote nothing yet: read again after the wait.)
+            if (holder && (e as NodeJS.ErrnoException).code === 'ESRCH') fs.rmSync(file, { force: true });
+        }
+        await new Promise((r) => setTimeout(r, 200));
+    }
+    try {
+        return await body();
+    } finally {
+        fs.rmSync(file, { force: true });
+    }
 }
 
 export function unique(prefix: string): string {
