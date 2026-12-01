@@ -187,7 +187,10 @@ public final class HistorianNotes {
      * replacement the gateway recorded for a move of that note from the same time to the same times
      * and text within {@link NoteMoves#RETRY_WINDOW_MS} is taken by its id, also when the historian
      * does not list it yet (the Core historian's store and forward) or no longer lists the note it
-     * moved, and only the removal is made, unless that was done already. Any other change reads the
+     * moved, and only the removal is made, unless that was done already. That retry takes the turn of
+     * the replacement too, and reads it again first: the note at its old time is removed only while
+     * the historian lists the replacement and nothing on this gateway took it away, else it is kept
+     * and the answer says so ({@link #KEPT}). Any other change reads the
      * note again: one a move or a removal on this gateway took away within that window (the
      * historian may list it still) is refused as gone ({@link #GONE}), one its historian does not
      * have there as not there ({@link #NOT_THERE}), with nothing written. Then the tag's permissions
@@ -214,12 +217,16 @@ public final class HistorianNotes {
         String clean = checked(time, endTime, text);
         UUID wasId = parseId(id);
         String one = NoteMoves.key(TagAccess.key(tag), wasId.toString());
-        try (AutoCloseable turn = moves.enter(one, deadline)) {
+        try (AutoCloseable turn = moves.enter(one, () -> {
+            NoteMoves.Accepted a = moves.accepted(one, noteTime, time, endTime, clean);
+            return a == null ? null : a.key();
+        }, deadline)) {
             NoteMoves.Accepted earlier = moves.accepted(one, noteTime, time, endTime, clean);
             if (earlier != null) {
-                // (Asked again: its replacement taken as recorded, before anything is read.)
-                return move(recheck.again(target), recheck, guard, one, wasId, noteTime, null, earlier.id(),
-                    earlier.type(), time, endTime, clean, stored);
+                // (Asked again: its replacement taken as recorded, before anything is read, in its turn
+                // too, so nothing removes it meanwhile.)
+                return again(recheck.again(target), recheck, guard, one, wasId, noteTime, earlier, time, endTime,
+                    clean, stored);
             }
             Annotation was = there(tag, one, wasId.toString(), noteTime);
             // (The note read: the tag's permissions and historian read again, then only the grant and
@@ -236,6 +243,32 @@ public final class HistorianNotes {
                 newId.toString(), type, time, endTime, clean, stored);
         }
     }
+
+    /**
+     * A move asked again, in the turns of its note and of its recorded replacement {@code earlier}:
+     * unless the note was removed already, the replacement is read again first, and the note at its
+     * old time is removed only while its historian lists the replacement at its new time and no
+     * removal on this gateway took that away; else the note is kept, and the answer says the move is
+     * not complete ({@link #KEPT}).
+     */
+    private Saved again(Allowed now, Recheck recheck, Guard guard, String one, UUID wasId, long wasTime,
+            NoteMoves.Accepted earlier, long time, Long endTime, String clean, Consumer<Saved> stored)
+            throws Exception {
+        if (!moves.gone(one) && (moves.gone(earlier.key()) || found(now.tag(), earlier.id(), time) == null)) {
+            Saved kept = new Saved(earlier.id(), earlier.type(), KEPT);
+            stored.accept(new Saved(earlier.id(), earlier.type(), null));
+            return kept;
+        }
+        return move(now, recheck, guard, one, wasId, wasTime, null, earlier.id(), earlier.type(), time, endTime,
+            clean, stored);
+    }
+
+    /**
+     * A move asked again whose replacement its historian does not list (not yet, or removed
+     * meanwhile): the note at its old time is kept.
+     */
+    static final String KEPT = "The note at its old time was kept: the note at its new time is not there "
+        + "(removed meanwhile, or not stored yet). Read the notes again, or try again in a moment.";
 
     /**
      * A move in its turn: the replacement {@code fresh} stored (null: stored before, asked again),
@@ -412,7 +445,8 @@ public final class HistorianNotes {
 
     /**
      * Removes the note {@code id} its tag's historian keeps at {@code time}: in the note's turn as a
-     * change is made ({@link #change}), the note read again (refused, nothing written, when it is
+     * change is made ({@link #change}), and in its original's when it is a recorded replacement, so
+     * no move asked again removes that original meanwhile, the note read again (refused, nothing written, when it is
      * gone or not there), the tag's permissions and historian read again ({@code recheck}), then
      * {@code guard} and the deadline right before the write.
      */

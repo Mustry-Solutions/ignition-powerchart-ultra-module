@@ -329,7 +329,7 @@ class HistorianNotesTest {
     }
 
     @Test
-    void aMoveAskedAgainFromAnotherSessionBeforeTheHistorianListsItsReplacementReusesIt() throws Exception {
+    void aMoveAskedAgainFromAnotherSessionReusesItsReplacementAndRemovesTheOldOneOnlyOnceItIsListed() throws Exception {
         Forwarding store = new Forwarding();
         Annotation was = listed(store);
         long[] now = {1_000_000};
@@ -340,9 +340,18 @@ class HistorianNotesTest {
             .change(at(FLOW), idOf(was), timeOf(was), 3000, 3500L, "Moved", SAME, ANY, NO_ONE);
         assertNotNull(first.incomplete());
         // Asked again from another session while the historian still forwards the replacement: taken by
-        // its id, not stored again; only the removal is made.
+        // its id, not stored again, but the old note is kept while the replacement is not listed.
         store.failRemoval = false;
-        now[0] += NoteMoves.RETRY_WINDOW_MS - 1;
+        now[0] += NoteMoves.RETRY_WINDOW_MS / 2;
+        HistorianNotes.Saved early = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE, moves)
+            .change(at(FLOW), idOf(was), timeOf(was), 3000, 3500L, "Moved", SAME, ANY, NO_ONE);
+        assertEquals(first.id(), early.id());
+        assertEquals(HistorianNotes.KEPT, early.incomplete());
+        assertEquals(List.of(first.id()), store.stores);
+        assertTrue(store.pending.stream().noneMatch(Annotation::isDeleted), "nothing removed");
+        // Once listed, the same again: only the removal is made.
+        store.flush();
+        now[0] += NoteMoves.RETRY_WINDOW_MS / 2 - 1;
         HistorianNotes.Saved again = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE, moves)
             .change(at(FLOW), idOf(was), timeOf(was), 3000, 3500L, "Moved", SAME, ANY, NO_ONE);
         assertEquals(first.id(), again.id());
@@ -359,6 +368,171 @@ class HistorianNotesTest {
             SAME, ANY, NO_ONE));
         assertEquals(ChartException.Code.NOT_FOUND, gone.code());
         assertEquals(1, store.stores.size());
+    }
+
+    /** Waits in the first read of the notes at {@code time} until opened. */
+    static class GatedRead extends FakeStore {
+        final java.util.concurrent.CountDownLatch inRead = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch open = new java.util.concurrent.CountDownLatch(1);
+        final long time;
+        private boolean gated;
+
+        GatedRead(long time) {
+            this.time = time;
+        }
+
+        @Override
+        public List<Annotation> query(QualifiedPath path, Date start, Date end) {
+            boolean wait;
+            synchronized (this) {
+                wait = !gated && start.getTime() == time - 1;
+                gated |= wait;
+            }
+            if (wait) {
+                inRead.countDown();
+                try {
+                    open.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            synchronized (this) {
+                return super.query(path, start, end);
+            }
+        }
+
+        @Override
+        public synchronized List<QualifiedValue> store(List<Annotation> annotations) {
+            return super.store(annotations);
+        }
+    }
+
+    /** A note at 2000 on Flow moved to 3000 with its removal refused: the move not complete. */
+    private static HistorianNotes.Saved movedNotRemoved(FakeStore store, NoteMoves moves, String[] wasId)
+            throws Exception {
+        HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE, moves);
+        wasId[0] = notes.add(at(FLOW), null, 2000, null, "First", ANY).id();
+        HistorianNotes.Saved first = notes.change(at(FLOW), wasId[0], 2000, 3000, null, "Moved", SAME,
+            removalRefused(() -> { }), NO_ONE);
+        assertNotNull(first.incomplete());
+        assertEquals(2, store.stored.size());
+        return first;
+    }
+
+    @Test
+    void aMoveAskedAgainWhileAnotherSessionRemovesItsReplacementNeverLosesTheNote() throws Exception {
+        GatedRead store = new GatedRead(3000);
+        NoteMoves moves = new NoteMoves(System::currentTimeMillis);
+        String[] was = {null};
+        HistorianNotes.Saved first = movedNotRemoved(store, moves, was);
+        long deadline = System.currentTimeMillis() + 10_000;
+        java.util.concurrent.ExecutorService two = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            // (Another session removes the replacement: it reads it again in its turn, held there.)
+            var removal = two.submit(() -> {
+                new HistorianNotes(store, HistoryService.Threads.NONE, deadline, moves).delete(at(FLOW), first.id(),
+                    3000, SAME, ANY);
+                return null;
+            });
+            assertTrue(store.inRead.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            // The move asked again meanwhile waits for it, then no longer takes the replacement removed
+            // through the gateway: it moves the note anew.
+            var retry = two.submit(() -> new HistorianNotes(store, HistoryService.Threads.NONE, deadline, moves)
+                .change(at(FLOW), was[0], 2000, 3000, null, "Moved", SAME, ANY, NO_ONE));
+            Thread.sleep(200);
+            assertFalse(retry.isDone(), "the retry waits for the removal of its replacement");
+            store.open.countDown();
+            removal.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            HistorianNotes.Saved again = retry.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertNull(again.incomplete());
+            assertFalse(again.id().equals(first.id()));
+            // One note, at its new time: never lost.
+            assertEquals(List.of(again.id()), store.stored.stream().map(HistorianNotesTest::idOf).toList());
+            assertEquals(3000, timeOf(store.stored.get(0)));
+            assertEquals(0, moves.underWay());
+        } finally {
+            two.shutdownNow();
+        }
+    }
+
+    @Test
+    void aMoveAskedAgainWhoseReplacementIsNoLongerListedKeepsTheOldNote() throws Exception {
+        FakeStore store = new FakeStore();
+        NoteMoves moves = new NoteMoves(System::currentTimeMillis);
+        String[] was = {null};
+        HistorianNotes.Saved first = movedNotRemoved(store, moves, was);
+        // (The replacement removed outside this gateway: by a script, or through another gateway.)
+        store.stored.removeIf(a -> idOf(a).equals(first.id()));
+        HistorianNotes.Saved again = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE, moves)
+            .change(at(FLOW), was[0], 2000, 3000, null, "Moved", SAME, ANY, NO_ONE);
+        assertEquals(first.id(), again.id());
+        assertEquals(HistorianNotes.KEPT, again.incomplete());
+        assertEquals(List.of(was[0]), store.stored.stream().map(HistorianNotesTest::idOf).toList());
+    }
+
+    @Test
+    void aReplacementIsNotRemovedWhileAMoveAskedAgainRemovesItsOriginal() throws Exception {
+        GatedRead store = new GatedRead(3000);
+        NoteMoves moves = new NoteMoves(System::currentTimeMillis);
+        String[] was = {null};
+        HistorianNotes.Saved first = movedNotRemoved(store, moves, was);
+        long deadline = System.currentTimeMillis() + 10_000;
+        java.util.concurrent.ExecutorService two = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            // (The move asked again reads its replacement again in its turns, held there.)
+            var retry = two.submit(() -> new HistorianNotes(store, HistoryService.Threads.NONE, deadline, moves)
+                .change(at(FLOW), was[0], 2000, 3000, null, "Moved", SAME, ANY, NO_ONE));
+            assertTrue(store.inRead.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var removal = two.submit(() -> {
+                new HistorianNotes(store, HistoryService.Threads.NONE, deadline, moves).delete(at(FLOW), first.id(),
+                    3000, SAME, ANY);
+                return null;
+            });
+            Thread.sleep(200);
+            assertFalse(removal.isDone(), "the removal of the replacement waits for the move");
+            assertEquals(2, store.stored.size());
+            store.open.countDown();
+            assertNull(retry.get(5, java.util.concurrent.TimeUnit.SECONDS).incomplete());
+            removal.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(store.stored.isEmpty());
+            assertEquals(0, moves.underWay());
+        } finally {
+            two.shutdownNow();
+        }
+    }
+
+    @Test
+    void aChangeTakesItsTurnsInOneOrderSoTwoNeverWaitForOneAnother() throws Exception {
+        NoteMoves moves = new NoteMoves(System::currentTimeMillis);
+        String tag = com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.key(FLOW);
+        String a = NoteMoves.key(tag, new UUID(0, 1).toString());
+        String b = NoteMoves.key(tag, new UUID(0, 2).toString());
+        moves.accept(a, 2000, new UUID(0, 2).toString(), "note", 3000, null, "Moved");
+        long deadline = System.currentTimeMillis() + 5_000;
+        java.util.concurrent.ExecutorService two = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            // (A removal of the replacement takes b then its original a; a move asked again takes a and b:
+            // both in one order.)
+            for (int i = 0; i < 200; i++) {
+                var x = two.submit(() -> {
+                    moves.enter(b, deadline).close();
+                    return null;
+                });
+                var y = two.submit(() -> {
+                    moves.enter(a, () -> b, deadline).close();
+                    return null;
+                });
+                x.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                y.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            try (AutoCloseable held = moves.enter(a, deadline)) {
+                // The replacement's removal waits for its original's turn.
+                assertThrows(HistoryService.TimedOut.class, () -> moves.enter(b, System.currentTimeMillis() + 100));
+            }
+            assertEquals(0, moves.underWay());
+        } finally {
+            two.shutdownNow();
+        }
     }
 
     @Test

@@ -5,6 +5,14 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 26
+
+- A move of a note asked again (its first answer lost, or its removal of the old note not done)
+  could remove the old note while another session removed the new one: both were gone, and the
+  move said it was done. Now a removal of a moved note waits for a move asked again of the note it
+  replaced, the other way round too, and the move asked again removes the old note only while the
+  historian lists the new one; else it keeps the old note and says the move is not complete.
+
 ### Gateway: review round 25
 
 - A text edit, a move and a removal of one note now each wait for the one before over the whole

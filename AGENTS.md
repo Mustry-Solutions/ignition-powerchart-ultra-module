@@ -336,7 +336,9 @@ Perspective session.
       when only its text or type changed, else under a new id with the old one removed (`change`),
       a removal (`delete`); a change and a removal in the note's turn (`NoteMoves`), where a move
       asked again takes the replacement `NoteMoves` recorded before anything is read (also once the
-      historian no longer lists the note it moved), any other reads its note again and is refused
+      historian no longer lists the note it moved) and removes the note it moved only while its
+      historian lists that replacement still, read again in the turns of both (else the note is
+      kept, `KEPT`), any other reads its note again and is refused
       as gone, `GONE`, when the gateway took it away, or `NOT_THERE`; then, before each write (a
       move's two), the tag's permissions and historian read again, `Recheck`, then the grant and
       the deadline with nothing read in between, `Guard`; a refusal or failure of a move's removal
@@ -351,7 +353,9 @@ Perspective session.
       leave (`Reading`).
     - `NoteMoves`: the changes of notes over the gateway, one change or removal at a time per note
       by its storage identity (`key`: the tag's provider path and the note id, the same over every
-      configuration and session, no tag read; waited for until the deadline at most); each move's
+      configuration and session, no tag read; waited for until the deadline at most), a change also
+      in the turn of the note a recorded replacement replaces, a move asked again in its
+      replacement's, all taken in one order (`enter`); each move's
       replacement recorded against its note, the time it moved it from and where it moved it
       (times, text, with the replacement's type) and each note a move or a removal took away
       (`gone`), both kept 5 minutes (`RETRY_WINDOW_MS`, at most 10,000 each), also before the
@@ -742,7 +746,11 @@ Protocol:
   anything is read: the replacement the gateway recorded for the same move (that note from the
   same time, the same new times and text) within 5 minutes is taken by its id, also from another
   session, before the historian lists it and after it stopped listing the note it moved, and only
-  the removal is made (none when it was made already). Any other change or removal reads its note
+  the removal is made (none when it was made already), in the turns of the note and of that
+  replacement, and only while the replacement's historian lists it then (else the note is kept and
+  the answer is `incomplete`); a removal or change of a recorded replacement takes the turn of the
+  note it replaced too, all turns in one order, so a replacement is never removed while a move
+  asked again removes the note it replaced. Any other change or removal reads its note
   again from that tag's historian at the note's time (a change names it as `noteTime`), and is
   refused as gone (`NOT_FOUND`) when a move or removal on this gateway took it away within those
   5 minutes (the historian may still list it) or its historian does not have it there; so a text
