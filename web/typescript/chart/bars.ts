@@ -327,6 +327,18 @@ function flagsOf(d: PenData): BarFlags[] {
 }
 
 /**
+ * What was said of the quality of bar `k` alone: the flags of the reads whose times overlap its
+ * period (barFlags), so a bar a refresh read whole says nothing of an older read's aggregates kept
+ * beside it. The pen-wide `qualityMixed` and `incomplete` say it of any bar (the legend's word).
+ */
+export function barFlagsAt(d: PenData, k: number): { qualityMixed: boolean; incomplete: boolean } {
+    const from = d.t[k];
+    const to = d.ends?.[k] ?? from;
+    const over = flagsOf(d).filter((f) => f.from < Math.max(to, from + 1) && f.to > from);
+    return { qualityMixed: over.some((f) => f.qualityMixed), incomplete: over.some((f) => f.incomplete) };
+}
+
+/**
  * The bars kept that ended by `from` followed by the bars a refresh read from there; kept bars
  * whose period ended by `keepFrom` (out of view on the left, a live chart moved on) are left out.
  * The gateway answers a read from the start of the period that holds `from`, which for a pen with

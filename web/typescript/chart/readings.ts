@@ -6,7 +6,7 @@
  * what it knows beyond the pen (the range, the time zone, what has been read) as a ReadingContext.
  */
 import { Axis, AxisLayout } from './axes';
-import { BARS_QUALITY_MIXED, barCut, barCutWords, barIndexAt, barPeriodWords, barTraceWord, capTraceY } from './bars';
+import { BARS_QUALITY_MIXED, barCut, barCutWords, barFlagsAt, barIndexAt, barPeriodWords, barTraceWord, capTraceY } from './bars';
 import { comparedAt, compareColor, CompareCurve, compareTraceTag, compareValueText } from './compare';
 import { STATE_PALETTE, stateColor } from './discrete';
 import { formatBoxTime, formatLong, formatShort, formatValue, shortDateParts } from './format';
@@ -247,7 +247,8 @@ export function barAt(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     const detail = `${word}${beyond ? `, ${beyond}` : ''}`;
     const note = `${names[what] ?? what} of ${period}${partial ? ', so far: the period has not ended yet' : ''}`
         + `${beyond ? `\nThe period ${beyond}: its value includes values outside it.` : ''}`
-        + `${d.qualityMixed ? `\n${BARS_QUALITY_MIXED}` : ''}`;
+        // (Of this bar's period only: bars a refresh read whole beside older aggregates say nothing.)
+        + `${barFlagsAt(d, k).qualityMixed ? `\n${BARS_QUALITY_MIXED}` : ''}`;
     const value = typeof v === 'number' ? formatValue(v, what === 'count' ? '' : p.format, p.unit || undefined) : v === null ? 'bad quality' : String(v);
     const text = value + marks([partial && 'so far']);
     return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, detail, note,

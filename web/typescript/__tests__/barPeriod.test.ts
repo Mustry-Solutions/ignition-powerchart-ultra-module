@@ -1,4 +1,4 @@
-import { BAR_SETTLE_MS, barPeriodEnd, barsEnd, barsRefreshFrom, everyFor, MAX_EVERY, mergeBars } from '../chart/bars';
+import { BAR_SETTLE_MS, barFlagsAt, barPeriodEnd, barsEnd, barsRefreshFrom, everyFor, MAX_EVERY, mergeBars } from '../chart/bars';
 import { startOfDay } from '../chart/format';
 import { PenData } from '../chart/series';
 
@@ -156,6 +156,11 @@ describe('a refresh of bars that still grow', () => {
         const m1 = mergeBars(first, hours(T, 1, [5]), T, T - 3 * H);
         expect(m1.qualityMixed).toBe(true);
         expect(m1.incomplete).toBe(true);
+        // Bar by bar: the bar ending where the refresh starts is the first read's, the refreshed one says nothing.
+        expect(barFlagsAt(m1, 2)).toEqual({ qualityMixed: true, incomplete: true });
+        expect(barFlagsAt(m1, 3)).toEqual({ qualityMixed: false, incomplete: false });
+        // Bars of one read say it of every bar.
+        expect(barFlagsAt(first, 0)).toEqual({ qualityMixed: true, incomplete: true });
         // An hour on, the window starts at 12:00: every bar of the first read left the view, the rest came whole.
         const m2 = mergeBars(m1, hours(T + H, 1, [6]), T + H, T);
         expect(m2.t).toEqual([T, T + H]);
