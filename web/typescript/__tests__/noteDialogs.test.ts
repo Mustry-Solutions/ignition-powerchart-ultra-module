@@ -1,4 +1,4 @@
-import { defaultState } from '../chart/state';
+import { defaultState, MAX_NOTES } from '../chart/state';
 import { isNoteDialog, NoteDialogs, NoteDialogState } from '../component/NoteDialogs';
 import { HistorianNote, NoteText } from '../component/OverlayLoader';
 
@@ -79,6 +79,24 @@ describe('the note dialog', () => {
         // Changing a historian note needs a user who may.
         h.dialogs.openEdit(note('n1'));
         expect(h.state.dialog).toBeNull();
+    });
+
+    test('a chart that keeps as many notes as it saves takes no more of its own: the dialog says why and keeps the draft (Sol, round 30)', async () => {
+        const h = harness({ canNote: false });
+        const notes = Array.from({ length: MAX_NOTES }, (_, i) => ({ id: `n${i.toString(36)}`, t: T0 - i * 1000, text: `note ${i}` }));
+        h.state.chart = { ...h.state.chart, notes };
+        h.dialogs.openNew(T0 - 30_000);
+        const d = h.state.dialog;
+        await h.dialogs.submit(values({ penId: null }));
+        expect(h.state.chart.notes).toBe(notes);
+        expect(h.state.dialog).toBe(d);
+        expect(h.state.dialogError).toBe('A chart keeps at most 500 notes: remove one in the notes list to add another.');
+        // (A note on a tag pen goes to its historian: not one of the chart's own.)
+        const k = harness();
+        k.state.chart = { ...k.state.chart, notes };
+        k.dialogs.openNew(T0 - 30_000, 'p1');
+        void k.dialogs.submit(values());
+        expect(k.writes).toHaveLength(1);
     });
 
     test('opened on one chart and submitted after another is on screen: closed, and nothing is written to either', async () => {

@@ -290,7 +290,40 @@ function exprOf(x: unknown, now: number): { from: string; to: string } | undefin
     const time = (x: string) => x.replace(/ [+-]\d{2}:\d{2}$/, '');
     return parseTime(time(from), 'UTC', now) !== null && parseTime(time(to), 'UTC', now, true) !== null ? { from, to } : undefined;
 }
+/**
+ * Most notes of its own a chart saves: the note editor adds no more, and Save refuses a chart with
+ * more (`notesRefusal`).
+ */
 export const MAX_NOTES = 500;
+
+/**
+ * Most notes of its own a chart opens with: more than a stored chart holds (60 kB, at least 18
+ * bytes a note), so a saved chart always opens with all its notes; only a link or a binding made
+ * by hand is cut past it, and the chart then says it has this many or more (`notesNotice`).
+ */
+export const MAX_OPEN_NOTES = 5000;
+
+/** What a chart opened with more notes than it can save says, `total` of them (see MAX_OPEN_NOTES). */
+export function notesNotice(source: PenLimitSource, total: number): string | null {
+    if (total <= MAX_NOTES) return null;
+    const what = source === 'link' ? 'This link has' : source === 'saved' ? 'This saved chart has' : source === 'view' ? 'This view asks for'
+        : 'This chart has';
+    const count = total >= MAX_OPEN_NOTES ? `${MAX_OPEN_NOTES} notes or more (the first ${MAX_OPEN_NOTES} are shown)` : `${total} notes`;
+    return `${what} ${count}, and a chart saves at most ${MAX_NOTES}: remove ${total - MAX_NOTES}${total >= MAX_OPEN_NOTES ? ' or more' : ''}`
+        + ' in the notes list to save it.';
+}
+
+/** Why Save refuses the chart `state` (more notes of its own than a chart saves), else null. */
+export function notesRefusal(state: ChartState): string | null {
+    const n = state.notes.length;
+    return n > MAX_NOTES ? `This chart has ${n} notes and a chart saves at most ${MAX_NOTES}: remove ${n - MAX_NOTES} in the notes list to save it.`
+        : null;
+}
+
+/** Why the note editor adds no note of the chart's own to `state`, else null. */
+export function noteLimitRefusal(state: ChartState): string | null {
+    return state.notes.length >= MAX_NOTES ? `A chart keeps at most ${MAX_NOTES} notes: remove one in the notes list to add another.` : null;
+}
 
 /** Most characters a note's text keeps, a chart's own and a binding's alike. */
 export const MAX_NOTE_TEXT = 1000;
@@ -440,7 +473,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     }
     const notes: Note[] = [];
     if (Array.isArray(raw.notes)) {
-        for (const n of raw.notes.slice(0, MAX_NOTES)) {
+        // (Never cut to what a chart saves: Save says so, so no note is lost by opening and saving it.)
+        for (const n of raw.notes.slice(0, MAX_OPEN_NOTES)) {
             if (isObj(n) && typeof n.t === 'number' && Number.isFinite(n.t) && Math.abs(n.t) < MAX_TIME && typeof n.text === 'string') {
                 // (Only an id of a chart note's own form, used once: the chart tells notes apart by id, a
                 // historian note's "h:" and a bound note's "bound" included.)

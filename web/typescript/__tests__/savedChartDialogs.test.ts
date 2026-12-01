@@ -1,4 +1,4 @@
-import { ChartState, defaultState } from '../chart/state';
+import { ChartState, defaultState, MAX_NOTES } from '../chart/state';
 import { emptyHistory } from '../chart/timeModel';
 import { DialogState, hiddenWrite, SavedChartDialogs, SavedDialog } from '../component/SavedChartDialogs';
 import { SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
@@ -318,5 +318,45 @@ describe('a write the gateway made but this user can no longer open (hidden)', (
         await p;
         expect(h.state.saved).toMatchObject({ id: 'b', revision: 2 });
         expect(h.said.toasts).toEqual([hiddenWrite('Saved.')]);
+    });
+});
+
+describe('a chart with more notes than a chart saves (Sol, round 30)', () => {
+    const notes = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `n${i.toString(36)}`, t: T0 - i * 1000, text: `note ${i}` }));
+
+    test('Save onto the saved chart is refused and nothing is sent; one note fewer saves', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.state.chart = { ...h.state.chart, notes: notes(MAX_NOTES + 1) };
+        h.dialogs.save();
+        await settle();
+        expect(h.ops('charts.update')).toHaveLength(0);
+        expect(h.state.notice).toEqual({ kind: 'error',
+            text: 'Not saved: This chart has 501 notes and a chart saves at most 500: remove 1 in the notes list to save it.' });
+        h.state.chart = { ...h.state.chart, notes: h.state.chart.notes.slice(1) };
+        h.dialogs.save();
+        expect(h.ops('charts.update')[0].payload.patch.state.notes).toHaveLength(500);
+    });
+
+    test.each(['save', 'copy'] as const)('%s as a new chart is refused in the dialog, which keeps what was typed', async (mode) => {
+        const h = harness();
+        h.state.saved = mode === 'copy' ? h.savedOf('a') : null;
+        h.state.chart = { ...h.state.chart, notes: notes(MAX_NOTES + 1) };
+        h.dialogs.openSave(mode);
+        const d = h.state.dialog;
+        await h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.create')).toHaveLength(0);
+        expect(h.state.dialog).toBe(d);
+        expect(h.state.dialogBusy).toBe(false);
+        expect(h.state.dialogError).toMatch(/^This chart has 501 notes/);
+    });
+
+    test('Rename and Share send no state, so they are not refused', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.state.chart = { ...h.state.chart, notes: notes(MAX_NOTES + 1) };
+        h.dialogs.openSave('rename');
+        void h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.update')).toHaveLength(1);
     });
 });
