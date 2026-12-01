@@ -28,9 +28,10 @@ must pass. Releases are driven by a git tag `vX.Y.Z`.
 The tag should point at a commit on `main` that passed CI; the release build
 signs the artifact rather than running the e2e gateway again.
 
-A dry run (Actions > Release > Run workflow, `dry_run` on) builds and signs and
-uploads the `.modl` as a workflow artifact without publishing: the way to check
-the signing secrets.
+A manual run (Actions > Release > Run workflow) builds and signs and uploads the
+`.modl` as a workflow artifact, and never publishes, whatever it is given: the
+way to check the signing secrets. Only a pushed tag that is exactly `vX.Y.Z`
+publishes; any other push stops the workflow before it builds.
 
 ## Signing secrets
 

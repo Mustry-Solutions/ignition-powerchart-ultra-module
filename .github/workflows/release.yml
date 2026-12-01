@@ -16,19 +16,15 @@ on:
   push:
     tags:
       - 'v*'
-  # Manual trigger to validate signing (and the whole build+sign path) without
-  # publishing: dry_run=true builds + signs and uploads the signed .modl as a
-  # workflow artifact, skipping the GitHub Release.
+  # Manual trigger to validate signing (and the whole build+sign path): it
+  # never publishes, whatever it is given. It builds + signs and uploads the
+  # signed .modl as a workflow artifact. Only a pushed tag vX.Y.Z publishes.
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to stamp (dry-run only; no tag involved)'
+        description: 'Version to stamp (build only, never published; no tag involved)'
         default: '0.0.0-test'
         type: string
-      dry_run:
-        description: 'Build + sign only, no GitHub Release'
-        default: true
-        type: boolean
 
 permissions:
   contents: write   # create the release + upload the asset
@@ -45,21 +41,24 @@ jobs:
         # (The inputs reach the script as environment variables, never pasted into it.)
         env:
           EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [ "$EVENT_NAME" = "push" ]; then
-            version="${GITHUB_REF_NAME#v}"
+            # Only a tag publishes, and only one that is exactly vX.Y.Z, the
+            # whole name: the release is created under this validated tag.
             # Policy: plain x.y.z tags only. Ignition's module.xml version
             # parser is numeric-only: a prerelease suffix (v0.4.0-beta.1)
             # produces a .modl the gateway rejects at install (a class of
             # failure the observability module shipped once). Bump the patch
             # number instead.
-            if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-              echo "::error::Tag version '$version' is not plain x.y.z: prerelease suffixes break Ignition's numeric module version parser. Bump the patch number instead."
+            if [ "$REF_TYPE" != "tag" ] || ! [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Only a pushed tag vX.Y.Z publishes ('$REF_TYPE' '$REF_NAME' is not one): prerelease suffixes break Ignition's numeric module version parser. Bump the patch number instead."
               exit 1
             fi
-            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "version=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             # (Later steps paste the version into their scripts: only a version's own characters.)
@@ -69,11 +68,8 @@ jobs:
               exit 1
             fi
             echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-            if [ "$DRY_RUN" = "true" ]; then
-              echo "publish=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "publish=true" >> "$GITHUB_OUTPUT"
-            fi
+            # (A manual run builds only, whatever it is given.)
+            echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up JDK 17
@@ -144,7 +140,7 @@ jobs:
           unzip -l "$f" | grep -q 'project.json' || (echo "::error::sample ZIP has no project.json"; exit 1)
           echo "path=$f" >> "$GITHUB_OUTPUT"
 
-      # Dry run (workflow_dispatch): keep the signed .modl as an artifact instead
+      # Manual run (workflow_dispatch): keep the signed .modl as an artifact instead
       # of publishing: the way to confirm the signing secrets work.
       - name: Upload signed .modl (dry run)
         if: ${{ steps.ver.outputs.publish != 'true' }}
@@ -157,20 +153,22 @@ jobs:
           if-no-files-found: error
 
       - name: Extract release notes
-        if: ${{ steps.ver.outputs.publish == 'true' }}
+        if: ${{ github.event_name == 'push' && steps.ver.outputs.publish == 'true' }}
         run: python3 ops/changelog-notes.py "${{ steps.ver.outputs.version }}" > "$RUNNER_TEMP/notes.md"
 
       - name: Publish GitHub Release
-        if: ${{ steps.ver.outputs.publish == 'true' }}
+        if: ${{ github.event_name == 'push' && steps.ver.outputs.publish == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
           # Draft first, publish only once every asset attached: a failed
-          # upload must never leave a half-public release.
-          gh release create "$GITHUB_REF_NAME" \
+          # upload must never leave a half-public release. (Under the tag
+          # the version step validated, never a branch's name.)
+          gh release create "$TAG" \
             --title "v${{ steps.ver.outputs.version }}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --draft \
             "${{ steps.modl.outputs.path }}" \
             "${{ steps.sample.outputs.path }}"
-          gh release edit "$GITHUB_REF_NAME" --draft=false
+          gh release edit "$TAG" --draft=false
