@@ -104,6 +104,8 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await expect(toast(page)).toContainText('State colour "Cleaning blue" is not a state and a colour');
     await field(page, 'config.stateColors').fill('Auto = #2e7d32\nCleaning = #2f6fb0');
     await field(page, 'config.browseRoots').fill('[default]PowerChartDemo/Tank');
+    const excluded = ['[default]PowerChartDemo/Tank/Diagnostics', '[default]PowerChartDemo/Tank/Spare'];
+    await field(page, 'config.excludedTagPaths').fill(excluded.join('\n'));
     await page.locator('#alarm-journal-input').click();
     await page.getByRole('option', { name: 'Journal', exact: true }).click();
     await create.click();
@@ -115,12 +117,14 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     // Stored as the resource API and files keep it: lists as arrays.
     const stored = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`);
     expect(stored.json.config.browseRoots).toEqual(['[default]PowerChartDemo/Tank']);
+    expect(stored.json.config.excludedTagPaths).toEqual(excluded);
     expect(stored.json.config.stateColors).toEqual(['Auto = #2e7d32', 'Cleaning = #2f6fb0']);
     expect(stored.json.config.maxPens).toBe(4);
 
     // Edit: the platform's drawer, lists one per line.
     await menu(page, name, 'Edit');
     await expect(field(page, 'config.maxPens')).toHaveValue('4');
+    await expect(field(page, 'config.excludedTagPaths')).toHaveValue(excluded.join('\n'));
     await expect(field(page, 'config.stateColors')).toHaveValue('Auto = #2e7d32\nCleaning = #2f6fb0');
     await field(page, 'config.saveRoles').fill('Engineer\nLead');
     // A limit left empty is no limit (and empty is how a new configuration starts).
@@ -695,7 +699,7 @@ test('gateway page: a chart open on a configuration takes a lower pen limit at o
     }
 });
 
-test('gateway page: a chart open on a configuration follows its roots widened and narrowed: the tag tree and the pens', async ({ page, browser }) => {
+test('gateway page: changes to browse roots and excluded paths update the tag tree and existing pens', async ({ page, browser }) => {
     test.setTimeout(120_000);
     // A chart on 'restricted' (Line1 only) with a pen of Line1 and one of Line2, which it refuses.
     const chart = await (await browser.newContext()).newPage();
@@ -711,33 +715,41 @@ test('gateway page: a chart open on a configuration follows its roots widened an
     await expect(folder('/Line2')).toHaveCount(0);
     await gatewayLogin(page);
     const find = async () => (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/restricted`)).json;
-    const was = (await find()).config.browseRoots;
-    const put = async (value: unknown) => {
+    const was = (await find()).config;
+    const put = async (browseRoots: string[], excludedTagPaths = was.excludedTagPaths) => {
         const now = await find();
         const r = await api(page, 'PUT', `/data/api/v1/resources/${TYPE}`, [{
             name: now.name, signature: now.signature, enabled: now.enabled, description: now.description,
-            config: { ...now.config, browseRoots: value }
+            config: { ...now.config, browseRoots, excludedTagPaths }
         }]);
         expect(r.status, JSON.stringify(r.json)).toBe(200);
     };
     try {
-        // Widened to the whole demo: the tree starts again from the new root, and Line2's pen is read.
-        await put(['[default]PowerChartDemo']);
-        await expect(folder('')).toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
+        // Widened to the provider: the demo's Line2 is visible, but the definition folder never is.
+        await put(['[default]']);
+        await expect(chart.locator('[data-testid=pcu-folder][data-path="[default]"]'))
+            .toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
+        await expect(folder('')).toBeVisible();
+        await expect(chart.locator('[data-testid=pcu-folder][data-path="[default]_types_"]')).toHaveCount(0);
+        await folder('').click();
         await expect(folder('/Line2')).toBeVisible();
         await openTab(chart, 'pens');
         await expect(pen('Line2/Flow').locator('.pcu-error')).toHaveCount(0, { timeout: 20_000 });
         await expect(pen('Line2/Flow').locator('.pcu-pen__stat')).toContainText(/points?/, { timeout: 20_000 });
-        // Narrowed again: Line2's values go, its pen refused, and the tree has no Line2.
-        await put(was);
+        // Excluding Line2 revokes its pen and hides the branch while keeping Line1 accessible.
+        await put(['[default]'], ['[default]PowerChartDemo/Line2']);
         await expect(pen('Line2/Flow').locator('.pcu-error')).toBeVisible({ timeout: 20_000 });
         await expect(pen('Line2/Flow').locator('.pcu-pen__stat')).toHaveCount(0);
         await expect(pen('Line1/Flow').locator('.pcu-pen__stat')).toContainText(/points?/, { timeout: 20_000 });
         await openTab(chart, 'tags');
-        await expect(folder('/Line1')).toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
+        await expect(folder('')).toBeVisible();
+        if (await folder('').getAttribute('aria-expanded') !== 'true') await folder('').click();
+        await expect(folder('/Line1')).toBeVisible();
         await expect(folder('/Line2')).toHaveCount(0);
+        await chart.getByTestId('pcu-search').fill('line2 flow');
+        await expect(chart.getByTestId('pcu-search-none')).toContainText('No tags match');
     } finally {
-        await put(was);
+        await put(was.browseRoots);
         await chart.context().close();
     }
 });

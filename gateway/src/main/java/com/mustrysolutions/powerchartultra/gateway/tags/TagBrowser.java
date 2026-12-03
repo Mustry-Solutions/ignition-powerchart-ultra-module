@@ -79,7 +79,7 @@ public final class TagBrowser {
             }
         } else {
             for (String p : providers.get()) {
-                if (!PathRules.system(p)) {
+                if (rules.allowsProvider(p)) {
                     out.add(new Node("[" + p + "]", p, true, true, null));
                 }
             }
@@ -127,7 +127,7 @@ public final class TagBrowser {
         for (NodeDescription d : res.getResults()) {
             TagObjectType type = d.getObjectType();
             TagRef ref = type == TagObjectType.Property || type == TagObjectType.UdtType ? null : child(folder, d.getName());
-            if (ref != null) {
+            if (ref != null && rules.allowsBrowse(ref)) {
                 found.add(d);
                 refs.add(ref);
             }

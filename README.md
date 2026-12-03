@@ -274,9 +274,13 @@ are renamed or deleted; the gateway page says so. Each has:
 | Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider but `[System]` (the gateway's own tags), which a chart then neither shows nor reads; name a root under `[System]` to trend those. |
+| Excluded tag paths | One absolute provider, folder or tag path per line, such as `[PRF]PRF/Diagnostics`. Each path and its descendants are hidden from browsing and search, and cannot be used as pens, including on saved charts. Matches whole path segments regardless of case. An exclusion takes precedence over a browse root. |
 | Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
+
+The tag browser always omits Ignition's `_types_` definition folder. Browse UDT
+instances to find their live and historical member tags.
 
 Changing the database connection or table prefix of a configuration with saved
 charts points it at other tables, where none of them are: they stay in the old
@@ -315,7 +319,7 @@ again as a change of their `configuration` prop does.
   connection that does not exist or a setting with a mistake.
 - **Test Connection** checks the tables now and counts the saved charts.
 - **Checked before saving**, on the page and for every other way in: a valid
-  name, table prefix, tag browser roots and state colours, limits within their
+  name, table prefix, tag browser roots, excluded tag paths and state colours, limits within their
   range, and chart tables of its own (a table prefix another configuration uses
   on the same database is refused, and so is a **Duplicate** of a configuration
   that saves charts, as the copy would share its tables). The refusal says why.

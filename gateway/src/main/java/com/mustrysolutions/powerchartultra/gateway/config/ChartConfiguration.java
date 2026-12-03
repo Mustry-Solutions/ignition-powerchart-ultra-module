@@ -43,6 +43,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * @param shareRoles roles that may share charts; empty: everyone who may save
  * @param historianProviders historian providers pens may read from; empty: all
  * @param browseRoots tag paths the browser starts at and pens must be under, such as [default]Plant; empty: every tag provider but [System]
+ * @param excludedTagPaths tag paths and their descendants to hide from the tag browser and disallow as pens
  * @param maxPens most pens on one chart; null: {@link #UNSET_MAX_PENS}
  * @param maxRangeDays longest time range, in days; null: no limit
  * @param alarmJournal alarm journal for the alarm overlay; blank: no alarm overlay
@@ -115,6 +116,14 @@ public record ChartConfiguration(
     @Description("One tag path per line, such as [default]Plant. The tag browser starts here and pens must be "
         + "under one of them. Empty: every tag provider but [System].")
     List<String> browseRoots,
+
+    @FormCategory(TAGS)
+    @Label("Excluded Tag Paths")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("One absolute tag path per line, such as [default]Plant/Diagnostics. Excludes each path and all "
+        + "its descendants from browsing and pens, including inside a browse root.")
+    List<String> excludedTagPaths,
 
     @FormCategory(LIMITS)
     @Label("Maximum Pens")
@@ -189,14 +198,14 @@ public record ChartConfiguration(
                               Integer maxPens, Integer maxRangeDays, String alarmJournal, Integer maxExportPoints,
                               List<String> noteRoles, List<String> stateColors) {
         this(databaseConnection, tablePrefix, false, adminRole, saveRoles, shareRoles, historianProviders, browseRoots,
-            maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
+            List.of(), maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
     }
 
     /** These settings with Switch Chart Storage clear, as they are kept. */
     public ChartConfiguration settled() {
-        return !switchChartStorage ? this : new ChartConfiguration(databaseConnection, tablePrefix, adminRole, saveRoles,
-            shareRoles, historianProviders, browseRoots, maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles,
-            stateColors);
+        return !switchChartStorage ? this : new ChartConfiguration(databaseConnection, tablePrefix, false, adminRole,
+            saveRoles, shareRoles, historianProviders, browseRoots, excludedTagPaths, maxPens, maxRangeDays,
+            alarmJournal, maxExportPoints, noteRoles, stateColors);
     }
 
     public static final ResourceType RESOURCE_TYPE =
@@ -258,6 +267,7 @@ public record ChartConfiguration(
         shareRoles = clean(shareRoles);
         historianProviders = clean(historianProviders);
         browseRoots = clean(browseRoots);
+        excludedTagPaths = clean(excludedTagPaths);
         maxPens = clamp(maxPens, 1, LIMIT_MAX_PENS);
         maxRangeDays = clamp(maxRangeDays, 1, LIMIT_MAX_RANGE_DAYS);
         alarmJournal = trim(alarmJournal);
@@ -271,6 +281,9 @@ public record ChartConfiguration(
         TablePrefix.require(tablePrefix);
         for (String root : browseRoots) {
             PathRules.parseRoot(root);
+        }
+        for (String path : excludedTagPaths) {
+            PathRules.parseExcludedPath(path);
         }
         for (String entry : stateColors) {
             if (!STATE_COLOR.matcher(entry).matches()) {
@@ -286,7 +299,7 @@ public record ChartConfiguration(
     }
 
     public PathRules pathRules() {
-        return new PathRules(browseRoots, historianProviders);
+        return new PathRules(browseRoots, historianProviders, excludedTagPaths);
     }
 
     /** The longest range in milliseconds; no limit: Long.MAX_VALUE. */
