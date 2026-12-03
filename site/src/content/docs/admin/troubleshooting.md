@@ -23,7 +23,7 @@ with a reference has its details in the log under that reference.
 
 | Symptom | Check |
 |---|---|
-| A tag is not in the tag tree | It is outside the configuration's **Tag Browser Roots**, or in `[System]` while the roots are empty. |
+| A tag is not in the tag tree | Check **Tag Browser Roots** and **Excluded Tag Paths**. The browser hides UDT definitions under `_types_` and omits `[System]` while the roots are empty. |
 | A tag shows no history | Its history is not enabled, or its historian is not in **Allowed Historians**. On a trial gateway whose trial expired, the Core historian stores nothing. |
 | "No data in this range" | Nothing was stored for the pens in the range. Try a longer range. |
 | Gaps where the gateway was not down | The tag stores less often than its Max Time Between Samples, or a short Periodic rate with deadband 0 says it should store more often. See [gaps](/admin/historians/#gaps). |

@@ -95,6 +95,40 @@ class PathRulesTest {
     }
 
     @Test
+    void excludesOnlyWholePathsAndTheirDescendants() {
+        PathRules rules = new PathRules(List.of("[Site]Plant"), List.of(),
+            List.of(" [site]plant/Diagnostics ", "[Site]Plant/Motor/Spare"));
+        assertTrue(rules.allowsBrowse(PathRules.parse("[Site]Plant").orElseThrow()));
+        assertFalse(rules.allowsBrowse(PathRules.parse("[Site]Plant/Diagnostics/Inputs").orElseThrow()));
+        assertTrue(rules.allowedTag("[Site]Plant/Diagnostics").isEmpty());
+        assertTrue(rules.allowedTag("[Site]Plant/Diagnostics/Input").isEmpty());
+        assertTrue(rules.allowedTag("[Site]Plant/Motor/Spare").isEmpty());
+        assertTrue(rules.allowedTag("[Site]Plant/Motor/Speed").isPresent());
+        assertTrue(rules.allowedTag("[Site]Plant/Diagnostics2/Input").isPresent());
+        assertTrue(rules.allowedTag("[default]Plant/Diagnostics/Input").isEmpty());
+    }
+
+    @Test
+    void excludedRootsDoNotBroadenAccessWhenTheyLeaveNoRoots() {
+        PathRules rules = new PathRules(List.of("[Site]Plant/Diagnostics"), List.of(), List.of("[site]Plant"));
+        assertTrue(rules.restrictsRoots());
+        assertTrue(rules.roots().isEmpty());
+        assertFalse(rules.allowsProvider("Site"));
+        assertFalse(rules.allowsProvider("default"));
+        assertFalse(rules.allowsBrowse(PathRules.parse("[Site]Plant").orElseThrow()));
+        assertTrue(rules.allowedTag("[Site]Plant/Motor/Speed").isEmpty());
+    }
+
+    @Test
+    void udtDefinitionTreesCannotBeBrowsedOrReadEvenWithAnExplicitRoot() {
+        PathRules open = new PathRules(List.of(), List.of());
+        assertFalse(open.allowsBrowse(PathRules.parse("[Site]_types_").orElseThrow()));
+        assertTrue(open.allowedTag("[Site]_Types_/Motors/Motor/Speed").isEmpty());
+        assertTrue(open.allowedTag("[Site]Plant/Motor/Speed").isPresent());
+        assertTrue(new PathRules(List.of("[Site]_types_/Motors"), List.of()).roots().isEmpty());
+    }
+
+    @Test
     void aProviderWithAColonIsNoPath() {
         // ([gw:System] names the System provider of another gateway: it would pass the [System] check.)
         PathRules open = new PathRules(List.of(), List.of());
