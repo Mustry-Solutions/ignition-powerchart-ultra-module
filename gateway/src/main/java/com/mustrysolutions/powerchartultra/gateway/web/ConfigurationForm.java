@@ -74,6 +74,7 @@ public final class ConfigurationForm {
         o.addProperty("shareRoles", String.join("\n", c.shareRoles()));
         o.addProperty("historianProviders", String.join("\n", c.historianProviders()));
         o.addProperty("browseRoots", String.join("\n", c.browseRoots()));
+        o.addProperty("excludedTagPaths", String.join("\n", c.excludedTagPaths()));
         o.addProperty("maxPens", c.maxPens());
         o.addProperty("maxRangeDays", c.maxRangeDays());
         o.addProperty("alarmJournal", c.alarmJournal());

@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 /**
  * Which tag paths a configuration lets a chart browse, read and subscribe to. Every path
  * a session sends is checked here on the gateway, so a typed or edited URL cannot reach a
- * tag outside the browse roots or a historian that is not allowed.
+ * tag outside the browse roots, an excluded path, or a historian that is not allowed.
  *
  * <p>Paths are absolute ({@code [provider]folder/tag}), compared case-insensitively as
  * Ignition does. Indirection, relative parts and property references are refused.
@@ -69,14 +69,21 @@ public final class PathRules {
     private static final Pattern BAD_PART = Pattern.compile("[{}\\[\\]\\.*?%]");
 
     private final List<TagRef> roots;
+    private final List<TagRef> excluded;
+    private final boolean restrictsRoots;
     private final List<String> historians;
 
     public PathRules(List<String> browseRoots, List<String> historianProviders) {
-        List<TagRef> r = new ArrayList<>();
-        for (String root : browseRoots == null ? List.<String>of() : browseRoots) {
-            r.add(parseRoot(root));
-        }
-        this.roots = List.copyOf(r);
+        this(browseRoots, historianProviders, List.of());
+    }
+
+    public PathRules(List<String> browseRoots, List<String> historianProviders, List<String> excludedTagPaths) {
+        this.excluded = excludedTagPaths == null ? List.of()
+            : excludedTagPaths.stream().map(PathRules::parseExcludedPath).toList();
+        List<TagRef> configured = browseRoots == null ? List.of()
+            : browseRoots.stream().map(PathRules::parseRoot).toList();
+        this.restrictsRoots = !configured.isEmpty();
+        this.roots = configured.stream().filter(root -> !excludes(root)).toList();
         this.historians = historianProviders == null ? List.of() : List.copyOf(historianProviders);
     }
 
@@ -85,13 +92,19 @@ public final class PathRules {
     }
 
     public boolean restrictsRoots() {
-        return !roots.isEmpty();
+        return restrictsRoots;
     }
 
     /** Parses a configured browse root; throws for a value a person must correct. */
     public static TagRef parseRoot(String root) {
         return parse(root).orElseThrow(() -> new IllegalArgumentException(
             "Browse root must be an absolute tag path such as [default]Plant: '" + root + "'"));
+    }
+
+    /** Parses an excluded provider, folder or tag. */
+    public static TagRef parseExcludedPath(String path) {
+        return parse(path).orElseThrow(() -> new IllegalArgumentException(
+            "Excluded tag path must be an absolute tag path such as [default]Plant/Diagnostics: '" + path + "'"));
     }
 
     /** Parses an absolute tag path, or empty when it is not one this module accepts. */
@@ -136,10 +149,10 @@ public final class PathRules {
      * either): a root under it allows those.
      */
     public boolean allowsTag(TagRef tag) {
-        if (tag.parts().isEmpty()) {
+        if (tag.parts().isEmpty() || excludes(tag)) {
             return false;
         }
-        return roots.isEmpty() ? !system(tag.provider()) : roots.stream().anyMatch(tag::under);
+        return restrictsRoots ? roots.stream().anyMatch(tag::under) : !system(tag.provider());
     }
 
     /** The gateway's own tag provider. */
@@ -153,12 +166,21 @@ public final class PathRules {
 
     /** Whether the browser may list this folder: inside a root, or on the way down to one. */
     public boolean allowsBrowse(TagRef folder) {
-        return roots.isEmpty() ? !system(folder.provider()) : roots.stream().anyMatch(r -> folder.under(r) || folder.above(r));
+        if (excludes(folder)) {
+            return false;
+        }
+        return restrictsRoots ? roots.stream().anyMatch(r -> folder.under(r) || folder.above(r)) : !system(folder.provider());
     }
 
     /** Whether a tag provider is visible at the top of the browser. */
     public boolean allowsProvider(String provider) {
-        return roots.isEmpty() ? !system(provider) : roots.stream().anyMatch(r -> r.provider().equalsIgnoreCase(provider));
+        return allowsBrowse(new TagRef(provider, List.of()));
+    }
+
+    private boolean excludes(TagRef path) {
+        // Ignition exposes UDT definitions under this reserved provider-root folder.
+        return (!path.parts().isEmpty() && "_types_".equalsIgnoreCase(path.parts().get(0)))
+            || excluded.stream().anyMatch(path::under);
     }
 
     /**

@@ -27,7 +27,7 @@ System.register(
     var React, ReactRedux, ui, lib, icons;
     var TYPE = "com.mustrysolutions.powerchartultra/configuration";
     var API = "/data/powerchart-ultra";
-    var LISTS = ["saveRoles", "shareRoles", "historianProviders", "browseRoots", "noteRoles", "stateColors"];
+    var LISTS = ["saveRoles", "shareRoles", "historianProviders", "browseRoots", "excludedTagPaths", "noteRoles", "stateColors"];
     var LIMITS = ["maxPens", "maxRangeDays", "maxExportPoints"];
     return {
       setters: [

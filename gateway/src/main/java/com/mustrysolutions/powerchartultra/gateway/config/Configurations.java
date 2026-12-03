@@ -459,12 +459,13 @@ public final class Configurations {
 
     /**
      * The read policy of a configuration as a chart is told it ({@link Active#readRevision}): its
-     * browse roots and allowed historians (each compared ignoring case and order, as the read rules
-     * do), its alarm journal, and whether its settings are valid.
+     * browse roots, excluded tag paths and allowed historians (each compared ignoring case and order,
+     * as the read rules do), its alarm journal, and whether its settings are valid.
      */
     public static String readRevision(ChartConfiguration c, boolean invalid) {
-        return shortHash(String.join("\n", "roots", policyList(c.browseRoots()), "historians",
-            policyList(c.historianProviders()), "journal", c.alarmJournal(), "invalid", Boolean.toString(invalid)));
+        return shortHash(String.join("\n", "roots", policyList(c.browseRoots()), "excluded",
+            policyList(c.excludedTagPaths()), "historians", policyList(c.historianProviders()), "journal",
+            c.alarmJournal(), "invalid", Boolean.toString(invalid)));
     }
 
     /** A list of the read policy in one form: lower case, sorted, each once. */

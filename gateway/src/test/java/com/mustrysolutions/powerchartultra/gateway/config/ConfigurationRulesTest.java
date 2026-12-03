@@ -95,6 +95,7 @@ class ConfigurationRulesTest {
     void aBadPrefixRootOrStateColourIsRefusedWithTheReason() throws Exception {
         assertTrue(check("a", "{\"tablePrefix\": \"x; drop\"}", List.of()).orElseThrow().startsWith("Table prefix"));
         assertTrue(check("a", "{\"browseRoots\": \"Plant/Line1\"}", List.of()).isPresent());
+        assertTrue(check("a", "{\"excludedTagPaths\": \"[default]Plant/*\"}", List.of()).isPresent());
         assertEquals("State colour \"Cleaning blue\" is not a state and a colour, such as Cleaning = #2f6fb0.",
             check("a", "{\"stateColors\": \"Auto = #2e7d32\\nCleaning blue\"}", List.of()).orElseThrow());
     }
