@@ -1,6 +1,8 @@
 package com.mustrysolutions.powerchartultra.gateway.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -44,6 +46,7 @@ class ConfigurationCodecTest {
         ChartConfiguration c = CODEC.decodeFromJson(JsonParser.parseString(STORED));
         assertEquals(List.of("[default]PowerChartDemo"), c.browseRoots());
         assertEquals(List.of(), c.stateColors());
+        assertEquals(List.of(), c.excludedTagPaths());
         assertEquals("Journal", c.alarmJournal());
     }
 
@@ -57,6 +60,18 @@ class ConfigurationCodecTest {
         assertTrue(out.get("saveRoles").isJsonArray());
         assertEquals(2, out.getAsJsonArray("saveRoles").size());
         assertTrue(out.get("browseRoots").isJsonArray());
+    }
+
+    @Test
+    void exclusionsSurviveAStorageSwitchAndChangeTheReadRevision() throws Exception {
+        ChartConfiguration c = CODEC.decodeFromJson(JsonParser.parseString("""
+            {"switchChartStorage": true, "browseRoots": ["[Site]"], "excludedTagPaths": "[Site]Plant/Diagnostics"}
+            """)).settled();
+        assertFalse(c.switchChartStorage());
+        assertEquals(List.of("[Site]Plant/Diagnostics"), c.validate().excludedTagPaths());
+        assertTrue(CODEC.encodeToJson(c).getAsJsonObject().get("excludedTagPaths").isJsonArray());
+        ChartConfiguration previous = CODEC.decodeFromJson(JsonParser.parseString("{\"browseRoots\": [\"[Site]\"]}"));
+        assertNotEquals(Configurations.readRevision(previous, false), Configurations.readRevision(c, false));
     }
 
     @Test

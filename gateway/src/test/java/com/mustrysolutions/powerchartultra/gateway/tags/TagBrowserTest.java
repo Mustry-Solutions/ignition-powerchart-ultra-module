@@ -2,6 +2,7 @@ package com.mustrysolutions.powerchartultra.gateway.tags;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -18,6 +19,7 @@ import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import com.inductiveautomation.ignition.common.tags.browsing.NodeDescription;
 import com.inductiveautomation.ignition.common.tags.config.types.TagObjectType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** A folder too big to show whole shows its first children by name, and says so. */
@@ -25,11 +27,18 @@ class TagBrowserTest {
 
     /** A provider whose folder holds {@code n} tags, named in reverse order, and two folders. */
     static TagManager tags(int n) {
+        return tags(n, false);
+    }
+
+    private static TagManager tags(int n, boolean definitionFolder) {
         List<NodeDescription> kids = new ArrayList<>();
         for (int i = n - 1; i >= 0; i--) {
             kids.add(NodeDescription.newBuilder().name(String.format("Tag%05d", i)).objectType(TagObjectType.AtomicTag).build());
         }
-        kids.add(NodeDescription.newBuilder().name("Zone").objectType(TagObjectType.Folder).hasChildren(true).build());
+        if (definitionFolder) {
+            kids.add(NodeDescription.newBuilder().name("_types_").objectType(TagObjectType.Folder).hasChildren(true).build());
+        }
+        kids.add(NodeDescription.newBuilder().name("Zone").objectType(TagObjectType.UdtInstance).hasChildren(true).build());
         kids.add(NodeDescription.newBuilder().name("Area").objectType(TagObjectType.Folder).hasChildren(true).build());
         return (TagManager) Proxy.newProxyInstance(TagBrowserTest.class.getClassLoader(), new Class<?>[] {TagManager.class},
             (proxy, method, args) -> {
@@ -48,7 +57,11 @@ class TagBrowserTest {
     }
 
     private static TagBrowser browser(TagManager tags) {
-        return new TagBrowser(tags, () -> List.of("default"), new PathRules(List.of(), List.of()), new TagInfoReader(tags),
+        return browser(tags, List.of("default"), new PathRules(List.of(), List.of()));
+    }
+
+    private static TagBrowser browser(TagManager tags, List<String> providers, PathRules rules) {
+        return new TagBrowser(tags, () -> providers, rules, new TagInfoReader(tags),
             new TagAccess(tags), Clearance.NONE);
     }
 
@@ -68,6 +81,18 @@ class TagBrowserTest {
         TagBrowser.Listing l = browser(tags(10)).children("[default]Plant");
         assertFalse(l.truncated());
         assertEquals(12, l.items().size());
+    }
+
+    @Test
+    void providerAndChildExclusionsAreAppliedBeforeListing() throws Exception {
+        TagBrowser browser = browser(tags(2, true), List.of("default", "Site"), new PathRules(List.of(), List.of(),
+            List.of("[Site]", "[default]Area", "[default]Tag00000")));
+        assertEquals(List.of("[default]"), browser.roots().stream().map(TagBrowser.Node::path).toList());
+        var children = browser.children("[default]").items();
+        assertEquals(List.of("Zone", "Tag00001"), children.stream().map(TagBrowser.Node::name).toList());
+        assertTrue(children.get(0).folder(), "UDT instances remain expandable");
+        assertThrows(Errors.Refused.class, () -> browser.children("[default]_types_"));
+        assertThrows(Errors.Refused.class, () -> browser.children("[default]Area"));
     }
 
     @Test
