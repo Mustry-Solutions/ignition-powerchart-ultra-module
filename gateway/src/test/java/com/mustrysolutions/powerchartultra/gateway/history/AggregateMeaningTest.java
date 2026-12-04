@@ -15,6 +15,7 @@ import java.time.ZoneId;
 import java.util.List;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.model.Version;
 import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
@@ -133,7 +134,7 @@ class AggregateMeaningTest {
         history.run(TAG, aggregateParams(DAY, DAY + H), w);
         assertEquals(1, w.unsure.size());
         // (Ten values allowed, sixty stored: not told, so as the aggregates say, uncertain.)
-        Series s = history.settle(TAG, agg, w.unsure, 10);
+        Series s = history.settle(TAG, agg, w.unsure, new HistoryService.RowBudget(10));
         assertEquals(1, s.size());
         assertEquals(6.0, ((Number) s.value(0)).doubleValue(), 1e-9);
         assertEquals(Series.UNCERTAIN, s.quality(0));
@@ -247,8 +248,75 @@ class AggregateMeaningTest {
         Series s = new HistoryService(apart.manager()).aggregatesApart(true)
             .readAggregated(TAG, DAY, DAY + 10 * H, 10, apart.type());
         assertSameLine(expected, s);
-        // (The two runs of empty slices: the stored values of the slice before each read once.)
-        assertEquals(2, apart.rawReads.size());
+        // (The two runs of empty slices: the slice before each read from its end, a minute first,
+        // then twice as long each time, until a part holds a value: 7:59 at once, 4:30 in the fifth.)
+        assertEquals(6, apart.rawReads.size());
+        assertEquals(List.of(DAY + 8 * H - M, DAY + 8 * H - 1), List.of(apart.rawReads.get(0)[0], apart.rawReads.get(0)[1]));
+    }
+
+    @Test
+    void whatWasHeldIsReadForTheNewestEmptySlicesFirstAndForAtMostSettleReadsOfThem() throws Exception {
+        // Sixty hours of one good and then one bad value, each followed by an hour with nothing stored.
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).shuffled();
+        for (int k = 0; k < 60; k++) {
+            h.add(DAY + 2 * k * H, 100, GOOD).add(DAY + 2 * k * H + 30 * M, 0, BAD);
+        }
+        Series s = new HistoryService(h.manager()).aggregatesApart(true).readAggregated(TAG, DAY, DAY + 120 * H, 120, h.type());
+        java.util.Set<Long> gaps = new java.util.TreeSet<>();
+        for (int i = 0; i < s.size(); i++) {
+            if (s.quality(i) == Series.BAD) {
+                gaps.add(s.time(i));
+            }
+        }
+        java.util.Set<Long> newest = new java.util.TreeSet<>();
+        for (int k = 60 - HistoryService.SETTLE_READS; k < 60; k++) {
+            newest.add(DAY + (2 * k + 1) * H);
+        }
+        assertEquals(newest, gaps);
+    }
+
+    @Test
+    void whereWhatWasHeldCannotBeReadTheLineRunsOnAndThePenIsNotReadAgain() throws Exception {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).shuffled().failingRawReads()
+            .add(DAY, 100, GOOD).add(DAY + 30 * M, 0, BAD).add(DAY + 2 * H, 100, GOOD);
+        Series s = new HistoryService(h.manager()).aggregatesApart(true).readAggregated(TAG, DAY, DAY + 3 * H, 3, h.type());
+        assertEquals(2, s.size());
+        assertEquals(DAY + 2 * H, s.time(1));
+        assertEquals(1, h.rawReads.size());
+        // (Not taken for a historian without the plain mean: its aggregates read once.)
+        assertEquals(5, h.aggregateReads.size());
+    }
+
+    @Test
+    void readApartATimeTheCountHasNoRowForIsLeftOutAndAMissingShareIsNoGap() throws Exception {
+        java.util.function.Supplier<AggregatingHistorian> day = () -> new AggregatingHistorian(Kind.CORE)
+            .every(DAY, DAY + 10 * H, M, 100, GOOD);
+        Series expected = line(day.get(), DAY, DAY + 10 * H, 10);
+        assertEquals(10, expected.size());
+        AggregatingHistorian apart = day.get().shuffled().withhold("count", DAY + 3 * H).withhold("pctgood", DAY + 5 * H);
+        Series s = new HistoryService(apart.manager()).aggregatesApart(true)
+            .readAggregated(TAG, DAY, DAY + 10 * H, 10, apart.type());
+        assertEquals(9, s.size());
+        for (int i = 0, j = 0; i < expected.size(); i++) {
+            if (expected.time(i) == DAY + 3 * H) {
+                continue;
+            }
+            assertEquals(expected.time(i), s.time(j));
+            assertEquals(expected.value(i), s.value(j));
+            assertEquals(expected.quality(i), s.quality(j));
+            j++;
+        }
+    }
+
+    @Test
+    void eachAggregateIsReadApartBefore833AndWhenTheVersionIsNotKnown() {
+        assertTrue(HistoryService.aggregatesApart(new Version(8, 3, 0, 2025091510)));
+        assertTrue(HistoryService.aggregatesApart(new Version(8, 3, 2, 0)));
+        assertFalse(HistoryService.aggregatesApart(new Version(8, 3, 3, 0)));
+        assertFalse(HistoryService.aggregatesApart(new Version(8, 3, 6, 0)));
+        assertFalse(HistoryService.aggregatesApart(new Version(8, 4, 0, 0)));
+        assertTrue(HistoryService.aggregatesApart(null));
+        assertTrue(HistoryService.aggregatesApart(new Version()));
     }
 
     @Test

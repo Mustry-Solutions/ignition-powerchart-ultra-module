@@ -61,6 +61,10 @@ final class AggregatingHistorian {
     final List<long[]> countReads = new CopyOnWriteArrayList<>();
     /** A read of several aggregates gives their values one column further on, the last first (8.3.0). */
     private boolean shuffled;
+    /** Slice starts a read of one aggregate alone gives no row for, by its alias. */
+    private final java.util.Map<String, java.util.Set<Long>> withheld = new java.util.HashMap<>();
+    /** Its raw reads fail. */
+    private boolean rawFails;
     /** Rows written by raw reads. */
     final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
 
@@ -84,6 +88,18 @@ final class AggregatingHistorian {
     /** Its reads of several aggregates as the 8.3.0 gateway gives them: the columns in an order of their own. */
     AggregatingHistorian shuffled() {
         shuffled = true;
+        return this;
+    }
+
+    /** No row at {@code sliceStart} in a read of the aggregate {@code alias} alone (reads that are no one snapshot). */
+    AggregatingHistorian withhold(String alias, long sliceStart) {
+        withheld.computeIfAbsent(alias, k -> new java.util.HashSet<>()).add(sliceStart);
+        return this;
+    }
+
+    /** Its raw reads fail with an error of the historian. */
+    AggregatingHistorian failingRawReads() {
+        rawFails = true;
         return this;
     }
 
@@ -114,6 +130,10 @@ final class AggregatingHistorian {
                     counts(Math.max(1, p.getReturnSize()), from, to, w);
                 } else {
                     rawReads.add(new long[] {from, to});
+                    if (rawFails) {
+                        w.finishWithError(new IllegalStateException("The historian did not answer."));
+                        return null;
+                    }
                     w.initialize(new String[] {"path", "value", "quality", "timestamp"},
                         new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, samples.size());
                     QualityCode[] q = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
@@ -193,6 +213,9 @@ final class AggregatingHistorian {
             QualityCode[] q = new QualityCode[columns.length];
             Arrays.fill(q, QualityCode.Good);
             row[0] = new Date(b);
+            if (aliases.size() == 1 && withheld.getOrDefault(aliases.get(0), java.util.Set.of()).contains(b)) {
+                continue;
+            }
             if (all == 0 && inSum == 0) {
                 if (kind == Kind.TIMESCALEDB) {
                     continue;
