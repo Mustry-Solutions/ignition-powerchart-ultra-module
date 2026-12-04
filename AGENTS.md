@@ -291,10 +291,13 @@ Perspective session.
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
       holds nothing, read no further; each window counted through its last millisecond, `lastIn`);
       a wide read of several aggregates, for lines and bars alike, made as one read, or on a gateway
-      that orders their columns its own way (before 8.3.3, `AGGREGATES_APART`) one read per
-      aggregate joined by time (`runAggregates`), where an empty slice without a share of good
-      after one that was not empty has what was held through it read from the stored values of
-      the slice before (`held`).
+      that orders their columns its own way (before 8.3.3 or a version not read,
+      `aggregatesApart(Version)`, decided once and logged) one read per aggregate joined by time,
+      the Count last and a time without a Count row left out (`runAggregates`); there an empty
+      slice without a share of good after one that was not empty has what was held through it read
+      from the end of the slice before in growing parts, newest slices first, at most
+      `SETTLE_READS`, a failed read leaving the line as it is (`held`), within the stored values
+      `settle` leaves of `SETTLE_LIMIT` (`RowBudget`).
     - `Series`: one pen's points, columnar as they go to the browser, with their qualities (good,
       uncertain, bad, gap); a text value past `MAX_CHART_TEXT` (256) cut with its length and CRC-32
       (`chartText`) as it enters a chart's series, a history read's, a lane's slices or the live
@@ -1013,7 +1016,8 @@ Protocol:
   asked for: another order for each tag and each gateway start (measured on the Core
   historian, 2026-12-04: the Count under `min` for one tag, under `avg` for another). 8.3.3
   and 8.3.6 give them as asked (measured over gateway restarts). 8.3.1 and 8.3.2 were not
-  measured; `HistoryService` reads each aggregate on its own on every release before 8.3.3.
+  measured; `HistoryService` reads each aggregate on its own on every release before 8.3.3,
+  and where the version cannot be read.
   On 8.3.0 the Core historian's share of good (PctGood) of a slice with nothing stored is 0
   in a read with other aggregates and has no row at all in a read of its own: unlike 8.3.6, it
   does not say what was held through the slice (measured).

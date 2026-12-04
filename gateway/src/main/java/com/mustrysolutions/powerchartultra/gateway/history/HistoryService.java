@@ -22,8 +22,10 @@ import com.inductiveautomation.ignition.common.sqltags.history.BasicTagHistoryQu
 import com.inductiveautomation.ignition.common.sqltags.history.ReturnFormat;
 import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryFlags;
 import com.inductiveautomation.ignition.common.util.Flags;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
@@ -46,6 +48,8 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  */
 public final class HistoryService {
 
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".History");
+
     /**
      * Longest wait for one platform read: shorter than a request's own deadline
      * ({@link HistoryRequests#REQUEST_TIMEOUT_MS}), which is shorter than the browser's, so the
@@ -63,22 +67,41 @@ public final class HistoryService {
 
     /**
      * Whether this gateway gives the columns of a wide read of several aggregates of one tag in an
-     * order of its own: 8.3.0 does, under the names in the order asked for, in another order for
-     * each tag and each start of the gateway (measured on the Core historian: the Count under
-     * "min" for one tag and under "avg" for another); 8.3.3 and 8.3.6 give them as asked
-     * (measured). 8.3.1 and 8.3.2 were not measured and are taken as 8.3.0. (Read from the
-     * platform the module runs on; a unit test's is the SDK's.)
+     * order of its own (see {@link #aggregatesApart(Version)}), decided once, and said once in the
+     * gateway log.
      */
-    public static final boolean AGGREGATES_APART = aggregatesApart();
+    public static final boolean AGGREGATES_APART = aggregatesApartHere();
 
-    private static boolean aggregatesApart() {
+    private static boolean aggregatesApartHere() {
+        Version v;
         try {
-            Version v = BundleUtil.get().getPlatformVersion();
-            return v != null && v.getMajor() == 8 && v.getMinor() == 3 && v.getRevision() < 3;
+            v = BundleUtil.get().getPlatformVersion();
         } catch (RuntimeException | LinkageError e) {
-            // (No platform: a unit test.)
-            return false;
+            v = null;
         }
+        boolean apart = aggregatesApart(v);
+        if (apart) {
+            log.infof("History reads of several aggregates are made one aggregate at a time on Ignition %s: before 8.3.3 "
+                + "the columns of such a read come in an order of their own.", v == null ? "(version not known)" : v);
+        } else {
+            log.debugf("History reads of several aggregates are made as one read on Ignition %s.", v);
+        }
+        return apart;
+    }
+
+    /**
+     * Whether Ignition {@code v} gives the columns of a wide read of several aggregates of one tag
+     * in an order of its own: 8.3.0 does, under the names in the order asked for, in another order
+     * for each tag and each start of the gateway (measured on the Core historian: the Count under
+     * "min" for one tag and under "avg" for another); 8.3.3 and 8.3.6 give them as asked
+     * (measured). 8.3.1 and 8.3.2 were not measured and are taken as 8.3.0, and so is a version
+     * that cannot be read (null, or none): reading apart is right on every release, only slower.
+     */
+    static boolean aggregatesApart(Version v) {
+        if (v == null || !v.exists() || v.getMajor() <= 0) {
+            return true;
+        }
+        return v.getMajor() < 8 || v.getMajor() == 8 && (v.getMinor() < 3 || v.getMinor() == 3 && v.getRevision() < 3);
     }
 
     /**
@@ -444,12 +467,14 @@ public final class HistoryService {
         return null;
     }
 
-    /** Tall rows, of which only the last is kept. */
+    /** Tall rows, of which only the last is kept (and how many were read). */
     private static final class LastWriter extends TallRows {
         Point last;
+        long rows;
 
         @Override
         void point(long t, Object v, int q) {
+            rows++;
             if (last == null || t >= last.t()) {
                 last = new Point(t, v, q);
             }
@@ -546,29 +571,62 @@ public final class HistoryService {
             width, plan.to());
         w.sharesMayBeMissing = apart;
         runAggregates(tag, params, w);
-        Series settled = w.unsure.isEmpty() ? out : settle(tag, out, w.unsure, SETTLE_LIMIT);
-        return w.held.isEmpty() ? settled : held(tag, settled, w.held, width);
+        // (One budget of stored values for both, see SETTLE_LIMIT.)
+        RowBudget budget = new RowBudget(SETTLE_LIMIT);
+        Series settled = w.unsure.isEmpty() ? out : settle(tag, out, w.unsure, budget);
+        return w.held.isEmpty() ? settled : held(tag, settled, w.held, width, budget);
     }
+
+    /** Stored values a line's slices may still have read one by one (see {@link #settle}, {@link #held}). */
+    static final class RowBudget {
+        long left;
+
+        RowBudget(long left) {
+            this.left = left;
+        }
+    }
+
+    /** First part of a slice read from its end for the last value stored in it; each next one twice as long. */
+    static final long HELD_FIRST_PART = 60_000L;
 
     /**
      * The series with a gap starting at each empty slice of {@code starts} (see
      * {@link WideWriter#held}) through which a bad value was held: the last value stored in the
-     * slice before it, read within {@link #SETTLE_READS} reads, was bad, as a share of good of 0
-     * says where the historian gives one. Past those reads the line runs on, as raw data draws.
+     * slice before it was bad, as a share of good of 0 says where the historian gives one. That
+     * value is read from the slice's end in parts ({@link #HELD_FIRST_PART}, then twice as long
+     * each time) until one holds a value; the newest slices first, {@link #SETTLE_READS} of them
+     * at most, within what is left of {@code budget}. A slice not told (past those, or its read
+     * failed) is left as the aggregates say: the line runs on, as raw data draws.
      */
-    Series held(TagRef tag, Series agg, List<Long> starts, long width) throws Exception {
+    Series held(TagRef tag, Series agg, List<Long> starts, long width, RowBudget budget) throws Exception {
         List<Long> bad = new ArrayList<>();
-        for (int i = 0; i < starts.size() && i < SETTLE_READS; i++) {
+        for (int i = starts.size() - 1, n = 0; i >= 0 && n < SETTLE_READS && budget.left > 0; i--, n++) {
             long t = starts.get(i);
-            LastWriter last = new LastWriter();
-            run(tag, rawParams(tag, t - width, t - 1, false), last);
-            if (last.last != null && last.last.q() == Series.BAD) {
-                bad.add(t);
+            try {
+                Point last = null;
+                long part = HELD_FIRST_PART;
+                for (long end = t - 1; last == null && end >= t - width && budget.left > 0;) {
+                    long begin = Math.max(t - width, end - part + 1);
+                    LastWriter w = new LastWriter();
+                    run(tag, rawParams(tag, begin, end, false), w);
+                    budget.left -= w.rows;
+                    last = w.last;
+                    end = begin - 1;
+                    part *= 2;
+                }
+                if (last != null && last.q() == Series.BAD) {
+                    bad.add(t);
+                }
+            } catch (Stop e) {
+                throw e;
+            } catch (Exception e) {
+                // (Not told: the line runs on through this slice.)
             }
         }
         if (bad.isEmpty()) {
             return agg;
         }
+        bad.sort(null);
         Series out = new Series(agg.mode(), agg.texts());
         int k = 0;
         for (int i = 0; i < agg.size(); i++) {
@@ -583,29 +641,31 @@ public final class HistoryService {
         return out;
     }
 
-    /** Most stored values read one by one to tell the quality of slices the aggregates leave unsure. */
+    /**
+     * Most stored values read one by one to tell the quality of slices the aggregates leave unsure
+     * and what was held through empty ones ({@link #held}), together.
+     */
     static final long SETTLE_LIMIT = 200_000;
     /** Most reads made for them (one per run of such slices side by side). */
     static final int SETTLE_READS = 50;
 
     /**
      * The series with its unsure slices (a zero count beside a mean, see {@link WideWriter}) told
-     * by their stored values, read one by one within {@code limit} values ({@link #SETTLE_LIMIT}) and
+     * by their stored values, read one by one within {@code budget} ({@link #SETTLE_LIMIT}) and
      * {@link #SETTLE_READS} reads: a slice with nothing stored is left out as any empty one, one of
      * only bad values is a gap, any other drawn from its good and uncertain values (uncertain when
      * some were not good). A slice not read within the budget stays as it was: drawn, uncertain.
      */
-    Series settle(TagRef tag, Series agg, List<WideWriter.Unsure> unsure, long limit) throws Exception {
+    Series settle(TagRef tag, Series agg, List<WideWriter.Unsure> unsure, RowBudget budget) throws Exception {
         Map<Integer, SettleWriter.Tally> told = new HashMap<>();
-        long budget = limit;
         int reads = 0;
-        for (int i = 0; i < unsure.size() && budget > 0 && reads < SETTLE_READS;) {
+        for (int i = 0; i < unsure.size() && budget.left > 0 && reads < SETTLE_READS;) {
             int j = i + 1;
             while (j < unsure.size() && unsure.get(j).from() == unsure.get(j - 1).to()) {
                 j++;
             }
             List<WideWriter.Unsure> part = unsure.subList(i, j);
-            SettleWriter sw = new SettleWriter(part, budget);
+            SettleWriter sw = new SettleWriter(part, budget.left);
             reads++;
             try {
                 run(tag, rawParams(tag, part.get(0).from(), part.get(part.size() - 1).to() - 1, false), sw);
@@ -615,7 +675,7 @@ public final class HistoryService {
                 // (Not told: these slices stay drawn as uncertain.)
                 sw.over = true;
             }
-            budget -= sw.rows;
+            budget.left -= sw.rows;
             if (!sw.over) {
                 for (int k = 0; k < part.size(); k++) {
                     told.put(part.get(k).index(), sw.tallies[k]);
@@ -660,7 +720,9 @@ public final class HistoryService {
      * alias each), into {@code w} as one read gives it. Read {@link #aggregatesApart apart} (on a
      * gateway that gives the columns of such a read in an order of its own), each aggregate is read
      * on its own and their rows joined by time: a time one of them has no row for has no value there,
-     * and no quality, in that column.
+     * and no quality, in that column. The reads are no one snapshot, so a Count among them is read
+     * last and a time it has no row for is left out: no slice is told by aggregates without its
+     * Count.
      */
     void runAggregates(TagRef tag, BasicTagHistoryQueryParams params, Writer w) throws Exception {
         List<String> aliases = params.getAliases();
@@ -670,15 +732,17 @@ public final class HistoryService {
             run(tag, params, w);
             return;
         }
-        TreeMap<Long, Object[]> rows = new TreeMap<>();
-        TreeMap<Long, QualityCode[]> qualities = new TreeMap<>();
-        for (int i = 0; i < n; i++) {
+        int count = modes.indexOf(AggregationMode.Count);
+        TreeMap<Long, Cells> rows = new TreeMap<>();
+        for (int k = 0; k < n; k++) {
+            // (The Count last.)
+            int i = count < 0 ? k : (count + 1 + k) % n;
             BasicTagHistoryQueryParams one = new BasicTagHistoryQueryParams(params);
             one.setPaths(List.of(params.getPaths().get(i)));
             one.setAliases(List.of(aliases.get(i)));
             one.setColumnAggregationModes(List.of(modes.get(i)));
             one.setAggregationMode(modes.get(i));
-            run(tag, one, new ColumnWriter(i + 1, n + 1, rows, qualities));
+            run(tag, one, new ColumnWriter(i + 1, n + 1, i == count, rows));
         }
         String[] names = new String[n + 1];
         names[0] = "t_stamp";
@@ -686,9 +750,13 @@ public final class HistoryService {
             names[i + 1] = aliases.get(i);
         }
         w.initialize(names, null, true, rows.size());
-        for (Map.Entry<Long, Object[]> row : rows.entrySet()) {
-            row.getValue()[0] = new Date(row.getKey());
-            w.write(row.getValue(), qualities.get(row.getKey()));
+        for (Map.Entry<Long, Cells> row : rows.entrySet()) {
+            Cells c = row.getValue();
+            if (count >= 0 && !c.counted) {
+                continue;
+            }
+            c.values[0] = new Date(row.getKey());
+            w.write(c.values, c.qualities);
         }
         w.finish();
         if (w.failed != null) {
@@ -696,30 +764,39 @@ public final class HistoryService {
         }
     }
 
+    /** One time's values and qualities of a wide read joined from reads apart; whether the Count's read had it. */
+    private static final class Cells {
+        final Object[] values;
+        final QualityCode[] qualities;
+        boolean counted;
+
+        Cells(int width) {
+            values = new Object[width];
+            qualities = new QualityCode[width];
+            qualities[0] = QualityCode.Good;
+        }
+    }
+
     /** One aggregate's column of a wide read, each row's value and quality kept by its time. */
     private static final class ColumnWriter extends Writer {
         private final int column;
         private final int width;
-        private final Map<Long, Object[]> rows;
-        private final Map<Long, QualityCode[]> qualities;
+        private final boolean count;
+        private final Map<Long, Cells> rows;
 
-        ColumnWriter(int column, int width, Map<Long, Object[]> rows, Map<Long, QualityCode[]> qualities) {
+        ColumnWriter(int column, int width, boolean count, Map<Long, Cells> rows) {
             this.column = column;
             this.width = width;
+            this.count = count;
             this.rows = rows;
-            this.qualities = qualities;
         }
 
         @Override
         void row(Object[] row, QualityCode[] q) {
-            long t = time(row[0]);
-            rows.computeIfAbsent(t, k -> new Object[width])[column] = row.length > 1 ? row[1] : null;
-            QualityCode[] codes = qualities.computeIfAbsent(t, k -> {
-                QualityCode[] c = new QualityCode[width];
-                c[0] = QualityCode.Good;
-                return c;
-            });
-            codes[column] = q != null && q.length > 1 ? q[1] : null;
+            Cells c = rows.computeIfAbsent(time(row[0]), k -> new Cells(width));
+            c.values[column] = row.length > 1 ? row[1] : null;
+            c.qualities[column] = q != null && q.length > 1 ? q[1] : null;
+            c.counted |= count;
         }
     }
 
