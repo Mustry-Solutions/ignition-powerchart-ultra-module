@@ -24,6 +24,20 @@ final class WideWriter extends HistoryService.Writer {
     private final long width;
     /** Slices whose quality the aggregates cannot tell, in order. */
     final List<Unsure> unsure = new ArrayList<>();
+    /**
+     * Where a share of good may be missing (each aggregate read on its own, see
+     * {@link HistoryService#aggregatesApart}): an empty slice without one is listed in
+     * {@link #held}.
+     */
+    boolean sharesMayBeMissing;
+    /**
+     * The start of each empty slice, after a slice that was not, whose share of good the
+     * historian did not give: what was held through it is the last value stored before it, which
+     * its aggregates cannot tell (see {@link HistoryService#held}). In order.
+     */
+    final List<Long> held = new ArrayList<>();
+    /** The row before was of an empty slice. */
+    private boolean afterEmpty;
 
     /**
      * A slice [from, to) drawn as point {@code index} of the series, uncertain; {@code noShare}:
@@ -59,6 +73,8 @@ final class WideWriter extends HistoryService.Writer {
         // as well.)
         // (The count read as every read reads it, see SliceCount.)
         long count = SliceCount.of(row, qualities, 4);
+        boolean wasEmpty = afterEmpty;
+        afterEmpty = count == SliceCount.EMPTY;
         boolean mean = row.length > 1 && row[1] instanceof Number avg && Double.isFinite(avg.doubleValue())
             && column(qualities, 1) != Series.BAD;
         if (count == SliceCount.UNUSABLE && mean) {
@@ -83,6 +99,10 @@ final class WideWriter extends HistoryService.Writer {
                     && row[5] instanceof Number pg && type.fraction(pg.doubleValue()) == 0.0
                     && column(qualities, 5) != Series.BAD) {
                 out.add(time(row[0]), null, null, null, Series.BAD);
+            } else if (sharesMayBeMissing && !wasEmpty && out.size() > 0 && out.quality(out.size() - 1) != Series.BAD
+                    && (row.length <= 5 || row[5] == null && (qualities == null || qualities.length <= 5
+                        || qualities[5] == null))) {
+                held.add(time(row[0]));
             }
             return;
         }

@@ -33,6 +33,10 @@ import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
  *       with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075, Minimum 505, ...)
  *       and a share of good of the value held through it (0 after a bad one).</li>
  * </ul>
+ *
+ * <p>{@link #shuffled} answers as the 8.3.0 gateway does (measured): the columns of a read of
+ * several aggregates in another order than asked for, under the names in the order asked for;
+ * an empty slice's share of good 0 in such a read, and no row at all in a read of the share alone.
  */
 final class AggregatingHistorian {
 
@@ -55,6 +59,12 @@ final class AggregatingHistorian {
     final List<long[]> rawReads = new CopyOnWriteArrayList<>();
     /** The Count reads asked for: from, to. */
     final List<long[]> countReads = new CopyOnWriteArrayList<>();
+    /** A read of several aggregates gives their values one column further on, the last first (8.3.0). */
+    private boolean shuffled;
+    /** Slice starts a read of one aggregate alone gives no row for, by its alias. */
+    private final java.util.Map<String, java.util.Set<Long>> withheld = new java.util.HashMap<>();
+    /** Its raw reads fail. */
+    private boolean rawFails;
     /** Rows written by raw reads. */
     final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
 
@@ -72,6 +82,24 @@ final class AggregatingHistorian {
         for (long t = from; t < to; t += step) {
             add(t, v, q);
         }
+        return this;
+    }
+
+    /** Its reads of several aggregates as the 8.3.0 gateway gives them: the columns in an order of their own. */
+    AggregatingHistorian shuffled() {
+        shuffled = true;
+        return this;
+    }
+
+    /** No row at {@code sliceStart} in a read of the aggregate {@code alias} alone (reads that are no one snapshot). */
+    AggregatingHistorian withhold(String alias, long sliceStart) {
+        withheld.computeIfAbsent(alias, k -> new java.util.HashSet<>()).add(sliceStart);
+        return this;
+    }
+
+    /** Its raw reads fail with an error of the historian. */
+    AggregatingHistorian failingRawReads() {
+        rawFails = true;
         return this;
     }
 
@@ -95,13 +123,17 @@ final class AggregatingHistorian {
                 StreamingDatasetWriter w = (StreamingDatasetWriter) args[1];
                 long from = p.getStartDate().getTime();
                 long to = p.getEndDate().getTime();
-                if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && p.getAliases().size() > 1) {
+                if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && !p.getAliases().isEmpty()) {
                     aggregates(p.getAliases(), p.getReturnSize(), from, to, w);
                 } else if (p.getReturnFormat() == ReturnFormat.Wide) {
                     countReads.add(new long[] {from, to});
                     counts(Math.max(1, p.getReturnSize()), from, to, w);
                 } else {
                     rawReads.add(new long[] {from, to});
+                    if (rawFails) {
+                        w.finishWithError(new IllegalStateException("The historian did not answer."));
+                        return null;
+                    }
                     w.initialize(new String[] {"path", "value", "quality", "timestamp"},
                         new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, samples.size());
                     QualityCode[] q = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
@@ -181,6 +213,9 @@ final class AggregatingHistorian {
             QualityCode[] q = new QualityCode[columns.length];
             Arrays.fill(q, QualityCode.Good);
             row[0] = new Date(b);
+            if (aliases.size() == 1 && withheld.getOrDefault(aliases.get(0), java.util.Set.of()).contains(b)) {
+                continue;
+            }
             if (all == 0 && inSum == 0) {
                 if (kind == Kind.TIMESCALEDB) {
                     continue;
@@ -193,7 +228,10 @@ final class AggregatingHistorian {
                         held = s;
                     }
                 }
-                double share = held != null && good(held) ? 1.0 : 0.0;
+                if (shuffled && aliases.size() == 1 && aliases.get(0).equals("pctgood")) {
+                    continue;
+                }
+                double share = !shuffled && held != null && good(held) ? 1.0 : 0.0;
                 for (int i = 0; i < aliases.size(); i++) {
                     row[i + 1] = switch (aliases.get(i)) {
                         case "count" -> 0L;
@@ -204,7 +242,7 @@ final class AggregatingHistorian {
                         default -> 507.5;
                     };
                 }
-                w.write(row, q);
+                write(w, row, q);
                 continue;
             }
             for (int i = 0; i < aliases.size(); i++) {
@@ -224,7 +262,23 @@ final class AggregatingHistorian {
                     q[i + 1] = QualityCode.Bad_NotFound;
                 }
             }
-            w.write(row, q);
+            write(w, row, q);
         }
+    }
+
+    /** The row as written, or with its values one column further on (the last first) when {@link #shuffled}. */
+    private void write(StreamingDatasetWriter w, Object[] row, QualityCode[] q) throws Exception {
+        int n = row.length - 1;
+        if (shuffled && n > 1) {
+            Object[] moved = row.clone();
+            QualityCode[] codes = q.clone();
+            for (int i = 0; i < n; i++) {
+                moved[1 + (i + 1) % n] = row[1 + i];
+                codes[1 + (i + 1) % n] = q[1 + i];
+            }
+            row = moved;
+            q = codes;
+        }
+        w.write(row, q);
     }
 }
