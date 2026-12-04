@@ -189,6 +189,81 @@ class AggregateMeaningTest {
             .build();
     }
 
+    // ----- a gateway that gives the columns of a read of several aggregates in an order of its own (8.3.0) -----
+
+    /** A day of which only the last two hours have values, a minute apart, each its own. */
+    private static AggregatingHistorian lastTwoHours() {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE);
+        for (long t = DAY + 22 * H; t < DAY + 24 * H; t += M) {
+            h.add(t, 100 + (t / M) % 37, GOOD);
+        }
+        return h;
+    }
+
+    private static void assertSameLine(Series expected, Series actual) {
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) {
+            assertEquals(expected.time(i), actual.time(i));
+            assertEquals(expected.value(i), actual.value(i));
+            assertEquals(expected.min(i), actual.min(i));
+            assertEquals(expected.max(i), actual.max(i));
+            assertEquals(expected.quality(i), actual.quality(i));
+        }
+    }
+
+    @Test
+    void whereTheGatewayOrdersTheColumnsItsOwnWayALineReadsEachAggregateOnItsOwn() throws Exception {
+        Series expected = line(lastTwoHours(), DAY, DAY + 24 * H, 24);
+        assertEquals(2, expected.size());
+        // (Read together, the empty slices' Count is taken from another column: each one a gap, as on 8.3.0.)
+        AggregatingHistorian shuffled = lastTwoHours().shuffled();
+        Series wrong = new HistoryService(shuffled.manager()).readAggregated(TAG, DAY, DAY + 24 * H, 24, shuffled.type());
+        assertTrue(wrong.size() > expected.size(), "" + wrong.size());
+        AggregatingHistorian apart = lastTwoHours().shuffled();
+        Series s = new HistoryService(apart.manager()).aggregatesApart(true)
+            .readAggregated(TAG, DAY, DAY + 24 * H, 24, apart.type());
+        assertSameLine(expected, s);
+        assertEquals(5, apart.aggregateReads.size());
+    }
+
+    @Test
+    void whereTheGatewayOrdersTheColumnsItsOwnWayAnEmptySliceIsAGapOnlyWhenABadValueWasHeldThrough() throws Exception {
+        // Good values a minute apart for ten hours, but a bad one at 4:30 and nothing until 6:00,
+        // and nothing from 8:00 to 9:00 after a good one: 8.3.0 gives no share of good for an
+        // empty slice read alone, so what was held is read from the stored values before it.
+        java.util.function.Supplier<AggregatingHistorian> day = () -> {
+            AggregatingHistorian h = new AggregatingHistorian(Kind.CORE);
+            for (long t = DAY; t < DAY + 10 * H; t += M) {
+                if (t < DAY + 4 * H + 30 * M || t >= DAY + 6 * H && (t < DAY + 8 * H || t >= DAY + 9 * H)) {
+                    h.add(t, 100 + (t / M) % 37, GOOD);
+                }
+            }
+            return h.add(DAY + 4 * H + 30 * M, 0, BAD);
+        };
+        Series expected = line(day.get(), DAY, DAY + 10 * H, 10);
+        assertEquals(Series.BAD, expected.quality(5));
+        assertEquals(DAY + 5 * H, expected.time(5));
+        AggregatingHistorian apart = day.get().shuffled();
+        Series s = new HistoryService(apart.manager()).aggregatesApart(true)
+            .readAggregated(TAG, DAY, DAY + 10 * H, 10, apart.type());
+        assertSameLine(expected, s);
+        // (The two runs of empty slices: the stored values of the slice before each read once.)
+        assertEquals(2, apart.rawReads.size());
+    }
+
+    @Test
+    void whereTheGatewayOrdersTheColumnsItsOwnWayBarsReadEachAggregateOnTheirOwn() throws Exception {
+        long[] edges = {DAY + 20 * H, DAY + 22 * H, DAY + 23 * H, DAY + 24 * H};
+        for (PeriodBars.Value value : List.of(PeriodBars.Value.SUM, PeriodBars.Value.AVERAGE, PeriodBars.Value.MAXIMUM)) {
+            JsonObject expected = bars(lastTwoHours(), edges, value, 0);
+            AggregatingHistorian apart = lastTwoHours().shuffled();
+            JsonObject out = new BarReader(new HistoryService(apart.manager()).aggregatesApart(true), BarReader.MEDIANS,
+                apart.type(), 0).bars(TAG, edges, value);
+            assertEquals(expected, out, value.toString());
+            assertEquals(4, apart.aggregateReads.size(), value.toString());
+        }
+    }
+
     // ----- bars above the raw budget -----
 
     private static JsonObject bars(AggregatingHistorian h, long[] edges, PeriodBars.Value value, long rawLimit)
