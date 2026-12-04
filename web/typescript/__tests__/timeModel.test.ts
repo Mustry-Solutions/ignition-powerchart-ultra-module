@@ -73,6 +73,29 @@ describe('time model', () => {
         expect(popHistory(p2.history)).toBeNull();
     });
 
+    test('the original live range survives expiration of old Back entries', () => {
+        expect(pushHistory(emptyHistory(), live).origin).toBeUndefined();
+        let h = pushHistory(emptyHistory(), live, true);
+        for (let i = 0; i < 80; i++) {
+            h = pushHistory(h, { start: fixed.start - i * H, end: fixed.end - i * H, live: false });
+        }
+        expect(h.stack[0].live).toBe(false);
+        expect(h.origin).toEqual(keptRange(live));
+        while (h.stack.length) h = popHistory(h)!.history;
+        expect(h.origin).toEqual(keptRange(live));
+        expect(popHistory(pushHistory(emptyHistory(), live, true))!.history.origin).toBeUndefined();
+    });
+
+    test('Back preserves the exploration origin when a later step happens to match it', () => {
+        let h = pushHistory(emptyHistory(), live, true);
+        h = pushHistory(h, fixed);
+        h = pushHistory(h, live);
+        h = popHistory(h)!.history;
+        expect(h.origin).toEqual(keptRange(live));
+        h = popHistory(h)!.history;
+        expect(popHistory(h)!.history.origin).toBeUndefined();
+    });
+
     test('Today so far in Brussels, a zoom, Back, then a tick: still Brussels\' today, as an expression', () => {
         const tz = 'Europe/Brussels';
         // 25 November, 12:00 UTC: Brussels' day started at 24 November 23:00 UTC.

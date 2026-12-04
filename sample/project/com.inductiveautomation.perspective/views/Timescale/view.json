@@ -320,6 +320,7 @@
           "chartUrl": "/timescale/{chartId}",
           "newChartUrl": "/timescale",
           "urlKey": "tc",
+          "liveDelivery": "responsive",
           "initial": {
             "pens": [
               {

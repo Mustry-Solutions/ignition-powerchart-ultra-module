@@ -36,6 +36,7 @@ export interface BarsView {
     chart: { start: number; end: number; live: boolean };
     /** Tag pens drawn as bars per period whose bars are needed (visible, or used by a visible calculation). */
     bars: BarPen[];
+    liveDelivery?: 'batched' | 'responsive';
     comparisons: Comparison[];
     tz: string;
 }
@@ -158,7 +159,7 @@ export class BarsLoader {
         if (final && this.owed === null) this.owed = this.host.now();
         // (A read still owed is forced: what was read before it does not cover it.)
         force = force || this.owed !== null;
-        const { chart, bars, comparisons } = this.host.view();
+        const { chart, bars, comparisons, liveDelivery } = this.host.view();
         const key = this.keyOf(bars, comparisons);
         if (!bars.length) {
             this.cover = null;
@@ -174,8 +175,13 @@ export class BarsLoader {
         const c = this.cover;
         // (A live chart's end moves all the time: within 30 seconds of what was read counts as read.)
         if (!force && c && c.key === key && chart.start >= c.start && end <= c.end + (chart.live ? 30_000 : 1)) return;
+        // Keep a pending read due while responsive live batches advance the edge.
+        if (liveDelivery === 'responsive' && chart.live && this.timer && !force) return;
         clearTimeout(this.timer);
-        this.timer = setTimeout(() => this.query(), force ? 0 : 200);
+        this.timer = setTimeout(() => {
+            this.timer = undefined;
+            void this.query();
+        }, force ? 0 : 200);
     }
 
     /**

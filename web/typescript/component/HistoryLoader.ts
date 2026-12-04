@@ -14,6 +14,7 @@ import { CompareHistory } from '../chart/penData';
 import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { CompareLoader } from './CompareLoader';
 import { LiveSubscription } from './LiveSubscription';
+import type { PowerChartProps } from './props';
 import { LoadCount } from './LoadCount';
 
 /** A tag pen whose history is read. */
@@ -33,6 +34,7 @@ export interface LoaderView {
     pens: LoaderPen[];
     /** The plot's width in pixels. */
     width: number;
+    liveDelivery?: PowerChartProps['liveDelivery'];
     comparisons: Comparison[];
     /** The configuration's longest range (Infinity: no limit). */
     maxRange: number;
@@ -57,9 +59,9 @@ export interface LoaderHost {
     /**
      * Changes the chart's state from its latest value (every update before it applied); null: no
      * change. `fn` has no effects of its own (it may be called more than once); `done` runs once,
-     * after the change applied.
+     * after the change applied. A responsive batch can advance the visible live edge in this update.
      */
-    update(fn: (s: LoaderState) => Partial<LoaderState> | null, done?: () => void): void;
+    update(fn: (s: LoaderState) => Partial<LoaderState> | null, done?: () => void, advanceLiveEdge?: boolean): void;
     /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
     generation(): number;
     mounted(): boolean;
@@ -258,7 +260,7 @@ export class HistoryLoader {
      * else the comparisons, alarms and notes may still want their own read.
      */
     schedule(force: boolean): void {
-        const { chart, pens, width } = this.host.view();
+        const { chart, pens, width, liveDelivery } = this.host.view();
         const key = JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
         const keyChanged = key !== this.queryKey;
         // A read on its way that covers the range counts as loaded (as aggregated, not knowing yet).
@@ -286,8 +288,13 @@ export class HistoryLoader {
             this.host.covered(end);
             return;
         }
+        // Frequent live batches can move the clock before the debounce ever fires.
+        if (liveDelivery === 'responsive' && chart.live && this.queryTimer && !force && !keyChanged) return;
         clearTimeout(this.queryTimer);
-        this.queryTimer = setTimeout(() => this.query(key), force || keyChanged ? 0 : 200);
+        this.queryTimer = setTimeout(() => {
+            this.queryTimer = undefined;
+            void this.query(key);
+        }, force || keyChanged ? 0 : 200);
     }
 
     /**
@@ -755,7 +762,7 @@ export class HistoryLoader {
             return { data, loaded };
         }, () => {
             if (working) this.live.working();
-        });
+        }, view.liveDelivery === 'responsive' && Object.values(incoming).some((d) => d.t.length > 0));
     }
 
     /**
@@ -763,9 +770,11 @@ export class HistoryLoader {
      * LiveSubscription.sync. `again`: sent again as a new generation (a failed subscription is retried).
      */
     syncLive(again = false): void {
-        const { chart, pens: needed, width } = this.host.view();
+        const { chart, pens: needed, width, liveDelivery } = this.host.view();
         const pens = chart.live ? needed : [];
-        const interval = Math.round(Math.max(250, Math.min(2000, (chart.end - chart.start) / Math.max(200, width))));
+        // Zero asks the gateway to send on tag changes. Positive values keep timed batches.
+        const interval = liveDelivery === 'responsive' ? 0
+            : Math.round(Math.max(250, Math.min(2000, (chart.end - chart.start) / Math.max(200, width))));
         if (!this.live.sync(pens, interval, again)) return;
         // Values held for a pending read stay when only live is switched off (that read still
         // uses them); a different chart or pen set drops them.

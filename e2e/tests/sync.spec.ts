@@ -29,6 +29,67 @@ async function boxZoom(page: Page, root: Locator, from: number, to: number) {
 }
 
 test.describe('synchronised charts', () => {
+    test('the opt-in clean tile pans the group and only takes the wheel with Alt', async ({ page }) => {
+        const { line1, plantTile, alone } = await charts(page);
+        await expect(plantTile.getByTestId('pcu-range')).toHaveCount(0);
+        await expect(plantTile.getByTestId('pcu-clean-reset')).toHaveCount(0);
+        await plantTile.getByTestId('pcu-plot').scrollIntoViewIfNeeded();
+        const before = await plantTile.getAttribute('data-start');
+        const span = (await plantTile.getAttribute('data-span'))!;
+        await boxZoom(page, plantTile, 0.4, 0.6); // plain drag pans on this tile
+        await expect(plantTile).toHaveAttribute('data-live', 'false');
+        await expect(plantTile).not.toHaveAttribute('data-start', before!);
+        await expect(plantTile).toHaveAttribute('data-span', span);
+        await expect.poll(() => range(line1)).toEqual(await range(plantTile));
+
+        const scroll = (root: Locator, altKey: boolean) => root.getByTestId('pcu-plot').evaluate((node, alt) => {
+            const rect = node.getBoundingClientRect();
+            return node.dispatchEvent(new WheelEvent('wheel', {
+                clientX: rect.x + rect.width * 0.6, clientY: rect.y + rect.height * 0.5,
+                deltaY: -120, altKey: alt, bubbles: true, cancelable: true
+            }));
+        }, altKey);
+        expect(await scroll(plantTile, false)).toBe(true);
+        await expect(plantTile).toHaveAttribute('data-span', span);
+        expect(await scroll(plantTile, true)).toBe(false);
+        await expect.poll(async () => Number(await plantTile.getAttribute('data-span'))).toBeLessThan(Number(span));
+        await expect.poll(() => range(line1)).toEqual(await range(plantTile));
+        expect(await scroll(alone, true)).toBe(true); // the other clean tile stays locked
+        const beforeKey = await range(plantTile);
+        const plot = plantTile.getByTestId('pcu-plot');
+        await plot.press('Alt+ArrowLeft');
+        await expect.poll(() => range(plantTile)).not.toEqual(beforeKey);
+        await expect.poll(() => range(line1)).toEqual(await range(plantTile));
+        await plot.press('Backspace');
+        await expect.poll(() => range(plantTile)).toEqual(beforeKey);
+        await plantTile.getByTestId('pcu-clean-reset').click();
+        await expect(plantTile.getByTestId('pcu-clean-reset')).toHaveCount(0);
+        await expect(plantTile).toHaveAttribute('data-live', 'true');
+        await expect(plantTile).toHaveAttribute('data-span', span);
+        await expect(line1).toHaveAttribute('data-live', 'true');
+    });
+
+    test('pinching an opt-in clean tile zooms the shared time range', async ({ page }) => {
+        const { line1, plantTile } = await charts(page);
+        const plot = plantTile.getByTestId('pcu-plot');
+        await plot.scrollIntoViewIfNeeded();
+        const box = (await plot.boundingBox())!;
+        const span = Number(await plantTile.getAttribute('data-span'));
+        const touchPoints = (x1: number, x2: number) => [x1, x2].map((x, id) => ({
+            x: Math.round(box.x + x * box.width), y: Math.round(box.y + box.height * 0.5), id
+        }));
+        const cdp = await page.context().newCDPSession(page);
+        try {
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touchPoints(0.43, 0.57) });
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touchPoints(0.36, 0.64) });
+            await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            await expect.poll(async () => Number(await plantTile.getAttribute('data-span'))).toBeLessThan(span);
+            await expect.poll(async () => line1.getAttribute('data-span')).toBe(await plantTile.getAttribute('data-span'));
+        } finally {
+            await cdp.detach();
+        }
+    });
+
     test('hovering one chart shows the trace and values on the others of its group', async ({ page }) => {
         const { line1, tank, plantTile, other, alone } = await charts(page);
         const plot = (await tank.getByTestId('pcu-plot').boundingBox())!;

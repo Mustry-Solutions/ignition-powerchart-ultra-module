@@ -45,6 +45,8 @@ export interface PowerChartProps {
     readOnly: boolean;
     /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
     display: 'full' | 'clean';
+    cleanNavigation: boolean;
+    liveDelivery: 'batched' | 'responsive';
     /** Clean display: the legend with the pen names under the plot (the values show on hover). */
     legend: boolean;
     /** A range to follow (a Time Range component's value): from and to (in its time zone), or start and end. */
@@ -127,6 +129,8 @@ function readAll(tree: PropertyTree): PowerChartProps {
         },
         readOnly: tree.readBoolean('readOnly', false),
         display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
+        cleanNavigation: tree.readBoolean('cleanNavigation', false),
+        liveDelivery: tree.readString('liveDelivery', 'batched') === 'responsive' ? 'responsive' : 'batched',
         legend: tree.readBoolean('legend', true),
         range: rangeOf(plain(tree.read('range', {}))),
         quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined)))
