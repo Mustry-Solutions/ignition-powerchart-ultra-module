@@ -223,6 +223,8 @@ export function sameKept(a: KeptRange, b: KeptRange): boolean {
 export interface RangeHistory {
     stack: KeptRange[];
     home: KeptRange | null;
+    /** The range before the first navigation, even after the bounded Back stack drops it. */
+    origin?: KeptRange;
 }
 
 export const MAX_HISTORY = 50;
@@ -231,13 +233,14 @@ export function emptyHistory(home: KeptRange | null = null): RangeHistory {
     return { stack: [], home: home ? keptRange(home) : null };
 }
 
-export function pushHistory(h: RangeHistory, current: KeptRange): RangeHistory {
+export function pushHistory(h: RangeHistory, current: KeptRange, rememberOrigin = false): RangeHistory {
     const top = h.stack[h.stack.length - 1];
     if (top && sameKept(top, current)) {
-        return h;
+        return rememberOrigin && !h.origin ? { ...h, origin: top } : h;
     }
-    const stack = [...h.stack, keptRange(current)];
-    return { ...h, stack: stack.slice(-MAX_HISTORY) };
+    const range = keptRange(current);
+    const stack = [...h.stack, range];
+    return { ...h, stack: stack.slice(-MAX_HISTORY), origin: h.origin ?? (rememberOrigin ? range : undefined) };
 }
 
 /** The previous range and the history without it; null when there is nothing to go back to. */
@@ -245,7 +248,10 @@ export function popHistory(h: RangeHistory): { range: KeptRange; history: RangeH
     if (h.stack.length === 0) {
         return null;
     }
-    return { range: h.stack[h.stack.length - 1], history: { ...h, stack: h.stack.slice(0, -1) } };
+    const range = h.stack[h.stack.length - 1];
+    const stack = h.stack.slice(0, -1);
+    const origin = h.origin === range ? undefined : h.origin;
+    return { range, history: { ...h, stack, origin } };
 }
 
 /**

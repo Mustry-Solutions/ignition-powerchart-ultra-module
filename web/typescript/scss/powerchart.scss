@@ -1117,9 +1117,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-readout__when { color: var(--pcu-ink-2); }
     .pcu-readout__value { font-weight: 500; color: var(--pcu-ink-2); } }
 
-// ----- The range a tile shows, fixed at the plot's top right (it changes only with the range) -----
-.pcu-range-tag { position: absolute; top: 4px; right: 10px; z-index: 2; padding: 1px 8px; border-radius: 9px; background: var(--pcu-surface-2);
-    color: var(--pcu-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+// ----- The range a tile shows at the plot's top right -----
+.pcu-tile-range { position: absolute; top: 4px; right: 10px; z-index: 2; display: flex; align-items: flex-start; gap: 4px; pointer-events: none; }
+.pcu-range-tag { padding: 1px 8px; border-radius: 9px; background: var(--pcu-surface-2);
+    color: var(--pcu-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pcu-btn.pcu-tile-reset { min-height: 28px; font-size: 11px; pointer-events: auto; }
 
 // ----- X-trace boxes: what a bar is, before its value ("sum 1,154 pcs") -----
 .pcu-trace__qual { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }

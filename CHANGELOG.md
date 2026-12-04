@@ -5,6 +5,26 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
+### Added
+
+- **Responsive live delivery.** Set `liveDelivery` to `responsive` on a chart to
+  send tag changes as they arrive, grouping bursts into at most ten deliveries per
+  second. The chart keeps the original sample timestamps. Batched delivery remains
+  the default.
+- **Navigation in clean charts.** Set `cleanNavigation` to `true` to pan by dragging
+  and zoom with Option-scroll, Alt-scroll or a touch pinch. Normal scrolling still
+  moves the page. Reset range returns to the time range from before navigation,
+  including Live if it was active.
+- **Tag path exclusions.** A gateway configuration can exclude absolute tag paths
+  and their descendants from browsing, search and tag-backed pens.
+
+### Fixed
+
+- The tag browser hides Ignition's `_types_` UDT definition tree. UDT instances
+  remain browsable.
+
 ## [1.0.0] - 2026-12-01
 
 First release: a Perspective trend component for Ignition 8.3, free and open source

@@ -2,6 +2,7 @@ package com.mustrysolutions.powerchartultra.gateway.history;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -138,6 +140,82 @@ class LiveFeedTest {
             batch.getAsJsonObject("series").getAsJsonObject(key).getAsJsonArray("t").forEach(e -> out.add(e.getAsLong()));
         }
         return out;
+    }
+
+    @Test
+    void responsiveDeliveryWakesOnAChangeAndKeepsSamplesQueuedDuringTheCheck() throws Exception {
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        var firstRead = new CompletableFuture<List<QualifiedValue>>();
+        var checks = new LinkedBlockingQueue<Integer>();
+        var sent = new LinkedBlockingQueue<JsonObject>();
+        var clock = new AtomicLong(1000);
+        var count = new AtomicInteger();
+        LiveFeed feed = new LiveFeed(recording(listeners, (paths, context) -> {
+            int read = count.incrementAndGet();
+            checks.add(read);
+            return read == 1 ? firstRead
+                : CompletableFuture.completedFuture(List.of(new BasicQualifiedValue(1.0, QualityCode.Good)));
+        }), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE, clock::get);
+        TagRef level = new TagRef("default", List.of("Tank", "Level"));
+        assertTrue(feed.set(Map.of("p1", level), LiveFeed.RESPONSIVE_INTERVAL, 1, null, ALL));
+
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        assertEquals(1, checks.poll(800, TimeUnit.MILLISECONDS)); // shorter than the idle heartbeat timer
+        value(listeners, "[default]Tank/Level", 43.0, 1020);
+        value(listeners, "[default]Tank/Level", 44.0, 1040);
+        assertEquals(1, count.get()); // only one permission check in flight
+        clock.set(1200);
+        firstRead.complete(List.of(new BasicQualifiedValue(1.0, QualityCode.Good)));
+
+        assertEquals(List.of(1000L), times(sent.poll(800, TimeUnit.MILLISECONDS), "p1"));
+        assertEquals(1, count.get()); // a slow check does not let the next data batch bypass the rate cap
+        clock.set(1300);
+        assertEquals(2, checks.poll(800, TimeUnit.MILLISECONDS));
+        assertEquals(List.of(1020L, 1040L), times(sent.poll(800, TimeUnit.MILLISECONDS), "p1"));
+        feed.stop();
+    }
+
+    @Test
+    void switchingDeliveryKeepsBufferedSamplesAndUsesTheCurrentInterval() throws Exception {
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        var sent = new LinkedBlockingQueue<JsonObject>();
+        var clock = new AtomicLong(1000);
+        var feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE, clock::get);
+        var pens = Map.of("p1", new TagRef("default", List.of("Tank", "Level")));
+        assertTrue(feed.set(pens, 5000, 1, null, ALL));
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        assertTrue(feed.set(pens, LiveFeed.RESPONSIVE_INTERVAL, 2, null, ALL));
+        var responsive = sent.poll(800, TimeUnit.MILLISECONDS);
+        assertEquals(List.of(1000L), times(responsive, "p1"));
+        assertEquals(2, responsive.get("gen").getAsLong());
+
+        value(listeners, "[default]Tank/Level", 43.0, 1020);
+        assertTrue(feed.set(pens, 5000, 3, null, ALL));
+        clock.set(1200);
+        assertNull(sent.poll(160, TimeUnit.MILLISECONDS)); // the responsive wakeup does not send for this mode
+        feed.flush();
+        var batched = sent.poll(800, TimeUnit.MILLISECONDS);
+        assertEquals(List.of(1020L), times(batched, "p1"));
+        assertEquals(3, batched.get("gen").getAsLong());
+        feed.stop();
+    }
+
+    @Test
+    void responsiveDeliveryStillSendsAnIdleHeartbeatAndStopsWithPendingValues() throws Exception {
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        var sent = new LinkedBlockingQueue<JsonObject>();
+        var clock = new AtomicLong(1000);
+        var feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE, clock::get);
+        var pens = Map.of("p1", new TagRef("default", List.of("Tank", "Level")));
+        assertTrue(feed.set(pens, LiveFeed.RESPONSIVE_INTERVAL, 1, null, ALL));
+        clock.addAndGet(LiveFeed.HEARTBEAT_MS);
+        feed.flush();
+        assertEquals(0, sent.poll(800, TimeUnit.MILLISECONDS).getAsJsonObject("series").size());
+        value(listeners, "[default]Tank/Level", 42.0, clock.get());
+        assertEquals(List.of(clock.get()), times(sent.poll(800, TimeUnit.MILLISECONDS), "p1"));
+        value(listeners, "[default]Tank/Level", 43.0, clock.get() + 10);
+        feed.stop();
+        assertNull(sent.poll(160, TimeUnit.MILLISECONDS));
     }
 
     @Test

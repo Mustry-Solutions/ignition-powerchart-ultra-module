@@ -16,7 +16,7 @@ interface Sent {
 }
 
 /** A chart as the bars loader sees it (and a history loader beside it, with the same count), with the requests made. */
-function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPen[] } = {}) {
+function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPen[]; liveDelivery?: 'responsive' } = {}) {
     let bars = over.bars ?? [];
     let comparisons = over.comparisons ?? [];
     const span = over.span ?? 10 * MIN;
@@ -29,7 +29,7 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
     const request = <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
         sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
     });
-    const view = () => ({ chart: state.chart, pens: [{ id: 'h1', path: '[default]Tank/Level', discrete: false }], bars, width: 800, comparisons, maxRange: Infinity, tz: 'UTC' });
+    const view = () => ({ chart: state.chart, pens: [{ id: 'h1', path: '[default]Tank/Level', discrete: false }], bars, width: 800, comparisons, maxRange: Infinity, tz: 'UTC', liveDelivery: over.liveDelivery });
     const update = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
     const barsHost: BarsHost = { request, now: () => Date.now(), view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
     const historyHost: LoaderHost = {
@@ -99,6 +99,27 @@ describe('bars per period', () => {
         await settle();
         expect(h.state.barData).toEqual({});
         expect(h.state.compareBars).toEqual({});
+    });
+
+    test('a live zoom-out reads history and bars while responsive samples keep arriving', async () => {
+        const h = harness({ bars: [flow], span: 3 * H, liveDelivery: 'responsive' });
+        h.history.schedule(true);
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[0].resolve({});
+        h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 3 * H], [5]) } });
+        await settle();
+
+        h.state.chart = { start: T0 - 6 * H, end: T0, live: true };
+        for (let i = 0; i < 10; i++) {
+            h.history.schedule(false);
+            h.bars.schedule(false);
+            jest.advanceTimersByTime(100);
+            h.state.chart.start += 100;
+            h.state.chart.end += 100;
+        }
+        expect(h.ops('history')).toHaveLength(2);
+        expect(h.ops('bars')).toHaveLength(2);
     });
 
     test('after a reset (another configuration), a fixed range read before is read again: history and bars', async () => {

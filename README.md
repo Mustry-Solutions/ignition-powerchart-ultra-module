@@ -71,6 +71,10 @@ activation, no fee per gateway.
   Lock the span is in the picker (a click on a day then moves the whole range
   there). Live appends new values as they arrive; it never re-queries the
   window, so values on screen do not move.
+  Set `liveDelivery: "responsive"` on a chart to send tag changes sooner. It
+  groups bursts into at most ten batches per second and advances the chart
+  with the new samples. Sample timestamps are preserved, subject to the same
+  buffer limits as timed delivery.
 - **Readable time axis**: ticks on whole minutes, hours, midnights, Mondays and
   months in the chart's time zone, with the date written where the day changes. A
   tick on the range's very start or end (Yesterday's midnights) is labelled on every
@@ -219,8 +223,14 @@ activation, no fee per gateway.
   ones too.
 - **Legend** under the chart, naming every pen by its tag path (see *Legend*).
 - **Clean display** for dashboards (`display: "clean"`): only the plot, its
-  legend and the hover values; no buttons, no time selection, no zoom, and the
-  mouse wheel scrolls the page. A tile with a range of its own says it at its top
+  legend and the hover values. Set `cleanNavigation: true` on a tile to drag
+  its time range and Alt-scroll (Option-scroll on a Mac) over the plot to zoom.
+  Plain scrolling still moves the page. From the focused plot, Alt with Left
+  or Right pans time, Plus or Minus zooms, and Backspace restores the previous
+  range. After a pan or zoom, Reset range restores the range from before
+  navigation, including Live if it was on. On touch, drag sideways to pan
+  and pinch to zoom. Zoom still respects the span lock.
+  In a sync group, navigation moves the shared time range. A tile with a range of its own says it at its top
   right ("Last 24 hours"); one that follows a `range` prop leaves that to the
   Time Range component.
 - **Mobile**: the side panel becomes a drawer (and starts closed on a screen under
@@ -675,6 +685,8 @@ times… or from Chart settings.
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
+| `cleanNavigation` | `false` | In clean display, enable drag to pan and Alt/Option-scroll to zoom time. Plain scrolling still moves the page. |
+| `liveDelivery` | `batched` | `responsive` sends live samples on changes, grouping bursts to at most ten batches per second. `batched` chooses an interval based on the time range and plot width. |
 | `legend` | `true` | In the clean display: show the legend under the plot. |
 | `quickRanges` | the 12 below | The time picker's quick ranges: `[{label, from, to}]`, `from` and `to` as in the time picker. `[]` hides the list (see *Quick ranges*). |
 | `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), in `timeZone` when it has one (else the chart's, so a change of the chart's `timeZone` moves it), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |

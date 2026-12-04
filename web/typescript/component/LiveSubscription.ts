@@ -91,17 +91,17 @@ export class LiveSubscription {
 
     /**
      * Subscribes these pens (none when the chart is not live). A new set of pens is a new
-     * generation; a new interval alone (a zoom) is sent with the same one, as nothing subscribed
-     * changes. `again`: sent again as a new generation (a failed subscription is retried). False:
+     * generation, as is switching between timed and responsive delivery. A zoom changes only the
+     * timed interval, so it uses the same generation. `again`: sent again as a new generation (a failed subscription is retried). False:
      * nothing to send, the same pens and interval are subscribed already.
      */
     sync(pens: LivePen[], interval: number, again = false): boolean {
         const pensKey = JSON.stringify([this.resets, pens.map((p) => [p.id, p.path])]);
-        const newSet = again || pensKey !== this.pensKey;
-        if (!newSet && interval === this.interval) return false;
+        const newGeneration = again || pensKey !== this.pensKey || (interval === 0) !== (this.interval === 0);
+        if (!newGeneration && interval === this.interval) return false;
         this.pensKey = pensKey;
         this.interval = interval;
-        if (newSet) {
+        if (newGeneration) {
             this.gen = this.nextGen();
             const subs: Record<string, { path: string; since: number }> = {};
             for (const p of pens) {
