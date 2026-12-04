@@ -328,7 +328,7 @@ public final class BarReader {
         // (A slice that starts after now holds nothing yet, as the raw read reads up to now only.)
         long until = Math.min(to, System.currentTimeMillis() + 1);
         SliceWriter w = new SliceWriter(out, type, plan, until);
-        history.run(tag, params, w);
+        history.runAggregates(tag, params, w);
         return w;
     }
 

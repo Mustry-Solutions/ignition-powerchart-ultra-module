@@ -807,11 +807,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /**
      * Reads through the session's tag history manager, given up once {@code cancelled} says so or
-     * the chart shut down, each read taking its place on the query threads by its tag's historian.
+     * the chart shut down, each read taking its place on the query threads by its tag's historian,
+     * and each aggregate of a read of several read on its own where this gateway orders their
+     * columns its own way ({@link HistoryService#AGGREGATES_APART}).
      */
     private HistoryService reader(BooleanSupplier cancelled, long deadline) {
         return new HistoryService(session().getTagHistoryManager(), () -> stopped || cancelled.getAsBoolean(), deadline,
-            this::place);
+            this::place).aggregatesApart(HistoryService.AGGREGATES_APART);
     }
 
     /** A platform read's place on the query threads, by its tag's historian (see {@link QueryThreads}). */
