@@ -27,7 +27,7 @@ dependencies {
     testImplementation("com.inductiveautomation.ignitionsdk:gateway-api:$sdk")
     testImplementation(project(":common"))
     // A real JDBC database for the persistence tests (in memory, no server).
-    testImplementation("org.xerial:sqlite-jdbc:3.46.1.3")
+    testImplementation("org.xerial:sqlite-jdbc:3.54.1.0")
     testImplementation("com.h2database:h2:2.2.224")
 }
 
