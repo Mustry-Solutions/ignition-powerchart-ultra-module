@@ -20,7 +20,10 @@ packages match.
   saved charts). Rebuild it; do not copy Revolve code.
 - **Licence:** free and open source, `isFreeModule()=true`, Apache-2.0, in this
   standalone repository (not the commercial `ignition-modules` monorepo).
-- **Ignition:** 8.3 only.
+- **Ignition:** 8.3 only, from 8.3.0. The build compiles against the 8.3.0 SDK
+  (`module.xml` minimum 8.3.0); a platform API added in a later 8.3 release is
+  reached by name and given a fallback (see `ConfigurationActions`). CI runs the
+  e2e suite on 8.3.0, 8.3.3 and 8.3.6 and the gateway tests against the 8.3.6 SDK.
 
 ### Pens
 
@@ -163,6 +166,9 @@ cd web && npm test && npx tsc --noEmit
 ops/setup.sh             # fresh stack, unattended: gateway :9188, PostgreSQL :5437, demo data
 ops/deploy.sh            # rebuild, restart the gateway (also re-reads sample/project)
 ops/e2e.sh [--fresh|--no-deploy] [playwright args]   # Playwright suite (e2e/)
+# Another 8.3 release beside the dev stack: its own container names, volumes and ports.
+PCU_STACK=pcu830 COMPOSE_PROJECT_NAME=pcu830 IGNITION_VERSION=8.3.0 \
+  GATEWAY_HTTP_PORT=9830 DB_PORT=5830 ops/e2e.sh --fresh
 ```
 
 JDK 17: `ops/lib.sh` uses `JAVA_HOME`, the macOS Temurin install or
@@ -997,6 +1003,17 @@ Protocol:
 
 ## Ignition 8.3 facts learned here
 
+- Validating resource actions (`ResourceActionSet.Builder.withValidatingCreate`,
+  `withValidatingModfy`, `withValidatingCopy`, `withValidatingRename`,
+  `ResourceAction.ValidationFailure`) arrived in 8.3.2; 8.3.0 and 8.3.1 have only
+  `create`, `modify`, `copy` and `rename` taking a `ResourceAction`, which the
+  `DefaultResourceActions` implement (checked in the SDK jars 8.3.0 to 8.3.6).
+- The file secret provider (`FileSecretProvider`) is in 8.3.6, 8.3.8 and 8.3.10,
+  not in 8.3.0 to 8.3.4 (checked in the gateway jars of the Docker images; there is
+  no 8.3.5 image): those only have the internal and remote providers, so the dev
+  seed embeds the database password,
+  encrypted by the gateway (`POST /data/api/v1/encryption/encrypt` from a
+  signed-in admin session, `ops/encrypt-secret.cjs`).
 - The gateway web UI only renders native pages for platform categories: its
   router maps a nav mount to `PLATFORM_COMPONENTS` (ServicesConnectionsPage and
   so on, each bound to its own resource type, given only `baseApi`). A category
