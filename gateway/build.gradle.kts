@@ -19,7 +19,7 @@ dependencies {
     // Bundle the web (React/TypeScript) front-end resources into the gateway scope.
     modlImplementation(project(":web"))
 
-    testImplementation(platform("org.junit:junit-bom:5.10.2"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     // compileOnly deps are not on the test classpath: redeclare what tests touch.
