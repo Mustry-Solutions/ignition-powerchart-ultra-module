@@ -5,6 +5,15 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Aggregated lines and bars on Ignition 8.3.0.** On 8.3.0 a history read of
+  several aggregates of one tag returns its columns in an order of its own, so a
+  long range could show a mean that was a minimum, a band from the wrong values,
+  and every empty slice before the first stored value as bad quality. On releases
+  before 8.3.3 each aggregate is now read on its own, and a slice with nothing
+  stored shows as bad only when the value held through it was bad.
+
 ## [1.1.1] - 2026-12-04
 
 ### Fixed
