@@ -15,7 +15,6 @@ import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
-import com.inductiveautomation.ignition.gateway.config.actions.ResourceAction;
 
 /**
  * What a configuration must satisfy before it is stored, through the platform's resource API
@@ -63,8 +62,7 @@ public final class ConfigurationRules {
      * {@link #check(Collection, String, Collection)} against the stored configurations, then, for
      * a configuration whose charts would no longer show, {@link #tableChange}.
      */
-    static Optional<ResourceAction.ValidationFailure> check(Collection<DecodedResource<ChartConfiguration>> toStore,
-                                                           String copiedFrom) {
+    static Optional<String> check(Collection<DecodedResource<ChartConfiguration>> toStore, String copiedFrom) {
         List<DecodedResource<ChartConfiguration>> stored = existing.get();
         Optional<String> problem = check(toStore, copiedFrom, stored);
         if (problem.isEmpty() && copiedFrom == null) {
@@ -75,7 +73,7 @@ public final class ConfigurationRules {
                 }
             }
         }
-        return problem.map(ResourceAction.ValidationFailure::new);
+        return problem;
     }
 
     /**
@@ -197,8 +195,8 @@ public final class ConfigurationRules {
      * holds the configuration's key (see {@link TableOwnership#renameProblem}). Its settings are not
      * judged (a configuration with a mistake can still be renamed), and its chart table goes with it.
      */
-    static Optional<ResourceAction.ValidationFailure> checkRename(DecodedResource<ChartConfiguration> r, String oldName) {
-        return checkRename(r, oldName, existing.get(), renameGuard).map(ResourceAction.ValidationFailure::new);
+    static Optional<String> checkRename(DecodedResource<ChartConfiguration> r, String oldName) {
+        return checkRename(r, oldName, existing.get(), renameGuard);
     }
 
     /**

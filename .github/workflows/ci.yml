@@ -38,6 +38,14 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: "false"
 
+      # The build compiles against the oldest supported SDK (8.3.0), so every platform class and
+      # method it calls is there on every 8.3 release. Compile and run the gateway tests against a
+      # newer SDK too, so a change there (such as the validating actions of 8.3.2) shows.
+      - name: Compile and test against the Ignition 8.3.6 SDK
+        run: ./gradlew :common:compileJava :designer:compileJava :gateway:test -PignitionSdk=8.3.6 --no-daemon --stacktrace
+        env:
+          ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: "false"
+
       # The release's sample ZIP, made as the release makes it: a view it leaves out that is
       # gone, or a page that names a view it does not have, fails here rather than at a release.
       - name: Package the sample project
@@ -45,13 +53,20 @@ jobs:
 
   # The whole module in a real gateway: ops/e2e.sh --fresh brings up Ignition 8.3 and
   # PostgreSQL unattended (dev-signed module accepted, config seeded, demo data) and runs
-  # the Playwright suite against the sample project.
+  # the Playwright suite against the sample project. Once on the oldest supported release
+  # (8.3.0, the module's minimum), once on 8.3.3 and once on 8.3.6 (the dev stack's, whose
+  # check keeps the name E2E (Playwright)).
   e2e:
-    name: E2E (Playwright)
+    name: ${{ matrix.ignition == '8.3.6' && 'E2E (Playwright)' || format('E2E (Playwright, Ignition {0})', matrix.ignition) }}
     runs-on: ubuntu-latest
     needs: [build]
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        ignition: ["8.3.0", "8.3.3", "8.3.6"]
     env:
+      IGNITION_VERSION: ${{ matrix.ignition }}
       # The stack's second historian, the Mustry TimescaleDB historian, is built from its own
       # repository, which is private: checked out with a read-only deploy key of that repository,
       # when this one has it as a secret. (A step's `if` cannot read a secret, only this.)
@@ -110,7 +125,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.ignition }}
           path: |
             e2e/playwright-report
             e2e/test-results

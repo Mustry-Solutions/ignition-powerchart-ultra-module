@@ -35,6 +35,13 @@ if [[ -z "${JAVA_HOME:-}" ]]; then
   done
 fi
 
+# Settings already in the environment win over .env and .env.local, as they do for docker
+# compose: one checkout can then run a stack per Ignition release side by side, such as
+#   PCU_STACK=pcu830 COMPOSE_PROJECT_NAME=pcu830 IGNITION_VERSION=8.3.0 \
+#     GATEWAY_HTTP_PORT=9830 DB_PORT=5830 ops/setup.sh
+# (COMPOSE_PROJECT_NAME gives that stack its own volumes.)
+PCU_ENV_SET="$(export -p | grep -E '^(declare -x|export) (PCU_STACK|GATEWAY_HTTP_PORT|DB_PORT|IGNITION_VERSION|COMPOSE_PROJECT_NAME)=' || true)"
+
 # Read host port overrides from .env (if present) so the printed URL matches compose.
 if [[ -f "${PROJECT_ROOT}/.env" ]]; then
   # shellcheck disable=SC1091
@@ -46,6 +53,7 @@ if [[ -f "${PROJECT_ROOT}/.env.local" ]]; then
   # shellcheck disable=SC1091
   set -a; source "${PROJECT_ROOT}/.env.local"; set +a
 fi
+eval "${PCU_ENV_SET}"
 GATEWAY_HTTP_PORT="${GATEWAY_HTTP_PORT:-9188}"
 # (Named after PCU_STACK, so a second checkout can run its own stack from its .env.local.)
 CONTAINER_NAME="${PCU_STACK:-pcu}-ignition"
@@ -268,6 +276,20 @@ PY
 }
 
 # --- dev config resources ----------------------------------------------------
+# Whether the gateway has the file secret provider (8.3.6 has it; 8.3.0 to 8.3.4 do not).
+gateway_has_file_secrets() {
+  docker exec "${CONTAINER_NAME}" sh -c \
+    'grep -qa FileSecretProvider /usr/local/bin/ignition/lib/core/gateway/gateway-*.jar'
+}
+
+# The e2e suite's Playwright, which ops/encrypt-secret.cjs signs in with.
+ensure_e2e_deps() {
+  if [[ ! -d "${PROJECT_ROOT}/e2e/node_modules/@playwright/test" ]]; then
+    ( cd "${PROJECT_ROOT}/e2e" && npm ci )
+  fi
+  ( cd "${PROJECT_ROOT}/e2e" && npx playwright install chromium >/dev/null )
+}
+
 # Copy ops/config/core (file secret provider, the Postgres connection, the alarm
 # journal and the PowerChart Ultra configurations) into the gateway's core config
 # collection, then restart. Only possible once the gateway is commissioned: before
@@ -278,9 +300,49 @@ seed_config_resources() {
     err "ops/db/db-password ends with a newline, which becomes part of the password. Remove it."
     return 1
   fi
+  local seed="${OPS_DIR}/config/core" tmp=""
+  # Without a file secret provider (8.3.0 to 8.3.4 at least) the password goes into the resources as an
+  # embedded secret instead, encrypted by this gateway (ops/encrypt-secret.cjs), and the provider
+  # that gateway cannot read is left out.
+  if ! gateway_has_file_secrets; then
+    info "No file secret provider on this gateway: embedding the dev database password, encrypted by the gateway..."
+    ensure_e2e_deps
+    tmp="$(mktemp -d)"
+    cp -R "${seed}/." "${tmp}/"
+    rm -rf "${tmp}/ignition/secret-provider"
+    NODE_PATH="${PROJECT_ROOT}/e2e/node_modules" node "${OPS_DIR}/encrypt-secret.cjs" "${GATEWAY_URL}" \
+        "${OPS_DIR}/db/db-password" > "${tmp}/.secret.json"
+    python3 - "${tmp}" <<'PY2'
+import json, os, sys
+root = sys.argv[1]
+with open(os.path.join(root, ".secret.json")) as f:
+    embedded = {"type": "Embedded", "data": json.load(f)}
+os.remove(os.path.join(root, ".secret.json"))
+def swap(node):
+    if isinstance(node, dict):
+        if node.get("type") == "Referenced" and node.get("data", {}).get("providerName") == "dev-files":
+            return embedded
+        return {k: swap(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [swap(v) for v in node]
+    return node
+for folder, _, files in os.walk(root):
+    if "config.json" in files:
+        path = os.path.join(folder, "config.json")
+        with open(path) as f:
+            config = json.load(f)
+        swapped = swap(config)
+        if swapped != config:
+            with open(path, "w") as f:
+                json.dump(swapped, f, indent=2)
+            print("  embedded secret in " + os.path.relpath(path, root))
+PY2
+    seed="${tmp}"
+  fi
   info "Seeding dev config (database connection, alarm journal, PowerChart Ultra configurations)..."
   "${COMPOSE[@]}" stop gateway
-  docker cp "${OPS_DIR}/config/core/." "${CONTAINER_NAME}:${core}/"
+  docker cp "${seed}/." "${CONTAINER_NAME}:${core}/"
+  [[ -z "${tmp}" ]] || rm -rf "${tmp}"
   "${COMPOSE[@]}" run --rm -u root --entrypoint sh gateway \
       -c "chown -R ignition:ignition ${core}"
   "${COMPOSE[@]}" start gateway

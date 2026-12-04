@@ -230,7 +230,7 @@ public record ChartConfiguration(
      * configuration (status delegate) and checks before a create, change, copy or rename is stored. The
      * checks are actions, not a {@code ResourceValidator}: a validator also runs when stored
      * resources are read, and would drop a configuration with a mistake instead of showing it as
-     * faulted with the reason.
+     * faulted with the reason ({@link ConfigurationActions}, on every 8.3 release).
      */
     public static final ResourceTypeMeta<ChartConfiguration> META =
         ResourceTypeMeta.newBuilder(ChartConfiguration.class)
@@ -245,13 +245,7 @@ public record ChartConfiguration(
                 .openApiGroupName("PowerChart Ultra")
                 .openApiTagName("PowerChart Ultra Configurations"))
             .withStatusDelegate(ConfigurationStatus.DELEGATE)
-            .buildActionSet(a -> a
-                .<ChartConfiguration>withValidatingCreate(c -> ConfigurationRules.check(
-                    c.resources().stream().map(r -> r.resource()).toList(), null))
-                .<ChartConfiguration>withValidatingModfy(c -> ConfigurationRules.check(
-                    c.resources().stream().map(r -> r.resource()).toList(), null))
-                .<ChartConfiguration>withValidatingCopy(c -> ConfigurationRules.check(List.of(c.resource()), c.oldName()))
-                .<ChartConfiguration>withValidatingRename(c -> ConfigurationRules.checkRename(c.resource(), c.oldName())))
+            .buildActionSet(ConfigurationActions::add)
             .build();
 
     /**
