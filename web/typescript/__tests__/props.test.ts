@@ -15,6 +15,16 @@ function tree(values: Record<string, unknown>) {
     return { tree: t as unknown as PropertyTree, values };
 }
 
+test('clean navigation and responsive delivery are opt-in props', () => {
+    const t = tree({ display: 'clean' });
+    expect(readProps(t.tree)).toMatchObject({ cleanNavigation: false, liveDelivery: 'batched' });
+    t.values.cleanNavigation = true;
+    t.values.liveDelivery = 'responsive';
+    expect(readProps(t.tree)).toMatchObject({
+        cleanNavigation: true, liveDelivery: 'responsive', readOnly: true, urlState: false
+    });
+});
+
 describe('props read again on every change', () => {
     test('bound pens, annotations and comparisons keep their copy while their content is the same', () => {
         const rows = Array.from({ length: 1000 }, (_, i) => ({ t: i * 1000, v: i }));

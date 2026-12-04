@@ -171,7 +171,7 @@ def sync_tile_view():
     # An embedded view with one clean chart in the group "plant": a group reaches across embedded
     # views on one page. Its configuration allows 7 days at most: of a longer group range it
     # shows the latest 7 days.
-    tile = sync_tile("tile", ["[default]PowerChartDemo/Line1/Temperature"], "plant", {"configuration": "restricted"})
+    tile = sync_tile("tile", ["[default]PowerChartDemo/Line1/Temperature"], "plant", {"configuration": "restricted", "cleanNavigation": True})
     tile["props"]["style"] = {"backgroundColor": "#ffffff"}
     return {"custom": {}, "params": {}, "propConfig": {},
             "props": {"defaultSize": {"width": 420, "height": 260}},
@@ -486,6 +486,7 @@ views = {
         "chartUrl": "/timescale/{chartId}",
         "newChartUrl": "/timescale",
         "urlKey": "tc",
+        "liveDelivery": "responsive",
         "initial": {"pens": [{"path": "[default]PowerChartTimescale/Line1/Flow"},
                              {"path": "[default]PowerChartTimescale/Tank/Level"}],
                     "span": "1d", "live": True, "stacked": False},

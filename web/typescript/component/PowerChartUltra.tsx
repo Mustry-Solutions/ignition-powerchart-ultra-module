@@ -472,10 +472,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w) {
             this.scheduleQuery(false);
             this.scheduleBars(false);
-            this.syncLive();
             this.syncTicker();
             this.address.scheduleUrl();
-            this.output.schedule();
+            this.output.schedule(chart.live && p.liveDelivery === 'responsive');
+        }
+        if (prevState.chart !== chart || prevState.size.w !== this.state.size.w || was.liveDelivery !== p.liveDelivery) {
+            this.syncLive();
         }
         if (prevState.saved !== this.state.saved) {
             this.output.schedule();
@@ -992,7 +994,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         request: (op, payload) => this.request(op, payload),
         view: () => this.loaderView(),
         state: () => this.state,
-        update: (fn, done) => this.setState((s) => fn(s) as Pick<State, keyof LoaderState> | null, done),
+        update: (fn, done, advanceLiveEdge) => {
+            const now = advanceLiveEdge ? this.now() : null;
+            this.setState((s) => {
+                const patch = fn(s) as Pick<State, keyof LoaderState> | null;
+                // Draw the new samples and move the time window in the same update.
+                return patch && now !== null && s.chart.live ? { ...patch, chart: this.tickChart(s.chart, now) } : patch;
+            }, done);
+        },
         generation: () => this.gens.asked,
         mounted: () => this.mounted,
         penName: (id) => {
@@ -1025,6 +1034,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             bars: reads.bars.map((p) => ({ id: p.id, path: p.path!, spec: this.facts().barsKey(p)!,
                 every: p.bars!.every, unit: p.bars!.unit, value: p.bars!.value })),
             width: this.plotWidth(),
+            liveDelivery: this.props.props.liveDelivery,
             comparisons: this.comparisons(chart),
             maxRange: this.maxRange,
             tz: this.tz
@@ -1146,7 +1156,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- chart state changes -----
 
-    private setChart(next: ChartState, opts: { history?: boolean; keepExpr?: boolean } = {}) {
+    private setChart(next: ChartState, opts: { history?: boolean; keepExpr?: boolean; rememberOrigin?: boolean } = {}) {
         if (next === this.state.chart) return;
         const cur = this.state.chart;
         const rangeChanged = cur.start !== next.start || cur.end !== next.end || cur.live !== next.live;
@@ -1156,7 +1166,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const was = this.sync.fullOf(cur);
         this.setState((s) => ({
             chart: next,
-            history: opts.history !== false && rangeChanged ? pushHistory(s.history, was) : s.history
+            history: opts.history !== false && rangeChanged ? pushHistory(s.history, was, opts.rememberOrigin) : s.history
         }));
     }
 
@@ -1452,13 +1462,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ chart: r.chart, history: p.history });
     };
 
+    private cleanNavigation(): boolean {
+        return this.props.props.display === 'clean' && this.props.props.cleanNavigation;
+    }
+
     private onReset = () => {
-        const home = this.state.history.home ?? this.state.saved?.state ?? null;
+        const clean = this.cleanNavigation();
+        const home = (clean ? this.state.history.origin : null) ?? this.state.history.home ?? this.state.saved?.state ?? null;
         const chart = this.state.chart;
         if (home) {
             const r = restore(chart, home, this.now(), this.maxRange, this.sync.ownZone());
             this.sync.restored(r.chart, r.full);
-            this.setState({ chart: { ...r.chart, axes: {} }, history: emptyHistory(this.state.history.home) });
+            this.setState({ chart: { ...r.chart, axes: clean ? chart.axes : {} }, history: emptyHistory(this.state.history.home) });
             return;
         }
         const next = goToNow(chart, this.now());
@@ -1469,6 +1484,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onBoxZoom = (a: number, b: number) => this.setChart(setRange(this.state.chart, a, b, this.now(), this.maxRange));
 
     private onPan = (deltaMs: number, done: boolean) => {
+        if (done && deltaMs !== 0 && !this.panStart) {
+            this.setChart(pan(this.state.chart, deltaMs, this.now()), { rememberOrigin: this.cleanNavigation() });
+            return;
+        }
         if (!this.panStart) this.panStart = this.state.chart;
         if (deltaMs !== 0) {
             const cur = this.state.chart;
@@ -1483,7 +1502,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.panStart = null;
             if (before && (before.start !== this.state.chart.start || before.live !== this.state.chart.live)) {
                 const was = this.sync.fullOf(before);
-                this.setState((s) => ({ history: pushHistory(s.history, was) }));
+                const rememberOrigin = this.cleanNavigation();
+                this.setState((s) => ({ history: pushHistory(s.history, was, rememberOrigin) }));
             }
         }
     };
@@ -1503,7 +1523,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const z = zoom(c, factor, anchor, this.now(), this.maxRange);
         // Whole seconds, or whole minutes on a range of hours: readable edges after a zoom.
         const step = z.end - z.start > 6 * HOUR ? 60_000 : 1000;
-        this.setChart(z.live ? z : { ...z, start: Math.round(z.start / step) * step, end: Math.round(z.end / step) * step });
+        this.setChart(z.live ? z : { ...z, start: Math.round(z.start / step) * step, end: Math.round(z.end / step) * step },
+            { rememberOrigin: this.cleanNavigation() });
     };
 
     private axisScale(key: string): { min: number; max: number } | null {
@@ -2263,7 +2284,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
-                                traces={traces} hover={hover} locked={clean} live={chart.live} phone={phone} emphasis={this.emphasis(comparisons) ?? editingPen}
+                                traces={traces} hover={hover} locked={clean && !p.cleanNavigation} cleanNavigation={clean && p.cleanNavigation} live={chart.live} phone={phone} emphasis={this.emphasis(comparisons) ?? editingPen}
                                 penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
                                     if (w === s.size.w && h === s.size.h) return;
@@ -2277,12 +2298,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 onHover={this.onHover} onClickTime={this.onClickTime} onBoxZoom={this.onBoxZoom}
                                 onPan={this.onPan} onWheelZoom={this.onWheelZoom} onAxisDrag={this.onAxisDrag} onAxisZoom={this.onAxisZoom}
                                 onAxisReset={this.onAxisReset} onBack={this.onBack} onRemoveTrace={this.onRemoveTrace} />
-                            {/* A tile says its range, fixed; one that follows a Time Range component leaves that to it. */}
-                            {clean && !followsRange && chart.pens.length > 0 && (
-                                <span className="pcu-range-tag" data-testid="pcu-range-tag">
-                                    {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), limited ? undefined : chart.expr, p.quickRanges,
-                                        this.sync.exprZone())}
-                                    {limited ? ', limited by configuration' : ''}</span>
+                            {clean && chart.pens.length > 0 && (!followsRange || (p.cleanNavigation && s.history.origin)) && (
+                                <div className="pcu-tile-range">
+                                    {p.cleanNavigation && s.history.origin && (
+                                        <button type="button" className="pcu-btn pcu-tile-reset" data-testid="pcu-clean-reset"
+                                            title="Restore the time range before exploring this chart" onClick={this.onReset}>Reset range</button>
+                                    )}
+                                    {!followsRange && <span className="pcu-range-tag" data-testid="pcu-range-tag">
+                                        {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), limited ? undefined : chart.expr, p.quickRanges,
+                                            this.sync.exprZone())}
+                                        {limited ? ', limited by configuration' : ''}
+                                    </span>}
+                                </div>
                             )}
                             {chart.pens.length === 0 && s.phase === 'ready' && (
                                 <div className="pcu-empty" data-testid="pcu-empty">

@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -64,7 +65,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
  * skipped.
  *
  * <p>Every message is numbered (1, 2, 3 ... for the life of the feed), and while anything is
- * subscribed a message goes out at least every {@link #HEARTBEAT_MS}, empty when there is
+ * subscribed a message goes out about every {@link #HEARTBEAT_MS}, empty when there is
  * nothing new. A browser that misses a number, or hears nothing for a while (a lost
  * connection, a laptop asleep), knows values may be missing and reads the history again.
  */
@@ -77,6 +78,13 @@ public final class LiveFeed {
 
     /** Longest time without a message while anything is subscribed: an empty one goes out then. */
     public static final long HEARTBEAT_MS = 5000;
+
+    /** An interval of zero requests delivery on tag changes. Coalesce bursts for at most 10 batches per second. */
+    static final long RESPONSIVE_INTERVAL = 0;
+    private static final long RESPONSIVE_MIN_MS = 100;
+    /** Tag callbacks from the same scan can arrive a few milliseconds apart. */
+    private static final long RESPONSIVE_COALESCE_MS = 15;
+    private static final long RESPONSIVE_HEARTBEAT_CHECK_MS = 1000;
 
     private final TagManager tags;
     private final TagAccess access;
@@ -97,6 +105,8 @@ public final class LiveFeed {
     private final List<String> failed = new ArrayList<>();
     private ScheduledFuture<?> flusher;
     private long flushEvery;
+    private ScheduledFuture<?> responsiveFlush;
+    private long lastBatchAt = -RESPONSIVE_MIN_MS;
     private long generation = Long.MIN_VALUE;
     /** The load of the component the generation counts in. */
     private String load;
@@ -236,7 +246,8 @@ public final class LiveFeed {
                 failed(added);
             }
         }
-        long every = Math.max(200, Math.min(HEARTBEAT_MS, intervalMs));
+        long every = intervalMs == RESPONSIVE_INTERVAL ? RESPONSIVE_INTERVAL
+            : Math.max(200, Math.min(HEARTBEAT_MS, intervalMs));
         if (subs.isEmpty()) {
             stopFlusher();
         } else if (flusher == null || every != flushEvery) {
@@ -247,8 +258,10 @@ public final class LiveFeed {
             // A new span changes how often values go out (a short span updates faster).
             stopFlusher();
             flushEvery = every;
-            flusher = scheduler.scheduleWithFixedDelay(this::flush, every, every, TimeUnit.MILLISECONDS);
+            long timerMs = every == RESPONSIVE_INTERVAL ? RESPONSIVE_HEARTBEAT_CHECK_MS : every;
+            flusher = scheduler.scheduleWithFixedDelay(this::flush, timerMs, timerMs, TimeUnit.MILLISECONDS);
         }
+        scheduleResponsive();
         return true;
     }
 
@@ -288,6 +301,7 @@ public final class LiveFeed {
             pending.remove(sub.key());
             unsubscribe(sub);
             refused.add(sub.key());
+            scheduleResponsive();
             return;
         }
         Series s = pending.computeIfAbsent(sub.key(), k -> new Series(Series.Mode.RAW));
@@ -297,6 +311,33 @@ public final class LiveFeed {
         }
         long t = qv.getTimestamp() == null ? System.currentTimeMillis() : qv.getTimestamp().getTime();
         s.add(t, HistoryService.value(qv.getValue()), HistoryService.quality(qv.getQuality()));
+        scheduleResponsive();
+    }
+
+    /** Called under this feed's lock. The in-flight permission check will wake the next batch on completion. */
+    private void scheduleResponsive() {
+        if (stopped || flusher == null || flushEvery != RESPONSIVE_INTERVAL || responsiveFlush != null
+                || held != null || (pending.isEmpty() && refused.isEmpty())) {
+            return;
+        }
+        long delay = pending.isEmpty() ? 0 : Math.max(RESPONSIVE_COALESCE_MS, responsiveDelay());
+        try {
+            responsiveFlush = scheduler.schedule(() -> {
+                synchronized (this) {
+                    responsiveFlush = null;
+                    if (flusher == null || flushEvery != RESPONSIVE_INTERVAL) {
+                        return;
+                    }
+                }
+                flush();
+            }, delay, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException e) {
+            log.debugf("Live: cannot schedule responsive delivery: %s", e.getMessage());
+        }
+    }
+
+    private long responsiveDelay() {
+        return Math.max(0, RESPONSIVE_MIN_MS - Math.max(0, clock.getAsLong() - lastBatchAt));
     }
 
     /**
@@ -317,6 +358,11 @@ public final class LiveFeed {
                 if (pending.isEmpty()) {
                     h = null;
                 } else {
+                    if (flushEvery == RESPONSIVE_INTERVAL && responsiveDelay() > 0) {
+                        scheduleResponsive();
+                        return;
+                    }
+                    lastBatchAt = clock.getAsLong();
                     Map<String, Subscription> from = new LinkedHashMap<>();
                     for (String key : pending.keySet()) {
                         Subscription s = subs.get(key);
@@ -381,6 +427,10 @@ public final class LiveFeed {
                 }
             } catch (RuntimeException e) {
                 log.debugf("Live: a batch failed: %s", e.toString());
+            } finally {
+                synchronized (this) {
+                    scheduleResponsive();
+                }
             }
         }
     }
@@ -520,6 +570,9 @@ public final class LiveFeed {
             msg.add("failed", failedKeys);
         }
         lastSent = now;
+        if (series.size() > 0) {
+            lastBatchAt = now;
+        }
         return msg;
     }
 
@@ -565,6 +618,10 @@ public final class LiveFeed {
         pending.clear();
         held = null;
         stopFlusher();
+        if (responsiveFlush != null) {
+            responsiveFlush.cancel(false);
+            responsiveFlush = null;
+        }
     }
 
     private void stopFlusher() {
