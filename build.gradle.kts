@@ -2,7 +2,13 @@ plugins {
     id("io.ia.sdk.modl") version("0.5.0")
 }
 
-val sdk_version by extra("8.3.6")
+/*
+ * The oldest Ignition release the module runs on, and the SDK it is compiled against: compiling
+ * against the oldest one keeps every platform class and method it calls present on every 8.3 release.
+ * CI also compiles and tests against a newer SDK (-PignitionSdk=8.3.6) so a change in a later one shows.
+ */
+val min_ignition_version = "8.3.0"
+val sdk_version by extra((project.findProperty("ignitionSdk") as String?) ?: min_ignition_version)
 
 allprojects {
     // The release workflow passes -PreleaseVersion=<tag>. Local and main-branch
@@ -27,7 +33,7 @@ ignitionModule {
         "privately or with roles. Free and open source (Apache-2.0) by Mustry Solutions."
     )
 
-    requiredIgnitionVersion.set(sdk_version)
+    requiredIgnitionVersion.set(min_ignition_version)
 
     projectScopes.putAll(mapOf(
         ":common" to "GD",

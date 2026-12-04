@@ -1,4 +1,5 @@
-# Local development stack for PowerChart Ultra: a disposable Ignition 8.3.6 gateway and
+# Local development stack for PowerChart Ultra: a disposable Ignition 8.3 gateway (8.3.6 unless
+# IGNITION_VERSION names another release, such as 8.3.0 for the oldest supported one) and
 # PostgreSQL with TimescaleDB (saved charts, the bound-pen example table, the alarm journal,
 # and the "historian" database of the Mustry TimescaleDB historian when it is staged).
 #
@@ -9,7 +10,7 @@ services:
   # One-shot volume prep: hand data/projects to the ignition user before the gateway
   # starts, so the bind-mounted sample project does not fault on a new volume.
   init:
-    image: inductiveautomation/ignition:8.3.6
+    image: inductiveautomation/ignition:${IGNITION_VERSION:-8.3.6}
     user: root
     entrypoint:
       - sh
@@ -43,7 +44,7 @@ services:
     restart: "no"
 
   gateway:
-    image: inductiveautomation/ignition:8.3.6
+    image: inductiveautomation/ignition:${IGNITION_VERSION:-8.3.6}
     container_name: ${PCU_STACK:-pcu}-ignition
     depends_on:
       init:

@@ -184,7 +184,9 @@ test('gateway page: a configuration whose database is missing is faulted, with t
 });
 
 /** The edit drawer's Switch Chart Storage box. */
-const switchBox = (page: Page): Locator => page.getByRole('checkbox', { name: /^Switch Chart Storage/ });
+// (8.3.0's form names the checkbox after the text beside it, 8.3.6's after its label.)
+const switchBox = (page: Page): Locator =>
+    page.getByRole('checkbox', { name: /^(Switch Chart Storage|Switch to the tables above in this Save)/ });
 
 /** SQL in the stack's own database (PCU_STACK names a second stack, from its .env.local). */
 function sql(statement: string): string {
