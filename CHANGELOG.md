@@ -5,6 +5,17 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-04
+
+### Fixed
+
+- **Runs on every Ignition 8.3 release from 8.3.0.** 1.1.0 required 8.3.6. The
+  module now declares 8.3.0 as its minimum and is built against the 8.3.0 SDK.
+  On 8.3.0 and 8.3.1, which lack the platform's validating resource actions, the
+  configuration checks (names, table prefixes, limits, the Switch Chart Storage
+  confirmation, renames) run in front of the platform's own actions, so a
+  configuration is refused with the same reason as on later releases.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added

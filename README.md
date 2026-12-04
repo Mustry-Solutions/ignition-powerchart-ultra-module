@@ -246,8 +246,8 @@ activation, no fee per gateway.
 
 1. Download `PowerChart-Ultra.modl` from the
    [releases](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/releases)
-   and install it under **Platform > System > Modules**. Ignition 8.3 and the
-   Perspective module are required.
+   and install it under **Platform > System > Modules**. Ignition 8.3.0 or a later
+   8.3 release and the Perspective module are required.
 2. Open **Services > PowerChart Ultra** and create a
    configuration named `default`. Pick the database connection for saved charts;
    the tables are created on first use. Everything else has a sensible default.
