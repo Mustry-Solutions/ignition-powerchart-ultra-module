@@ -49,6 +49,21 @@ afterEach(() => {
 });
 
 describe('generations', () => {
+    test('switching delivery modes orders the requests without replacing the pen', async () => {
+        const h = harness();
+        h.live.sync([A], 500);
+        h.live.sync([A], 0);
+        h.live.sync([A], 1000);
+        expect(h.sent.map(({ payload }) => [payload.gen, payload.interval])).toEqual([[1, 500], [2, 0], [3, 1000]]);
+        expect(h.live.owns(A.id, 1)).toBe(true);
+        h.sent[1].resolve({ subscribed: 0 });
+        await settle();
+        expect(h.told.failed).toEqual([]);
+        h.live.heard(1);
+        h.live.heard(3);
+        expect(h.told.lost).toBe(1); // the old reply did not stop the current subscription
+    });
+
     test('a new set of pens is a new generation, numbered from 1 per load; a new interval alone keeps it', () => {
         const h = harness();
         expect(h.live.sync([A], 1000)).toBe(true);

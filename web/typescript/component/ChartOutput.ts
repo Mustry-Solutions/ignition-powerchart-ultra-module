@@ -75,10 +75,14 @@ export class ChartOutput {
     /** Exports holding the output at their range. */
     private holds = 0;
 
-    /** props.output follows the chart after OUTPUT_DELAY_MS (a newer change restarts the wait). */
-    schedule(): void {
+    /** Wait for a settled range, or keep the pending write due while responsive live batches arrive. */
+    schedule(keepPending = false): void {
+        if (keepPending && this.timer) return;
         this.host.clearTimer(this.timer);
-        this.timer = this.host.setTimer(() => this.write(null), OUTPUT_DELAY_MS);
+        this.timer = this.host.setTimer(() => {
+            this.timer = 0;
+            this.write(null);
+        }, OUTPUT_DELAY_MS);
     }
 
     /** The range an export of the chart now reads, ending at `end` (now, for a live chart or one reaching past now). */

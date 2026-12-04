@@ -49,6 +49,7 @@
             "stacked": false
           },
           "syncGroup": "plant",
+          "cleanNavigation": true,
           "style": {
             "backgroundColor": "#ffffff"
           }

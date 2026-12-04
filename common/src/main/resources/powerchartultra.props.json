@@ -235,8 +235,22 @@
                 "full",
                 "clean"
             ],
-            "description": "full: the chart with its toolbar and side panel. clean: only the chart, for a dashboard; no buttons, no time selection, no zoom, the mouse wheel scrolls the page, and hover shows the values. The range comes from range when it is set, else from initial (span, live) or the saved chart in chartId. Implies readOnly and no URL state.",
+            "description": "full: the chart with its toolbar and side panel. clean: only the chart, for a dashboard; no toolbar or side panel, and hover shows the values. The range comes from range when it is set, else from initial (span, live) or the saved chart in chartId. Implies readOnly and no URL state.",
             "default": "full"
+        },
+        "cleanNavigation": {
+            "type": "boolean",
+            "description": "In clean display, let users drag to pan time and Alt or Option-scroll to zoom time. Ordinary scrolling still scrolls the page. Synchronized charts follow the new range.",
+            "default": false
+        },
+        "liveDelivery": {
+            "type": "string",
+            "enum": [
+                "batched",
+                "responsive"
+            ],
+            "description": "batched sends live samples at intervals based on the range and plot width. responsive sends them as they arrive, grouping bursts to at most ten batches per second. Sample timestamps and values are unchanged.",
+            "default": "batched"
         },
         "legend": {
             "type": "boolean",

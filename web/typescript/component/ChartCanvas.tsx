@@ -49,6 +49,8 @@ interface Props extends CanvasHandlers {
     hover: TraceView | null;
     /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
     locked?: boolean;
+    /** Time navigation on a clean tile, with ordinary wheel and vertical touch scrolling left to the page. */
+    cleanNavigation?: boolean;
     /** A phone: pinned traces show only their line and time (their values are in the readout). */
     phone?: boolean;
     /** The pen pointed at in the legend: emphasised, the others faded. */
@@ -65,7 +67,7 @@ interface Props extends CanvasHandlers {
 
 type Drag =
     | { kind: 'box'; x0: number; x1: number; pointer: number }
-    | { kind: 'pan'; lastX: number; pointer: number }
+    | { kind: 'pan'; lastX: number; pointer: number; started: boolean }
     | { kind: 'axis'; key: string; y0: number; at: number; move: boolean; height: number; pointer: number }
     | { kind: 'pinch'; dist: number; mid: number };
 
@@ -295,42 +297,52 @@ export class ChartCanvas extends React.Component<Props, State> {
         return x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height;
     }
 
+    private cleanTouch = false;
+
     private onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         const p = this.local(e);
         if (this.props.locked) {
             // A tap on a touch screen shows the values there and keeps them after the finger lifts;
             // a second tap on the same spot clears them. Nothing changes the range.
-            if (e.pointerType !== 'mouse') {
-                const again = this.tapX !== null && Math.abs(p.x - this.tapX) < 12 && Math.abs(p.y - this.tapY) < 24;
-                this.tapX = again ? null : p.x;
-                this.tapY = p.y;
-                if (again) { cancelAnimationFrame(this.hoverFrame); this.props.onHover(null); } else this.hover(p.x, p.y);
-            }
+            if (e.pointerType !== 'mouse') this.tap(p);
             return;
+        }
+        if (this.props.cleanNavigation) {
+            if (!this.inPlots(p.x, p.y) && !this.inTimeAxis(p.x, p.y)) return;
+            const touch = e.pointerType === 'touch';
+            if (this.pointers.size > 0) {
+                if (!touch || !this.cleanTouch || this.pointers.size >= 2) return;
+            } else {
+                if (!e.isPrimary) return;
+                this.cleanTouch = touch;
+            }
         }
         this.pointers.set(e.pointerId, p);
         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
         this.downAt = p;
         if (this.pointers.size === 2) {
+            if (this.props.cleanNavigation && this.drag?.kind === 'pan' && this.drag.started) {
+                this.props.onPan(0, true);
+            }
             const [a, b] = [...this.pointers.values()];
             this.drag = { kind: 'pinch', dist: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2 };
             this.setState({ box: null });
             return;
         }
         const axis = this.axisAt(p.x, p.y);
-        if (axis) {
+        if (axis && !this.props.cleanNavigation) {
             this.drag = { kind: 'axis', key: axis.key, y0: p.y, at: (p.y - axis.top) / Math.max(1, axis.height), move: e.shiftKey,
                 height: axis.height, pointer: e.pointerId };
             return;
         }
         if (this.inTimeAxis(p.x, p.y)) {
-            this.drag = { kind: 'pan', lastX: p.x, pointer: e.pointerId };
+            this.drag = { kind: 'pan', lastX: p.x, pointer: e.pointerId, started: false };
             return;
         }
         if (!this.inPlots(p.x, p.y)) return;
-        const pan = e.shiftKey || this.props.panMode || e.pointerType === 'touch';
-        this.drag = pan ? { kind: 'pan', lastX: p.x, pointer: e.pointerId } : { kind: 'box', x0: p.x, x1: p.x, pointer: e.pointerId };
+        const pan = this.props.cleanNavigation || e.shiftKey || this.props.panMode || e.pointerType === 'touch';
+        this.drag = pan ? { kind: 'pan', lastX: p.x, pointer: e.pointerId, started: false } : { kind: 'box', x0: p.x, x1: p.x, pointer: e.pointerId };
     };
 
     private msPerPx(): number {
@@ -346,6 +358,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         this.pointerAt = e.pointerType === 'mouse' ? p : null;
         if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
         const d = this.drag;
+        if (d && this.props.cleanNavigation && !this.pointers.has(e.pointerId)) return;
         if (!d) {
             this.hover(p.x, p.y);
             return;
@@ -365,9 +378,12 @@ export class ChartCanvas extends React.Component<Props, State> {
             if (Math.abs(d.x1 - d.x0) >= CLICK_PX) this.setState({ box: { x0: d.x0, x1: d.x1 } });
         } else if (d.kind === 'pan') {
             const dx = p.x - d.lastX;
-            if (Math.abs(p.x - this.downAt.x) >= CLICK_PX && dx !== 0) {
-                this.props.onPan(-dx * this.msPerPx(), false);
-                d.lastX = p.x;
+            if (d.started || Math.abs(p.x - this.downAt.x) >= CLICK_PX) {
+                d.started = true;
+                if (dx !== 0) {
+                    this.props.onPan(-dx * this.msPerPx(), false);
+                    d.lastX = p.x;
+                }
             }
         } else if (d.kind === 'axis') {
             this.props.onAxisDrag(d.key, p.y - d.y0, d.height, d.at, d.move, false);
@@ -376,7 +392,8 @@ export class ChartCanvas extends React.Component<Props, State> {
 
     private onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
         const p = this.local(e);
-        this.pointers.delete(e.pointerId);
+        const tracked = this.pointers.delete(e.pointerId);
+        if (this.props.cleanNavigation && !tracked) return;
         const d = this.drag;
         this.drag = null;
         if (!d) return;
@@ -393,8 +410,11 @@ export class ChartCanvas extends React.Component<Props, State> {
                     hit([...g.plots, ...g.lanes], p.x, p.y));
             }
         } else if (d.kind === 'pan') {
-            if (moved) this.props.onPan(0, true);
-            else if (g && this.inPlots(p.x, p.y)) {
+            if (d.started) this.props.onPan(0, true);
+            else if (e.type === 'pointercancel' || moved) return;
+            else if (this.props.cleanNavigation) {
+                if (e.pointerType !== 'mouse') this.tap(p);
+            } else if (g && this.inPlots(p.x, p.y)) {
                 this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey,
                     hit([...g.plots, ...g.lanes], p.x, p.y));
             }
@@ -414,13 +434,13 @@ export class ChartCanvas extends React.Component<Props, State> {
     /** A native, non-passive listener: a wheel the chart uses must not also scroll the page. */
     private onWheel = (e: WheelEvent) => {
         // A locked chart leaves the wheel to the page it sits on.
-        if (this.props.locked) return;
+        if (this.props.locked || (this.props.cleanNavigation && !e.altKey)) return;
         const p = this.local(e);
         const g = this.props.geometry;
         if (!g) return;
         const delta = e.deltaY || e.deltaX;
         if (!delta) return;
-        const axis = this.axisAt(p.x, p.y);
+        const axis = this.props.cleanNavigation ? null : this.axisAt(p.x, p.y);
         const factor = Math.pow(1.0015, Math.max(-400, Math.min(400, delta)));
         if (axis) {
             e.preventDefault();
@@ -429,10 +449,10 @@ export class ChartCanvas extends React.Component<Props, State> {
         }
         const inPlot = hit(g.plots, p.x, p.y) >= 0;
         // A chart that scrolls takes a plain vertical wheel over its lanes to scroll.
-        if (this.scrolls() && !inPlot && !e.shiftKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) return;
+        if (!this.props.cleanNavigation && this.scrolls() && !inPlot && !e.shiftKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) return;
         if (!this.inPlots(p.x, p.y) && !this.inTimeAxis(p.x, p.y)) return;
         e.preventDefault();
-        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        if (!this.props.cleanNavigation && (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) {
             this.props.onPan(delta * this.msPerPx(), false);
             this.props.onPan(0, true);
             return;
@@ -446,7 +466,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (this.props.locked) return;
         const p = this.local(e);
         const axis = this.axisAt(p.x, p.y);
-        if (axis) this.props.onAxisReset(axis.key);
+        if (axis && !this.props.cleanNavigation) this.props.onAxisReset(axis.key);
         else if (this.inPlots(p.x, p.y)) this.props.onBack();
     };
 
@@ -483,7 +503,16 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (e.target !== e.currentTarget) return;
         const { start, end } = this.props;
         const span = end - start;
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (this.props.cleanNavigation && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+            e.preventDefault();
+            this.props.onPan((e.key === 'ArrowLeft' ? -1 : 1) * span / 10, true);
+        } else if (this.props.cleanNavigation && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === '+' || e.key === '=' || e.key === '-')) {
+            e.preventDefault();
+            this.props.onWheelZoom(e.key === '-' ? 1.25 : 0.8, 0.5);
+        } else if (this.props.cleanNavigation && e.key === 'Backspace' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            this.props.onBack();
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault();
             const step = span / (e.shiftKey ? 10 : 100);
             const from = this.keyT ?? (this.props.live ? end : start + span / 2);
@@ -518,15 +547,27 @@ export class ChartCanvas extends React.Component<Props, State> {
     private tapX: number | null = null;
     private tapY = 0;
 
+    private tap(p: { x: number; y: number }) {
+        const again = this.tapX !== null && Math.abs(p.x - this.tapX) < 12 && Math.abs(p.y - this.tapY) < 24;
+        this.tapX = again ? null : p.x;
+        this.tapY = p.y;
+        if (again) {
+            cancelAnimationFrame(this.hoverFrame);
+            this.props.onHover(null);
+        } else {
+            this.hover(p.x, p.y);
+        }
+    }
+
     private onLeave = (e: React.PointerEvent<HTMLDivElement>) => {
         this.pointerAt = null;
-        if (this.props.locked && e.pointerType !== 'mouse' && this.tapX !== null) return;
+        if ((this.props.locked || this.props.cleanNavigation) && e.pointerType !== 'mouse' && this.tapX !== null) return;
         cancelAnimationFrame(this.hoverFrame);
         if (!this.drag) this.props.onHover(null);
     };
 
     private cursor(): string {
-        return this.props.panMode ? 'grab' : 'crosshair';
+        return this.props.panMode || this.props.cleanNavigation ? 'grab' : 'crosshair';
     }
 
     private inLegendOrder(boxes: TraceView['boxes']): TraceView['boxes'] {
@@ -723,17 +764,19 @@ export class ChartCanvas extends React.Component<Props, State> {
                     this.overlay = el;
                     if (el) (el as unknown as { pcuEmphasis?: () => unknown }).pcuEmphasis = this.drawnEmphasis;
                 }}
-                    style={{ cursor: this.cursor(), touchAction: this.props.locked || (height && this.viewport && height > this.viewport.clientHeight + 1) ? 'pan-y' : 'none' }}
+                    style={{ cursor: this.cursor(), touchAction: this.props.cleanNavigation || this.props.locked || (height && this.viewport && height > this.viewport.clientHeight + 1) ? 'pan-y' : 'none' }}
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
                     onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
                     // From the keyboard: the arrow keys move the reading, Enter pins a trace there.
+                    title={this.props.cleanNavigation ? 'Drag to pan. Alt or Option-scroll, or pinch, to zoom time.' : undefined}
                     tabIndex={0} role="application" aria-roledescription="trend chart"
-                    aria-label={this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
+                    aria-label={this.props.cleanNavigation ? 'Trend chart: Alt with Left or Right pans time, Plus and Minus zoom, Backspace restores the previous range, Left and Right move the reading'
+                        : this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
                     data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
-                    {g && g.axes.map((a) => (
+                    {g && !this.props.cleanNavigation && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle" data-axis={a.axis.key} data-plot={a.axis.plot}
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
                             style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }}>

@@ -8,6 +8,7 @@ function setup(over: Partial<OutputNow> = {}) {
     const written: OutputValue[] = [];
     let timer: (() => void) | null = null;
     let writable = true;
+    let schedules = 0;
     const out = new ChartOutput({
         writable: () => writable,
         now: () => now,
@@ -15,7 +16,7 @@ function setup(over: Partial<OutputNow> = {}) {
         setTimer: (fn, ms) => {
             expect(ms).toBe(OUTPUT_DELAY_MS);
             timer = fn;
-            return 1;
+            return ++schedules;
         },
         clearTimer: () => { timer = null; }
     });
@@ -24,6 +25,7 @@ function setup(over: Partial<OutputNow> = {}) {
         set: (o: Partial<OutputNow>) => { now = { ...now, ...o }; },
         fire: () => { const t = timer; timer = null; t?.(); },
         pending: () => timer !== null,
+        schedules: () => schedules,
         designer: () => { writable = false; }
     };
 }
@@ -56,6 +58,19 @@ describe('props.output', () => {
         x.out.schedule();
         x.fire();
         expect(x.written).toHaveLength(3);
+    });
+
+    test('continuous responsive ticks keep the scheduled output and publish the latest state', () => {
+        const x = setup({ live: true });
+        for (let i = 0; i <= 5; i++) {
+            x.set({ start: T0 - H + i * 100, end: T0 + i * 100 });
+            x.out.schedule(true);
+        }
+        expect(x.schedules()).toBe(1);
+        x.fire();
+        expect(x.written[0].end).toBe(T0 + 500);
+        x.out.schedule(true);
+        expect(x.schedules()).toBe(2);
     });
 
     test('an export writes its captured range at once and holds what follows until it is released', () => {
