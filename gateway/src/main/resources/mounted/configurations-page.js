@@ -39,7 +39,18 @@ System.register(
       ],
       execute: function () {
         var h = React.createElement;
-        function NO_SCHEMA() {}
+        /**
+         * The create wizard's starting values with each limit as text, empty: no limit. The form
+         * schema refuses a null limit; the 2027 wizard checks its starting values against it, so
+         * with the gateway's null limits Create stayed disabled.
+         */
+        function withEmptyLimits(defaults) {
+          var config = Object.assign({}, defaults && defaults.config);
+          LIMITS.forEach(function (k) {
+            if (config[k] === null || config[k] === undefined) { config[k] = ""; }
+          });
+          return Object.assign({}, defaults, { config: config });
+        }
 
         /** A configuration as the form edits it: each list as text, one entry per line, Switch Chart Storage clear. */
         function asFormValues(values) {
@@ -211,23 +222,22 @@ System.register(
             return function () { live = false; };
           }, []);
 
+          var formDefaults = React.useMemo(function () {
+            return form ? withEmptyLimits(form.defaults) : null;
+          }, [form]);
+
           // (A field marked editOnly, Switch Chart Storage, is for the edit drawer only.)
-          // setSchema: the form is checked by its fields' own rules and by the gateway on Save, as
-          // on 8.3, which sets no schema without one. Without it 2027 validates the values against
-          // a schema of its own, which lists edited as text never pass: Create stayed disabled.
           var CreateForm = React.useCallback(function (props) {
             return h(lib.GeneratedForm, Object.assign({}, props, {
               formConfig: { fields: form ? form.fields.filter(function (f) { return !f.editOnly; }) : [] },
-              advancedGroups: form ? form.advancedGroups : [],
-              setSchema: NO_SCHEMA
+              advancedGroups: form ? form.advancedGroups : []
             }));
           }, [form]);
 
           var EditFields = React.useCallback(function (props) {
             return h(lib.GeneratedForm, Object.assign({}, props, {
               formConfig: { fields: form ? form.fields : [] },
-              advancedGroups: form ? form.advancedGroups : [],
-              setSchema: NO_SCHEMA
+              advancedGroups: form ? form.advancedGroups : []
             }));
           }, [form]);
 
@@ -282,7 +292,7 @@ System.register(
               columnDefs: COLUMNS,
               CreateForm: CreateForm,
               EditForm: EditForm,
-              formDefaults: form.defaults,
+              formDefaults: formDefaults,
               showMore: showMore,
               blankStateConfig: BLANK_STATE,
               defaultHiddenColumns: hidden,

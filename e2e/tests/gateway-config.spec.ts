@@ -14,9 +14,12 @@ const row = (page: Page, name: string): Locator =>
 /** A field of the open create wizard or edit drawer, by its name in the form. */
 const field = (page: Page, name: string): Locator => page.locator(`[name="${name}"]:visible`);
 
-/** Closes the toasts, which stay on screen and can cover the rows' menu buttons. */
+/**
+ * Closes the toasts, which stay on screen and can cover the rows' menu buttons (on 2027 the
+ * wizard's Create too). By attribute: behind an open wizard they are hidden from role queries.
+ */
 async function closeToasts(page: Page): Promise<void> {
-    for (const close of await page.getByRole('button', { name: 'close-toast-button' }).all()) {
+    for (const close of await page.locator('[aria-label="close-toast-button"]:visible').all()) {
         await close.click({ timeout: 2000 }).catch(() => undefined);
     }
 }
@@ -100,6 +103,7 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await field(page, 'config.tablePrefix').fill(prefix);
     // And a state colour that is not one.
     await field(page, 'config.stateColors').fill('Auto = #2e7d32\nCleaning blue');
+    await closeToasts(page);
     await create.click();
     await expect(toast(page)).toContainText('State colour "Cleaning blue" is not a state and a colour');
     await field(page, 'config.stateColors').fill('Auto = #2e7d32\nCleaning = #2f6fb0');
@@ -108,6 +112,7 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await field(page, 'config.excludedTagPaths').fill(excluded.join('\n'));
     await page.locator('#alarm-journal-input').click();
     await page.getByRole('option', { name: 'Journal', exact: true }).click();
+    await closeToasts(page);
     await create.click();
     await expect(toast(page)).toContainText('Configuration created');
     await expect(row(page, name)).toContainText(prefix);
@@ -147,7 +152,8 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
 
     // A copy would share the chart table: refused, with what to do instead.
     await menu(page, name, 'Duplicate');
-    await page.locator('input:visible').last().fill(`${name} copy`);
+    // (By its name: on 2027 the dialog's last input is the collection.)
+    await field(page, 'name').last().fill(`${name} copy`);
     await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
     await expect(toast(page)).toContainText(`A copy of '${name}' would store its charts in the same tables`);
     await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
