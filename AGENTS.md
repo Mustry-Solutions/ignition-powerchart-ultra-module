@@ -304,8 +304,9 @@ Perspective session.
       a wide read of several aggregates, for lines and bars alike, made as one read, or on a gateway
       that orders their columns its own way (before 8.3.3 or a version not read,
       `aggregatesApart(Version)`, decided once and logged) one read per aggregate joined by time,
-      the Count last and a time without a Count row left out (`runAggregates`); there an empty
-      slice without a share of good after one that was not empty has what was held through it read
+      the Count last and a time without a Count row left out (`runAggregates`); there, and where the
+      historian gives a null share marked bad (2027), an empty slice without a share of good after one
+      that was not empty has what was held through it read
       from the end of the slice before in growing parts, newest slices first, at most
       `SETTLE_READS`, a failed read leaving the line as it is (`held`), within the stored values
       `settle` leaves of `SETTLE_LIMIT` (`RowBudget`).
@@ -1052,10 +1053,21 @@ Protocol:
   its query: a value stored bad came back with a good column, its own cell quality (the
   value's entry in the writer's qualities) bad. `HistoryService.rowQuality` takes the worse of
   the two (measured on the Core historian, 2026-12-06; 8.3 gives both alike).
-- The gateway library's `GeneratedForm` on 2027 validates the form against a schema of its
-  own when it is given no `setSchema` (8.3.6 sets none then), and the create wizard's button
-  stays disabled while that fails; the lists the page edits as text never pass. The page
-  passes a no-op `setSchema`, which 8.3.6 only calls (read in both `IgnitionGatewayLib.js`).
+- The create wizard of the gateway library (`useMountExtensionPointForm`) on 2027 starts from
+  the form schema's defaults with the page's `formDefaults` and the values already in the form
+  merged over them, and keeps Create disabled while they fail the schema; 8.3.6 starts from the
+  page's defaults only. The gateway's defaults have the limits (`maxPens`, `maxRangeDays`,
+  `maxExportPoints`) null, which the schema refuses ("cannot be null"), so the page passes them
+  as empty text (`withEmptyLimits`; read in both `IgnitionGatewayLib.js` and measured,
+  2026-12-06).
+- On 2027 a toast covers the wizard's Create button, and behind the wizard the toasts are
+  hidden from role queries: the e2e closes them by `[aria-label="close-toast-button"]`. The
+  Duplicate dialog has the collection after the name, so its name is found by `name="name"`.
+- The 2027.2.0-beta3 Core historian gives no share of good (null, marked `Bad_Stale`) for a
+  slice with nothing stored, where 8.3.6 gives 0 when a bad value was held through it. That
+  slice is then one of `WideWriter.held`, told by the stored values (`HistoryService.held`), as
+  where shares may be missing (measured, 2026-12-06: a fault's bad sample late in a slice of
+  good ones read as a gap, not bad, in a month view 1400 px wide).
 - The file secret provider (`FileSecretProvider`) is in 8.3.6, 8.3.8 and 8.3.10,
   not in 8.3.0 to 8.3.4 (checked in the gateway jars of the Docker images; there is
   no 8.3.5 image): those only have the internal and remote providers, so the dev
