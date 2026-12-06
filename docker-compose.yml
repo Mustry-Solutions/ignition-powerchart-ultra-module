@@ -70,7 +70,8 @@ services:
     volumes:
       - gateway-data:/usr/local/bin/ignition/data
       # ops/deploy.sh stages the freshly built, dev-signed .modl here (a stack for another
-      # Ignition line has its own folder: ops/ignition-2027.env).
+      # Ignition line has its own folder, GATEWAY_MODULES_DIR relative to this file:
+      # ops/ignition-2027.env).
       - ./${GATEWAY_MODULES_DIR:-ops/modules}:/external-modules
       # The sample project: /trends and /trends/:chartId with the component, demo
       # tags, history backfill, a bound-pen example. Served as "powerchart".
