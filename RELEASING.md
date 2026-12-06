@@ -32,8 +32,58 @@ signs the artifact rather than running the e2e gateway again.
 
 A manual run (Actions > Release > Run workflow) builds and signs and uploads the
 `.modl` as a workflow artifact, and never publishes, whatever it is given: the
-way to check the signing secrets. Only a pushed tag that is exactly `vX.Y.Z`
+way to check the signing secrets (`x.y.z-ignition<sdk>` builds a beta one). Only a
+pushed tag that is exactly `vX.Y.Z`, or a beta build's `vX.Y.Z-ignition<sdk>` (below),
 publishes; any other push stops the workflow before it builds.
+
+## Beta builds for a future Ignition version
+
+While an Ignition line is in beta (now: 2027), its builds ship as GitHub
+**prereleases**, separate from normal releases. Ignition gates modules on the
+year version, so the same `.modl` cannot load on both 8.3 and 2027.
+
+To publish one:
+
+1. Pick a commit on `main` where **E2E Ignition 2027 beta (advisory)** passed.
+   It is not a required check, so `main` can be red on it. The workflow stops if
+   the commit is not on `main`, if the job did not pass, if the tag's SDK is not the
+   one in `ops/ignition-2027.env`, or if `X.Y.Z` is not higher than every published
+   release, normal or beta. If you tagged before the job finished, wait for it, then
+   re-run the failed Release run: the tag does not need replacing.
+2. Tag that commit `vX.Y.Z-ignition<sdk>`, with `X.Y.Z` the next patch after the
+   highest published release (after `v1.1.1`: `1.1.2`), and push the tag:
+   ```bash
+   git tag -a v1.1.2-ignition2027.2.0-beta3 -m "1.1.2 for Ignition 2027.2.0-beta3"
+   git push origin v1.1.2-ignition2027.2.0-beta3
+   ```
+
+The Release workflow reads the SDK from the tag, builds and signs on Java 25, and:
+
+- checks that the beta label reached the file and module names and that `module.xml`
+  carries the plain version,
+- publishes a prerelease that never becomes "latest", named
+  `BETA for Ignition <sdk>: X.Y.Z`, with the notes from `ops/beta-release-notes.md`
+  (no CHANGELOG section needed) and the sample project ZIP,
+- names the file `PowerChart-Ultra-ignition-<sdk>.modl` and the module
+  `PowerChart Ultra (BETA for Ignition <sdk>)`, with minimum Ignition version
+  `<year>.<x>.<y>` of the SDK,
+- stamps the plain module version `X.Y.Z`. A fourth field (`X.Y.Z.<beta>`)
+  would sort above the final `X.Y.Z`, so moving a gateway from the beta build
+  to the final 2027 build of that release would be a downgrade.
+
+Normal releases and beta builds share one rising sequence of numbers: the next
+normal release after a beta build `1.1.2` is `1.1.3` or higher, and a release can
+skip numbers that beta builds used.
+
+When Inductive Automation ships a new beta, change the image and SDK in
+`ops/ignition-2027.env` in a pull request, let the advisory job run, and publish a
+new build from a commit where it passed. A beta build may not survive a later
+Ignition beta.
+
+**When 2027 is released:** build on the final SDK, give that build a higher
+`X.Y.Z` than the last published beta build, make the 2027 job a required check,
+and have the normal `vX.Y.Z` release publish both `.modl` files. That last step
+is not implemented yet because the final SDK does not exist.
 
 ## Signing secrets
 
