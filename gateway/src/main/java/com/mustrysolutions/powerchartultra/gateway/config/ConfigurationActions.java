@@ -2,6 +2,7 @@ package com.mustrysolutions.powerchartultra.gateway.config;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -27,24 +28,27 @@ import com.inductiveautomation.ignition.gateway.config.actions.StructuralModific
 
 /**
  * Puts {@link ConfigurationRules} in front of the create, modify, copy and rename actions of the
- * configuration resource type, on every Ignition 8.3 gateway.
+ * configuration resource type, on every Ignition 8.3 gateway and on 2027.
  *
  * <p>From 8.3.2 the platform has validating actions ({@code withValidatingCreate} and so on) that
  * decode the resources and answer a refusal as a validation failure: those are used when the
  * gateway has them, found by name, so the module still loads on 8.3.0 and 8.3.1, which lack them.
  * There the platform's own actions are wrapped instead: the resource is built and decoded as the
  * action would store it, checked, and refused with the same message, or handed to the action.
+ * 2027 answers a refusal as {@code ValidationErrors} instead of {@code ResourceAction.ValidationFailure}
+ * and spells the modify action {@code withValidatingModify} (8.3: {@code withValidatingModfy}).
  */
 final class ConfigurationActions {
 
-    private static final String ACTIONS = "com.inductiveautomation.ignition.gateway.config.actions.";
+    private static final String CONFIG = "com.inductiveautomation.ignition.gateway.config.";
+    private static final String ACTIONS = CONFIG + "actions.";
 
     private ConfigurationActions() {
     }
 
     /** Adds the checked actions to {@code actions}, the platform's validating ones where it has them. */
     static void add(ResourceActionSet.Builder actions) {
-        Optional<Constructor<?>> failure = validationFailure();
+        Optional<Function<String, Object>> failure = validationFailure();
         if (failure.isPresent()) {
             Validating.add(actions, failure.get());
         } else {
@@ -55,30 +59,66 @@ final class ConfigurationActions {
         }
     }
 
-    /** The constructor of the platform's validation failure (8.3.2 and later), or empty. */
-    static Optional<Constructor<?>> validationFailure() {
+    /**
+     * The platform's refusal of a validating action for a message (8.3.2 and later), or empty: a
+     * {@code ResourceAction.ValidationFailure} on 8.3, a {@code ValidationErrors} on 2027.
+     */
+    static Optional<Function<String, Object>> validationFailure() {
+        ClassLoader loader = ResourceActionSet.class.getClassLoader();
         try {
-            Class<?> type = Class.forName(ACTIONS + "ResourceAction$ValidationFailure", false,
-                ResourceActionSet.class.getClassLoader());
-            Class.forName(ACTIONS + "DefaultResourceActions$CreateResources", false, ResourceActionSet.class.getClassLoader());
+            Class.forName(ACTIONS + "DefaultResourceActions$CreateResources", false, loader);
             ResourceActionSet.Builder.class.getMethod("withValidatingCreate", Function.class);
-            return Optional.of(type.getConstructor(String.class));
         } catch (ClassNotFoundException | NoSuchMethodException e) {
             return Optional.empty();
+        }
+        try {
+            Constructor<?> failure = Class.forName(ACTIONS + "ResourceAction$ValidationFailure", false, loader)
+                .getConstructor(String.class);
+            return Optional.of(m -> make(() -> failure.newInstance(m), m));
+        } catch (ClassNotFoundException | NoSuchMethodException e) {
+            // (2027.)
+        }
+        try {
+            Method errors = Class.forName(CONFIG + "ValidationErrors", false, loader).getMethod("forMessage", String.class);
+            return Optional.of(m -> make(() -> errors.invoke(null, m), m));
+        } catch (ClassNotFoundException | NoSuchMethodException e) {
+            return Optional.empty();
+        }
+    }
+
+    private interface Reflective {
+        Object get() throws ReflectiveOperationException;
+    }
+
+    private static Object make(Reflective refusal, String message) {
+        try {
+            return refusal.get();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot refuse: " + message, e);
         }
     }
 
     /** The platform's validating actions, reached by name (8.3.2 and later). */
     private static final class Validating {
 
-        static void add(ResourceActionSet.Builder actions, Constructor<?> failure) {
-            Function<Optional<String>, Optional<Object>> refuse = problem -> problem.map(m -> make(failure, m));
+        static void add(ResourceActionSet.Builder actions, Function<String, Object> failure) {
+            Function<Optional<String>, Optional<Object>> refuse = problem -> problem.map(failure);
             with(actions, "withValidatingCreate", c -> refuse.apply(ConfigurationRules.check(decoded(c), null)));
-            with(actions, "withValidatingModfy", c -> refuse.apply(ConfigurationRules.check(decoded(c), null)));
+            with(actions, modify(), c -> refuse.apply(ConfigurationRules.check(decoded(c), null)));
             with(actions, "withValidatingCopy", c -> refuse.apply(ConfigurationRules.check(
                 List.of(resource(c)), (String) read(c, "oldName"))));
             with(actions, "withValidatingRename", c -> refuse.apply(ConfigurationRules.checkRename(
                 resource(c), (String) read(c, "oldName"))));
+        }
+
+        /** The modify action's name: 2027 spells it right, 8.3 as {@code withValidatingModfy}. */
+        static String modify() {
+            try {
+                ResourceActionSet.Builder.class.getMethod("withValidatingModify", Function.class);
+                return "withValidatingModify";
+            } catch (NoSuchMethodException e) {
+                return "withValidatingModfy";
+            }
         }
 
         private static void with(ResourceActionSet.Builder actions, String method, Function<Object, Optional<Object>> check) {
@@ -110,14 +150,6 @@ final class ConfigurationActions {
                 return record.getClass().getMethod(accessor).invoke(record);
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException("Cannot read " + accessor + " of " + record.getClass().getName(), e);
-            }
-        }
-
-        private static Object make(Constructor<?> failure, String message) {
-            try {
-                return failure.newInstance(message);
-            } catch (ReflectiveOperationException e) {
-                throw new IllegalStateException("Cannot refuse: " + message, e);
             }
         }
     }
