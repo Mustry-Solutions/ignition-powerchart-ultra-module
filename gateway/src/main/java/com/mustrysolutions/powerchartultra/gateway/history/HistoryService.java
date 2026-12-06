@@ -980,7 +980,9 @@ public final class HistoryService {
     /**
      * A tall row's quality: its quality column, or the value's own quality where that is worse.
      * 2027 (2027.2.0-beta3) fills the column from another column of its query, so a stored bad
-     * value came back good there; the value's own quality says bad (measured).
+     * value came back good there; the value's own quality says bad (measured). On 8.3.6 (Core
+     * historian, measured) the two agree, so there it is the column as before;
+     * should a historian ever give them apart, a value is shown no better than its own quality.
      */
     static QualityCode rowQuality(Object[] row, int qi, int vi, QualityCode[] qualities) {
         Object qv = qi < row.length ? row[qi] : null;

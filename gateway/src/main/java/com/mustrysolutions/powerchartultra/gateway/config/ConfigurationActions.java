@@ -65,6 +65,8 @@ final class ConfigurationActions {
      */
     static Optional<Function<String, Object>> validationFailure() {
         ClassLoader loader = ResourceActionSet.class.getClassLoader();
+        // The validating actions first: 8.3.0 has ValidationErrors.forMessage too (checked in the
+        // 8.3.0 SDK jar) but no validating actions, so that class alone does not mean 2027.
         try {
             Class.forName(ACTIONS + "DefaultResourceActions$CreateResources", false, loader);
             ResourceActionSet.Builder.class.getMethod("withValidatingCreate", Function.class);
