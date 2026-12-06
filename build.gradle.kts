@@ -10,6 +10,16 @@ plugins {
 val min_ignition_version = "8.3.0"
 val sdk_version by extra((project.findProperty("ignitionSdk") as String?) ?: min_ignition_version)
 
+/*
+ * Another Ignition line (ops/ignition-2027.env) is built with -PignitionSdk=<its SDK> and
+ * -PignitionJava=<its Java>: Ignition gates modules on the year version, so one .modl cannot load on
+ * both 8.3 and 2027, and 2027's SDK is Java 25 bytecode. A build against a prerelease SDK says so
+ * wherever an installer looks: the file name, the gateway's module list and the module description.
+ */
+val java_version by extra(((project.findProperty("ignitionJava") as String?) ?: "17").toInt())
+val default_line = sdk_version.startsWith("8.")
+val prerelease_sdk = sdk_version.contains("-")
+
 allprojects {
     // The release workflow passes -PreleaseVersion=<tag>. Local and main-branch
     // builds carry a SNAPSHOT so a dev .modl is never mistaken for a release.
@@ -17,23 +27,28 @@ allprojects {
 }
 
 ignitionModule {
-    name.set("PowerChart Ultra")
-    fileName.set("PowerChart-Ultra")
+    name.set("PowerChart Ultra" + if (prerelease_sdk) " (BETA for Ignition $sdk_version)" else "")
+    fileName.set("PowerChart-Ultra" + if (default_line) "" else "-ignition-$sdk_version")
     id.set("com.mustrysolutions.powerchartultra")
 
     /*
      * Ignition's module.xml version parser accepts only a numeric x.y.z, so the
-     * SNAPSHOT suffix is dropped here. The release workflow rejects prerelease tags.
+     * SNAPSHOT suffix is dropped here. The release workflow rejects prerelease tags, and passes
+     * a plain x.y.z for a beta build too (vX.Y.Z-ignition<sdk>): a fourth field would sort above
+     * the final x.y.z.
      */
     moduleVersion.set(project.provider { project.version.toString().substringBefore("-") })
 
     moduleDescription.set(
+        (if (prerelease_sdk) "BETA build for Ignition $sdk_version, not for production. " else "") +
         "PowerChart Ultra: a Perspective trend component on Apache ECharts with raw historian data, " +
         "one time model, readable axes, bound pens, calculated pens, and saved charts shared by URL, " +
         "privately or with roles. Free and open source (Apache-2.0) by Mustry Solutions."
     )
 
-    requiredIgnitionVersion.set(min_ignition_version)
+    // Numeric only: the modl plugin fails on a "-beta3" suffix. An 8.3 build against a newer
+    // 8.3 SDK (CI) still runs from 8.3.0.
+    requiredIgnitionVersion.set(if (default_line) min_ignition_version else sdk_version.substringBefore("-"))
 
     projectScopes.putAll(mapOf(
         ":common" to "GD",
