@@ -977,15 +977,24 @@ public final class HistoryService {
         }
     }
 
+    /**
+     * A tall row's quality: its quality column, or the value's own quality where that is worse.
+     * 2027 (2027.2.0-beta3) fills the column from another column of its query, so a stored bad
+     * value came back good there; the value's own quality says bad (measured).
+     */
     static QualityCode rowQuality(Object[] row, int qi, int vi, QualityCode[] qualities) {
         Object qv = qi < row.length ? row[qi] : null;
+        QualityCode column = null;
         if (qv instanceof QualityCode code) {
-            return code;
+            column = code;
+        } else if (qv instanceof Number n) {
+            column = QualityCode.getQualityFor(n.intValue());
         }
-        if (qv instanceof Number n) {
-            return QualityCode.getQualityFor(n.intValue());
+        QualityCode cell = qualities != null && vi < qualities.length ? qualities[vi] : null;
+        if (column == null || cell != null && quality(cell) > quality(column)) {
+            return cell;
         }
-        return qualities != null && vi < qualities.length ? qualities[vi] : null;
+        return column;
     }
 
     /**
