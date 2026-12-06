@@ -15,7 +15,7 @@ All notable changes to PowerChart Ultra. The format follows
   configuration on PostgreSQL are found again after they were created (2027's
   PostgreSQL driver hid them from the platform's table check), the gateway page's
   Create Configuration button works, and a value stored with bad quality shows as
-  bad in raw history.
+  bad in raw history and in aggregated views.
 
 ### Fixed
 
