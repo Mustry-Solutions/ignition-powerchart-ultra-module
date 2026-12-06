@@ -1043,7 +1043,9 @@ Protocol:
   `DefaultResourceActions` implement (checked in the SDK jars 8.3.0 to 8.3.6).
   2027 (SDK 2027.2.0-beta3, checked in its jar) no longer has
   `ResourceAction.ValidationFailure`: its validating actions answer
-  `Optional<ValidationErrors>` (`ValidationErrors.forMessage`, a class 8.3.6 also has),
+  `Optional<ValidationErrors>` (`ValidationErrors.forMessage`, which 8.3.0 and 8.3.6 also
+  have, so its presence alone does not tell 2027: `ConfigurationActions` checks for the
+  validating actions first; checked in the SDK jars),
   and the modify one is spelt `withValidatingModify`. The records they are given
   (`CreateResources`, `CopyResource`, ...) are unchanged.
 - `DBTableSchema` looks a PostgreSQL table and its columns up with the schema pattern `""`
@@ -1051,7 +1053,9 @@ Protocol:
   as any schema in 42.7.2 (bundled with 8.3.6) and as none in 42.7.14 (bundled with
   2027.2.0-beta3): there every existing table looks missing and `verifyAndUpdate` fails on
   `CREATE TABLE` (measured on both drivers against the dev database, 2026-12-06).
-  `SchemaSetup` hands it a connection whose metadata reads `""` as any schema.
+  `SchemaSetup` hands it a PostgreSQL connection whose metadata reads `""` as the connection's
+  own schema (`getSchema()`, escaped for LIKE; any schema only where it names none), so a table
+  of that name in another schema (such as `archive.pcu_chart`) is not taken for the module's.
 - A tall raw history read on 2027.2.0-beta3 fills the `quality` column from another column of
   its query: a value stored bad came back with a good column, its own cell quality (the
   value's entry in the writer's qualities) bad. `HistoryService.rowQuality` takes the worse of
