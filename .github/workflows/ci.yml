@@ -165,7 +165,11 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-2027-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'web/package-lock.json', 'ops/ignition-2027.env') }}
-          restore-keys: gradle-2027-${{ runner.os }}-
+          # (Else the 8.3 build's cache: its plugins and most dependencies are the same, and a cold
+          # cache fetches them all from Maven Central, which can answer 429 Too Many Requests.)
+          restore-keys: |
+            gradle-2027-${{ runner.os }}-
+            gradle-${{ runner.os }}-
 
       - name: Install e2e dependencies
         working-directory: e2e
@@ -192,4 +196,6 @@ jobs:
 
       - name: Gateway logs on failure
         if: failure()
-        run: docker logs pcu2027-ignition --tail 300
+        # (Nothing to show, and no second failure, when the container never started.)
+        run: |
+          docker logs pcu2027-ignition --tail 300 || echo "No pcu2027-ignition container, the gateway never started."

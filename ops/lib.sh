@@ -62,7 +62,12 @@ fi
 eval "${PCU_ENV_SET}"
 GATEWAY_HTTP_PORT="${GATEWAY_HTTP_PORT:-9188}"
 # The folder the gateway loads modules from (docker-compose.yml): a stack for another Ignition line
-# has its own, so a build for one line never replaces the other's module.
+# has its own, so a build for one line never replaces the other's module. GATEWAY_MODULES_DIR is
+# relative to the repository root, as docker-compose.yml mounts it from there.
+if [[ "${GATEWAY_MODULES_DIR:-}" == /* ]]; then
+  echo "GATEWAY_MODULES_DIR must be relative to the repository root, such as ops/modules-2027 (got ${GATEWAY_MODULES_DIR})." >&2
+  exit 1
+fi
 MODULES_DIR="${PROJECT_ROOT}/${GATEWAY_MODULES_DIR:-ops/modules}"
 MODULES_REL="${MODULES_DIR#"${PROJECT_ROOT}/"}"
 # Exists before anything can bring the gateway up: Docker would create a missing bind-mount source
