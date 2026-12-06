@@ -5,9 +5,8 @@
 #   2. the commit is on main (a beta build ships what main holds),
 #   3. the advisory CI job passed on the commit. It is not a required check and tags do not
 #      trigger ci.yml, so nothing else stops a red commit from being tagged,
-#   4. the version is higher than every published release's, normal or beta: a beta build is
-#      stamped plain X.Y.Z (RELEASING.md), and normal releases and beta builds share one rising
-#      sequence of numbers.
+#   4. the version is higher than every published release's, normal or beta
+#      (ops/check-release-version.sh, which a normal release runs too).
 #
 # Usage: ops/check-beta-release.sh <sdk> <commit sha> <publish: true|false> <x.y.z>
 # A dry run only warns about (2), (3) and (4), so signing can be checked on a branch or before CI
@@ -33,16 +32,8 @@ fail() {
   echo "::warning::$1 A real tag on this commit would stop here."
 }
 
-# Published releases only: a tag the gate refused never became a build anyone has.
-highest="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[] | select(.draft | not) | .tag_name' \
-  | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)(-ignition.*)?$/\1/p' \
-  | sort -V | tail -n 1)"
-if [[ -n "${highest}" ]]; then
-  if [[ "${version}" == "${highest}" \
-        || "$(printf '%s\n%s\n' "${version}" "${highest}" | sort -V | tail -n 1)" != "${version}" ]]; then
-    fail "Version ${version} is not higher than the latest published release (${highest}). Use the next patch after it (RELEASING.md)."
-  fi
-fi
+# (4), with the same rule a normal release has.
+"$(dirname "${BASH_SOURCE[0]}")/check-release-version.sh" "${version}" "${publish}"
 
 on_main="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${sha}" --jq '.status')"
 if [[ "${on_main}" != "identical" && "${on_main}" != "behind" ]]; then

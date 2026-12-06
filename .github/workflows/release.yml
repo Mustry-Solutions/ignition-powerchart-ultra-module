@@ -102,6 +102,16 @@ jobs:
           fi
           { echo "release_version=$release_version"; echo "sdk=$sdk"; } >> "$GITHUB_OUTPUT"
 
+      # A normal release: one rising sequence of versions with the beta builds (the beta gate
+      # below checks the same). Otherwise the normal path is unchanged: CI on main stands behind it.
+      - name: Check the version is above every published release
+        if: ${{ steps.ver.outputs.prerelease == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ steps.ver.outputs.publish }}
+          RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
+        run: ops/check-release-version.sh "$RELEASE_VERSION" "$PUBLISH"
+
       # Only the beta path: CI on main already stands behind a normal release.
       - name: Check this commit tested this Ignition beta
         if: ${{ steps.ver.outputs.prerelease == 'true' }}

@@ -17,6 +17,9 @@ must pass. Releases are driven by a git tag `vX.Y.Z`.
    - derives the module version from the tag (`v0.1.0` gives `0.1.0`). Plain
      `x.y.z` tags only: Ignition's `module.xml` version parser is numeric, so a
      prerelease suffix would make a module the gateway rejects;
+   - stops if the version is not higher than every published release, beta
+     prereleases included (`ops/check-release-version.sh`), so two different
+     builds never carry the same number;
    - builds and **signs** the `.modl` (which carries `license.html`, the
      install-time EULA) and checks the signature is there;
    - zips `sample/project` as `PowerChart-Ultra-Sample-Project-X.Y.Z.zip`, without the
@@ -72,8 +75,9 @@ The Release workflow reads the SDK from the tag, builds and signs on Java 25, an
   to the final 2027 build of that release would be a downgrade.
 
 Normal releases and beta builds share one rising sequence of numbers: the next
-normal release after a beta build `1.1.2` is `1.1.3` or higher, and a release can
-skip numbers that beta builds used.
+normal release after a beta build `1.1.2` is `1.1.3` or higher (the Release
+workflow refuses a lower or equal one, normal or beta), and a release can skip
+numbers that beta builds used.
 
 When Inductive Automation ships a new beta, change the image and SDK in
 `ops/ignition-2027.env` in a pull request, let the advisory job run, and publish a
