@@ -24,6 +24,14 @@ packages match.
   (`module.xml` minimum 8.3.0); a platform API added in a later 8.3 release is
   reached by name and given a fallback (see `ConfigurationActions`). CI runs the
   e2e suite on 8.3.0, 8.3.3 and 8.3.6 and the gateway tests against the 8.3.6 SDK.
+- **Ignition 2027 beta:** a separate `.modl`, built from the same code against the
+  2027 SDK on Java 25 (`ops/ignition-2027.env` names the beta), because Ignition
+  gates modules on the year version. It ships only as a GitHub prerelease
+  `BETA for Ignition <sdk>` from a tag `vX.Y.Z-ignition<sdk>` (RELEASING.md). CI runs
+  the e2e suite on it as **E2E Ignition 2027 beta (advisory)**: never a required
+  check while 2027 is in beta, but the beta release reads it. The 8.3 build stays
+  the default and must not change for 2027; a 2027 API difference is reached by
+  name, as for 8.3 releases.
 
 ### Pens
 
@@ -169,10 +177,14 @@ ops/e2e.sh [--fresh|--no-deploy] [playwright args]   # Playwright suite (e2e/)
 # Another 8.3 release beside the dev stack: its own container names, volumes and ports.
 PCU_STACK=pcu830 COMPOSE_PROJECT_NAME=pcu830 IGNITION_VERSION=8.3.0 \
   GATEWAY_HTTP_PORT=9830 DB_PORT=5830 ops/e2e.sh --fresh
+# The Ignition 2027 beta beside it (gateway :9227, PostgreSQL :5427, ops/modules-2027/, JDK 25,
+# no TimescaleDB historian): source the env file, then any ops/ script.
+source ops/ignition-2027.env && ops/e2e.sh --fresh
 ```
 
 JDK 17: `ops/lib.sh` uses `JAVA_HOME`, the macOS Temurin install or
-`~/.local/jdks/jdk-17*`. Demo users `alice`, `bob`, `carol` (password
+`~/.local/jdks/jdk-17*`, and gives Gradle every `~/.local/jdks/jdk-*` as a toolchain
+(JDK 25 for the 2027 build). Demo users `alice`, `bob`, `carol` (password
 `Trend-Demo-2026`), gateway admin `admin` / `password`. Sample project files are
 read at gateway start; regenerate views with `python3 sample/tools/gen_views.py`.
 Never call a change done on a green build alone: deploy it and look at it in a
@@ -1026,6 +1038,17 @@ Protocol:
   `ResourceAction.ValidationFailure`) arrived in 8.3.2; 8.3.0 and 8.3.1 have only
   `create`, `modify`, `copy` and `rename` taking a `ResourceAction`, which the
   `DefaultResourceActions` implement (checked in the SDK jars 8.3.0 to 8.3.6).
+  2027 (SDK 2027.2.0-beta3, checked in its jar) no longer has
+  `ResourceAction.ValidationFailure`: its validating actions answer
+  `Optional<ValidationErrors>` (`ValidationErrors.forMessage`, a class 8.3.6 also has),
+  and the modify one is spelt `withValidatingModify`. The records they are given
+  (`CreateResources`, `CopyResource`, ...) are unchanged.
+- `DBTableSchema` looks a PostgreSQL table and its columns up with the schema pattern `""`
+  (the same code in the 8.3.6 and 2027.2.0-beta3 SDKs). The PostgreSQL JDBC driver reads it
+  as any schema in 42.7.2 (bundled with 8.3.6) and as none in 42.7.14 (bundled with
+  2027.2.0-beta3): there every existing table looks missing and `verifyAndUpdate` fails on
+  `CREATE TABLE` (measured on both drivers against the dev database, 2026-12-06).
+  `SchemaSetup` hands it a connection whose metadata reads `""` as any schema.
 - The file secret provider (`FileSecretProvider`) is in 8.3.6, 8.3.8 and 8.3.10,
   not in 8.3.0 to 8.3.4 (checked in the gateway jars of the Docker images; there is
   no 8.3.5 image): those only have the internal and remote providers, so the dev

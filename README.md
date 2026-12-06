@@ -248,6 +248,11 @@ activation, no fee per gateway.
    [releases](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/releases)
    and install it under **Platform > System > Modules**. Ignition 8.3.0 or a later
    8.3 release and the Perspective module are required.
+
+   **Ignition 2027 beta:** 8.3 builds do not load on 2027. Separate builds for the
+   2027 beta are published as [prereleases](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/releases),
+   named `BETA for Ignition <version>`, with the file `PowerChart-Ultra-ignition-<version>.modl`.
+   They are for testing the beta, not for production.
 2. Open **Services > PowerChart Ultra** and create a
    configuration named `default`. Pick the database connection for saved charts;
    the tables are created on first use. Everything else has a sensible default.
@@ -1219,7 +1224,8 @@ guessing. A live chart stores its span, so the link opens on the present.
 
 ## Development
 
-Requirements: Docker, JDK 17, Node is downloaded by the build.
+Requirements: Docker, JDK 17 (plus JDK 25 to build for the Ignition 2027 beta), Node is
+downloaded by the build.
 
 ```bash
 ./gradlew build          # module (.modl), Java unit tests, Jest tests
@@ -1229,6 +1235,23 @@ ops/deploy.sh            # rebuild and reload into the running gateway
 ops/e2e.sh               # redeploy and run the Playwright suite
 ops/e2e.sh --fresh       # what CI runs: fresh stack, then the suite
 ```
+
+**Ignition 2027 beta.** Source `ops/ignition-2027.env` first and the scripts work as usual
+in that shell, on a 2027 gateway beside the 8.3 one: its own containers, volumes, ports
+(gateway :9227, PostgreSQL :5427) and modules folder (`ops/modules-2027/`), and a module built
+against the 2027 SDK on Java 25 (JDK 25 must be installed: a macOS install, or one under
+`~/.local/jdks`, which `ops/lib.sh` points Gradle at).
+
+```bash
+source ops/ignition-2027.env && ops/e2e.sh --fresh
+```
+
+The TimescaleDB historian is built for 8.3 only, so the 2027 stack runs on the Core historian
+and the suite skips the historian's tests (`PCU_TIMESCALE=off`). Both stacks bind-mount the same
+`sample/project`, and `build/` and `e2e/test-results` are shared: run one build and one suite at
+a time, and review the diff of anything a 2027 Designer saves into the sample project. To move to
+a new beta, change the image and SDK in `ops/ignition-2027.env` and run `ops/e2e.sh --fresh`.
+CI runs the 2027 suite as an advisory job, **E2E Ignition 2027 beta (advisory)**.
 
 `ops/setup.sh` signs the module with a local dev certificate, accepts it and
 the EULA without the wizard, seeds the dev config (file secret provider,
