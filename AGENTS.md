@@ -1049,6 +1049,14 @@ Protocol:
   2027.2.0-beta3): there every existing table looks missing and `verifyAndUpdate` fails on
   `CREATE TABLE` (measured on both drivers against the dev database, 2026-12-06).
   `SchemaSetup` hands it a connection whose metadata reads `""` as any schema.
+- A tall raw history read on 2027.2.0-beta3 fills the `quality` column from another column of
+  its query: a value stored bad came back with a good column, its own cell quality (the
+  value's entry in the writer's qualities) bad. `HistoryService.rowQuality` takes the worse of
+  the two (measured on the Core historian, 2026-12-06; 8.3 gives both alike).
+- The gateway library's `GeneratedForm` on 2027 validates the form against a schema of its
+  own when it is given no `setSchema` (8.3.6 sets none then), and the create wizard's button
+  stays disabled while that fails; the lists the page edits as text never pass. The page
+  passes a no-op `setSchema`, which 8.3.6 only calls (read in both `IgnitionGatewayLib.js`).
 - The file secret provider (`FileSecretProvider`) is in 8.3.6, 8.3.8 and 8.3.10,
   not in 8.3.0 to 8.3.4 (checked in the gateway jars of the Docker images; there is
   no 8.3.5 image): those only have the internal and remote providers, so the dev
