@@ -1,5 +1,5 @@
 /*
- * PowerChart Ultra configurations (Services > PowerChart Ultra) for the 8.3 gateway web UI.
+ * PowerChart Ultra configurations (Services > PowerChart Ultra) for the 8.3 and 2027 gateway web UI.
  *
  * Nothing here draws a list or a form itself: the page puts the platform's own resource
  * components from @inductiveautomation/ignition-gateway-lib on the configuration resource
@@ -39,6 +39,7 @@ System.register(
       ],
       execute: function () {
         var h = React.createElement;
+        function NO_SCHEMA() {}
 
         /** A configuration as the form edits it: each list as text, one entry per line, Switch Chart Storage clear. */
         function asFormValues(values) {
@@ -211,17 +212,22 @@ System.register(
           }, []);
 
           // (A field marked editOnly, Switch Chart Storage, is for the edit drawer only.)
+          // setSchema: the form is checked by its fields' own rules and by the gateway on Save, as
+          // on 8.3, which sets no schema without one. Without it 2027 validates the values against
+          // a schema of its own, which lists edited as text never pass: Create stayed disabled.
           var CreateForm = React.useCallback(function (props) {
             return h(lib.GeneratedForm, Object.assign({}, props, {
               formConfig: { fields: form ? form.fields.filter(function (f) { return !f.editOnly; }) : [] },
-              advancedGroups: form ? form.advancedGroups : []
+              advancedGroups: form ? form.advancedGroups : [],
+              setSchema: NO_SCHEMA
             }));
           }, [form]);
 
           var EditFields = React.useCallback(function (props) {
             return h(lib.GeneratedForm, Object.assign({}, props, {
               formConfig: { fields: form ? form.fields : [] },
-              advancedGroups: form ? form.advancedGroups : []
+              advancedGroups: form ? form.advancedGroups : [],
+              setSchema: NO_SCHEMA
             }));
           }, [form]);
 
