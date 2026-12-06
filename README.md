@@ -1246,8 +1246,18 @@ against the 2027 SDK on Java 25 (JDK 25 must be installed: a macOS install, or o
 source ops/ignition-2027.env && ops/e2e.sh --fresh
 ```
 
-The TimescaleDB historian is built for 8.3 only, so the 2027 stack runs on the Core historian
-and the suite skips the historian's tests (`PCU_TIMESCALE=off`). Both stacks bind-mount the same
+The TimescaleDB historian's 8.3 build is refused by 2027, so by default the 2027 stack runs on
+the Core historian and the suite skips the historian's tests (`PCU_TIMESCALE=off`). Its 2027 build
+is staged instead when `TSDB_MODL` names that unsigned `.modl`; `PCU_TIMESCALE=required` then makes
+the suite run the historian's tests. Setup refuses a file that is not the historian, is signed, or
+is built for another Ignition line than the gateway's:
+
+```bash
+source ops/ignition-2027.env
+TSDB_MODL=/path/to/TimescaleDB-Historian-2027.unsigned.modl PCU_TIMESCALE=required ops/e2e.sh --fresh
+```
+
+Both stacks bind-mount the same
 `sample/project`, and `build/` and `e2e/test-results` are shared: run one build and one suite at
 a time, and review the diff of anything a 2027 Designer saves into the sample project. To move to
 a new beta, change the image and SDK in `ops/ignition-2027.env` and run `ops/e2e.sh --fresh`.

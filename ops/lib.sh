@@ -166,7 +166,15 @@ TSDB_MODULE_DIR="${TSDB_MODULE_DIR:-${PROJECT_ROOT}/../timescaledb-historian-mod
 stage_tsdb_module() {
   local modl
   rm -f "${MODULES_DIR}"/TimescaleDB*.modl 2>/dev/null || true
-  # (ops/ignition-2027.env: the historian is built for Ignition 8.3 only, which 2027 refuses.)
+  # A ready unsigned .modl of the historian (TSDB_MODL), such as its build for Ignition 2027, is
+  # staged as it is, over PCU_TIMESCALE=off (ops/ignition-2027.env's default) and the checkout.
+  if [[ -n "${TSDB_MODL:-}" ]]; then
+    check_tsdb_modl "${TSDB_MODL}" || exit 1
+    cp "${TSDB_MODL}" "${MODULES_DIR}/TimescaleDB-Historian.modl"
+    ok "Staged the TimescaleDB historian (TSDB_MODL=${TSDB_MODL}) -> ${MODULES_REL}/"
+    return 0
+  fi
+  # (ops/ignition-2027.env: the historian's 8.3 build, which 2027 refuses, is not staged there.)
   if [[ "${PCU_TIMESCALE:-}" == "off" ]]; then
     warn "PCU_TIMESCALE=off: the TimescaleDB historian is not staged and the Timescale demo is skipped."
     return 0
@@ -186,6 +194,34 @@ stage_tsdb_module() {
   mkdir -p "${MODULES_DIR}"
   cp "${modl}" "${MODULES_DIR}/TimescaleDB-Historian.modl"
   ok "Staged the TimescaleDB historian ($(basename "${modl}")) -> ${MODULES_REL}/"
+}
+
+# Refuses a TSDB_MODL the stack cannot load: a missing file, one that is not the historian, a signed
+# one (accept_staged_module accepts only the dev certificate) or one built for another Ignition line
+# than the gateway's (IGNITION_VERSION, 8.3.6 unless set: its first field, 8 or the year).
+check_tsdb_modl() {
+  [[ -f "$1" ]] || { err "TSDB_MODL=$1: no such file."; return 1; }
+  python3 - "$1" "${IGNITION_VERSION:-8.3.6}" <<'PY' || return 1
+import re, sys, zipfile
+path, gateway = sys.argv[1], sys.argv[2]
+def fail(text):
+    print(f"✗ TSDB_MODL={path}: {text}", file=sys.stderr)
+    sys.exit(1)
+try:
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("module.xml").decode()
+        signed = any(n.lower() == "signatures.properties" for n in z.namelist())
+except (zipfile.BadZipFile, KeyError) as e:
+    fail(f"not an Ignition module ({e}).")
+module_id = re.search(r"<id>\s*([^<\s]+)\s*</id>", xml)
+if not module_id or module_id.group(1) != "com.mustrysolutions.timescaledb":
+    fail("not the Mustry TimescaleDB historian (module id com.mustrysolutions.timescaledb).")
+if signed:
+    fail("a signed build; give its unsigned build (*.unsigned.modl), which this stack accepts.")
+required = re.search(r"<requiredIgnitionVersion>\s*([^<\s]+)\s*</requiredIgnitionVersion>", xml)
+if required and re.match(r"\d", gateway) and required.group(1).split(".")[0] != gateway.split(".")[0]:
+    fail(f"built for Ignition {required.group(1)}, which a {gateway} gateway refuses.")
+PY
 }
 
 # --- wait for gateway -----------------------------------------------------

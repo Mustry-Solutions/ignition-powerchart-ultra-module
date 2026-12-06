@@ -177,8 +177,10 @@ ops/e2e.sh [--fresh|--no-deploy] [playwright args]   # Playwright suite (e2e/)
 PCU_STACK=pcu830 COMPOSE_PROJECT_NAME=pcu830 IGNITION_VERSION=8.3.0 \
   GATEWAY_HTTP_PORT=9830 DB_PORT=5830 ops/e2e.sh --fresh
 # The Ignition 2027 beta beside it (gateway :9227, PostgreSQL :5427, ops/modules-2027/, JDK 25,
-# no TimescaleDB historian): source the env file, then any ops/ script.
+# no TimescaleDB historian unless TSDB_MODL names its unsigned 2027 .modl): source the env file,
+# then any ops/ script.
 source ops/ignition-2027.env && ops/e2e.sh --fresh
+source ops/ignition-2027.env && TSDB_MODL=/path/to/its-2027.unsigned.modl PCU_TIMESCALE=required ops/e2e.sh --fresh
 ```
 
 JDK 17: `ops/lib.sh` uses `JAVA_HOME`, the macOS Temurin install or
