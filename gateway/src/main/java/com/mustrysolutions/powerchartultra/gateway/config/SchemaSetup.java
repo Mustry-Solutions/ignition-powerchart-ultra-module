@@ -5,6 +5,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.SQLException;
 import java.util.EnumSet;
 import java.util.List;
 
@@ -27,8 +28,10 @@ import com.mustrysolutions.powerchartultra.gateway.charts.StoreSchema;
  * <p>{@code DBTableSchema} looks a PostgreSQL table up under the schema pattern {@code ""}, which
  * the PostgreSQL JDBC driver read as any schema up to 42.7.2 (Ignition 8.3.6) and reads as none in
  * 42.7.14 (Ignition 2027.2.0-beta3; measured): there every table looks missing, is created again,
- * and that fails. So it is given a connection whose metadata reads {@code ""} as any schema, as
- * on 8.3.
+ * and that fails. So a PostgreSQL connection is given with metadata that reads {@code ""} as the
+ * connection's own schema (where an unqualified {@code CREATE TABLE} puts the table), so a table of
+ * that name in another schema is not taken for ours; as any schema only where the connection names
+ * none. Any other database's connection is given as it is.
  */
 public final class SchemaSetup implements ChartStore.SchemaInstaller {
 
@@ -47,31 +50,61 @@ public final class SchemaSetup implements ChartStore.SchemaInstaller {
                 schema.addRequiredColumn(name, col.type());
             }
         }
-        SRConnection any = anySchema((SRConnection) c);
-        boolean existed = schema.refreshTableState(any).getTableExists();
-        schema.verifyAndUpdate(any);
+        SRConnection own = forTables((SRConnection) c);
+        boolean existed = schema.refreshTableState(own).getTableExists();
+        schema.verifyAndUpdate(own);
         if (!existed) {
             log.infof("Created table %s.", table);
         }
     }
 
-    /** {@code c}, its metadata reading the schema pattern {@code ""} as any schema. */
-    static SRConnection anySchema(SRConnection c) {
+    /**
+     * The connection DBTableSchema is given: on PostgreSQL {@code c} with the schema pattern
+     * {@code ""} read as its own schema (see {@link #inSchema}), any other connection as it is.
+     */
+    static SRConnection forTables(SRConnection c) throws SQLException {
+        DatabaseMetaData meta = c.getMetaData();
+        if (!"PostgreSQL".equalsIgnoreCase(meta.getDatabaseProductName())) {
+            return c;
+        }
+        return inSchema(c, pattern(c.getSchema(), meta.getSearchStringEscape()));
+    }
+
+    /** {@code schema} as a pattern that matches only it; null (any schema) for none. */
+    static String pattern(String schema, String escape) {
+        if (schema == null) {
+            return null;
+        }
+        if (escape == null || escape.isEmpty()) {
+            return schema;
+        }
+        StringBuilder b = new StringBuilder(schema.length() + 4);
+        for (char ch : schema.toCharArray()) {
+            if (ch == '%' || ch == '_' || escape.indexOf(ch) >= 0) {
+                b.append(escape);
+            }
+            b.append(ch);
+        }
+        return b.toString();
+    }
+
+    /** {@code c}, its metadata reading the schema pattern {@code ""} as {@code schema} (null: any). */
+    static SRConnection inSchema(SRConnection c, String schema) {
         return (SRConnection) Proxy.newProxyInstance(SchemaSetup.class.getClassLoader(), new Class<?>[] {SRConnection.class},
             (proxy, m, args) -> {
                 Object r = call(c, m, args);
-                return "getMetaData".equals(m.getName()) && r != null ? anySchema((DatabaseMetaData) r) : r;
+                return "getMetaData".equals(m.getName()) && r != null ? inSchema((DatabaseMetaData) r, schema) : r;
             });
     }
 
-    /** {@code meta}, its tables and columns under the schema pattern {@code ""} those of any schema. */
-    static DatabaseMetaData anySchema(DatabaseMetaData meta) {
+    /** {@code meta}, its tables and columns under the schema pattern {@code ""} those of {@code schema} (null: any). */
+    static DatabaseMetaData inSchema(DatabaseMetaData meta, String schema) {
         return (DatabaseMetaData) Proxy.newProxyInstance(SchemaSetup.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class},
             (proxy, m, args) -> {
                 if (("getTables".equals(m.getName()) || "getColumns".equals(m.getName()))
                         && args != null && args.length > 1 && "".equals(args[1])) {
                     args = args.clone();
-                    args[1] = null;
+                    args[1] = schema;
                 }
                 return call(meta, m, args);
             });
