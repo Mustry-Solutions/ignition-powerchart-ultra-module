@@ -373,7 +373,9 @@ Perspective session.
       by no thread; once its values are put together, the request that set the pens asked again,
       reading nothing (`Grant`: its selection, configuration and user).
   - `tags/`:
-    - `PathRules`: path rules (no `*`, `?` or `%` in a folder or tag name, `BAD_PART`).
+    - `PathRules`: path rules (no `*`, `?` or `%` in a folder or tag name, `BAD_PART`), and whether
+      the tag browser and search leave out tags without history (`hidesTagsWithoutHistory`, what
+      they list only; `TagInfoReader.History.listedBy`).
     - `TagRequests`: browse, search with its deadline and tag info with the limits merge (a tag's
       historian there read from the tag now, `TagInfoReader.histories`, never the cache; the final
       permission pass of what browse and search collected, `stillReadable`).
@@ -527,7 +529,8 @@ Perspective session.
     set for one axis only (`withAxisScale`); a pen put in a plot by hand, at most `MAX_PLOTS`
     plots unless the chart shows more already, each plot's scales going with it as the plots are
     numbered again (`placePen`, `newPlotRefusal`).
-  - `traceLayout.ts`: trace layout.
+  - `traceLayout.ts`: trace layout (the hover trace short of room between pinned lines reaching
+    past them, clear of their values, `placeTraces`).
   - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
@@ -600,7 +603,10 @@ Perspective session.
     always in its link (also the chart its own `chartId` asks for: the recipient's may ask for
     another) and in its address with a state (`idInEntry`);
     for such a chart, an entry it applied or wrote that browser Back takes away brings back its
-    own `chartId` or the view's chart), with a host handed in; the one owner of where the chart
+    own `chartId` or the view's chart), with a host handed in; an anonymous session's entry kept in
+    the tab as the page is left and put back into the address at the first signed-in start of that
+    page within `SIGN_IN_KEEP_MS` (10 minutes), as a sign-in loads the page without it
+    (`keepForSignIn`, `takeKeptEntry`); the one owner of where the chart
     goes, one typed answer (`Navigation`: a saved chart with a link's state on top or as saved,
     `saved`; an unsaved chart's state, `linked`; the view's chart, `view`) at the start
     (`atStart`), on a change of its `chartId` (`onChartIdChange`, null when nothing changes),
@@ -729,8 +735,8 @@ Perspective session.
     prop a component holds with the view (8.3.6, `exportPropertyTreeForSave`).
   - `gateway.ts`: the browser end of the gateway delegate (requests, `series` and `live` events,
     the browser's deadline).
-  - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the time picker and the Plots,
-    View, Export and chart menus.
+  - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the box zoom and pan tools (one
+    button each, the one in use pressed), the time picker and the Plots, View, Export and chart menus.
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens and Charts
@@ -743,7 +749,7 @@ Perspective session.
     when its answer comes, one being read is not read twice, and nothing asked before a start
     again (`restart`) or after the panel closed is shown.
   - `ChartCanvas.tsx`: the ECharts canvas and its pointer work (box zoom, pan, wheel, axis
-    drag, traces, hover).
+    drag, traces, hover; a middle-button drag pans whichever tool is in use).
   - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why).
@@ -1146,6 +1152,10 @@ Protocol:
   type and the text, never the start or end; the TimescaleDB historian upserts by id either way
   (8.3.6, read in the Historian module and the TimescaleDB historian's source).
 - `system.util.getModules()` reports a running module's State as `ACTIVE`.
+- Perspective's sign-in (the login action, through the identity provider) loads the page again on
+  its path without the address's fragment, and takes the session's views down after `beforeunload`
+  and before `pagehide`; the tab's `sessionStorage` is kept. A project change (a Designer save, a
+  scan of changed files) loads the views again in the same page, the fragment kept (8.3.6, measured).
 - A module install or upgrade (Modules page, or `/data/api/v1/modules/upload` then `install`) and
   a module's disable or enable (`toggle-state`) take effect only at the next gateway start: the
   running module stays as it was and the page says "Gateway Restart Required" (8.3.6, checked).

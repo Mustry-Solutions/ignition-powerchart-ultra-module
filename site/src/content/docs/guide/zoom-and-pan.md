@@ -6,13 +6,14 @@ description: Box zoom, wheel zoom, panning, and the zoom history.
 | To | With a mouse | On a touch screen |
 |---|---|---|
 | Zoom into a box | Drag across the plot | |
-| Pan (move in time) | Shift-drag, or switch the drag mode to pan | One finger |
+| Pan (move in time) | Drag with the middle button, Shift-drag, or drag with the pan tool | One finger |
 | Zoom in or out | Scroll on the plot | Pinch |
 | Go back | **Back** in the toolbar, or double-click the plot | **Back** |
 | Start again | **Reset**: the first range and automatic axes | **Reset** |
 
-The drag mode button beside **Reset** switches what a drag does: box zoom or pan. Shift-drag always
-does the other one.
+Two buttons beside **Reset** pick what a drag does: **Box zoom** (a dashed box) or **Pan** (arrows in
+four directions). The one in use is pressed. Shift-drag always does the other one, and a drag with the
+middle mouse button always pans, whichever tool is in use.
 
 Zooming into the past, or panning there, stops **Live**. **Live** brings the chart
 back to the present.
