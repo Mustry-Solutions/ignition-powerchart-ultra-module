@@ -16,7 +16,7 @@ const entryOf = (c: ChartState) => encodeEntry(c, null, true);
 const asked = (h: { address: Address }) => h.address.askedId() ?? '';
 
 /** A chart on a page of a project, with the address bar, the history and what the address asked of the chart. */
-function harness(over: Partial<AddressProps> = {}, page: object = {}, store = new Map<string, string>()) {
+function harness(over: Partial<AddressProps> = {}, page: object = {}, store = new Map<string, string>(), designer = false) {
     const props: AddressProps = { chartId: '', chartUrl: '/trends/{chartId}', newChartUrl: '/trends', urlState: true, urlKey: 'pcu',
         display: 'full', readOnly: false, ...over };
     const loc = { pathname: `${BASE}/trends`, search: '', hash: '', origin: 'http://gw' };
@@ -39,7 +39,7 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}, store = ne
     const host: AddressHost = {
         props: () => props,
         pageScope: () => page,
-        isDesigner: () => false,
+        isDesigner: () => designer,
         mounted: () => true,
         ready: () => ready,
         shown: () => shown,
@@ -56,7 +56,8 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}, store = ne
         notice: (text) => asked.push(`notice ${text}`),
         redraw: () => asked.push('redraw'),
         // (The tab's sessionStorage: a page loaded again in the same tab shares it.)
-        storage: () => ({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: (k) => { store.delete(k); } })
+        storage: () => ({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: (k) => { store.delete(k); },
+            key: (i) => [...store.keys()][i] ?? null, get length() { return store.size; } })
     };
     const address = new Address(host);
     address.claim();
@@ -853,5 +854,59 @@ describe('an unsaved chart and a sign-in', () => {
         other.back.address.takeKeptEntry(true, other.at);
         expect(other.back.loc.hash).toBe('');
         other.back.address.release();
+    });
+
+    test('an entry this version cannot read is dropped without a word: the user opened no link', () => {
+        // (A module downgraded within the wait: the entry reads as from a later version; or one damaged.)
+        const payload = (entryOf(built) ?? '').split('.')[1];
+        for (const entry of [`99.${payload}`, '1.not-a-chart', 'garbage']) {
+            const store = new Map([[`pcu.signIn:${BASE}/trends:pcu`, JSON.stringify({ at: T0, entry })]]);
+            const back = harness({}, {}, store);
+            back.address.takeKeptEntry(true, T0 + 60_000);
+            expect(back.loc.hash).toBe('');
+            expect(back.entries).toEqual([]);
+            expect(store.size).toBe(0);
+            const { to, refused } = back.address.atStart(T0 + 60_000);
+            expect(to.kind).toBe('view');
+            expect(refused).toBeFalsy();
+            expect(back.asked.filter((a) => a.startsWith('notice'))).toEqual([]);
+            back.address.release();
+        }
+    });
+
+    test('entries of other pages and keys past their time are cleared at a start; those still in time wait', () => {
+        const store = new Map<string, string>([
+            [`pcu.signIn:${BASE}/overview:pcu`, JSON.stringify({ at: T0 - SIGN_IN_KEEP_MS - 1, entry: entryOf(built) })],
+            [`pcu.signIn:${BASE}/trends:second`, JSON.stringify({ at: T0 - 1000, entry: entryOf(built) })],
+            [`pcu.signIn:${BASE}/dashboard:pcu`, 'not json'],
+            ['someone.else', 'kept']
+        ]);
+        const h = harness({}, {}, store);
+        h.address.takeKeptEntry(false, T0);
+        expect([...store.keys()].sort()).toEqual([`pcu.signIn:${BASE}/trends:second`, 'someone.else']);
+        h.address.release();
+    });
+
+    test('keeps nothing in the Designer, with URL state off, or before the chart has started', () => {
+        const leave = (h: ReturnType<typeof harness>) => {
+            h.loc.hash = `#pcu=${entryOf(built)}`;
+            h.address.keepForSignIn(true, T0);
+            h.address.release();
+        };
+        const designer = new Map<string, string>();
+        leave(harness({}, {}, designer, true));
+        expect(designer.size).toBe(0);
+        const off = new Map<string, string>();
+        leave(harness({ urlState: false }, {}, off));
+        expect(off.size).toBe(0);
+        const starting = new Map<string, string>();
+        const h = harness({}, {}, starting);
+        h.setReady(false);
+        leave(h);
+        expect(starting.size).toBe(0);
+        // (Once started, the same page keeps it.)
+        const started = new Map<string, string>();
+        leave(harness({}, {}, started));
+        expect(started.size).toBe(1);
     });
 });

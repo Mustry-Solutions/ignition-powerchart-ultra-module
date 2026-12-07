@@ -291,8 +291,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.addEventListener('hashchange', this.address.onHashChange);
         window.addEventListener('popstate', this.address.onPopState);
         window.addEventListener('pagehide', this.onPageHide);
-        // (Perspective takes its views down after beforeunload and before pagehide when it goes to sign in.)
-        window.addEventListener('beforeunload', this.onPageHide);
         this.address.claim();
         void this.configLink.start();
     }
@@ -310,9 +308,26 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private onPageHide = () => {
         this.address.flushUrl();
-        // (Only once init said who the user is: before, the user is a stand-in.)
-        if (this.state.phase === 'ready') this.address.keepForSignIn(!this.state.user.authenticated, Date.now());
+        // (Only once init said who the user is, Address.keepForSignIn: before, the user is a stand-in.)
+        this.address.keepForSignIn(!this.state.user.authenticated, Date.now());
     };
+
+    /** Whether onPageHide listens to beforeunload too (watchSignIn). */
+    private onBeforeUnload = false;
+
+    /**
+     * Perspective takes its views down after beforeunload and before pagehide when it goes to sign
+     * in, so an anonymous session's chart is kept on beforeunload too. Only while the session is
+     * anonymous: a beforeunload listener keeps Firefox from putting the page in its back/forward
+     * cache, and a signed-in session keeps nothing (its pagehide still clears what it may find).
+     */
+    private watchSignIn(): void {
+        const want = this.mounted && this.state.phase === 'ready' && !this.state.user.authenticated;
+        if (want === this.onBeforeUnload) return;
+        this.onBeforeUnload = want;
+        if (want) window.addEventListener('beforeunload', this.onPageHide);
+        else window.removeEventListener('beforeunload', this.onPageHide);
+    }
 
     /** The chart's place in the address bar: its saved chart's page and its state under its URL key (Address.ts). */
     private address = new Address({
@@ -399,7 +414,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.removeEventListener('hashchange', this.address.onHashChange);
         window.removeEventListener('popstate', this.address.onPopState);
         window.removeEventListener('pagehide', this.onPageHide);
-        window.removeEventListener('beforeunload', this.onPageHide);
+        this.watchSignIn();
         this.unsubscribe.forEach((u) => u());
         this.output.dispose();
         window.clearInterval(this.ticker);
@@ -416,6 +431,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private propsBefore: PowerChartProps | null = null;
 
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
+        this.watchSignIn();
         this.applyFocusIntent();
         this.announceAutoStack();
         const p = this.props.props;
