@@ -63,6 +63,8 @@ final class AggregatingHistorian {
     private boolean shuffled;
     /** Slice starts a read of one aggregate alone gives no row for, by its alias. */
     private final java.util.Map<String, java.util.Set<Long>> withheld = new java.util.HashMap<>();
+    /** Its aggregates as Ignition 2027's Core historian gives them (see {@link #ignition2027}). */
+    private boolean ignition2027;
     /** Its raw reads fail. */
     private boolean rawFails;
     /** Rows written by raw reads. */
@@ -94,6 +96,17 @@ final class AggregatingHistorian {
     /** No row at {@code sliceStart} in a read of the aggregate {@code alias} alone (reads that are no one snapshot). */
     AggregatingHistorian withhold(String alias, long sliceStart) {
         withheld.computeIfAbsent(alias, k -> new java.util.HashSet<>()).add(sliceStart);
+        return this;
+    }
+
+    /**
+     * A slice whose stored samples are all bad as Ignition 2027's Core historian gives it
+     * (2027.2.0-beta3, measured): its mean, minimum, maximum and Count marked {@code Bad_Failure}
+     * (the mean the bad samples' own), its share of good weighed by time from the value held into
+     * it (the time until the first sample, after a good value).
+     */
+    AggregatingHistorian ignition2027() {
+        ignition2027 = true;
         return this;
     }
 
@@ -241,6 +254,36 @@ final class AggregatingHistorian {
                         case "max" -> 510.0;
                         default -> 507.5;
                     };
+                }
+                write(w, row, q);
+                continue;
+            }
+            if (ignition2027 && all > 0 && goodOnes == 0) {
+                Sample held = null;
+                long first = Long.MAX_VALUE;
+                for (Sample s : samples) {
+                    if (s.t() < b && (held == null || s.t() >= held.t())) {
+                        held = s;
+                    }
+                    if (s.t() >= b && s.t() < end) {
+                        first = Math.min(first, s.t());
+                    }
+                }
+                double share = held != null && good(held) ? (double) (first - b) / slice : 0.0;
+                for (int i = 0; i < aliases.size(); i++) {
+                    String a = aliases.get(i);
+                    row[i + 1] = switch (a) {
+                        case "sum" -> sum;
+                        case "count" -> all;
+                        case "min" -> lo;
+                        case "max" -> hi;
+                        case "avg" -> sum / inSum;
+                        case "pctgood" -> share;
+                        default -> throw new IllegalArgumentException(a);
+                    };
+                    if (!a.equals("pctgood")) {
+                        q[i + 1] = QualityCode.Bad_Failure;
+                    }
                 }
                 write(w, row, q);
                 continue;

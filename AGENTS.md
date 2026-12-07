@@ -1075,6 +1075,13 @@ Protocol:
   slice is then one of `WideWriter.held`, told by the stored values (`HistoryService.held`), as
   where shares may be missing (measured, 2026-12-06: a fault's bad sample late in a slice of
   good ones read as a gap, not bad, in a month view 1400 px wide).
+- The 2027.2.0-beta3 Core historian marks every aggregate of a slice whose stored values are
+  all bad `Bad_Failure`, its Count too, beside a share of good weighed by time (measured,
+  2026-12-07: the fault's one bad sample, 45.8 s into a slice after a good value, gave mean,
+  minimum, maximum and Count `Bad_Failure` and a share of 0.033); 8.3.6 gives them good. Such a
+  slice is a gap from its start, so a range ending during a held fault ended up to a slice before
+  it. When it is the last slice, `HistoryService.badFrom` reads it raw and moves the gap to the
+  first of the bad values it ends on (its start where a bad value was held into it).
 - The file secret provider (`FileSecretProvider`) is in 8.3.6, 8.3.8 and 8.3.10,
   not in 8.3.0 to 8.3.4 (checked in the gateway jars of the Docker images; there is
   no 8.3.5 image): those only have the internal and remote providers, so the dev
