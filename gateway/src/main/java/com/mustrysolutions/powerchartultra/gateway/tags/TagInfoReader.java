@@ -345,6 +345,15 @@ public final class TagInfoReader {
             return known && (!enabled || rules.allowsHistorian(provider));
         }
 
+        /**
+         * Whether the tag browser and search list a tag of these settings: one the rules show
+         * ({@link #allowedBy}), unless it stores no history where the rules hide such tags. Settings
+         * that could not be read are not taken for no history.
+         */
+        public boolean listedBy(PathRules rules) {
+            return allowedBy(rules) && !(rules.hidesTagsWithoutHistory() && known && !enabled);
+        }
+
         /** Why {@link #allowedBy} refuses it. */
         public String refusal() {
             return known ? "This tag's historian is not allowed here."

@@ -72,12 +72,18 @@ public final class PathRules {
     private final List<TagRef> excluded;
     private final boolean restrictsRoots;
     private final List<String> historians;
+    private final boolean hidesTagsWithoutHistory;
 
     public PathRules(List<String> browseRoots, List<String> historianProviders) {
         this(browseRoots, historianProviders, List.of());
     }
 
     public PathRules(List<String> browseRoots, List<String> historianProviders, List<String> excludedTagPaths) {
+        this(browseRoots, historianProviders, excludedTagPaths, false);
+    }
+
+    public PathRules(List<String> browseRoots, List<String> historianProviders, List<String> excludedTagPaths,
+            boolean hideTagsWithoutHistory) {
         this.excluded = excludedTagPaths == null ? List.of()
             : excludedTagPaths.stream().map(PathRules::parseExcludedPath).toList();
         List<TagRef> configured = browseRoots == null ? List.of()
@@ -85,6 +91,15 @@ public final class PathRules {
         this.restrictsRoots = !configured.isEmpty();
         this.roots = configured.stream().filter(root -> !excludes(root)).toList();
         this.historians = historianProviders == null ? List.of() : List.copyOf(historianProviders);
+        this.hidesTagsWithoutHistory = hideTagsWithoutHistory;
+    }
+
+    /**
+     * Whether the tag browser and search leave out tags that store no history. Only what they list:
+     * such a tag stays readable within the roots (a pen on a chart, a link, live values).
+     */
+    public boolean hidesTagsWithoutHistory() {
+        return hidesTagsWithoutHistory;
     }
 
     public List<TagRef> roots() {

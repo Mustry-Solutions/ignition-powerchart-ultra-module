@@ -75,6 +75,21 @@ class ConfigurationCodecTest {
     }
 
     @Test
+    void tagsWithoutHistoryAreListedUnlessTicked() throws Exception {
+        ChartConfiguration before = CODEC.decodeFromJson(JsonParser.parseString(STORED));
+        assertFalse(before.hideTagsWithoutHistory());
+        assertFalse(before.pathRules().hidesTagsWithoutHistory());
+        ChartConfiguration c = CODEC.decodeFromJson(JsonParser.parseString(
+            "{\"switchChartStorage\": true, \"hideTagsWithoutHistory\": true}")).settled();
+        assertTrue(c.hideTagsWithoutHistory());
+        assertTrue(c.pathRules().hidesTagsWithoutHistory());
+        assertTrue(CODEC.encodeToJson(c).getAsJsonObject().get("hideTagsWithoutHistory").getAsBoolean());
+        // (What a chart may read is the same: only what the tag browser lists changes.)
+        assertEquals(Configurations.readRevision(before, false), Configurations.readRevision(
+            CODEC.decodeFromJson(JsonParser.parseString(STORED.replace("\"noteRoles\": []", "\"noteRoles\": [], \"hideTagsWithoutHistory\": true"))), false));
+    }
+
+    @Test
     void aStoredConfigurationWithAMistakeStillLoadsToRunAsFaulted() throws Exception {
         ChartConfiguration c = CODEC.decodeFromJson(JsonParser.parseString("{\"stateColors\": [\"Cleaning blue\"]}"));
         assertEquals(List.of("Cleaning blue"), c.stateColors());

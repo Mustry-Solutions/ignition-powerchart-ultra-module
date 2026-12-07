@@ -111,4 +111,17 @@ class ConfigurationFormTest {
         FORM.getAsJsonArray("fields").forEach(e -> names.add(e.getAsJsonObject().get("fieldName").getAsString()));
         assertEquals(names.indexOf("config.tablePrefix") + 1, names.indexOf("config.switchChartStorage"));
     }
+
+    @Test
+    void hideTagsWithoutHistoryIsASettingOnTheCreateFormToo() {
+        JsonObject f = field("config.hideTagsWithoutHistory");
+        assertEquals("checkbox", f.get("inputType").getAsString());
+        assertEquals("TAGS AND HISTORIANS", f.get("category").getAsString());
+        assertTrue(!f.has("editOnly") || !f.get("editOnly").getAsBoolean());
+        assertTrue(f.get("inputLabel").getAsString().contains("without history"));
+        assertEquals("boolean", f.getAsJsonObject("yup").get("type").getAsString());
+        assertEquals(false, f.getAsJsonObject("yup").get("default").getAsBoolean());
+        assertEquals(false, FORM.getAsJsonObject("defaults").getAsJsonObject("config").get("hideTagsWithoutHistory")
+            .getAsBoolean());
+    }
 }

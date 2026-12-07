@@ -75,6 +75,7 @@ public final class ConfigurationForm {
         o.addProperty("historianProviders", String.join("\n", c.historianProviders()));
         o.addProperty("browseRoots", String.join("\n", c.browseRoots()));
         o.addProperty("excludedTagPaths", String.join("\n", c.excludedTagPaths()));
+        o.addProperty("hideTagsWithoutHistory", c.hideTagsWithoutHistory());
         o.addProperty("maxPens", c.maxPens());
         o.addProperty("maxRangeDays", c.maxRangeDays());
         o.addProperty("alarmJournal", c.alarmJournal());
@@ -138,11 +139,16 @@ public final class ConfigurationForm {
             f.add("settings", settings);
         }
         JsonObject y;
-        if ("CHECKBOX".equals(fieldType)) {
+        if ("switchChartStorage".equals(key)) {
             // (A confirmation, not a setting: only in the edit drawer, where it can confirm a change, and
             // always clear when it opens; see ConfigurationRules.tableChange.)
             f.addProperty("inputLabel", "Switch to the tables above in this Save; the saved charts stop showing.");
             f.addProperty("editOnly", true);
+            y = new JsonObject();
+            y.addProperty("type", "boolean");
+            y.addProperty("default", false);
+        } else if ("CHECKBOX".equals(fieldType)) {
+            f.addProperty("inputLabel", "Leave tags without history out of the tag browser and search.");
             y = new JsonObject();
             y.addProperty("type", "boolean");
             y.addProperty("default", false);
