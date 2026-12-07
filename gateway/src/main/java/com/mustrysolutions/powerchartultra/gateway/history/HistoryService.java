@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -574,7 +575,81 @@ public final class HistoryService {
         // (One budget of stored values for both, see SETTLE_LIMIT.)
         RowBudget budget = new RowBudget(SETTLE_LIMIT);
         Series settled = w.unsure.isEmpty() ? out : settle(tag, out, w.unsure, budget);
-        return w.held.isEmpty() ? settled : held(tag, settled, w.held, width, budget);
+        Series told = w.held.isEmpty() ? settled : held(tag, settled, w.held, width, budget);
+        return badFrom(tag, told, w.storedGap, end, type, budget);
+    }
+
+    /**
+     * The series with its last point, a gap at {@code slice} (one drawn so for its aggregates, see
+     * {@link WideWriter#storedGap}) after one that is not, moved to where the bad values it ends on
+     * began: the first of the stored values at the end of the slice that are all bad. That is the
+     * slice's start when a bad value was already held there. Ignition 2027 (2027.2.0-beta3, Core
+     * historian, measured) marks every aggregate of a slice whose one stored value is a fault's bad
+     * sample, after a good value held into it, {@code Bad_Failure}: a gap from the slice's start, up
+     * to a slice before the fault, where a range ending during a held fault ends at it (see
+     * {@link #endOnBad}). The 8.3 Core historian gives that slice good aggregates (drawn, and the
+     * fault ends it), and a slice it draws as a gap held a bad value from its start, which keeps
+     * the start: 8.3 reads are as before. Not told (its read failed or found no bad value at the
+     * end): as the aggregates say.
+     */
+    Series badFrom(TagRef tag, Series agg, long slice, long end, HistorianType type, RowBudget budget) throws Exception {
+        int k = agg.size() - 1;
+        if (k < 1 || agg.time(k) != slice || agg.quality(k) != Series.BAD || agg.value(k) != null
+                || agg.quality(k - 1) == Series.BAD || budget.left <= 0) {
+            return agg;
+        }
+        try {
+            RunWriter w = new RunWriter();
+            run(tag, rawParams(tag, slice, end, false), w);
+            budget.left -= w.rows;
+            Long from = w.badFrom();
+            if (from == null || from <= slice) {
+                return agg;
+            }
+            if (from.equals(w.first())) {
+                Point before = lastBefore(tag, slice, type);
+                if (before == null || before.q() == Series.BAD) {
+                    return agg;
+                }
+            }
+            agg.replaceLast(from, null, Series.BAD);
+        } catch (Stop e) {
+            throw e;
+        } catch (Exception e) {
+            // (Not told: the gap starts at the slice.)
+        }
+        return agg;
+    }
+
+    /** The stored values of a read, for where the bad ones at its end began. */
+    private static final class RunWriter extends TallRows {
+        private final List<Point> points = new ArrayList<>();
+        long rows;
+
+        @Override
+        void point(long t, Object v, int q) {
+            rows++;
+            points.add(new Point(t, v, q));
+        }
+
+        /** The first stored time, or null. */
+        Long first() {
+            return points.stream().map(Point::t).min(Long::compare).orElse(null);
+        }
+
+        /** The first of the bad values the read ends on, or null when its last value is not bad. */
+        Long badFrom() {
+            points.sort(Comparator.comparingLong(Point::t));
+            Long from = null;
+            for (Point p : points) {
+                if (p.q() != Series.BAD) {
+                    from = null;
+                } else if (from == null) {
+                    from = p.t();
+                }
+            }
+            return from;
+        }
     }
 
     /** Stored values a line's slices may still have read one by one (see {@link #settle}, {@link #held}). */

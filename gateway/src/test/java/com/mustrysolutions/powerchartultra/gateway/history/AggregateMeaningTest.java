@@ -39,6 +39,68 @@ class AggregateMeaningTest {
 
     // ----- lines -----
 
+    /** A line read of [DAY, DAY + 10 h] in 10 slices of an hour, as a chart reads it (more values than drawn raw). */
+    private static Series tenHours(AggregatingHistorian h) throws Exception {
+        return new HistoryService(h.manager()).read(TAG, DAY, DAY + 10 * H, 50, 10, false, 0, h.type()).series();
+    }
+
+    @Test
+    void aRangeEndingDuringAFaultStoredAfterAGoodValueEndsOnBadAtTheFault() throws Exception {
+        // (Ignition 2027's Core historian: the last slice's one stored value is the fault's bad
+        // sample after a good value held into it, its aggregates marked Bad_Failure, a gap at the
+        // slice's start.)
+        long fault = DAY + 9 * H + 45_000;
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).ignition2027()
+            .every(DAY - H, DAY + 9 * H, M, 4, GOOD).add(fault, 0, BAD);
+        Series s = tenHours(h);
+        int k = s.size() - 1;
+        assertEquals(fault, s.time(k));
+        assertEquals(Series.BAD, s.quality(k));
+        assertNull(s.value(k));
+        assertEquals(Series.GOOD, s.quality(k - 1));
+        // (A fault of several bad values starts at the first of them; with a share by sample, a
+        // gap for the share of 0 alone, the same.)
+        AggregatingHistorian twice = new AggregatingHistorian(Kind.CORE).ignition2027()
+            .every(DAY - H, DAY + 9 * H, M, 4, GOOD).add(fault, 0, BAD).add(fault + 10 * M, 0, BAD);
+        Series t = tenHours(twice);
+        assertEquals(fault, t.time(t.size() - 1));
+        Series bySample = tenHours(new AggregatingHistorian(Kind.CORE).every(DAY - H, DAY + 9 * H, M, 4, GOOD)
+            .add(fault, 0, BAD));
+        assertEquals(fault, bySample.time(bySample.size() - 1));
+    }
+
+    @Test
+    void aRangeEndingDuringAFaultAlreadyHeldAtItsLastSliceKeepsTheGapAtTheSlice() throws Exception {
+        // (Bad from before the last slice: the gap starts at the slice, as on Ignition 8.3.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).ignition2027()
+            .every(DAY - H, DAY + 9 * H - 10 * M, M, 4, GOOD)
+            .add(DAY + 9 * H - 10 * M, 0, BAD).add(DAY + 9 * H + 45_000, 0, BAD);
+        Series s = tenHours(h);
+        int k = s.size() - 1;
+        assertEquals(DAY + 9 * H, s.time(k));
+        assertEquals(Series.BAD, s.quality(k));
+        // (A slice of good values and the bad one stored in it ends on bad, at the fault, as before.)
+        AggregatingHistorian mixed = new AggregatingHistorian(Kind.CORE).every(DAY - H, DAY + 9 * H + 30 * M, M, 4, GOOD)
+            .add(DAY + 9 * H + 30 * M, 0, BAD);
+        Series m = tenHours(mixed);
+        assertEquals(DAY + 9 * H + 30 * M, m.time(m.size() - 1));
+        assertEquals(Series.BAD, m.quality(m.size() - 1));
+        assertEquals(DAY + 9 * H, m.time(m.size() - 2));
+    }
+
+    @Test
+    void onTheTimescaleDbHistorianAFaultInTheLastSliceIsToldByItsStoredValuesAsBefore() throws Exception {
+        // (Its Count leaves the bad sample out: the slice is settled from its stored values, a gap at
+        // the slice, never read for where the fault began.)
+        long fault = DAY + 9 * H + 45_000;
+        AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY - H, DAY + 9 * H, M, 4, GOOD)
+            .add(fault, 0, BAD);
+        Series s = tenHours(h);
+        int k = s.size() - 1;
+        assertEquals(DAY + 9 * H, s.time(k));
+        assertEquals(Series.BAD, s.quality(k));
+    }
+
     @Test
     void onTheTimescaleDbHistorianAWindowWithNoCountRowHasNothingStoredAndIsNotReadRaw() throws Exception {
         // (Nothing stored in the year before: one Count per window, no raw read.)

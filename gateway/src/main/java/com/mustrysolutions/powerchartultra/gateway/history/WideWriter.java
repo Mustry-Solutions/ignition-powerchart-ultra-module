@@ -38,6 +38,13 @@ final class WideWriter extends HistoryService.Writer {
     final List<Long> held = new ArrayList<>();
     /** The row before was of an empty slice. */
     private boolean afterEmpty;
+    /**
+     * The start of the last slice drawn as a gap for its aggregates, not for having nothing stored
+     * (Long.MIN_VALUE: none): its gap may start later in it, at the bad value it ends on (see
+     * {@link HistoryService#badFrom}). Ignition 2027 marks every aggregate of a slice whose stored
+     * values are all bad, its Count too, {@code Bad_Failure} (2027.2.0-beta3, Core historian, measured).
+     */
+    long storedGap = Long.MIN_VALUE;
 
     /**
      * A slice [from, to) drawn as point {@code index} of the series, uncertain; {@code noShare}:
@@ -136,6 +143,7 @@ final class WideWriter extends HistoryService.Writer {
             q = Series.BAD;
             lo = null;
             hi = null;
+            storedGap = t;
         }
         out.add(t, avg, lo, hi, q);
     }
