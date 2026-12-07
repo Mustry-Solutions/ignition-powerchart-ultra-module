@@ -95,6 +95,59 @@ class TagBrowserTest {
         assertThrows(Errors.Refused.class, () -> browser.children("[default]Area"));
     }
 
+    /** A folder with a tag that stores history (Flow), one that does not (Setpoint) and one whose settings cannot be read (Odd). */
+    private static TagManager historyAndLive() {
+        List<NodeDescription> kids = List.of(
+            NodeDescription.newBuilder().name("Flow").objectType(TagObjectType.AtomicTag).build(),
+            NodeDescription.newBuilder().name("Setpoint").objectType(TagObjectType.AtomicTag).build(),
+            NodeDescription.newBuilder().name("Odd").objectType(TagObjectType.AtomicTag).build());
+        return (TagManager) Proxy.newProxyInstance(TagBrowserTest.class.getClassLoader(), new Class<?>[] {TagManager.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("browseAsync")) {
+                    return CompletableFuture.completedFuture(Results.of(kids));
+                }
+                if (method.getName().equals("readAsync")) {
+                    List<QualifiedValue> out = new ArrayList<>();
+                    for (Object p : (List<?>) args[0]) {
+                        String path = p.toString();
+                        if (path.contains("Odd")) {
+                            out.add(new BasicQualifiedValue(null, QualityCode.Bad_NotFound));
+                        } else if (path.endsWith("historyEnabled")) {
+                            out.add(new BasicQualifiedValue(path.contains("Flow")));
+                        } else if (path.endsWith("historyProvider")) {
+                            out.add(new BasicQualifiedValue("Core"));
+                        } else {
+                            out.add(new BasicQualifiedValue(null, QualityCode.Bad_NotFound));
+                        }
+                    }
+                    return CompletableFuture.completedFuture(out);
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+    }
+
+    @Test
+    void tagsWithoutHistoryAreListedUnlessTheConfigurationHidesThem() throws Exception {
+        TagManager tags = historyAndLive();
+        // (Off, as before: a tag without history is listed, for its live values.)
+        var all = browser(tags, List.of("default"), new PathRules(List.of(), List.of(), List.of(), false));
+        assertEquals(List.of("Flow", "Odd", "Setpoint"), all.children("[default]Plant").items().stream().map(TagBrowser.Node::name).toList());
+        // Hidden: browse and search leave it out; settings that could not be read are not taken for none.
+        PathRules hiding = new PathRules(List.of(), List.of(), List.of(), true);
+        var some = browser(tags, List.of("default"), hiding);
+        var listed = some.children("[default]Plant").items();
+        assertEquals(List.of("Flow", "Odd"), listed.stream().map(TagBrowser.Node::name).toList());
+        assertTrue(listed.stream().allMatch(n -> TagBrowser.shown(hiding, n)));
+        var found = some.find("t", () -> false, System.currentTimeMillis() + 10_000).hits();
+        assertEquals(List.of("Flow", "Odd"), found.stream().map(TagBrowser.Node::name).toList());
+        // (The check right before the answer goes out leaves it out too, after a change of the configuration.)
+        var setpoint = all.children("[default]Plant").items().stream().filter(n -> n.name().equals("Setpoint")).findFirst().orElseThrow();
+        assertTrue(TagBrowser.shown(new PathRules(List.of(), List.of()), setpoint));
+        assertFalse(TagBrowser.shown(hiding, setpoint));
+        // Only what is listed: the tag itself stays within the rules, for a pen already on a chart.
+        assertTrue(hiding.allowsTag(PathRules.parse("[default]Plant/Setpoint").orElseThrow()));
+    }
+
     @Test
     void aSearchStopsAtItsDeadlineWithWhatItFound() throws Exception {
         // (A provider whose browse never answers.)

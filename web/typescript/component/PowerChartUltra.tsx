@@ -290,7 +290,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         window.addEventListener('hashchange', this.address.onHashChange);
         window.addEventListener('popstate', this.address.onPopState);
-        window.addEventListener('pagehide', this.address.flushUrl);
+        window.addEventListener('pagehide', this.onPageHide);
         this.address.claim();
         void this.configLink.start();
     }
@@ -300,6 +300,34 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** When the chart on screen was last made from the view: its empty chart, for the address, is the one of that time. */
     private viewAt = Date.now();
+
+    /**
+     * The page is left or reloaded (beforeunload, then pagehide): the address takes the change still
+     * waiting, and an anonymous session keeps its entry for a sign-in, which loads the page again
+     * without it (Address.keepForSignIn).
+     */
+    private onPageHide = () => {
+        this.address.flushUrl();
+        // (Only once init said who the user is, Address.keepForSignIn: before, the user is a stand-in.)
+        this.address.keepForSignIn(!this.state.user.authenticated, Date.now());
+    };
+
+    /** Whether onPageHide listens to beforeunload too (watchSignIn). */
+    private onBeforeUnload = false;
+
+    /**
+     * Perspective takes its views down after beforeunload and before pagehide when it goes to sign
+     * in, so an anonymous session's chart is kept on beforeunload too. Only while the session is
+     * anonymous: a beforeunload listener keeps Firefox from putting the page in its back/forward
+     * cache, and a signed-in session keeps nothing (its pagehide still clears what it may find).
+     */
+    private watchSignIn(): void {
+        const want = this.mounted && this.state.phase === 'ready' && !this.state.user.authenticated;
+        if (want === this.onBeforeUnload) return;
+        this.onBeforeUnload = want;
+        if (want) window.addEventListener('beforeunload', this.onPageHide);
+        else window.removeEventListener('beforeunload', this.onPageHide);
+    }
 
     /** The chart's place in the address bar: its saved chart's page and its state under its URL key (Address.ts). */
     private address = new Address({
@@ -312,6 +340,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         blank: () => viewBlank(this.props.props.initial, this.limitsOf(), this.viewAt),
         location: () => window.location,
         history: () => window.history,
+        storage: () => { try { return window.sessionStorage; } catch { return null; } },
         go: (to, from) => void this.go(to, from),
         notice: (text) => this.setState({ notice: { kind: 'error', text } }),
         redraw: () => this.forceUpdate()
@@ -384,7 +413,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.address.release();
         window.removeEventListener('hashchange', this.address.onHashChange);
         window.removeEventListener('popstate', this.address.onPopState);
-        window.removeEventListener('pagehide', this.address.flushUrl);
+        window.removeEventListener('pagehide', this.onPageHide);
+        this.watchSignIn();
         this.unsubscribe.forEach((u) => u());
         this.output.dispose();
         window.clearInterval(this.ticker);
@@ -401,6 +431,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private propsBefore: PowerChartProps | null = null;
 
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
+        this.watchSignIn();
         this.applyFocusIntent();
         this.announceAutoStack();
         const p = this.props.props;
@@ -754,6 +785,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!again) this.viewAt = now;
         const first = !again ? this.adapted(this.viewChart(now), 'view', config)
             : this.adapted(this.state.chart, 'chart', config);
+        // (An unsaved chart the page left as an anonymous session went to sign in comes back as the
+        // address's entry, Address.takeKeptEntry.)
+        if (!again) this.address.takeKeptEntry(init.user.authenticated, now);
         // (Where the address takes the chart: a link's entry counts first, on the saved chart it or
         // the path names, or as the unsaved chart it is, Address.atStart.)
         const { to, refused: why } = this.address.atStart(now);

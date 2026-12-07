@@ -80,8 +80,9 @@ activation, no fee per gateway.
   tick on the range's very start or end (Yesterday's midnights) is labelled on every
   chart, its label drawn inward. A dashboard tile keeps the row with the date: its
   plots get shorter rather than run under the legend.
-- **Zoom and pan**: drag to box zoom, Shift-drag (or the pan tool, or one finger)
-  to pan, scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
+- **Zoom and pan**: two toolbar buttons pick what a drag does, box zoom or pan (the one in
+  use is pressed); Shift-drag does the other, a middle-button drag always pans, one finger
+  pans; scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
   down to scale it around the point you grabbed, Shift-drag it to move it, and
   double-click it to go back to auto-range.
 - **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
@@ -290,6 +291,7 @@ are renamed or deleted; the gateway page says so. Each has:
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider but `[System]` (the gateway's own tags), which a chart then neither shows nor reads; name a root under `[System]` to trend those. |
 | Excluded tag paths | One absolute provider, folder or tag path per line, such as `[PRF]PRF/Diagnostics`. Each path and its descendants are hidden from browsing and search, and cannot be used as pens, including on saved charts. Matches whole path segments regardless of case. An exclusion takes precedence over a browse root. |
+| Hide tags without history | Off (the default): the tag browser and search list tags that store no history too, marked `live`; such a tag charts its live values while the chart is open. On: they are left out of the tag browser and search, so operators only find tags with history. A tag whose history settings cannot be read is still listed. Only what is listed changes: such a tag already on a chart, in a saved chart or a link stays and keeps showing live values. |
 | Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
@@ -1221,6 +1223,17 @@ a chart in it leaves the address as it is; its links open a saved chart as saved
 a warning on that chart; the sample's `/twocharts` page shows what happens. The version keeps old links
 opening after an upgrade; a link from a newer version says so instead of
 guessing. A live chart stores its span, so the link opens on the present.
+
+Signing in loads the page again on its path without the fragment (Perspective does so, 8.3.6).
+So that an unsaved chart built before signing in is not lost, a chart of an anonymous session keeps
+its entry in the browser tab (`sessionStorage`) as the page is left, and the next signed-in start of
+the same page in that tab within 10 minutes opens it again, as if from a link. A signed-in session
+keeps nothing, so signing out never brings a signed-in user's chart back. On a shared tab, such as
+a kiosk, whoever signs in next in that tab within 10 minutes gets the unsaved chart the anonymous
+session left there, read under their own permissions. A kept entry the module cannot read (from a
+later version) is dropped without a message. A Designer save
+keeps the chart on screen in a browser session already: the views are loaded again in the same page,
+and the chart opens from its entry in the address.
 
 ## Development
 

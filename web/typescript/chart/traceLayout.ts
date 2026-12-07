@@ -147,7 +147,8 @@ const SHIFTS = [0, 11, -11, 22, -22, 33, -33, 44, -44];
  * boxes sit between its own line and the next pinned line (never beside another trace's):
  * right of the line, else left; moved up or down by at most two box heights; else as values
  * without the pen names. A pinned trace that still does not fit gets its boxes below the
- * chart (the canvas grows to show them, its line reaches down to them); the hover trace then
+ * chart (the canvas grows to show them, its line reaches down to them). The hover trace short of
+ * room between the pinned lines reaches past them; with no free room anywhere beside its line it
  * shows no boxes (the legend has its values). Obstacles (the time badges) are kept clear. Pinned traces go first.
  */
 export function placeTraces(traces: TraceIn[], width: number, plotRight: number, minY = -Infinity, maxY = Infinity,
@@ -173,7 +174,8 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const others = traces.filter((o, j) => j !== i && isPinned(o)).map((o) => o.x);
         const leftBound = Math.max(2, ...others.filter((x) => x <= tr.x).map((x) => x + 4));
         const rightBound = Math.min(width - 2, ...others.filter((x) => x > tr.x).map((x) => x - 4));
-        const room = (left: boolean) => (left ? tr.x - 8 - leftBound : rightBound - tr.x - 8);
+        // (across: up to the chart's edges, past the pinned lines, for the hover trace short of room.)
+        const room = (left: boolean, across = false) => (left ? tr.x - 8 - (across ? 2 : leftBound) : (across ? width - 2 : rightBound) - tr.x - 8);
         // (A box that says what a bar is and its period may be wider; short of room, it shows the value only.)
         const cap = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? (b.wide ? WIDE_TWO_LINE_BOX : TWO_LINE_BOX) : b.wide ? WIDE_BOX : BOX);
         const full = (b: TraceIn['boxes'][number]) => Math.min(cap(b), boxWidth(b.chars));
@@ -207,12 +209,17 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         let pick: { left: boolean; compact: boolean; dy: number; rs: R[]; maxWidth: number } | undefined;
         // (Value-only boxes stay at their own level: moved further they could read as the
         // neighbouring plot's or lane's.)
-        for (const compact of [false, true]) {
-            for (const dy of compact ? SHIFTS.slice(0, 3) : SHIFTS) {
-                for (const left of sides) {
-                    if (pick) continue;
-                    const rs = rects(left, compact, dy, room(left));
-                    if (rs && inside(rs) && free(rs) && (!compact || atHome(dy))) pick = { left, compact, dy, rs, maxWidth: room(left) };
+        // The hover trace with no room between the pinned lines reaches past them, its boxes still
+        // clear of every pinned trace's values and time: the values at the pointer show wherever
+        // there is free room beside its line.
+        for (const across of isPinned(tr) ? [false] : [false, true]) {
+            for (const compact of [false, true]) {
+                for (const dy of compact ? SHIFTS.slice(0, 3) : SHIFTS) {
+                    for (const left of sides) {
+                        if (pick) continue;
+                        const rs = rects(left, compact, dy, room(left, across));
+                        if (rs && inside(rs) && free(rs) && (!compact || atHome(dy))) pick = { left, compact, dy, rs, maxWidth: room(left, across) };
+                    }
                 }
             }
         }
@@ -252,8 +259,8 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             continue;
         }
         if (!pick) {
-            // The hover trace never covers a pinned trace's values: it shows none (the legend
-            // has them, with its time).
+            // The hover trace never covers a pinned trace's values: with no free room beside its
+            // line anywhere it shows none (the legend has them, with its time).
             out[i] = { left: preferLeft, compact: false, dy: 0, maxWidth: 40, bottom: -Infinity, hidden: true };
             continue;
         }

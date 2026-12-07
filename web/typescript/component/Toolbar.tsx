@@ -458,10 +458,14 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             ariaLabel: 'Back to the previous range', testId: 'pcu-back', icon: true })}
                         {this.button(ICON.reset, p.onReset, { title: 'Back to the first range and automatic axes', ariaLabel: 'Reset the zoom',
                             testId: 'pcu-reset', icon: true })}
-                        {this.button(p.panMode ? ICON.pan : ICON.zoom, () => p.onPanMode(!p.panMode), { active: p.panMode, icon: true,
-                            ariaLabel: p.panMode ? 'Dragging pans' : 'Dragging zooms',
-                            title: p.panMode ? 'Drag moves the time (Shift-drag zooms a box). Click for box zoom.'
-                                : 'Drag zooms into a box (Shift-drag moves the time). Click to drag-move instead.', testId: 'pcu-panmode' })}
+                    </div>}
+                    {/* What a drag on the plot does: one button per tool, the one in use pressed. */}
+                    {!p.narrow && <div className="pcu-group pcu-group--tight" role="group" aria-label="Drag tool">
+                        {this.button(ICON.zoom, () => p.onPanMode(false), { active: !p.panMode, icon: true, ariaLabel: 'Box zoom',
+                            title: 'Box zoom: drag across the plot to zoom in (Shift-drag or a middle-button drag pans)', testId: 'pcu-tool-zoom' })}
+                        {this.button(ICON.pan, () => p.onPanMode(true), { active: p.panMode, icon: true, ariaLabel: 'Pan',
+                            title: 'Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag pans with either tool)',
+                            testId: 'pcu-tool-pan' })}
                     </div>}
                     <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} exprTz={p.exprTz} maxRange={p.maxRange} spanLock={p.spanLock} limited={p.limited}
                         compact={p.narrow} ranges={p.quickRanges} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}

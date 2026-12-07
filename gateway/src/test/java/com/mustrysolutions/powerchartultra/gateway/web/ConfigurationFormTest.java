@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.web;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.gson.JsonParser;
 
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 
@@ -110,5 +112,47 @@ class ConfigurationFormTest {
         List<String> names = new ArrayList<>();
         FORM.getAsJsonArray("fields").forEach(e -> names.add(e.getAsJsonObject().get("fieldName").getAsString()));
         assertEquals(names.indexOf("config.tablePrefix") + 1, names.indexOf("config.switchChartStorage"));
+    }
+
+    @Test
+    void hideTagsWithoutHistoryIsASettingOnTheCreateFormToo() {
+        JsonObject f = field("config.hideTagsWithoutHistory");
+        assertEquals("checkbox", f.get("inputType").getAsString());
+        assertEquals("TAGS AND HISTORIANS", f.get("category").getAsString());
+        assertTrue(!f.has("editOnly") || !f.get("editOnly").getAsBoolean());
+        assertTrue(f.get("inputLabel").getAsString().contains("without history"));
+        assertEquals("boolean", f.getAsJsonObject("yup").get("type").getAsString());
+        assertEquals(false, f.getAsJsonObject("yup").get("default").getAsBoolean());
+        assertEquals(false, FORM.getAsJsonObject("defaults").getAsJsonObject("config").get("hideTagsWithoutHistory")
+            .getAsBoolean());
+    }
+
+    @Test
+    void eachCheckboxSaysItsOwnTextBesideTheBox() {
+        // (Only the hide setting speaks of tags without history; no two boxes share a text.)
+        List<String> texts = new ArrayList<>();
+        for (JsonElement e : FORM.getAsJsonArray("fields")) {
+            JsonObject f = e.getAsJsonObject();
+            if (!"checkbox".equals(f.get("inputType").getAsString()) || !f.has("inputLabel")) {
+                continue;
+            }
+            String text = f.get("inputLabel").getAsString();
+            assertEquals(f.get("fieldName").getAsString().equals("config.hideTagsWithoutHistory"),
+                text.contains("without history"), f.get("fieldName").getAsString());
+            assertTrue(!texts.contains(text), text);
+            texts.add(text);
+        }
+        assertTrue(field("config.switchChartStorage").get("inputLabel").getAsString().startsWith("Switch to the tables"));
+        assertEquals("Charts may use this configuration.", field("enabled").get("inputLabel").getAsString());
+        // A checkbox setting of another name never borrows the hide setting's text.
+        JsonObject other = JsonParser.parseString("""
+            {"type": "boolean", "description": "Another setting.",
+             "x-form": {"fieldType": "CHECKBOX", "label": "Another Setting", "category": "tags"}}
+            """).getAsJsonObject();
+        JsonObject f = ConfigurationForm.field("anotherSetting", other, new ConfigurationForm.Choices(
+            List.of(), List.of(), List.of(), List.of(), List.of()));
+        assertEquals("checkbox", f.get("inputType").getAsString());
+        assertFalse(f.has("inputLabel"), f.toString());
+        assertEquals("boolean", f.getAsJsonObject("yup").get("type").getAsString());
     }
 }

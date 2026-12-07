@@ -16,7 +16,10 @@ configuration allows. Tags outside those roots are never shown and cannot be rea
 
 ![The tag tree with five tags on the chart](../../../assets/tag-browser.png)
 
-Each tag shows a data type icon, its name, its tooltip (friendly name) in grey, and its unit.
+Each tag shows a data type icon, its name, its tooltip (friendly name) in grey, and its unit. A tag
+that stores no history is marked **live**: on the chart it shows its live values while the chart is
+open, and nothing before. The gateway configuration can leave such tags out of the tree and the
+search (**Hide Tags Without History**).
 
 - **Tick** a tag to put it on the chart; untick it to take it off. The tick shows which tags are
   already on the chart.
