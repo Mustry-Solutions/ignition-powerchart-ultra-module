@@ -67,7 +67,7 @@ interface Props extends CanvasHandlers {
 
 type Drag =
     | { kind: 'box'; x0: number; x1: number; pointer: number }
-    | { kind: 'pan'; lastX: number; pointer: number; started: boolean }
+    | { kind: 'pan'; lastX: number; pointer: number; started: boolean; middle?: boolean }
     | { kind: 'axis'; key: string; y0: number; at: number; move: boolean; height: number; pointer: number }
     | { kind: 'pinch'; dist: number; mid: number };
 
@@ -100,7 +100,7 @@ const UNDER_LABELS = 35;
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
- * Shift-drag (or the pan tool, or one finger) to pan, wheel to zoom around the pointer,
+ * Shift-drag (or the pan tool, a middle-button drag, or one finger) to pan, wheel to zoom around the pointer,
  * pinch to zoom, drag or wheel on a y axis to scale it, click to place an x-trace.
  */
 /** Flags closer than this merge: a finger needs a flag 40 px wide, a mouse 26. */
@@ -300,8 +300,20 @@ export class ChartCanvas extends React.Component<Props, State> {
     private cleanTouch = false;
 
     private onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        // The middle button pans with either tool, as a drag with the pan tool does.
+        const middle = e.pointerType === 'mouse' && e.button === 1;
+        if (e.button !== 0 && e.pointerType === 'mouse' && !middle) return;
         const p = this.local(e);
+        if (middle) {
+            if (this.props.locked || this.pointers.size > 0 || (!this.inPlots(p.x, p.y) && !this.inTimeAxis(p.x, p.y))) return;
+            // (Not the browser's own middle-button scrolling.)
+            e.preventDefault();
+            this.pointers.set(e.pointerId, p);
+            (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+            this.downAt = p;
+            this.drag = { kind: 'pan', lastX: p.x, pointer: e.pointerId, started: false, middle: true };
+            return;
+        }
         if (this.props.locked) {
             // A tap on a touch screen shows the values there and keeps them after the finger lifts;
             // a second tap on the same spot clears them. Nothing changes the range.
@@ -411,7 +423,8 @@ export class ChartCanvas extends React.Component<Props, State> {
             }
         } else if (d.kind === 'pan') {
             if (d.started) this.props.onPan(0, true);
-            else if (e.type === 'pointercancel' || moved) return;
+            // (A middle click without a drag places no trace.)
+            else if (e.type === 'pointercancel' || moved || d.middle) return;
             else if (this.props.cleanNavigation) {
                 if (e.pointerType !== 'mouse') this.tap(p);
             } else if (g && this.inPlots(p.x, p.y)) {
@@ -768,6 +781,8 @@ export class ChartCanvas extends React.Component<Props, State> {
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
                     onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
+                    // (A middle-button press starts no scrolling of the browser's own over the plot: it pans.)
+                    onMouseDown={(e) => { if (e.button === 1 && !this.props.locked) e.preventDefault(); }}
                     // From the keyboard: the arrow keys move the reading, Enter pins a trace there.
                     title={this.props.cleanNavigation ? 'Drag to pan. Alt or Option-scroll, or pinch, to zoom time.' : undefined}
                     tabIndex={0} role="application" aria-roledescription="trend chart"
