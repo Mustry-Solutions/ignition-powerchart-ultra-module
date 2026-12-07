@@ -607,7 +607,8 @@ Perspective session.
     own `chartId` or the view's chart), with a host handed in; an anonymous session's entry kept in
     the tab as the page is left and put back into the address at the first signed-in start of that
     page within `SIGN_IN_KEEP_MS` (10 minutes), as a sign-in loads the page without it
-    (`keepForSignIn`, `takeKeptEntry`); the one owner of where the chart
+    (`keepForSignIn`, `takeKeptEntry`: one it cannot decode dropped without a word, those of other pages
+    past their time swept); the one owner of where the chart
     goes, one typed answer (`Navigation`: a saved chart with a link's state on top or as saved,
     `saved`; an unsaved chart's state, `linked`; the view's chart, `view`) at the start
     (`atStart`), on a change of its `chartId` (`onChartIdChange`, null when nothing changes),
