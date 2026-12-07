@@ -1228,7 +1228,10 @@ Signing in loads the page again on its path without the fragment (Perspective do
 So that an unsaved chart built before signing in is not lost, a chart of an anonymous session keeps
 its entry in the browser tab (`sessionStorage`) as the page is left, and the next signed-in start of
 the same page in that tab within 10 minutes opens it again, as if from a link. A signed-in session
-keeps nothing, so signing out or another user signing in never brings a chart back. A Designer save
+keeps nothing, so signing out never brings a signed-in user's chart back. On a shared tab, such as
+a kiosk, whoever signs in next in that tab within 10 minutes gets the unsaved chart the anonymous
+session left there, read under their own permissions. A kept entry the module cannot read (from a
+later version) is dropped without a message. A Designer save
 keeps the chart on screen in a browser session already: the views are loaded again in the same page,
 and the chart opens from its entry in the address.
 

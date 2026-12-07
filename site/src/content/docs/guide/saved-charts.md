@@ -16,6 +16,7 @@ stays relative), plots, comparisons, pinned traces, chart notes and view options
 You need to be signed in, and the gateway configuration may limit saving to some roles. A
 configuration without a database connection does not save charts. Built a chart before signing in?
 Sign in from the same browser tab within 10 minutes and the chart is still there, ready to save.
+On a shared screen, whoever signs in next in that tab within those 10 minutes gets that chart.
 
 ## The Charts tab
 
