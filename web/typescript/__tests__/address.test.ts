@@ -1,5 +1,5 @@
 import { editorOn } from '../chart/editor';
-import { Address, AddressHost, AddressProps } from '../component/Address';
+import { Address, AddressHost, AddressProps, SIGN_IN_KEEP_MS } from '../component/Address';
 import { ChartState, defaultState, PenState } from '../chart/state';
 import { decodeEntry, encodeEntry, encodeState, stateOf, withStateInHash } from '../chart/urlState';
 
@@ -16,7 +16,7 @@ const entryOf = (c: ChartState) => encodeEntry(c, null, true);
 const asked = (h: { address: Address }) => h.address.askedId() ?? '';
 
 /** A chart on a page of a project, with the address bar, the history and what the address asked of the chart. */
-function harness(over: Partial<AddressProps> = {}, page: object = {}) {
+function harness(over: Partial<AddressProps> = {}, page: object = {}, store = new Map<string, string>()) {
     const props: AddressProps = { chartId: '', chartUrl: '/trends/{chartId}', newChartUrl: '/trends', urlState: true, urlKey: 'pcu',
         display: 'full', readOnly: false, ...over };
     const loc = { pathname: `${BASE}/trends`, search: '', hash: '', origin: 'http://gw' };
@@ -54,11 +54,13 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}) {
         go: (to, from) => asked.push(to.kind === 'saved' ? `open ${to.id}${to.state ? ' with state' : ''}`
             : to.kind === 'linked' ? (from === 'history' ? 'linked from history' : 'linked') : 'new'),
         notice: (text) => asked.push(`notice ${text}`),
-        redraw: () => asked.push('redraw')
+        redraw: () => asked.push('redraw'),
+        // (The tab's sessionStorage: a page loaded again in the same tab shares it.)
+        storage: () => ({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); }, removeItem: (k) => { store.delete(k); } })
     };
     const address = new Address(host);
     address.claim();
-    return { address, props, loc, entries, shown, asked, setReady: (r: boolean) => { ready = r; }, setRefuse: (r: boolean) => { refuse = r; } };
+    return { address, props, loc, entries, shown, asked, store, setReady: (r: boolean) => { ready = r; }, setRefuse: (r: boolean) => { refuse = r; } };
 }
 
 beforeEach(() => {
@@ -784,5 +786,72 @@ describe('the entry a chart starts with', () => {
         jest.advanceTimersByTime(0);
         expect(h.address.atStart(T0).to.kind).toBe('view');
         h.address.release();
+    });
+});
+
+describe('an unsaved chart and a sign-in', () => {
+    // (Perspective's sign-in loads the page again on its path, without the fragment: 8.3.6, measured.)
+    const built = withPen(defaultState(T0));
+
+    /** The page as an anonymous session leaves it to sign in, then the same page in the same tab signed in. */
+    function signIn(anonymous: boolean, after = 60_000, store = new Map<string, string>()) {
+        const before = harness({}, {}, store);
+        before.loc.hash = `#pcu=${entryOf(built)}`;
+        before.address.keepForSignIn(anonymous, T0);
+        before.address.release();
+        const back = harness({}, {}, store);
+        return { back, store, at: T0 + after };
+    }
+
+    test('comes back as the address\'s entry once signed in, and opens as the unsaved chart it was', () => {
+        const { back, store, at } = signIn(true);
+        back.address.takeKeptEntry(true, at);
+        expect(stateOf(back.loc.hash, 'pcu')).toBe(entryOf(built));
+        expect(store.size).toBe(0);
+        const { to } = back.address.atStart(at);
+        expect(to.kind).toBe('linked');
+        expect(to.kind === 'linked' && to.state.pens.map((p) => p.path)).toEqual([pen.path]);
+        back.address.release();
+    });
+
+    test('a signed-in session keeps nothing, so a sign-out or another user never gets its chart', () => {
+        const { back, store, at } = signIn(false);
+        expect(store.size).toBe(0);
+        back.address.takeKeptEntry(true, at);
+        expect(back.loc.hash).toBe('');
+        back.address.release();
+    });
+
+    test('is taken once, at the first start, and only by a signed-in session within the time it waits', () => {
+        // Still anonymous (the sign-in was cancelled, or the page reloaded): dropped, not kept for later.
+        const anon = signIn(true);
+        anon.back.address.takeKeptEntry(false, anon.at);
+        expect(anon.back.loc.hash).toBe('');
+        expect(anon.store.size).toBe(0);
+        anon.back.address.release();
+        // Too late.
+        const late = signIn(true, SIGN_IN_KEEP_MS + 1);
+        late.back.address.takeKeptEntry(true, late.at);
+        expect(late.back.loc.hash).toBe('');
+        late.back.address.release();
+    });
+
+    test('never replaces an entry the address has of the chart, nor reaches a chart of another key or page', () => {
+        const own = signIn(true);
+        const link = entryOf(defaultState(T0));
+        own.back.loc.hash = `#pcu=${link}`;
+        own.back.address.takeKeptEntry(true, own.at);
+        expect(stateOf(own.back.loc.hash, 'pcu')).toBe(link);
+        expect(own.store.size).toBe(0);
+        own.back.address.release();
+        const other = signIn(true);
+        const second = harness({ urlKey: 'second' }, {}, other.store);
+        second.address.takeKeptEntry(true, other.at);
+        expect(second.loc.hash).toBe('');
+        second.address.release();
+        other.back.loc.pathname = `${BASE}/overview`;
+        other.back.address.takeKeptEntry(true, other.at);
+        expect(other.back.loc.hash).toBe('');
+        other.back.address.release();
     });
 });
