@@ -110,6 +110,9 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await field(page, 'config.browseRoots').fill('[default]PowerChartDemo/Tank');
     const excluded = ['[default]PowerChartDemo/Tank/Diagnostics', '[default]PowerChartDemo/Tank/Spare'];
     await field(page, 'config.excludedTagPaths').fill(excluded.join('\n'));
+    const hideLive = hideLiveBox(page);
+    await expect(hideLive).not.toBeChecked();
+    await hideLive.check();
     await page.locator('#alarm-journal-input').click();
     await page.getByRole('option', { name: 'Journal', exact: true }).click();
     await closeToasts(page);
@@ -123,6 +126,7 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     const stored = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`);
     expect(stored.json.config.browseRoots).toEqual(['[default]PowerChartDemo/Tank']);
     expect(stored.json.config.excludedTagPaths).toEqual(excluded);
+    expect(stored.json.config.hideTagsWithoutHistory).toBe(true);
     expect(stored.json.config.stateColors).toEqual(['Auto = #2e7d32', 'Cleaning = #2f6fb0']);
     expect(stored.json.config.maxPens).toBe(4);
 
@@ -130,6 +134,7 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await menu(page, name, 'Edit');
     await expect(field(page, 'config.maxPens')).toHaveValue('4');
     await expect(field(page, 'config.excludedTagPaths')).toHaveValue(excluded.join('\n'));
+    await expect(hideLiveBox(page)).toBeChecked();
     await expect(field(page, 'config.stateColors')).toHaveValue('Auto = #2e7d32\nCleaning = #2f6fb0');
     await field(page, 'config.saveRoles').fill('Engineer\nLead');
     // A limit left empty is no limit (and empty is how a new configuration starts).
@@ -188,6 +193,10 @@ test('gateway page: a configuration whose database is missing is faulted, with t
     await page.getByRole('button', { name: /^delete$/i }).last().click();
     await expect(row(page, name)).toHaveCount(0);
 });
+
+/** The Hide Tags Without History box (named as {@link switchBox} is, by version). */
+const hideLiveBox = (page: Page): Locator =>
+    page.getByRole('checkbox', { name: /^(Hide Tags Without History|Leave tags without history out)/ });
 
 /** The edit drawer's Switch Chart Storage box. */
 // (8.3.0's form names the checkbox after the text beside it, 8.3.6's after its label.)
