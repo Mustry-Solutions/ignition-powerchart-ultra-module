@@ -111,7 +111,8 @@ public final class ConfigurationForm {
         return List.of(name, description, enabled);
     }
 
-    private static JsonObject field(String key, JsonObject p, Choices choices) {
+    /** One setting's field, from its property in the schema (package-private for the tests). */
+    static JsonObject field(String key, JsonObject p, Choices choices) {
         JsonObject form = p.getAsJsonObject("x-form");
         String fieldType = form.get("fieldType").getAsString();
         String label = form.get("label").getAsString();
@@ -148,7 +149,10 @@ public final class ConfigurationForm {
             y.addProperty("type", "boolean");
             y.addProperty("default", false);
         } else if ("CHECKBOX".equals(fieldType)) {
-            f.addProperty("inputLabel", "Leave tags without history out of the tag browser and search.");
+            // (The text beside the box is the setting's own: a checkbox added later gets none until it says its own.)
+            if ("hideTagsWithoutHistory".equals(key)) {
+                f.addProperty("inputLabel", "Leave tags without history out of the tag browser and search.");
+            }
             y = new JsonObject();
             y.addProperty("type", "boolean");
             y.addProperty("default", false);
