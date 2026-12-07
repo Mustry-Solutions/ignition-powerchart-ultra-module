@@ -5,6 +5,8 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
 ### Added
 
 - **Builds for the Ignition 2027 beta.** Ignition 2027 does not load modules built
@@ -16,9 +18,25 @@ All notable changes to PowerChart Ultra. The format follows
   PostgreSQL driver hid them from the platform's table check), the gateway page's
   Create Configuration button works, and a value stored with bad quality shows as
   bad in raw history and in aggregated views.
+- **Box zoom and pan as two buttons.** The toolbar shows one button per drag tool,
+  the one in use pressed, instead of one toggle. A drag with the middle mouse button
+  now pans whichever tool is in use; Shift-drag still does the other tool.
+- **Hide tags without history.** A gateway configuration can leave tags that store
+  no history out of the tag browser and search (Hide Tags Without History, off by
+  default). Off, they are listed as before, marked live, for their live values.
+- **An unsaved chart survives signing in.** Perspective's sign-in loads the page
+  again without the chart in the address, so a chart built before signing in was
+  lost. The chart of an anonymous session is now kept in the browser tab and opens
+  again once signed in, within 10 minutes.
 
 ### Fixed
 
+- **Hover values beside a pinned trace.** Between a pinned x-trace and the edge of
+  the chart, the hover trace showed no values when its boxes did not fit in the room
+  up to the pinned line. They now reach past it wherever they cover no pinned value.
+- **Save and Delete in white.** A rule that gives every button the chart's text
+  colour outweighed the white text of Save and of Delete in its confirmation, and the
+  blue of a pressed button.
 - **Aggregated lines and bars on Ignition 8.3.0.** On 8.3.0 a history read of
   several aggregates of one tag returns its columns in an order of its own, so a
   long range could show a mean that was a minimum, a band from the wrong values,

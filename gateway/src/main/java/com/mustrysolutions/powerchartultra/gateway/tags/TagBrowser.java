@@ -165,7 +165,8 @@ public final class TagBrowser {
 
     /**
      * Whether the rules show this node: a folder they allow browsing, a tag inside the roots whose
-     * historian (when it stores history) they allow. Reads nothing: for the check of what was read
+     * historian (when it stores history) they allow, and that stores history where they hide tags
+     * without ({@link TagInfoReader.History#listedBy}). Reads nothing: for the check of what was read
      * against the rules in force when the answer goes out.
      */
     public static boolean shown(PathRules rules, Node n) {
@@ -177,11 +178,12 @@ public final class TagBrowser {
             return rules.allowsBrowse(ref) && rules.allowsProvider(ref.provider());
         }
         TagInfo i = n.info();
-        return rules.allowsTag(ref) && (i == null || i.history().allowedBy(rules));
+        return rules.allowsTag(ref) && (i == null || i.history().listedBy(rules));
     }
 
     /**
-     * The tags as rows with their info, those whose historian the rules do not allow left out. With a
+     * The tags as rows with their info, those whose historian the rules do not allow left out (and those
+     * without history, where the rules hide them). With a
      * {@code freshUntil} (not 0) their history settings are read from the tags now, waited for until
      * then, and replace the cached ones.
      */
@@ -197,7 +199,7 @@ public final class TagBrowser {
         List<Node> out = new ArrayList<>();
         for (TagRef r : refs) {
             TagInfo i = info.get(TagAccess.key(r));
-            if (i != null && !i.history().allowedBy(rules)) {
+            if (i != null && !i.history().listedBy(rules)) {
                 continue;
             }
             out.add(new Node(r.full(), r.name(), false, false, i));
@@ -308,7 +310,8 @@ public final class TagBrowser {
 
     /**
      * The hits with each tag's history settings as read from it now (the walk may have read them from
-     * the cache), those whose historian the rules do not allow left out.
+     * the cache), those whose historian the rules do not allow left out (and those without history,
+     * where the rules hide them).
      */
     private List<Node> fresh(List<Node> hits, long deadline) throws Exception {
         if (hits.isEmpty()) {
@@ -324,7 +327,7 @@ public final class TagBrowser {
         for (int k = 0; k < hits.size(); k++) {
             Node n = hits.get(k);
             TagInfoReader.History h = now.get(TagAccess.key(refs.get(k)));
-            if (h != null && h.allowedBy(rules)) {
+            if (h != null && h.listedBy(rules)) {
                 out.add(new Node(n.path(), n.name(), n.folder(), n.hasChildren(), n.info() == null ? null : n.info().withHistory(h)));
             }
         }

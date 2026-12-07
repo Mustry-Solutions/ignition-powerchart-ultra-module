@@ -39,6 +39,8 @@ export interface AddressHost {
     blank(): ChartState;
     /** The address bar (window.location). */
     location(): Pick<Location, 'pathname' | 'search' | 'hash' | 'origin'>;
+    /** The tab's own store (window.sessionStorage), for the entry a sign-in would lose (keepForSignIn); none: nothing is kept. */
+    storage?(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'> | null;
     /** The tab's history (window.history). */
     history(): Pick<History, 'state' | 'pushState' | 'replaceState'>;
     /**
@@ -71,6 +73,19 @@ export function linkRefused(reason: string): string {
     return reason === 'newer' ? 'This link was made by a newer version of PowerChart Ultra and cannot be opened here.'
         : 'The chart in this link could not be read.';
 }
+
+/**
+ * How long the entry an anonymous session left as its page went away waits for a signed-in start of
+ * the same page in the same tab (Address.keepForSignIn, takeKeptEntry): a sign-in, with its MFA.
+ */
+export const SIGN_IN_KEEP_MS = 10 * 60_000;
+
+/** The start of every key an entry kept for a sign-in is stored under in the tab (Address.keepForSignIn). */
+const KEPT_PREFIX = 'pcu.signIn:';
+
+/** Whether an entry kept at `at` may still be taken at `now`: within SIGN_IN_KEEP_MS, and not from a clock far ahead. */
+const keptInTime = (at: unknown, now: number): at is number =>
+    typeof at === 'number' && now - at <= SIGN_IN_KEEP_MS && at <= now + 60_000;
 
 /** What this chart last wrote, when a change of it never reached the address: matches no entry. */
 const UNWRITTEN = '\u0000unwritten';
@@ -369,6 +384,81 @@ export class Address {
         clearTimeout(this.urlTimer);
         this.writeUrl();
     };
+
+    /** Where the tab keeps the entry of this chart a sign-in would lose: by the page's path and the chart's key. */
+    private keptKey(): string {
+        return `${KEPT_PREFIX}${this.host.location().pathname}:${this.host.props().urlKey}`;
+    }
+
+    /**
+     * The page is left (pagehide), after flushUrl: an anonymous session's entry in the address is
+     * kept in the tab, since a sign-in loads the page again without the address's fragment
+     * (Perspective returns to the page's path only, 8.3.6) and the unsaved chart would be lost.
+     * A signed-in session keeps nothing, so a sign-out or another user never gets its chart. Nothing
+     * either in the Designer, with URL state off, or before the chart started (until then the user
+     * is a stand-in and the address holds no entry of this chart yet).
+     */
+    keepForSignIn(anonymous: boolean, now: number): void {
+        const store = this.host.storage?.();
+        if (!store || this.host.isDesigner() || !this.urlOn() || !this.host.ready()) return;
+        const encoded = anonymous ? stateOf(this.host.location().hash, this.host.props().urlKey) : undefined;
+        try {
+            if (encoded) store.setItem(this.keptKey(), JSON.stringify({ at: now, entry: encoded }));
+            else store.removeItem(this.keptKey());
+        } catch {
+            // (A store that is full or refused keeps nothing: the page starts as it always did.)
+        }
+    }
+
+    /**
+     * The first start of the page, before atStart: an entry kept as the page was left anonymous
+     * (keepForSignIn) goes back into the address for a signed-in session, within SIGN_IN_KEEP_MS and
+     * while the address has no entry of this chart's own, and atStart reads it as a link. Taken once:
+     * read and cleared at the first start, whoever starts. An entry this module cannot read (one from
+     * a later version, after a downgrade) is dropped without a word: the user opened no link. Entries
+     * of other pages and keys past their time are cleared too, so none waits until the tab closes.
+     */
+    takeKeptEntry(signedIn: boolean, now: number): void {
+        const store = this.host.storage?.();
+        if (!store || this.host.isDesigner() || !this.urlOn()) return;
+        let kept: { at?: unknown; entry?: unknown } | null = null;
+        try {
+            const raw = store.getItem(this.keptKey());
+            store.removeItem(this.keptKey());
+            kept = raw ? JSON.parse(raw) : null;
+        } catch {
+            kept = null;
+        }
+        this.sweepKept(store, now);
+        if (!signedIn || !kept || typeof kept !== 'object' || !keptInTime(kept.at, now) || typeof kept.entry !== 'string' || !kept.entry) return;
+        if (!decodeEntry(kept.entry, now).ok) return;
+        const loc = this.host.location();
+        const key = this.host.props().urlKey;
+        if (stateOf(loc.hash, key) !== undefined) return;
+        this.setAddress(false, loc.pathname + loc.search + withStateInHash(loc.hash, kept.entry, key));
+    }
+
+    /** Clears every entry kept for a sign-in that is past its time or cannot be read as one. */
+    private sweepKept(store: Pick<Storage, 'getItem' | 'removeItem' | 'key' | 'length'>, now: number): void {
+        try {
+            const keys: string[] = [];
+            for (let i = 0; i < store.length; i++) {
+                const k = store.key(i);
+                if (k !== null && k.startsWith(KEPT_PREFIX)) keys.push(k);
+            }
+            for (const k of keys) {
+                let at: unknown;
+                try {
+                    at = (JSON.parse(store.getItem(k) ?? 'null') as { at?: unknown } | null)?.at;
+                } catch {
+                    at = undefined;
+                }
+                if (!keptInTime(at, now)) store.removeItem(k);
+            }
+        } catch {
+            // (A store that refuses: what it holds goes when the tab closes.)
+        }
+    }
 
     private writeUrl = (): void => {
         this.urlPending = false;

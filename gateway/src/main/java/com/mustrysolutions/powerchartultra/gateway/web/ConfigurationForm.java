@@ -75,6 +75,7 @@ public final class ConfigurationForm {
         o.addProperty("historianProviders", String.join("\n", c.historianProviders()));
         o.addProperty("browseRoots", String.join("\n", c.browseRoots()));
         o.addProperty("excludedTagPaths", String.join("\n", c.excludedTagPaths()));
+        o.addProperty("hideTagsWithoutHistory", c.hideTagsWithoutHistory());
         o.addProperty("maxPens", c.maxPens());
         o.addProperty("maxRangeDays", c.maxRangeDays());
         o.addProperty("alarmJournal", c.alarmJournal());
@@ -110,7 +111,8 @@ public final class ConfigurationForm {
         return List.of(name, description, enabled);
     }
 
-    private static JsonObject field(String key, JsonObject p, Choices choices) {
+    /** One setting's field, from its property in the schema (package-private for the tests). */
+    static JsonObject field(String key, JsonObject p, Choices choices) {
         JsonObject form = p.getAsJsonObject("x-form");
         String fieldType = form.get("fieldType").getAsString();
         String label = form.get("label").getAsString();
@@ -138,11 +140,19 @@ public final class ConfigurationForm {
             f.add("settings", settings);
         }
         JsonObject y;
-        if ("CHECKBOX".equals(fieldType)) {
+        if ("switchChartStorage".equals(key)) {
             // (A confirmation, not a setting: only in the edit drawer, where it can confirm a change, and
             // always clear when it opens; see ConfigurationRules.tableChange.)
             f.addProperty("inputLabel", "Switch to the tables above in this Save; the saved charts stop showing.");
             f.addProperty("editOnly", true);
+            y = new JsonObject();
+            y.addProperty("type", "boolean");
+            y.addProperty("default", false);
+        } else if ("CHECKBOX".equals(fieldType)) {
+            // (The text beside the box is the setting's own: a checkbox added later gets none until it says its own.)
+            if ("hideTagsWithoutHistory".equals(key)) {
+                f.addProperty("inputLabel", "Leave tags without history out of the tag browser and search.");
+            }
             y = new JsonObject();
             y.addProperty("type", "boolean");
             y.addProperty("default", false);

@@ -44,6 +44,8 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * @param historianProviders historian providers pens may read from; empty: all
  * @param browseRoots tag paths the browser starts at and pens must be under, such as [default]Plant; empty: every tag provider but [System]
  * @param excludedTagPaths tag paths and their descendants to hide from the tag browser and disallow as pens
+ * @param hideTagsWithoutHistory the tag browser and search leave out tags that store no history; false: they show,
+ *     marked live, and chart live values only
  * @param maxPens most pens on one chart; null: {@link #UNSET_MAX_PENS}
  * @param maxRangeDays longest time range, in days; null: no limit
  * @param alarmJournal alarm journal for the alarm overlay; blank: no alarm overlay
@@ -125,6 +127,13 @@ public record ChartConfiguration(
         + "its descendants from browsing and pens, including inside a browse root.")
     List<String> excludedTagPaths,
 
+    @FormCategory(TAGS)
+    @Label("Hide Tags Without History")
+    @FormField(FormFieldType.CHECKBOX)
+    @Description("The tag browser and search leave out tags that store no history. Off: they are listed, marked "
+        + "live, and chart live values only while the chart is open. Pens already on a chart stay.")
+    boolean hideTagsWithoutHistory,
+
     @FormCategory(LIMITS)
     @Label("Maximum Pens")
     @FormField(FormFieldType.NUMBER)
@@ -198,14 +207,14 @@ public record ChartConfiguration(
                               Integer maxPens, Integer maxRangeDays, String alarmJournal, Integer maxExportPoints,
                               List<String> noteRoles, List<String> stateColors) {
         this(databaseConnection, tablePrefix, false, adminRole, saveRoles, shareRoles, historianProviders, browseRoots,
-            List.of(), maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
+            List.of(), false, maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
     }
 
     /** These settings with Switch Chart Storage clear, as they are kept. */
     public ChartConfiguration settled() {
         return !switchChartStorage ? this : new ChartConfiguration(databaseConnection, tablePrefix, false, adminRole,
-            saveRoles, shareRoles, historianProviders, browseRoots, excludedTagPaths, maxPens, maxRangeDays,
-            alarmJournal, maxExportPoints, noteRoles, stateColors);
+            saveRoles, shareRoles, historianProviders, browseRoots, excludedTagPaths, hideTagsWithoutHistory, maxPens,
+            maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
     }
 
     public static final ResourceType RESOURCE_TYPE =
@@ -293,7 +302,7 @@ public record ChartConfiguration(
     }
 
     public PathRules pathRules() {
-        return new PathRules(browseRoots, historianProviders, excludedTagPaths);
+        return new PathRules(browseRoots, historianProviders, excludedTagPaths, hideTagsWithoutHistory);
     }
 
     /** The longest range in milliseconds; no limit: Long.MAX_VALUE. */
