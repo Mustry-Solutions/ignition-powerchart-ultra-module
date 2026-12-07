@@ -187,7 +187,7 @@ test.describe('synchronised charts', () => {
         const picker = page.getByTestId('pcu-timerange');
         await expect(picker.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
         // The pan tool, then the first drag of the page: the range moves 20% back.
-        await tank.getByTestId('pcu-panmode').click();
+        await tank.getByTestId('pcu-tool-pan').click();
         const plot = (await tank.getByTestId('pcu-plot').boundingBox())!;
         await page.mouse.move(plot.x + plot.width * 0.4, plot.y + plot.height * 0.5);
         await page.mouse.down();
