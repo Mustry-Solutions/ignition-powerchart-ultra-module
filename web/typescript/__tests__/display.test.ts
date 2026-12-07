@@ -502,6 +502,42 @@ describe('x-traces and the pointer', () => {
             expect(withHover).toEqual(alone);
         }
     });
+
+    test('the hover trace between a pinned line and the edge still shows its values', () => {
+        // (Forum report, 2026-12-07: a pinned trace at x 311 with its values on its left, the pointer at
+        // x 415 near the right edge of a 530 px chart. Neither side between the pinned line and the
+        // edge had room for "10.3 (interpolated) FT09/Sts/PV", so the hover trace showed no values.)
+        const pinned = { x: 311, pinned: true, boxes: [{ top: 316, chars: 18, valueChars: 10 }, { top: 543, chars: 30, valueChars: 22 }] };
+        const hover = { x: 415, pinned: false, boxes: [{ top: 123, chars: 18, valueChars: 10 }, { top: 157, chars: 30, valueChars: 22 }] };
+        const [p, h] = placeTraces([pinned, hover], 530, 455, 50, 620);
+        expect(h.hidden).toBeFalsy();
+        const rects = (x: number, boxes: typeof hover.boxes, q: typeof h) => boxes.map((b) => {
+            const w = Math.min(q.maxWidth, Math.min(260, q.compact ? b.valueChars * 6 + 22 : b.chars * 6.6 + 34));
+            const x0 = q.left ? x - 8 - w : x + 8;
+            return { x0, x1: x0 + w, y0: b.top + q.dy, y1: b.top + q.dy + TRACE_BOX_H };
+        });
+        const mine = rects(hover.x, hover.boxes, h);
+        // Whole values, inside the chart, and clear of the pinned trace's values.
+        for (const r of mine) {
+            expect(r.x0).toBeGreaterThanOrEqual(0);
+            expect(r.x1).toBeLessThanOrEqual(530);
+            for (const q of rects(pinned.x, pinned.boxes, p)) {
+                expect(r.x0 < q.x1 && q.x0 < r.x1 && r.y0 < q.y1 && q.y0 < r.y1).toBe(false);
+            }
+        }
+        expect(mine.every((r, k) => r.x1 - r.x0 >= Math.min(260, (h.compact ? hover.boxes[k].valueChars * 6 + 22 : hover.boxes[k].chars * 6.6 + 34)))).toBe(true);
+        // The pinned trace keeps its place.
+        expect(p).toEqual(placeTraces([pinned], 530, 455, 50, 620)[0]);
+    });
+
+    test('the hover trace shows no values only where they would cover a pinned trace\'s', () => {
+        // Pinned values fill the rows the hover values would take, on both sides.
+        const wall = Array.from({ length: 12 }, (_, k) => ({ top: 60 + k * 22, chars: 70, valueChars: 60 }));
+        const left = { x: 300, pinned: true, boxes: wall };
+        const hover = { x: 330, pinned: false, boxes: [{ top: 150, chars: 30, valueChars: 22 }] };
+        const [, h] = placeTraces([left, hover], 640, 600, 50, 330);
+        expect(h.hidden).toBe(true);
+    });
 });
 
 describe('short trace times', () => {
