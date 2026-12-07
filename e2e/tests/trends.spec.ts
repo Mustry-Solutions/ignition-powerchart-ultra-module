@@ -1,5 +1,5 @@
 import { encodeStateForTest } from './state';
-import { expect, fromText, openChart, openTab, plots, preset, setRange, spanMs, test, toggleTag } from './helpers';
+import { expect, fromText, openChart, openTab, plots, preset, setRange, signIn, spanMs, test, toggleTag } from './helpers';
 
 test.describe('trend basics', () => {
     test('opens with raw history, units in the legend and a 24-hour time axis', async ({ page }) => {
@@ -63,6 +63,38 @@ test.describe('trend basics', () => {
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
         await page.getByTestId('pcu-live').click();
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
+    });
+
+    test('the drag tools are two buttons, the one in use pressed; a middle-button drag pans with either', async ({ page }) => {
+        await openChart(page);
+        const zoom = page.getByTestId('pcu-tool-zoom');
+        const pan = page.getByTestId('pcu-tool-pan');
+        await expect(zoom).toHaveAttribute('aria-pressed', 'true');
+        await expect(pan).toHaveAttribute('aria-pressed', 'false');
+        await pan.click();
+        await expect(pan).toHaveAttribute('aria-pressed', 'true');
+        await expect(zoom).toHaveAttribute('aria-pressed', 'false');
+        await zoom.click();
+        await expect(zoom).toHaveAttribute('aria-pressed', 'true');
+        // With box zoom in use, the middle button moves the time, keeps the span and pins no trace.
+        const span = await spanMs(page);
+        const before = await fromText(page);
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        await page.mouse.move(plot.x + plot.width * 0.4, plot.y + plot.height * 0.5);
+        await page.mouse.down({ button: 'middle' });
+        await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.5, { steps: 6 });
+        await page.mouse.up({ button: 'middle' });
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+        await expect.poll(() => fromText(page)).not.toBe(before);
+        expect(await spanMs(page)).toBe(span);
+        await expect(page.getByTestId('pcu-back')).toBeEnabled();
+        await expect(page.locator('.pcu-trace--pinned')).toHaveCount(0);
+        // A middle click without a drag changes nothing.
+        const after = await fromText(page);
+        await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5, { button: 'middle' });
+        await page.waitForTimeout(500);
+        expect(await fromText(page)).toBe(after);
+        await expect(page.locator('.pcu-trace--pinned')).toHaveCount(0);
     });
 
     test('wheel zoom changes the span, span lock keeps it', async ({ page }) => {
@@ -471,4 +503,32 @@ test('switching live off keeps what is on screen, without a history read', async
     await page.waitForTimeout(2000);
     expect(ops.filter((o) => o.at >= from).length).toBe(0);
     expect(await count()).toBeGreaterThanOrEqual(before);
+});
+
+test('Save says its name in white, in the light and the dark theme', async ({ page }) => {
+    await openChart(page);
+    await signIn(page, 'alice');
+    if (!page.url().includes('/trends')) await openChart(page);
+    await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+    const save = page.getByTestId('pcu-save');
+    await expect(save).toHaveClass(/pcu-btn--primary/);
+    await expect(save).toHaveCSS('color', 'rgb(255, 255, 255)');
+    // (Perspective's dark theme, loaded as a session's theme change loads it.)
+    await page.evaluate(() => {
+        const theme = document.querySelector<HTMLLinkElement>('link[href$="/themes/light.css"]');
+        if (theme) theme.href = theme.href.replace('/themes/light.css', '/themes/dark.css');
+    });
+    await expect(page.locator('link[href$="/themes/dark.css"]')).toHaveCount(1);
+    await expect(save).toHaveCSS('color', 'rgb(255, 255, 255)');
+});
+
+test('an unsaved chart built before signing in is still there after it', async ({ page }) => {
+    await openChart(page);
+    await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+    await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
+    // (Perspective's sign-in loads the page again without the address's fragment.)
+    await signIn(page, 'alice');
+    await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
+    await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
+    await expect(page.getByTestId('pcu-save')).toHaveClass(/pcu-btn--primary/);
 });
