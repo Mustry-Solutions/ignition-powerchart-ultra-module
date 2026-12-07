@@ -65,9 +65,14 @@
     &--on { background: #e6effb; border-color: #86b6ef; color: #184f95; }
     &--primary { background: var(--pcu-accent); border-color: var(--pcu-accent); color: #fff;
         &:hover:not(:disabled) { background: #256abf; } }
-    &--danger { background: var(--pcu-critical); border-color: var(--pcu-critical); color: #fff; }
+    &--danger { background: var(--pcu-critical); border-color: var(--pcu-critical); color: #fff;
+        &:hover:not(:disabled) { background: #b53131; } }
     &--wide { width: 100%; justify-content: center; margin-top: 10px; }
 }
+// (Above `.pcu button { color: inherit }`, which one class does not outweigh: the white of Save and
+// Delete, and a pressed button's ink.)
+.pcu .pcu-btn--primary, .pcu .pcu-btn--danger { color: #fff; }
+.pcu .pcu-btn--on { color: #184f95; }
 
 .pcu-icon {
     border: 0;
