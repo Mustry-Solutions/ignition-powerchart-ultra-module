@@ -14,7 +14,8 @@ A saved chart keeps its pens and their settings, the range (a relative range suc
 stays relative), plots, comparisons, pinned traces, chart notes and view options.
 
 You need to be signed in, and the gateway configuration may limit saving to some roles. A
-configuration without a database connection does not save charts.
+configuration without a database connection does not save charts. Built a chart before signing in?
+Sign in from the same browser tab within 10 minutes and the chart is still there, ready to save.
 
 ## The Charts tab
 

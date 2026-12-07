@@ -30,7 +30,8 @@ On the right, things that move through time:
 
 - **Back** (curved arrow): the previous range. Double-clicking the plot does the same.
 - **Reset**: the first range and automatic axes.
-- **Box zoom or pan**: what dragging on the plot does. Shift-drag does the other.
+- **Box zoom** and **Pan**: what dragging on the plot does, the one in use pressed. Shift-drag does the
+  other; a middle-button drag always pans.
 - **‹ Range ›**: the time picker, with back and forward by half the range.
 - **Zoom out** (magnifier) and **Live**. See [Time range and live](/guide/time/).
 
