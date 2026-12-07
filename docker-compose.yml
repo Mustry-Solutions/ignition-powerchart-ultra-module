@@ -1,5 +1,6 @@
 # Local development stack for PowerChart Ultra: a disposable Ignition 8.3 gateway (8.3.6 unless
-# IGNITION_VERSION names another release, such as 8.3.0 for the oldest supported one) and
+# IGNITION_VERSION names another release, such as 8.3.0 for the oldest supported one, or the
+# 2027 beta through ops/ignition-2027.env) and
 # PostgreSQL with TimescaleDB (saved charts, the bound-pen example table, the alarm journal,
 # and the "historian" database of the Mustry TimescaleDB historian when it is staged).
 #
@@ -68,8 +69,10 @@ services:
       ACCEPT_MODULE_CERTS: "com.mustrysolutions.timescaledb"
     volumes:
       - gateway-data:/usr/local/bin/ignition/data
-      # ops/deploy.sh stages the freshly built, dev-signed .modl here.
-      - ./ops/modules:/external-modules
+      # ops/deploy.sh stages the freshly built, dev-signed .modl here (a stack for another
+      # Ignition line has its own folder, GATEWAY_MODULES_DIR relative to this file:
+      # ops/ignition-2027.env).
+      - ./${GATEWAY_MODULES_DIR:-ops/modules}:/external-modules
       # The sample project: /trends and /trends/:chartId with the component, demo
       # tags, history backfill, a bound-pen example. Served as "powerchart".
       - ./sample/project:/usr/local/bin/ignition/data/projects/powerchart

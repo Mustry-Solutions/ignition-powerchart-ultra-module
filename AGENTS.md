@@ -24,6 +24,14 @@ packages match.
   (`module.xml` minimum 8.3.0); a platform API added in a later 8.3 release is
   reached by name and given a fallback (see `ConfigurationActions`). CI runs the
   e2e suite on 8.3.0, 8.3.3 and 8.3.6 and the gateway tests against the 8.3.6 SDK.
+- **Ignition 2027 beta:** a separate `.modl`, built from the same code against the
+  2027 SDK on Java 25 (`ops/ignition-2027.env` names the beta), because Ignition
+  gates modules on the year version. It ships only as a GitHub prerelease
+  `BETA for Ignition <sdk>` from a tag `vX.Y.Z-ignition<sdk>` (RELEASING.md). CI runs
+  the e2e suite on it as **E2E Ignition 2027 beta (advisory)**: never a required
+  check while 2027 is in beta, but the beta release reads it. The 8.3 build stays
+  the default and must not change for 2027; a 2027 API difference is reached by
+  name, as for 8.3 releases.
 
 ### Pens
 
@@ -169,10 +177,16 @@ ops/e2e.sh [--fresh|--no-deploy] [playwright args]   # Playwright suite (e2e/)
 # Another 8.3 release beside the dev stack: its own container names, volumes and ports.
 PCU_STACK=pcu830 COMPOSE_PROJECT_NAME=pcu830 IGNITION_VERSION=8.3.0 \
   GATEWAY_HTTP_PORT=9830 DB_PORT=5830 ops/e2e.sh --fresh
+# The Ignition 2027 beta beside it (gateway :9227, PostgreSQL :5427, ops/modules-2027/, JDK 25,
+# no TimescaleDB historian unless TSDB_MODL names its unsigned 2027 .modl): source the env file,
+# then any ops/ script.
+source ops/ignition-2027.env && ops/e2e.sh --fresh
+source ops/ignition-2027.env && TSDB_MODL=/path/to/its-2027.unsigned.modl PCU_TIMESCALE=required ops/e2e.sh --fresh
 ```
 
 JDK 17: `ops/lib.sh` uses `JAVA_HOME`, the macOS Temurin install or
-`~/.local/jdks/jdk-17*`. Demo users `alice`, `bob`, `carol` (password
+`~/.local/jdks/jdk-17*`, and gives Gradle every `~/.local/jdks/jdk-*` as a toolchain
+(JDK 25 for the 2027 build). Demo users `alice`, `bob`, `carol` (password
 `Trend-Demo-2026`), gateway admin `admin` / `password`. Sample project files are
 read at gateway start; regenerate views with `python3 sample/tools/gen_views.py`.
 Never call a change done on a green build alone: deploy it and look at it in a
@@ -293,8 +307,9 @@ Perspective session.
       a wide read of several aggregates, for lines and bars alike, made as one read, or on a gateway
       that orders their columns its own way (before 8.3.3 or a version not read,
       `aggregatesApart(Version)`, decided once and logged) one read per aggregate joined by time,
-      the Count last and a time without a Count row left out (`runAggregates`); there an empty
-      slice without a share of good after one that was not empty has what was held through it read
+      the Count last and a time without a Count row left out (`runAggregates`); there, and where the
+      historian gives a null share marked bad (2027), an empty slice without a share of good after one
+      that was not empty has what was held through it read
       from the end of the slice before in growing parts, newest slices first, at most
       `SETTLE_READS`, a failed read leaving the line as it is (`held`), within the stored values
       `settle` leaves of `SETTLE_LIMIT` (`RowBudget`).
@@ -1026,6 +1041,47 @@ Protocol:
   `ResourceAction.ValidationFailure`) arrived in 8.3.2; 8.3.0 and 8.3.1 have only
   `create`, `modify`, `copy` and `rename` taking a `ResourceAction`, which the
   `DefaultResourceActions` implement (checked in the SDK jars 8.3.0 to 8.3.6).
+  2027 (SDK 2027.2.0-beta3, checked in its jar) no longer has
+  `ResourceAction.ValidationFailure`: its validating actions answer
+  `Optional<ValidationErrors>` (`ValidationErrors.forMessage`, which 8.3.0 and 8.3.6 also
+  have, so its presence alone does not tell 2027: `ConfigurationActions` checks for the
+  validating actions first; checked in the SDK jars),
+  and the modify one is spelt `withValidatingModify`. The records they are given
+  (`CreateResources`, `CopyResource`, ...) are unchanged.
+- `DBTableSchema` looks a PostgreSQL table and its columns up with the schema pattern `""`
+  (the same code in the 8.3.6 and 2027.2.0-beta3 SDKs). The PostgreSQL JDBC driver reads it
+  as any schema in 42.7.2 (bundled with 8.3.6) and as none in 42.7.14 (bundled with
+  2027.2.0-beta3): there every existing table looks missing and `verifyAndUpdate` fails on
+  `CREATE TABLE` (measured on both drivers against the dev database, 2026-12-06).
+  `SchemaSetup` hands it a PostgreSQL connection whose metadata reads `""` as the connection's
+  own schema (`getSchema()`, escaped for LIKE; any schema only where it names none), so a table
+  of that name in another schema (such as `archive.pcu_chart`) is not taken for the module's.
+- A tall raw history read on 2027.2.0-beta3 fills the `quality` column from another column of
+  its query: a value stored bad came back with a good column, its own cell quality (the
+  value's entry in the writer's qualities) bad. `HistoryService.rowQuality` takes the worse of
+  the two (measured on the Core historian, 2026-12-06; 8.3 gives both alike).
+- The create wizard of the gateway library (`useMountExtensionPointForm`) on 2027 starts from
+  the form schema's defaults with the page's `formDefaults` and the values already in the form
+  merged over them, and keeps Create disabled while they fail the schema; 8.3.6 starts from the
+  page's defaults only. The gateway's defaults have the limits (`maxPens`, `maxRangeDays`,
+  `maxExportPoints`) null, which the schema refuses ("cannot be null"), so the page passes them
+  as empty text (`withEmptyLimits`; read in both `IgnitionGatewayLib.js` and measured,
+  2026-12-06).
+- On 2027 a toast covers the wizard's Create button, and behind the wizard the toasts are
+  hidden from role queries: the e2e closes them by `[aria-label="close-toast-button"]`. The
+  Duplicate dialog has the collection after the name, so its name is found by `name="name"`.
+- The 2027.2.0-beta3 Core historian gives no share of good (null, marked `Bad_Stale`) for a
+  slice with nothing stored, where 8.3.6 gives 0 when a bad value was held through it. That
+  slice is then one of `WideWriter.held`, told by the stored values (`HistoryService.held`), as
+  where shares may be missing (measured, 2026-12-06: a fault's bad sample late in a slice of
+  good ones read as a gap, not bad, in a month view 1400 px wide).
+- The 2027.2.0-beta3 Core historian marks every aggregate of a slice whose stored values are
+  all bad `Bad_Failure`, its Count too, beside a share of good weighed by time (measured,
+  2026-12-07: the fault's one bad sample, 45.8 s into a slice after a good value, gave mean,
+  minimum, maximum and Count `Bad_Failure` and a share of 0.033); 8.3.6 gives them good. Such a
+  slice is a gap from its start, so a range ending during a held fault ended up to a slice before
+  it. When it is the last slice, `HistoryService.badFrom` reads it raw and moves the gap to the
+  first of the bad values it ends on (its start where a bad value was held into it).
 - The file secret provider (`FileSecretProvider`) is in 8.3.6, 8.3.8 and 8.3.10,
   not in 8.3.0 to 8.3.4 (checked in the gateway jars of the Docker images; there is
   no 8.3.5 image): those only have the internal and remote providers, so the dev

@@ -4,6 +4,11 @@ name: Release
 # then publishes a GitHub Release with the signed .modl attached and the
 # matching CHANGELOG section as the notes. The tag drives the module version.
 #
+# A tag `vX.Y.Z-ignition<sdk>`, such as v1.1.2-ignition2027.2.0-beta3, instead
+# publishes a build for that Ignition beta as a GitHub PRERELEASE: built on that
+# SDK and Java 25, labelled BETA in its file and module names, and never marked
+# as the latest release. See RELEASING.md.
+#
 # Required repo secrets (Settings -> Secrets and variables -> Actions):
 #   SIGNING_KEYSTORE_B64       base64 of the signing keystore (.p12/.jks)
 #   SIGNING_CERT_B64           base64 of the certificate chain (.pem)
@@ -18,16 +23,18 @@ on:
       - 'v*'
   # Manual trigger to validate signing (and the whole build+sign path): it
   # never publishes, whatever it is given. It builds + signs and uploads the
-  # signed .modl as a workflow artifact. Only a pushed tag vX.Y.Z publishes.
+  # signed .modl as a workflow artifact. Only a pushed tag vX.Y.Z (or
+  # vX.Y.Z-ignition<beta sdk>) publishes.
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to stamp (build only, never published; no tag involved)'
+        description: 'Version to stamp: x.y.z, or x.y.z-ignition<beta sdk> (build only, never published; no tag involved)'
         default: '0.0.0-test'
         type: string
 
 permissions:
   contents: write   # create the release + upload the asset
+  checks: read      # the beta gate reads the 2027 job's result on the tagged commit
 
 jobs:
   release:
@@ -45,16 +52,27 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
+          # A build against an Ignition beta SDK: x.y.z-ignition<year>.<x>.<y>-beta<n>. It is
+          # stamped plain x.y.z, built on that SDK and Java 25, and published as a prerelease.
+          # Not x.y.z.<beta>: a fourth field sorts above the final x.y.z, so moving a gateway
+          # from the beta build to the final 2027 build of the same release would be a downgrade.
+          # The file and module names say BETA.
+          beta='^v?([0-9]+\.[0-9]+\.[0-9]+)-ignition([0-9]{4}\.[0-9]+\.[0-9]+-beta[0-9]+)$'
           if [ "$EVENT_NAME" = "push" ]; then
-            # Only a tag publishes, and only one that is exactly vX.Y.Z, the
-            # whole name: the release is created under this validated tag.
-            # Policy: plain x.y.z tags only. Ignition's module.xml version
-            # parser is numeric-only: a prerelease suffix (v0.4.0-beta.1)
-            # produces a .modl the gateway rejects at install (a class of
-            # failure the observability module shipped once). Bump the patch
-            # number instead.
-            if [ "$REF_TYPE" != "tag" ] || ! [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "::error::Only a pushed tag vX.Y.Z publishes ('$REF_TYPE' '$REF_NAME' is not one): prerelease suffixes break Ignition's numeric module version parser. Bump the patch number instead."
+            # Only a tag publishes, and only one that is exactly vX.Y.Z (or a beta build's
+            # vX.Y.Z-ignition<sdk>), the whole name: the release is created under this
+            # validated tag. Policy: plain x.y.z tags only otherwise. Ignition's module.xml
+            # version parser is numeric-only: a prerelease suffix (v0.4.0-beta.1) produces a
+            # .modl the gateway rejects at install (a class of failure the observability
+            # module shipped once). Bump the patch number instead.
+            if [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              release_version="${REF_NAME#v}"
+              sdk=""
+            elif [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" =~ $beta ]]; then
+              release_version="${BASH_REMATCH[1]}"
+              sdk="${BASH_REMATCH[2]}"
+            else
+              echo "::error::Only a pushed tag vX.Y.Z or vX.Y.Z-ignition<year>.<x>.<y>-beta<n> publishes ('$REF_TYPE' '$REF_NAME' is not one): prerelease suffixes break Ignition's numeric module version parser. Bump the patch number instead."
               exit 1
             fi
             echo "version=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
@@ -63,7 +81,13 @@ jobs:
           else
             # (Later steps paste the version into their scripts: only a version's own characters.)
             # (The whole value, not a line of it.)
-            if ! [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            if [[ "$INPUT_VERSION" =~ $beta ]]; then
+              release_version="${BASH_REMATCH[1]}"
+              sdk="${BASH_REMATCH[2]}"
+            elif [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              release_version="$INPUT_VERSION"
+              sdk=""
+            else
               echo "::error::Version '$INPUT_VERSION' is not x.y.z (or x.y.z-suffix for a dry run)."
               exit 1
             fi
@@ -71,12 +95,38 @@ jobs:
             # (A manual run builds only, whatever it is given.)
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
+          if [ -n "$sdk" ]; then
+            { echo "java=25"; echo "prerelease=true"; } >> "$GITHUB_OUTPUT"
+          else
+            { echo "java=17"; echo "prerelease=false"; } >> "$GITHUB_OUTPUT"
+          fi
+          { echo "release_version=$release_version"; echo "sdk=$sdk"; } >> "$GITHUB_OUTPUT"
 
-      - name: Set up JDK 17
+      # A normal release: one rising sequence of versions with the beta builds (the beta gate
+      # below checks the same). Otherwise the normal path is unchanged: CI on main stands behind it.
+      - name: Check the version is above every published release
+        if: ${{ steps.ver.outputs.prerelease == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ steps.ver.outputs.publish }}
+          RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
+        run: ops/check-release-version.sh "$RELEASE_VERSION" "$PUBLISH"
+
+      # Only the beta path: CI on main already stands behind a normal release.
+      - name: Check this commit tested this Ignition beta
+        if: ${{ steps.ver.outputs.prerelease == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK: ${{ steps.ver.outputs.sdk }}
+          PUBLISH: ${{ steps.ver.outputs.publish }}
+          RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
+        run: ops/check-beta-release.sh "$SDK" "$GITHUB_SHA" "$PUBLISH" "$RELEASE_VERSION"
+
+      - name: Set up the JDK
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ steps.ver.outputs.java }}
 
       - name: Cache Gradle
         uses: actions/cache@v6
@@ -107,12 +157,18 @@ jobs:
       - name: Build & sign the module
         env:
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: "false"
-          RELEASE_VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
+          SDK: ${{ steps.ver.outputs.sdk }}
+          JAVA_VERSION: ${{ steps.ver.outputs.java }}
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           SIGNING_CERT_ALIAS: ${{ secrets.SIGNING_CERT_ALIAS }}
           SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
         run: |
-          ./gradlew clean build --no-daemon --stacktrace \
+          target=()
+          if [ -n "$SDK" ]; then
+            target=(-PignitionSdk="$SDK" -PignitionJava="$JAVA_VERSION")
+          fi
+          ./gradlew clean build --no-daemon --stacktrace "${target[@]}" \
             -PreleaseVersion="$RELEASE_VERSION" \
             -Pignition.signing.keystoreFile="$RUNNER_TEMP/keystore.p12" \
             -Pignition.signing.keystorePassword="$SIGNING_KEYSTORE_PASSWORD" \
@@ -137,6 +193,28 @@ jobs:
             && echo "signature present (certificates.p7b + signatures.properties)" \
             || (echo "::error::.modl is not signed (missing certificates.p7b / signatures.properties)"; exit 1)
 
+      # A beta build must never reach a gateway looking like a normal release.
+      - name: Verify the beta labelling
+        if: ${{ steps.ver.outputs.prerelease == 'true' }}
+        env:
+          MODL_PATH: ${{ steps.modl.outputs.path }}
+          SDK: ${{ steps.ver.outputs.sdk }}
+          RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
+        run: |
+          case "$MODL_PATH" in
+            *"-ignition-$SDK.modl") ;;
+            *) echo "::error::$MODL_PATH does not carry the beta SDK in its file name"; exit 1 ;;
+          esac
+          xml="$(unzip -p "$MODL_PATH" module.xml)"
+          if ! grep -qF "(BETA for Ignition $SDK)" <<< "$xml"; then
+            echo "::error::module.xml does not name the module as a beta build"
+            exit 1
+          fi
+          if ! grep -qF "<version>$RELEASE_VERSION</version>" <<< "$xml"; then
+            echo "::error::module.xml does not carry the plain version $RELEASE_VERSION"
+            exit 1
+          fi
+
       # The sample project as a ZIP that the gateway's project import takes as it is: the example
       # views, without those only the e2e suite uses (ops/sample-zip.py).
       - name: Package the sample project
@@ -159,23 +237,43 @@ jobs:
             ${{ steps.sample.outputs.path }}
           if-no-files-found: error
 
+      # A beta build has fixed notes instead of a CHANGELOG section: it ships what main holds,
+      # for an Ignition version that is not released yet.
       - name: Extract release notes
         if: ${{ github.event_name == 'push' && steps.ver.outputs.publish == 'true' }}
-        run: python3 ops/changelog-notes.py "${{ steps.ver.outputs.version }}" > "$RUNNER_TEMP/notes.md"
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          SDK: ${{ steps.ver.outputs.sdk }}
+        run: |
+          if [ -n "$SDK" ]; then
+            sed "s/@SDK@/$SDK/g" ops/beta-release-notes.md > "$RUNNER_TEMP/notes.md"
+          else
+            python3 ops/changelog-notes.py "$VERSION" > "$RUNNER_TEMP/notes.md"
+          fi
 
       - name: Publish GitHub Release
         if: ${{ github.event_name == 'push' && steps.ver.outputs.publish == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
+          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
+          SDK: ${{ steps.ver.outputs.sdk }}
         run: |
+          title="v$VERSION"
+          kind=()
+          if [ "$PRERELEASE" = "true" ]; then
+            title="BETA for Ignition $SDK: $RELEASE_VERSION"
+            kind=(--prerelease --latest=false)
+          fi
           # Draft first, publish only once every asset attached: a failed
           # upload must never leave a half-public release. (Under the tag
           # the version step validated, never a branch's name.)
           gh release create "$TAG" \
-            --title "v${{ steps.ver.outputs.version }}" \
+            --title "$title" \
             --notes-file "$RUNNER_TEMP/notes.md" \
-            --draft \
+            --draft "${kind[@]}" \
             "${{ steps.modl.outputs.path }}" \
             "${{ steps.sample.outputs.path }}"
           gh release edit "$TAG" --draft=false

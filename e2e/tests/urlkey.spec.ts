@@ -365,13 +365,19 @@ test('a link\'s saved chart in the second chart stays, with its state, when that
     const roots = page.getByTestId('pcu-root');
     await expect(roots).toHaveCount(2, { timeout: 60_000 });
     const side = roots.nth(1);
+    // The title can show before the URL entry names the new saved chart: wait for an id other
+    // than the one the side chart had before this save.
     const save = async (title: string) => {
+        const before = entryOf(page.url(), 'side')?.chart;
         await side.getByTestId('pcu-save').click();
         await page.getByTestId('pcu-dialog-title').fill(title);
         await page.getByTestId('pcu-vis-private').check();
         await page.getByTestId('pcu-dialog-ok').click();
         await expect(side.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
-        await expect.poll(() => entryOf(page.url(), 'side')?.chart).toBeTruthy();
+        await expect.poll(() => {
+            const chart = entryOf(page.url(), 'side')?.chart;
+            return Boolean(chart) && chart !== before;
+        }).toBe(true);
         return String(entryOf(page.url(), 'side')!.chart);
     };
     // Two saved charts of the side chart's: A, and B over a day, then B changed to a week, not saved.

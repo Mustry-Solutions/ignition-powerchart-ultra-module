@@ -5,6 +5,18 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Builds for the Ignition 2027 beta.** Ignition 2027 does not load modules built
+  for 8.3, so a separate build against the 2027 beta SDK is published as a GitHub
+  prerelease named `BETA for Ignition <version>`, for testing the beta only. On
+  2027 the configuration checks use the platform's new way of refusing a
+  configuration, so a refusal reads the same as on 8.3, and the tables of a
+  configuration on PostgreSQL are found again after they were created (2027's
+  PostgreSQL driver hid them from the platform's table check), the gateway page's
+  Create Configuration button works, and a value stored with bad quality shows as
+  bad in raw history and in aggregated views.
+
 ### Fixed
 
 - **Aggregated lines and bars on Ignition 8.3.0.** On 8.3.0 a history read of

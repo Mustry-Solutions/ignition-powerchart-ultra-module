@@ -38,6 +38,13 @@ final class WideWriter extends HistoryService.Writer {
     final List<Long> held = new ArrayList<>();
     /** The row before was of an empty slice. */
     private boolean afterEmpty;
+    /**
+     * The start of the last slice drawn as a gap for its aggregates, not for having nothing stored
+     * (Long.MIN_VALUE: none): its gap may start later in it, at the bad value it ends on (see
+     * {@link HistoryService#badFrom}). Ignition 2027 marks every aggregate of a slice whose stored
+     * values are all bad, its Count too, {@code Bad_Failure} (2027.2.0-beta3, Core historian, measured).
+     */
+    long storedGap = Long.MIN_VALUE;
 
     /**
      * A slice [from, to) drawn as point {@code index} of the series, uncertain; {@code noShare}:
@@ -95,13 +102,16 @@ final class WideWriter extends HistoryService.Writer {
             // means the value held through the slice was bad: the gap starts (once). A share
             // that is itself marked bad is no share at all (the TimescaleDB historian gives 0,
             // Bad_Stale, for a slice with nothing in it): the line runs on, as raw data draws.
+            // A share not given (the 2027 Core historian gives none, Bad_Stale, where 8.3 gives
+            // 0) leaves what was held to the stored values, as where shares may be missing.
+            boolean noShare = row.length > 5 && row[5] == null && column(qualities, 5) == Series.BAD;
             if (out.size() > 0 && out.quality(out.size() - 1) != Series.BAD && row.length > 5
                     && row[5] instanceof Number pg && type.fraction(pg.doubleValue()) == 0.0
                     && column(qualities, 5) != Series.BAD) {
                 out.add(time(row[0]), null, null, null, Series.BAD);
-            } else if (sharesMayBeMissing && !wasEmpty && out.size() > 0 && out.quality(out.size() - 1) != Series.BAD
-                    && (row.length <= 5 || row[5] == null && (qualities == null || qualities.length <= 5
-                        || qualities[5] == null))) {
+            } else if (!wasEmpty && out.size() > 0 && out.quality(out.size() - 1) != Series.BAD
+                    && (noShare || sharesMayBeMissing && (row.length <= 5 || row[5] == null
+                        && (qualities == null || qualities.length <= 5 || qualities[5] == null)))) {
                 held.add(time(row[0]));
             }
             return;
@@ -133,6 +143,7 @@ final class WideWriter extends HistoryService.Writer {
             q = Series.BAD;
             lo = null;
             hi = null;
+            storedGap = t;
         }
         out.add(t, avg, lo, hi, q);
     }

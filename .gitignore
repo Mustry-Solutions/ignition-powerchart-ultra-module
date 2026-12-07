@@ -13,6 +13,8 @@ web/.gradle/
 
 # --- Staged module artifacts for the local dev gateway ---
 ops/modules/*.modl
+# (A stack for another Ignition line: ops/ignition-2027.env.)
+ops/modules-*/
 
 # --- Designer write-back noise in the bind-mounted sample project ---
 # The dev gateway saves these on its own; none carry project content we keep. (The session

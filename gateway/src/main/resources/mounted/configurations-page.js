@@ -1,5 +1,5 @@
 /*
- * PowerChart Ultra configurations (Services > PowerChart Ultra) for the 8.3 gateway web UI.
+ * PowerChart Ultra configurations (Services > PowerChart Ultra) for the 8.3 and 2027 gateway web UI.
  *
  * Nothing here draws a list or a form itself: the page puts the platform's own resource
  * components from @inductiveautomation/ignition-gateway-lib on the configuration resource
@@ -39,6 +39,18 @@ System.register(
       ],
       execute: function () {
         var h = React.createElement;
+        /**
+         * The create wizard's starting values with each limit as text, empty: no limit. The form
+         * schema refuses a null limit; the 2027 wizard checks its starting values against it, so
+         * with the gateway's null limits Create stayed disabled.
+         */
+        function withEmptyLimits(defaults) {
+          var config = Object.assign({}, defaults && defaults.config);
+          LIMITS.forEach(function (k) {
+            if (config[k] === null || config[k] === undefined) { config[k] = ""; }
+          });
+          return Object.assign({}, defaults, { config: config });
+        }
 
         /** A configuration as the form edits it: each list as text, one entry per line, Switch Chart Storage clear. */
         function asFormValues(values) {
@@ -210,6 +222,10 @@ System.register(
             return function () { live = false; };
           }, []);
 
+          var formDefaults = React.useMemo(function () {
+            return form ? withEmptyLimits(form.defaults) : null;
+          }, [form]);
+
           // (A field marked editOnly, Switch Chart Storage, is for the edit drawer only.)
           var CreateForm = React.useCallback(function (props) {
             return h(lib.GeneratedForm, Object.assign({}, props, {
@@ -276,7 +292,7 @@ System.register(
               columnDefs: COLUMNS,
               CreateForm: CreateForm,
               EditForm: EditForm,
-              formDefaults: form.defaults,
+              formDefaults: formDefaults,
               showMore: showMore,
               blankStateConfig: BLANK_STATE,
               defaultHiddenColumns: hidden,
