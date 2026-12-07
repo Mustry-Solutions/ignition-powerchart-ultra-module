@@ -60,6 +60,21 @@ class WideRowsTest {
     }
 
     @Test
+    void anEmptySliceWithNoShareGivenLeavesWhatWasHeldToTheStoredValues() {
+        // (2027 Core historian: nothing stored, no share of good, marked Bad_Stale.)
+        Series out = new Series(Series.Mode.AGGREGATED);
+        WideWriter w = new WideWriter(out, Long.MAX_VALUE);
+        QualityCode stale = QualityCode.Bad_Stale;
+        Object[] empty = {10L, null, null, null, 0L, null};
+        w.write(row(0, 1.0, 5, 1.0), new QualityCode[] {G, G, G, G, G, G});
+        w.write(empty, new QualityCode[] {G, stale, stale, stale, G, stale});
+        w.write(new Object[] {20L, null, null, null, 0L, null}, new QualityCode[] {G, stale, stale, stale, G, stale});
+        assertEquals(1, out.size());
+        // (Once: the first empty slice after stored values.)
+        assertEquals(java.util.List.of(10L), w.held);
+    }
+
+    @Test
     void aSliceWithAnyGoodSampleIsDrawnUncertainAndOnlyAZeroShareIsAGap() {
         // (One good reading among 4,000 on the TimescaleDB historian's percentage: 0.025 %.)
         Series out = new Series(Series.Mode.AGGREGATED);

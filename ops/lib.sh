@@ -6,7 +6,6 @@ set -euo pipefail
 # Resolve key paths relative to this file, so scripts work from any directory.
 OPS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${OPS_DIR}/.." && pwd)"
-MODULES_DIR="${OPS_DIR}/modules"
 
 # Local self-signed signing material for development (gitignored). On a fresh
 # gateway the certificate is accepted either once in the commissioning wizard
@@ -34,13 +33,20 @@ if [[ -z "${JAVA_HOME:-}" ]]; then
     fi
   done
 fi
+# A build for another Ignition line (ops/ignition-2027.env) only needs its JDK installed: Gradle
+# finds it as the toolchain while it runs on Java 17 (a macOS install on its own, one under
+# ~/.local/jdks through these paths).
+TOOLCHAIN_ARGS=()
+jdks="$(find "${HOME}/.local/jdks" -mindepth 1 -maxdepth 1 -name 'jdk-*' -type d 2>/dev/null | paste -sd, - || true)"
+[[ -z "${jdks}" ]] || TOOLCHAIN_ARGS=(-Porg.gradle.java.installations.paths="${jdks}")
+unset jdks
 
 # Settings already in the environment win over .env and .env.local, as they do for docker
 # compose: one checkout can then run a stack per Ignition release side by side, such as
 #   PCU_STACK=pcu830 COMPOSE_PROJECT_NAME=pcu830 IGNITION_VERSION=8.3.0 \
 #     GATEWAY_HTTP_PORT=9830 DB_PORT=5830 ops/setup.sh
 # (COMPOSE_PROJECT_NAME gives that stack its own volumes.)
-PCU_ENV_SET="$(export -p | grep -E '^(declare -x|export) (PCU_STACK|GATEWAY_HTTP_PORT|DB_PORT|IGNITION_VERSION|COMPOSE_PROJECT_NAME)=' || true)"
+PCU_ENV_SET="$(export -p | grep -E '^(declare -x|export) (PCU_STACK|GATEWAY_HTTP_PORT|DB_PORT|IGNITION_VERSION|COMPOSE_PROJECT_NAME|GATEWAY_MODULES_DIR)=' || true)"
 
 # Read host port overrides from .env (if present) so the printed URL matches compose.
 if [[ -f "${PROJECT_ROOT}/.env" ]]; then
@@ -55,6 +61,18 @@ if [[ -f "${PROJECT_ROOT}/.env.local" ]]; then
 fi
 eval "${PCU_ENV_SET}"
 GATEWAY_HTTP_PORT="${GATEWAY_HTTP_PORT:-9188}"
+# The folder the gateway loads modules from (docker-compose.yml): a stack for another Ignition line
+# has its own, so a build for one line never replaces the other's module. GATEWAY_MODULES_DIR is
+# relative to the repository root, as docker-compose.yml mounts it from there.
+if [[ "${GATEWAY_MODULES_DIR:-}" == /* ]]; then
+  echo "GATEWAY_MODULES_DIR must be relative to the repository root, such as ops/modules-2027 (got ${GATEWAY_MODULES_DIR})." >&2
+  exit 1
+fi
+MODULES_DIR="${PROJECT_ROOT}/${GATEWAY_MODULES_DIR:-ops/modules}"
+MODULES_REL="${MODULES_DIR#"${PROJECT_ROOT}/"}"
+# Exists before anything can bring the gateway up: Docker would create a missing bind-mount source
+# as root, and a build could not stage a module into it.
+mkdir -p "${MODULES_DIR}"
 # (Named after PCU_STACK, so a second checkout can run its own stack from its .env.local.)
 CONTAINER_NAME="${PCU_STACK:-pcu}-ignition"
 GATEWAY_URL="http://localhost:${GATEWAY_HTTP_PORT}"
@@ -114,13 +132,14 @@ ensure_dev_keystore() {
 
 # --- build & stage --------------------------------------------------------
 # Build the module (signed with the local dev cert) and copy the freshly built
-# .modl into ops/modules so the gateway can pick it up.
+# .modl into the modules folder (ops/modules) so the gateway can pick it up.
 build_and_stage_module() {
   ensure_dev_keystore
   info "Building and signing the module with Gradle (first build downloads dependencies)..."
   # `clean` so the signed .modl is produced fresh and never confused with a stale
   # unsigned artifact. This module is small, so a clean build is quick.
-  ( cd "${PROJECT_ROOT}" && ./gradlew clean build --console plain \
+  # (The `+` form keeps an empty array safe under `set -u` on macOS bash 3.2.)
+  ( cd "${PROJECT_ROOT}" && ./gradlew clean build --console plain ${TOOLCHAIN_ARGS[@]+"${TOOLCHAIN_ARGS[@]}"} \
       -Dorg.gradle.java.installations.auto-download=false \
       -Pignition.signing.keystoreFile="${KEYSTORE_FILE}" \
       -Pignition.signing.keystorePassword="${SIGNING_PASS}" \
@@ -140,7 +159,7 @@ build_and_stage_module() {
   # Clear old copies so only the current build is staged (the TimescaleDB historian stays).
   rm -f "${MODULES_DIR}"/PowerChart*.modl 2>/dev/null || true
   cp "${modl}" "${MODULES_DIR}/"
-  ok "Staged $(basename "${modl}") -> ops/modules/"
+  ok "Staged $(basename "${modl}") -> ${MODULES_REL}/"
 }
 
 # --- the Mustry TimescaleDB historian (second demo historian) ------------------------
@@ -152,6 +171,19 @@ TSDB_MODULE_DIR="${TSDB_MODULE_DIR:-${PROJECT_ROOT}/../timescaledb-historian-mod
 stage_tsdb_module() {
   local modl
   rm -f "${MODULES_DIR}"/TimescaleDB*.modl 2>/dev/null || true
+  # A ready unsigned .modl of the historian (TSDB_MODL), such as its build for Ignition 2027, is
+  # staged as it is, over PCU_TIMESCALE=off (ops/ignition-2027.env's default) and the checkout.
+  if [[ -n "${TSDB_MODL:-}" ]]; then
+    check_tsdb_modl "${TSDB_MODL}" || exit 1
+    cp "${TSDB_MODL}" "${MODULES_DIR}/TimescaleDB-Historian.modl"
+    ok "Staged the TimescaleDB historian (TSDB_MODL=${TSDB_MODL}) -> ${MODULES_REL}/"
+    return 0
+  fi
+  # (ops/ignition-2027.env: the historian's 8.3 build, which 2027 refuses, is not staged there.)
+  if [[ "${PCU_TIMESCALE:-}" == "off" ]]; then
+    warn "PCU_TIMESCALE=off: the TimescaleDB historian is not staged and the Timescale demo is skipped."
+    return 0
+  fi
   if [[ ! -d "${TSDB_MODULE_DIR}" ]]; then
     warn "No TimescaleDB historian checkout at ${TSDB_MODULE_DIR}: the Timescale demo is skipped."
     return 0
@@ -166,7 +198,35 @@ stage_tsdb_module() {
   fi
   mkdir -p "${MODULES_DIR}"
   cp "${modl}" "${MODULES_DIR}/TimescaleDB-Historian.modl"
-  ok "Staged the TimescaleDB historian ($(basename "${modl}")) -> ops/modules/"
+  ok "Staged the TimescaleDB historian ($(basename "${modl}")) -> ${MODULES_REL}/"
+}
+
+# Refuses a TSDB_MODL the stack cannot load: a missing file, one that is not the historian, a signed
+# one (accept_staged_module accepts only the dev certificate) or one built for another Ignition line
+# than the gateway's (IGNITION_VERSION, 8.3.6 unless set: its first field, 8 or the year).
+check_tsdb_modl() {
+  [[ -f "$1" ]] || { err "TSDB_MODL=$1: no such file."; return 1; }
+  python3 - "$1" "${IGNITION_VERSION:-8.3.6}" <<'PY' || return 1
+import re, sys, zipfile
+path, gateway = sys.argv[1], sys.argv[2]
+def fail(text):
+    print(f"✗ TSDB_MODL={path}: {text}", file=sys.stderr)
+    sys.exit(1)
+try:
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("module.xml").decode()
+        signed = any(n.lower() == "signatures.properties" for n in z.namelist())
+except (zipfile.BadZipFile, KeyError) as e:
+    fail(f"not an Ignition module ({e}).")
+module_id = re.search(r"<id>\s*([^<\s]+)\s*</id>", xml)
+if not module_id or module_id.group(1) != "com.mustrysolutions.timescaledb":
+    fail("not the Mustry TimescaleDB historian (module id com.mustrysolutions.timescaledb).")
+if signed:
+    fail("a signed build; give its unsigned build (*.unsigned.modl), which this stack accepts.")
+required = re.search(r"<requiredIgnitionVersion>\s*([^<\s]+)\s*</requiredIgnitionVersion>", xml)
+if required and re.match(r"\d", gateway) and required.group(1).split(".")[0] != gateway.split(".")[0]:
+    fail(f"built for Ignition {required.group(1)}, which a {gateway} gateway refuses.")
+PY
 }
 
 # --- wait for gateway -----------------------------------------------------
@@ -229,7 +289,7 @@ wait_for_modules_registry() {
 # built-in module). Requires python3 (same dependency as ops/schema-guard.sh).
 accept_staged_module() {
   local fingerprint tmp
-  [[ -n "$(find "${MODULES_DIR}" -maxdepth 1 -name '*.modl' | head -1)" ]] || { err "No staged .modl in ops/modules."; return 1; }
+  [[ -n "$(find "${MODULES_DIR}" -maxdepth 1 -name '*.modl' | head -1)" ]] || { err "No staged .modl in ${MODULES_REL}."; return 1; }
   fingerprint="$(openssl x509 -in "${CERT_FILE}" -noout -fingerprint -sha1 \
                    | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
   [[ -n "${fingerprint}" ]] || { err "Could not fingerprint ${CERT_FILE}."; return 1; }
