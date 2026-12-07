@@ -5,6 +5,8 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
 ### Added
 
 - **Builds for the Ignition 2027 beta.** Ignition 2027 does not load modules built
