@@ -73,6 +73,8 @@
 // Delete, and a pressed button's ink.)
 .pcu .pcu-btn--primary, .pcu .pcu-btn--danger { color: #fff; }
 .pcu .pcu-btn--on { color: #184f95; }
+// (Delete while it is being carried out: still white, but faded, as a disabled Save is lighter.)
+.pcu .pcu-btn--danger:disabled { opacity: 0.6; }
 
 .pcu-icon {
     border: 0;
