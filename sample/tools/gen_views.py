@@ -460,6 +460,42 @@ def pair_page():
                      "children": [header("PowerChart Ultra: two charts, each with its own urlKey"), bar, main, side]}}
 
 
+
+def listing_button(name, text, value):
+    """A button that sets the view's choice of listing tags without history (custom.hideTagsWithoutHistory) from the gateway."""
+    return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
+            "props": {"text": text, "style": {"fontSize": "13px"}},
+            "position": {"shrink": 0, "basis": "130px"},
+            "events": {"component": {"onActionPerformed": {"type": "script", "scope": "G", "config": {
+                "script": "\tself.view.custom.hideTagsWithoutHistory = %s" % value}}}}}
+
+
+def listing_page():
+    """A chart whose hideTagsWithoutHistory prop three buttons set (from the gateway, as a binding would):
+    null follows its configuration, true and false override it. Its configuration, listing (browse
+    root [default], where the demo's setup markers are memory tags without history), is made by the
+    e2e test that uses this page."""
+    current = ("if(isNull({view.custom.hideTagsWithoutHistory}), 'as the configuration',"
+               " if({view.custom.hideTagsWithoutHistory}, 'hidden', 'listed'))")
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "alignItems": "center",
+                     "style": {"gap": "8px", "padding": "6px 12px", "borderBottom": "1px solid #e0dfd9"}},
+           "children": [label("label", "Tags without history:"),
+                        listing_button("asConfiguration", "As configured", "None"),
+                        listing_button("hide", "Hide them", "True"),
+                        listing_button("list", "List them", "False"),
+                        label("current", binding={"type": "expr", "config": {"expression": current}})]}
+    c = chart({"configuration": "listing", "chartUrl": "", "newChartUrl": "", "urlState": False,
+               "hideTagsWithoutHistory": None,
+               "initial": {"pens": [], "span": "1h", "live": True, "stacked": False}}, chart_id=False)
+    c["propConfig"]["props.hideTagsWithoutHistory"] = {"binding": {
+        "type": "property", "config": {"path": "view.custom.hideTagsWithoutHistory"}}}
+    return {"custom": {"hideTagsWithoutHistory": None}, "params": {},
+            "props": {"defaultSize": {"width": 1280, "height": 760}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
+                     "children": [header("PowerChart Ultra: tags without history, per chart"), bar, c]}}
+
 # The Trends page's quick ranges: the built-in twelve, two more, and an integrator's own shifts
 # (see quickRanges in the README).
 TREND_RANGES = json.load(open(os.path.join(os.path.dirname(__file__), '..', '..', 'common', 'src', 'main', 'resources',
@@ -509,6 +545,7 @@ views = {
     "OwnRange": own_range_page(),
     "Pinned": pinned_page(),
     "Switch": switch_page(),
+    "Listing": listing_page(),
     "Pair": pair_page(),
     "Late": late_page(),
     "LongText": long_text_page(),
@@ -549,6 +586,7 @@ pages = {"pages": {
     "/pinned/:chartId": {"title": "Pinned trend", "viewPath": "Pinned"},
     "/switch": {"title": "Switching configuration", "viewPath": "Switch"},
     "/switch/:chartId": {"title": "Switching configuration", "viewPath": "Switch"},
+    "/listing": {"title": "Tags without history", "viewPath": "Listing"},
     "/pair": {"title": "Two charts, two keys", "viewPath": "Pair"},
     "/pair/:chartId": {"title": "Two charts, two keys", "viewPath": "Pair"},
     "/late": {"title": "Late chartId", "viewPath": "Late"},
