@@ -514,7 +514,6 @@ def pair_page():
                      "children": [header("PowerChart Ultra: two charts, each with its own urlKey"), bar, main, side]}}
 
 
-
 def listing_button(name, text, value):
     """A button that sets the view's choice of listing tags without history (custom.hideTagsWithoutHistory) from the gateway."""
     return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
@@ -548,7 +547,9 @@ def listing_page():
             "props": {"defaultSize": {"width": 1280, "height": 760}},
             "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
                      "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
-                     "children": [header("PowerChart Ultra: tags without history, per chart"), bar, c]}}
+                     "children": [header("PowerChart Ultra: tags without history, per chart (its configuration, listing,"
+                                         " exists only while its e2e test runs)"), bar, c]}}
+
 
 # The Trends page's quick ranges: the built-in twelve, two more, and an integrator's own shifts
 # (see quickRanges in the README).
