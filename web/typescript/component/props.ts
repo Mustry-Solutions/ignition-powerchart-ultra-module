@@ -44,9 +44,10 @@ export interface PowerChartProps {
     panel: { open: boolean; width: number };
     readOnly: boolean;
     /**
-     * Whether the tag browser and search leave out tags that store no history, for this chart:
-     * null follows the configuration, true or false overrides it either way (it changes only what
-     * is listed). Sent with browse and search; the gateway applies it.
+     * Whether the tag browser and search leave out tags that store no history, for this chart: true
+     * or false overrides the configuration either way (it changes only what is listed), any other
+     * value follows it. The gateway reads the prop itself and applies it; the browser only starts
+     * its tag tree and search again when it changes.
      */
     hideTagsWithoutHistory: boolean | null;
     /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
@@ -144,14 +145,9 @@ function readAll(tree: PropertyTree): PowerChartProps {
     };
 }
 
-/** The hideTagsWithoutHistory prop: true or false as set, anything else (null, unset) follows the configuration. */
+/** The hideTagsWithoutHistory prop: true or false as set, anything else (null, unset, text) follows the configuration. */
 function listingChoice(x: unknown): boolean | null {
     return typeof x === 'boolean' ? x : null;
-}
-
-/** What browse and search send of the chart's hideTagsWithoutHistory prop: nothing while it follows the configuration. */
-export function tagListing(p: Pick<PowerChartProps, 'hideTagsWithoutHistory'>): { hideTagsWithoutHistory?: boolean } {
-    return p.hideTagsWithoutHistory === null ? {} : { hideTagsWithoutHistory: p.hideTagsWithoutHistory };
 }
 
 /** A range prop as the chart can use it: from and to as text, start and end as finite numbers. */

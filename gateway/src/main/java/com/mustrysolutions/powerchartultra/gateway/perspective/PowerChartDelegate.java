@@ -125,6 +125,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      */
     private final ConfigSelection selection = new ConfigSelection();
     private PropertyTree.Subscription configSubscription;
+    /**
+     * Whether browse and search leave out tags without history, from the {@code hideTagsWithoutHistory}
+     * prop, followed as {@code configuration} is: a browser's write is not followed.
+     */
+    private final ListingChoice listing = new ListingChoice();
+    private PropertyTree.Subscription listingSubscription;
     /** What a request may do now (see {@link Authorization}): asked afresh before every answer and write. */
     private final Authorization authorization;
     /** How answers go out: a read's under the selection, a write's as made, a failure as told. */
@@ -181,6 +187,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             // (The value, not the event's json: a bound prop's json carries its quality and time too.)
             configSubscription = props.subscribe("configuration", Origin.allBut(Origin.Browser),
                 ev -> select(ConfigSelection.nameOf(Optional.ofNullable(ev.readValue()).map(QualifiedValue::getValue).orElse(null))));
+            listing.set(props.read("hideTagsWithoutHistory").map(QualifiedValue::getValue).orElse(null));
+            listingSubscription = props.subscribe("hideTagsWithoutHistory", Origin.allBut(Origin.Browser),
+                ev -> listing.set(Optional.ofNullable(ev.readValue()).map(QualifiedValue::getValue).orElse(null)));
         });
     }
 
@@ -212,9 +221,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (l != null) {
             l.stop();
         }
-        PropertyTree.Subscription sub = configSubscription;
-        if (sub != null) {
-            sub.unsubscribe();
+        for (PropertyTree.Subscription sub : new PropertyTree.Subscription[] {configSubscription, listingSubscription}) {
+            if (sub != null) {
+                sub.unsubscribe();
+            }
         }
         Runnable u = unfollow;
         if (u != null) {
@@ -471,12 +481,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         return switch (op) {
             case "init" -> init(r.selection());
-            // (The chart's hideTagsWithoutHistory prop comes with browse and search: it changes only
-            // what they list, never what the chart may read, so the browser may say it.)
-            case "browse" -> tagRequests.browse(authorization.tags(r).listing(bool(req, "hideTagsWithoutHistory")),
-                str(req, "path"), deadline);
-            case "search" -> tagRequests.search(authorization.tags(r).listing(bool(req, "hideTagsWithoutHistory")),
-                str(req, "query", ""), search, deadline);
+            // (With the chart's hideTagsWithoutHistory prop as the gateway follows it, never as a request says.)
+            case "browse" -> tagRequests.browse(authorization.tags(r), str(req, "path"), listing.current(), deadline);
+            case "search" -> tagRequests.search(authorization.tags(r), str(req, "query", ""), listing.current(), search,
+                deadline);
             case "tagInfo" -> tagRequests.tagInfo(authorization.tags(r), configuration(r).config().penLimit(),
                 strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false), deadline);
             case "export.start" -> exportStart(req, r);

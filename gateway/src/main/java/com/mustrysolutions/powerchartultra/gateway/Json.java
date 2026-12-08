@@ -38,12 +38,6 @@ public final class Json {
         return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, lng(o, key, dflt)));
     }
 
-    /** A boolean, or null when it is missing or not one. */
-    public static Boolean bool(JsonObject o, String key) {
-        JsonElement e = o == null ? null : o.get(key);
-        return e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isBoolean() ? e.getAsBoolean() : null;
-    }
-
     public static boolean bool(JsonObject o, String key, boolean dflt) {
         JsonElement e = o == null ? null : o.get(key);
         return e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isBoolean() ? e.getAsBoolean() : dflt;

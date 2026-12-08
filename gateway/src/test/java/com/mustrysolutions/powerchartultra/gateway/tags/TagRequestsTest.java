@@ -283,17 +283,35 @@ class TagRequestsTest {
         TagRequests.Rules hiding = () -> hides;
         TagRequests.Rules showing = () -> shows;
         // Not set: the configuration's.
-        assertEquals(List.of("Flow"), names(r.browse(hiding.listing(null), "[default]Plant", FAR)));
-        assertEquals(List.of("Flow", "Setpoint"), names(r.browse(showing.listing(null), "[default]Plant", FAR)));
+        assertEquals(List.of("Flow"), names(r.browse(hiding, "[default]Plant", null, FAR)));
+        assertEquals(List.of("Flow", "Setpoint"), names(r.browse(showing, "[default]Plant", null, FAR)));
         // Set: the chart's, either way.
-        assertEquals(List.of("Flow", "Setpoint"), names(r.browse(hiding.listing(false), "[default]Plant", FAR)));
-        assertEquals(List.of("Flow"), names(r.browse(showing.listing(true), "[default]Plant", FAR)));
+        assertEquals(List.of("Flow", "Setpoint"), names(r.browse(hiding, "[default]Plant", false, FAR)));
+        assertEquals(List.of("Flow"), names(r.browse(showing, "[default]Plant", true, FAR)));
         assertEquals(0, names(r.search(hiding, "setpoint", r.searchArrived(), FAR)).size());
-        assertTrue(names(r.search(hiding.listing(false), "setpoint", r.searchArrived(), FAR)).contains("Setpoint"));
-        assertEquals(0, names(r.search(showing.listing(true), "setpoint", r.searchArrived(), FAR)).size());
+        assertTrue(names(r.search(hiding, "setpoint", false, r.searchArrived(), FAR)).contains("Setpoint"));
+        assertEquals(0, names(r.search(showing, "setpoint", true, r.searchArrived(), FAR)).size());
         // Only what is listed: the roots in force when the answer goes out still decide.
-        assertThrows(SecurityException.class, () -> r.browse(changing(roots("[default]Plant"), roots("[default]Other"))
-            .listing(false), "[default]Plant", FAR));
+        assertThrows(SecurityException.class, () -> r.browse(changing(roots("[default]Plant"), roots("[default]Other")),
+            "[default]Plant", false, FAR));
+        // And the session's security levels: read under one, answered only while it still holds them.
+        AtomicInteger asked = new AtomicInteger();
+        TagRequests.Rules levelsChange = new TagRequests.Rules() {
+            @Override
+            public PathRules now() {
+                return hides;
+            }
+
+            @Override
+            public TagAccess.Clearance clearance() {
+                return asked.getAndIncrement() == 0 ? TagAccessTest.OPERATOR : TagAccessTest.ENGINEER;
+            }
+        };
+        Exception e = assertThrows(SecurityException.class, () -> r.browse(levelsChange, "[default]Plant", false, FAR));
+        assertTrue(e.getMessage().contains("security levels changed"), e.getMessage());
+        asked.set(0);
+        e = assertThrows(SecurityException.class, () -> r.search(levelsChange, "setpoint", false, r.searchArrived(), FAR));
+        assertTrue(e.getMessage().contains("security levels changed"), e.getMessage());
     }
 
     @Test
