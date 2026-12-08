@@ -131,7 +131,8 @@ public record ChartConfiguration(
     @Label("Hide Tags Without History")
     @FormField(FormFieldType.CHECKBOX)
     @Description("The tag browser and search leave out tags that store no history. Off: they are listed, marked "
-        + "live, and chart live values only while the chart is open. Pens already on a chart stay.")
+        + "live, and chart live values only while the chart is open. Pens already on a chart stay. A chart's "
+        + "hideTagsWithoutHistory prop, when true or false, overrides this for that chart.")
     boolean hideTagsWithoutHistory,
 
     @FormCategory(LIMITS)
