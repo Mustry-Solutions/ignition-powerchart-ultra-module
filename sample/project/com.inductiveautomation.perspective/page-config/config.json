@@ -76,6 +76,10 @@
       "title": "Switching configuration",
       "viewPath": "Switch"
     },
+    "/listing": {
+      "title": "Tags without history",
+      "viewPath": "Listing"
+    },
     "/pair": {
       "title": "Two charts, two keys",
       "viewPath": "Pair"

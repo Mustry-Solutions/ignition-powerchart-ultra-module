@@ -1,5 +1,6 @@
 import { encodeStateForTest } from './state';
-import { expect, openChart, openTab, test } from './helpers';
+import { Page } from '@playwright/test';
+import { editConfiguration, exclusive, expect, gatewayLogin, openChart, openTab, test } from './helpers';
 
 test('the browser starts at the configured root', async ({ page }) => {
     await openChart(page, '/restricted');
@@ -113,3 +114,79 @@ test('a configuration written from the browser is ignored', async ({ page }) => 
     await page.getByTestId('pcu-search').fill('');
     await expect(page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line2"]')).toHaveCount(0);
 });
+
+/** A call to the platform's resource API with the session's CSRF token, from a page signed in to the gateway. */
+async function resources(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+    return page.evaluate(async ({ method, path, body }) => {
+        const session = await fetch('/data/app/session').then((r) => r.json());
+        const r = await fetch(path, {
+            method,
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+    }, { method, path, body });
+}
+
+const CONFIGURATION = 'com.mustrysolutions.powerchartultra/configuration';
+
+/** Deletes the configuration of this name, if there is one. */
+async function deleteConfiguration(gateway: Page, name: string): Promise<void> {
+    const found = await resources(gateway, 'GET', `/data/api/v1/resources/find/${CONFIGURATION}/${name}`);
+    if (found.status === 200 && found.json?.signature) {
+        await resources(gateway, 'DELETE', `/data/api/v1/resources/${CONFIGURATION}/${name}/${found.json.signature}`);
+    }
+}
+
+// The sample's /listing page: three buttons set the chart's hideTagsWithoutHistory from the gateway,
+// as a binding would. Its configuration, listing, browses [default], where the demo's setup markers
+// are memory tags without history beside the PowerChartDemo folder.
+test('a chart\'s hideTagsWithoutHistory overrides its configuration\'s Hide Tags Without History, either way', async ({ page, browser }) =>
+    exclusive('listing-config', async () => {
+        const gateway = await browser.newPage();
+        await gatewayLogin(gateway);
+        await deleteConfiguration(gateway, 'listing');
+        expect((await resources(gateway, 'POST', `/data/api/v1/resources/${CONFIGURATION}`, [{ name: 'listing', enabled: true,
+            description: 'Made by the e2e test of hideTagsWithoutHistory',
+            config: { databaseConnection: '', tablePrefix: 'pcl_', browseRoots: ['[default]'], hideTagsWithoutHistory: true } }])).status)
+            .toBe(200);
+        try {
+            await openChart(page, '/listing');
+            await openTab(page, 'tags');
+            const marker = page.locator('[data-testid=pcu-tag][data-path="[default]_PowerChartDemoSetup"]');
+            const flow = page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
+            const choose = async (button: string, says: string) => {
+                await page.getByRole('button', { name: button, exact: true }).click();
+                await expect(page.getByText(says, { exact: true })).toBeVisible();
+            };
+            // What a search finds: the demo's tags with history every time, its markers only when listed.
+            // (Again until it shows the choice: a change of it starts the tree and search again, clearing the query.)
+            const search = (listed: boolean) => expect(async () => {
+                await page.getByTestId('pcu-search').fill('');
+                await page.getByTestId('pcu-search').fill('PowerChartDemo');
+                await expect(flow).toBeVisible({ timeout: 5000 });
+                await expect(marker).toHaveCount(listed ? 1 : 0, { timeout: 1000 });
+            }).toPass({ timeout: 30_000 });
+
+            // Not set: as the configuration, which hides them.
+            await expect(page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo"]')).toBeVisible();
+            await expect(marker).toHaveCount(0);
+            await search(false);
+            // False lists them where the configuration hides them, marked live.
+            await choose('List them', 'listed');
+            await expect(marker).toBeVisible();
+            await expect(marker.locator('.pcu-tree__flag')).toHaveText('live');
+            await search(true);
+            await choose('Hide them', 'hidden');
+            await search(false);
+            // The configuration lists them now: not set follows it, true still hides them.
+            await editConfiguration(gateway, 'listing', { hideTagsWithoutHistory: false });
+            await choose('As configured', 'as the configuration');
+            await search(true);
+            await choose('Hide them', 'hidden');
+            await search(false);
+        } finally {
+            await deleteConfiguration(gateway, 'listing');
+            await gateway.close();
+        }
+    }));
