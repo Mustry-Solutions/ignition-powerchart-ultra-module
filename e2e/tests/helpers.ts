@@ -207,6 +207,19 @@ export async function gatewayLogin(page: Page): Promise<void> {
     await page.waitForURL(/\/app\//);
 }
 
+/** A call to the platform's resource API with the session's CSRF token, from a page signed in to the gateway (gatewayLogin). */
+export async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+    return page.evaluate(async ({ method, path, body }) => {
+        const session = await fetch('/data/app/session').then((r) => r.json());
+        const r = await fetch(path, {
+            method,
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+    }, { method, path, body });
+}
+
 /**
  * Changes a configuration's settings through the platform's resource API, from a page signed in to
  * the gateway (gatewayLogin); answers its settings as they were, to put back.
