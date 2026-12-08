@@ -64,6 +64,28 @@ public final class TagRequests {
         default TagAccess.Clearance clearance() {
             return TagAccess.Clearance.NONE;
         }
+
+        /**
+         * These rules with the chart's own choice of whether browse and search leave out tags that
+         * store no history ({@link PathRules#hidingTagsWithoutHistory}); null: the configuration's.
+         */
+        default Rules listing(Boolean hideTagsWithoutHistory) {
+            if (hideTagsWithoutHistory == null) {
+                return this;
+            }
+            Rules rules = this;
+            return new Rules() {
+                @Override
+                public PathRules now() throws Exception {
+                    return rules.now().hidingTagsWithoutHistory(hideTagsWithoutHistory);
+                }
+
+                @Override
+                public TagAccess.Clearance clearance() {
+                    return rules.clearance();
+                }
+            };
+        }
     }
 
     private TagBrowser browser(PathRules rules, TagAccess.Clearance clearance) {
