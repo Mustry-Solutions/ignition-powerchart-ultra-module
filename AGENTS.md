@@ -375,7 +375,10 @@ Perspective session.
   - `tags/`:
     - `PathRules`: path rules (no `*`, `?` or `%` in a folder or tag name, `BAD_PART`), and whether
       the tag browser and search leave out tags without history (`hidesTagsWithoutHistory`, what
-      they list only; `TagInfoReader.History.listedBy`).
+      they list only; `TagInfoReader.History.listedBy`), the configuration's unless the chart's
+      `hideTagsWithoutHistory` prop says otherwise, either way (`hidingTagsWithoutHistory`: sent by
+      the browser with browse and search, as it is no permission, and applied through
+      `TagRequests.Rules.listing` to the rules each time they are asked).
     - `TagRequests`: browse, search with its deadline and tag info with the limits merge (a tag's
       historian there read from the tag now, `TagInfoReader.histories`, never the cache; the final
       permission pass of what browse and search collected, `stillReadable`).
@@ -731,7 +734,8 @@ Perspective session.
     moves `shown` on only once it comes (`shownChanged`), which closes the editors of the chart
     before (a calculated pen's draft too) and refuses their submits.
   - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
-    comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
+    comparison times the same copy while their JSON text is, `plainProp`; what browse and search
+    send of `hideTagsWithoutHistory`, nothing while it is null, `tagListing`), and whether it is drawn
     in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every
     prop a component holds with the view (8.3.6, `exportPropertyTreeForSave`).
   - `gateway.ts`: the browser end of the gateway delegate (requests, `series` and `live` events,
@@ -742,7 +746,7 @@ Perspective session.
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens and Charts
     tabs (a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
-    is open, whichever tab shows.
+    is open, whichever tab shows, and starts them again when `hideTagsWithoutHistory` changes.
   - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
     (what a search that found nothing says, `SearchNone`).
   - `TagTreeLoader.ts`: a plain class for what they hold (roots, folders read and open, the query
