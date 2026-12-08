@@ -1,5 +1,5 @@
 import { PropertyTree } from '@inductiveautomation/perspective-client';
-import { plainProp, readProps } from '../component/props';
+import { plainProp, readProps, tagListing } from '../component/props';
 
 /** A property tree as the props reducer reads it: every read a fresh plain copy, as Perspective's. */
 function tree(values: Record<string, unknown>) {
@@ -23,6 +23,27 @@ test('clean navigation and responsive delivery are opt-in props', () => {
     expect(readProps(t.tree)).toMatchObject({
         cleanNavigation: true, liveDelivery: 'responsive', readOnly: true, urlState: false
     });
+});
+
+test('hideTagsWithoutHistory follows the configuration until it is true or false, and only then goes with browse and search', () => {
+    // (A view from before the prop, and a new component's null: the configuration's.)
+    const t = tree({});
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBeNull();
+    expect(tagListing(readProps(t.tree))).toEqual({});
+    t.values.hideTagsWithoutHistory = null;
+    expect(tagListing(readProps(t.tree))).toEqual({});
+    // (Anything but a boolean is not a choice.)
+    t.values.hideTagsWithoutHistory = 'true';
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBeNull();
+    t.values.hideTagsWithoutHistory = true;
+    expect(tagListing(readProps(t.tree))).toEqual({ hideTagsWithoutHistory: true });
+    // False is a choice too: it lists what the configuration hides.
+    t.values.hideTagsWithoutHistory = false;
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBe(false);
+    expect(tagListing(readProps(t.tree))).toEqual({ hideTagsWithoutHistory: false });
+    // A clean display keeps it as set (it has no tag browser).
+    t.values.display = 'clean';
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBe(false);
 });
 
 describe('props read again on every change', () => {
