@@ -52,7 +52,7 @@ import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
 import { ChartOutput } from './ChartOutput';
 import { download, ExportCancelled, exportChart, ExportTooLarge, NothingStored } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
-import { inDesigner, PowerChartProps, readProps } from './props';
+import { inDesigner, PowerChartProps, readProps, tagListing } from './props';
 import { BoundRow, SidePanel, Tab } from './SidePanel';
 import { TagListing, TagNode } from './TagTreeLoader';
 import { noteFixed, noteRows, PenRow, penRows } from '../chart/penRows';
@@ -2287,8 +2287,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
                             onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false))}
-                            browse={(path) => this.request<TagListing>('browse', path ? { path } : {})}
-                            search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
+                            hideTagsWithoutHistory={p.hideTagsWithoutHistory}
+                            browse={(path) => this.request<TagListing>('browse', { ...(path ? { path } : {}), ...tagListing(p) })}
+                            search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query, ...tagListing(p) })}
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') void this.savedCharts.load(); }}
                             onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
                             signedIn={s.user.authenticated}

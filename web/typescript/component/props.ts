@@ -43,6 +43,12 @@ export interface PowerChartProps {
     compareTo: unknown;
     panel: { open: boolean; width: number };
     readOnly: boolean;
+    /**
+     * Whether the tag browser and search leave out tags that store no history, for this chart:
+     * null follows the configuration, true or false overrides it either way (it changes only what
+     * is listed). Sent with browse and search; the gateway applies it.
+     */
+    hideTagsWithoutHistory: boolean | null;
     /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
     display: 'full' | 'clean';
     cleanNavigation: boolean;
@@ -128,6 +134,7 @@ function readAll(tree: PropertyTree): PowerChartProps {
             width: typeof panel.width === 'number' && panel.width > 150 ? panel.width : 320
         },
         readOnly: tree.readBoolean('readOnly', false),
+        hideTagsWithoutHistory: listingChoice(tree.read('hideTagsWithoutHistory', null)),
         display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
         cleanNavigation: tree.readBoolean('cleanNavigation', false),
         liveDelivery: tree.readString('liveDelivery', 'batched') === 'responsive' ? 'responsive' : 'batched',
@@ -135,6 +142,16 @@ function readAll(tree: PropertyTree): PowerChartProps {
         range: rangeOf(plain(tree.read('range', {}))),
         quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined)))
     };
+}
+
+/** The hideTagsWithoutHistory prop: true or false as set, anything else (null, unset) follows the configuration. */
+function listingChoice(x: unknown): boolean | null {
+    return typeof x === 'boolean' ? x : null;
+}
+
+/** What browse and search send of the chart's hideTagsWithoutHistory prop: nothing while it follows the configuration. */
+export function tagListing(p: Pick<PowerChartProps, 'hideTagsWithoutHistory'>): { hideTagsWithoutHistory?: boolean } {
+    return p.hideTagsWithoutHistory === null ? {} : { hideTagsWithoutHistory: p.hideTagsWithoutHistory };
 }
 
 /** A range prop as the chart can use it: from and to as text, start and end as finite numbers. */
