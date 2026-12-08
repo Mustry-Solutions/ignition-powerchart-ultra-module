@@ -60,7 +60,10 @@ export interface SidePanelProps {
      * the tag tree and search start again, and answers asked before are not shown.
      */
     generation?: number;
-    /** The chart's hideTagsWithoutHistory prop (null: the configuration's): a change starts the tag tree and search again too. */
+    /**
+     * The chart's hideTagsWithoutHistory prop (null: the configuration's), which the gateway applies:
+     * a change starts the tag tree again and searches the query typed again.
+     */
     hideTagsWithoutHistory?: boolean | null;
     browse(path: string | null): Promise<TagListing>;
     search(query: string): Promise<{ items: TagNode[]; complete: boolean }>;
@@ -141,8 +144,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     componentDidUpdate(prev: SidePanelProps): void {
         this.readWidth();
-        // (Another configuration, or the chart's own choice of listing tags without history: the tag tree and search start again.)
-        if (prev.generation !== this.props.generation || prev.hideTagsWithoutHistory !== this.props.hideTagsWithoutHistory) this.tags.restart();
+        // (Another configuration: the tag tree and search start again. The chart's own choice of listing
+        // tags without history: the tree starts again, and the query typed is searched again.)
+        if (prev.generation !== this.props.generation) this.tags.restart();
+        else if (prev.hideTagsWithoutHistory !== this.props.hideTagsWithoutHistory) this.tags.restart(true);
     }
 
     componentWillUnmount(): void {
