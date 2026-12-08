@@ -261,6 +261,41 @@ class TagRequestsTest {
         assertEquals(0, r.search(historians("Core"), "flow", r.searchArrived(), FAR).getAsJsonArray("items").size());
     }
 
+    /** The names of what a browse or search answered. */
+    private static List<String> names(JsonObject answer) {
+        List<String> out = new ArrayList<>();
+        answer.getAsJsonArray("items").forEach(e -> out.add(e.getAsJsonObject().get("name").getAsString()));
+        return out;
+    }
+
+    @Test
+    void aChartsOwnChoiceOverridesWhetherBrowseAndSearchLeaveOutTagsWithoutHistoryEitherWay() throws Exception {
+        // (Flow stores history and Setpoint none, in every folder: the search finds them at the top too.)
+        for (String folder : List.of("[default]Plant/", "[default]")) {
+            tag(folder + "Flow", "Core");
+            values.put((folder + "Setpoint").toLowerCase(Locale.ROOT) + ".datatype", "Float8");
+            values.put((folder + "Setpoint").toLowerCase(Locale.ROOT) + ".historyenabled", false);
+        }
+        TagManager t = live(List.of(leaf("Flow"), leaf("Setpoint")));
+        TagRequests r = new TagRequests(t, () -> List.of("default"), new TagInfoReader(t));
+        PathRules hides = new PathRules(List.of(), List.of(), List.of(), true);
+        PathRules shows = new PathRules(List.of(), List.of(), List.of(), false);
+        TagRequests.Rules hiding = () -> hides;
+        TagRequests.Rules showing = () -> shows;
+        // Not set: the configuration's.
+        assertEquals(List.of("Flow"), names(r.browse(hiding.listing(null), "[default]Plant", FAR)));
+        assertEquals(List.of("Flow", "Setpoint"), names(r.browse(showing.listing(null), "[default]Plant", FAR)));
+        // Set: the chart's, either way.
+        assertEquals(List.of("Flow", "Setpoint"), names(r.browse(hiding.listing(false), "[default]Plant", FAR)));
+        assertEquals(List.of("Flow"), names(r.browse(showing.listing(true), "[default]Plant", FAR)));
+        assertEquals(0, names(r.search(hiding, "setpoint", r.searchArrived(), FAR)).size());
+        assertTrue(names(r.search(hiding.listing(false), "setpoint", r.searchArrived(), FAR)).contains("Setpoint"));
+        assertEquals(0, names(r.search(showing.listing(true), "setpoint", r.searchArrived(), FAR)).size());
+        // Only what is listed: the roots in force when the answer goes out still decide.
+        assertThrows(SecurityException.class, () -> r.browse(changing(roots("[default]Plant"), roots("[default]Other"))
+            .listing(false), "[default]Plant", FAR));
+    }
+
     @Test
     void aSearchOfAFolderCutAtItsLimitSaysItIsNotCompleteThoughNothingIsLeftToWalk() throws Exception {
         // (One flat folder with more tags than a search walks; the only match lies past the cut.)

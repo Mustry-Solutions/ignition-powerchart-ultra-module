@@ -471,8 +471,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         return switch (op) {
             case "init" -> init(r.selection());
-            case "browse" -> tagRequests.browse(authorization.tags(r), str(req, "path"), deadline);
-            case "search" -> tagRequests.search(authorization.tags(r), str(req, "query", ""), search, deadline);
+            // (The chart's hideTagsWithoutHistory prop comes with browse and search: it changes only
+            // what they list, never what the chart may read, so the browser may say it.)
+            case "browse" -> tagRequests.browse(authorization.tags(r).listing(bool(req, "hideTagsWithoutHistory")),
+                str(req, "path"), deadline);
+            case "search" -> tagRequests.search(authorization.tags(r).listing(bool(req, "hideTagsWithoutHistory")),
+                str(req, "query", ""), search, deadline);
             case "tagInfo" -> tagRequests.tagInfo(authorization.tags(r), configuration(r).config().penLimit(),
                 strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false), deadline);
             case "export.start" -> exportStart(req, r);

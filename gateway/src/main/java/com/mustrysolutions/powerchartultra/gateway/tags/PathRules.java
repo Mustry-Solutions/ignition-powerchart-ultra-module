@@ -94,12 +94,30 @@ public final class PathRules {
         this.hidesTagsWithoutHistory = hideTagsWithoutHistory;
     }
 
+    private PathRules(PathRules rules, boolean hideTagsWithoutHistory) {
+        this.excluded = rules.excluded;
+        this.restrictsRoots = rules.restrictsRoots;
+        this.roots = rules.roots;
+        this.historians = rules.historians;
+        this.hidesTagsWithoutHistory = hideTagsWithoutHistory;
+    }
+
     /**
      * Whether the tag browser and search leave out tags that store no history. Only what they list:
      * such a tag stays readable within the roots (a pen on a chart, a link, live values).
      */
     public boolean hidesTagsWithoutHistory() {
         return hidesTagsWithoutHistory;
+    }
+
+    /**
+     * These rules with a chart's own choice of whether the tag browser and search leave out tags
+     * that store no history (its {@code hideTagsWithoutHistory} prop); null: the configuration's.
+     * Either way, since it changes only what they list ({@link #hidesTagsWithoutHistory}); every
+     * other rule stays the configuration's.
+     */
+    public PathRules hidingTagsWithoutHistory(Boolean hide) {
+        return hide == null || hide == hidesTagsWithoutHistory ? this : new PathRules(this, hide);
     }
 
     public List<TagRef> roots() {
