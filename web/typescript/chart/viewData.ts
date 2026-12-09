@@ -88,7 +88,8 @@ const colorKey = (start: number) => String(Math.round(start));
  * further, by `movedStart`.
  */
 function keyOf(among: Capsule[], cap: Capsule, key: number): boolean {
-    if (Math.abs(key - cap.start) <= (cap.rough ?? 0) + 1) return true;
+    // (Within it, as a tick is: a start a finer read moved earlier.)
+    if (key >= cap.start - (cap.rough ?? 0) - 1 && key < cap.end) return true;
     const k = among.findIndex((c) => c.start === cap.start);
     return k > 0 && movedStart(key, among[k - 1].end, cap);
 }
@@ -417,8 +418,15 @@ export function viewTraces(traces: number[], scale: TimeScale): number[] {
 export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Brush[] | undefined {
     if (!brushes) return undefined;
     return brushes.map((b) => {
-        const a = xNear(scale, b.start);
-        const e = xNear(scale, b.end, -1);
+        let a = xNear(scale, b.start);
+        let e = xNear(scale, b.end, -1);
+        // (Capsule Time: a brush reaching from before a capsule into it starts where the capsules do,
+        // one reaching past a capsule's end ends with it.)
+        if (scale.kind === 'since') {
+            const into = scale.segments.find((g) => b.end > g.start && b.start < g.end);
+            if (a === null && e !== null && into && b.start < into.start) a = scale.min;
+            if (e === null && a !== null && into && b.end > into.end) e = scale.min + (into.end - into.start);
+        }
         // (One the view does not show stays in its place in the list, before the axis, so none is drawn for it.)
         return a !== null && e !== null && e > a ? { ...b, start: a, end: e } : { ...b, start: scale.min - 2, end: scale.min - 1 };
     });

@@ -302,7 +302,8 @@ export function emphasisedCompare(emphasis: string | null | undefined): number |
 
 /** A chart series that draws this comparison (a curve, a lane's strip or bars, of any pen). */
 export function isCompareSeries(id: string, index: number): boolean {
-    const m = /^(?:lane|bar)?cmp(\d*):/.exec(id);
+    // (A capsule's curve in Capsule Time too: "cap0:p1".)
+    const m = /^(?:(?:lane|bar)?cmp|cap)(\d*):/.exec(id);
     return !!m && (m[1] ? Number(m[1]) : 0) === index;
 }
 

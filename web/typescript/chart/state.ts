@@ -741,11 +741,14 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 const id = renamed.get(bare) ?? bare;
                 if (ids.has(id) && !found.some((f) => f.id === id)) found.push({ ref, id });
             }
-            const names = inputNames(found.map((f) => pens.find((x) => x.id === f.id)!));
-            found.forEach((f, k) => {
-                inputs.push({ pen: f.id, name: names[k] });
-                expr = expr.replace(/\{([^{}]*)\}/g, (all, r: string) => (r.trim() === f.ref ? `{${names[k]}}` : all));
-            });
+            const named = (names: string[]) => found.reduce((e, f, k) =>
+                e.replace(/\{([^{}]*)\}/g, (all, r: string) => (r.trim() === f.ref ? `{${names[k]}}` : all)), expr);
+            let names = inputNames(found.map((f) => pens.find((x) => x.id === f.id)!));
+            // (Tag names longer than the ids they replace can take it past what an expression may hold:
+            // short names then, which the editor can rename.)
+            if (named(names).length > MAX_EXPR) names = found.map((_, k) => `In${k + 1}`);
+            expr = named(names);
+            found.forEach((f, k) => inputs.push({ pen: f.id, name: names[k] }));
             if (inputs.length) {
                 p.inputs = inputs;
                 p.expr = expr;

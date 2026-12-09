@@ -134,6 +134,16 @@ describe('chart state', () => {
         expect(st.pens[1].inputs).toEqual([{ pen: 'p1', name: 'A' }]);
     });
 
+    test('a calculation saved before inputs had names, whose tag names would outgrow an expression, gets short names', () => {
+        const pens = Array.from({ length: 25 }, (_, i) => ({ id: `p${i + 1}`, path: `[x]Area/${'Long'.repeat(20)}${i + 1}` }));
+        const expr = `sum(${pens.map((p) => `{${p.id}}`).join(', ')})`;
+        const st = normalizeState({ pens: [...pens, { id: 'c1', kind: 'calc', expr }] }, 1e12);
+        const c = st.pens[25];
+        expect(c.inputs).toHaveLength(25);
+        expect(c.inputs![0].name).toBe('In1');
+        expect(c.expr).toBe(`sum(${pens.map((_, i) => `{In${i + 1}}`).join(', ')})`);
+    });
+
     test('a calculation keeps more inputs than the editor adds: one saved before inputs had names may use them', () => {
         const pens = Array.from({ length: 21 }, (_, i) => ({ id: `p${i + 1}`, path: `[x]T${i + 1}` }));
         const inputs = pens.map((p, i) => ({ pen: p.id, name: `T${i + 1}` }));

@@ -529,9 +529,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const otherView = !v || !pv || v.mode !== pv.mode || v.cond !== pv.cond || v.pick !== pv.pick;
         // (Its zooms go with it: a view shown again starts without them.)
         if (otherView && v !== pv) this.zoomBack = NO_ZOOM_BACK;
-        if (this.state.viewWindow && (otherView
-            || (chart.live ? chart.end - chart.start !== prevState.chart.end - prevState.chart.start
-                : chart.start !== prevState.chart.start || chart.end !== prevState.chart.end))) {
+        // (A live range moving with the clock, "Today so far" growing too, keeps it: it follows its real
+        // times below. Another range picked does not.)
+        const ex = chart.expr;
+        const pex = prevState.chart.expr;
+        const otherRange = chart.live && prevState.chart.live
+            ? ex?.from !== pex?.from || ex?.to !== pex?.to || (!ex && chart.end - chart.start !== prevState.chart.end - prevState.chart.start)
+            : chart.start !== prevState.chart.start || chart.end !== prevState.chart.end;
+        if (this.state.viewWindow && (otherView || otherRange)) {
             this.setState({ viewWindow: null });
         }
         const plan = this.viewPlan();
@@ -2017,6 +2022,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ chart: { ...c, view }, viewWindow: null });
     };
 
+    /** The conditions the View menu and the chart settings offer a view of: those with a period starting in the range, and the one on. */
+    private viewConditions(chart: ChartState): Array<{ id: string; name: string }> {
+        const data = this.penData();
+        return chart.pens.filter((x) => x.kind === 'cond' && (chart.view?.cond === x.id || viewable(data[x.id]?.capsules ?? []).length > 0))
+            .map((x) => ({ id: x.id, name: fullLabel(this.labelOf(x.id)) }));
+    }
+
     /** Capsule Time: a colour chosen for one capsule, or (null) its default again. */
     private onCapsuleColor = (start: number, color: string | null) => {
         const c = this.state.chart;
@@ -2529,7 +2541,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (In a view the traces and the pens' data are along its x, the part of it shown: as the desktop's.)
         const plan = this.viewPlan();
         const chart = this.shownChart(plan);
-        const at = readoutTrace(chart.traces, chart.start, chart.end, this.state.readoutPin);
+        // (The pin is kept in real time, so a view laid out anew keeps it on the same trace.)
+        const pin = this.state.readoutPin;
+        const at = readoutTrace(chart.traces, chart.start, chart.end, plan && pin !== undefined ? plan.scale.toX(pin) ?? undefined : pin);
+        const keep = (x: number | undefined) => (plan && x !== undefined ? plan.scale.toTime(x) ?? undefined : x);
         if (!at) return null;
         const rows = readoutRows(this.legendPens(pens, this.penData(), false), pens, at.t, this.readingContext());
         return (
@@ -2538,7 +2553,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 index={at.index} count={at.count} rows={rows} width={this.state.areaSize.w || this.state.size.w}
                 // (Its rows scroll within: the legend's room, at least the time and two rows.)
                 height={this.legendH > 0 ? Math.max(100, this.legendH) : Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
-                onPrev={() => this.setState({ readoutPin: at.step(-1) })} onNext={() => this.setState({ readoutPin: at.step(1) })}
+                onPrev={() => this.setState({ readoutPin: keep(at.step(-1)) })} onNext={() => this.setState({ readoutPin: keep(at.step(1)) })}
                 onClose={() => this.onRemoveTrace(at.t)} />
         );
     }
@@ -2657,7 +2672,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     autoStacked={this.optionCache?.autoStacked}
                     compare={real.compare} compareChip={compareChip(own)} compareCount={own.length}
                     otherCount={own.filter((c) => c.source !== 'preset').length}
-                    conditions={real.pens.filter((x) => x.kind === 'cond').map((x) => ({ id: x.id, name: fullLabel(this.labelOf(x.id)) }))}
+                    conditions={this.viewConditions(real)}
                     view={real.view ? { mode: real.view.mode, cond: real.view.cond } : null} onView={this.onView}
                     onOtherTimes={() => this.setState({ dialog: { kind: 'compare', gen: this.gens.shown }, dialogError: null })}
                     onSettings={() => this.setState({ dialog: { kind: 'settings', gen: this.gens.shown }, dialogError: null })}
@@ -2926,7 +2941,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 markers={chart.markers} band={chart.band} notes={s.showNotes} alarms={chart.alarms} alarmsAvailable={!!s.config?.alarms}
                 multiPin={s.multiPin} compare={chart.compare} compareCount={own.length}
                 otherCount={own.filter((c) => c.source !== 'preset').length}
-                conditions={chart.pens.filter((x) => x.kind === 'cond').map((x) => ({ id: x.id, name: fullLabel(this.labelOf(x.id)) }))}
+                conditions={this.viewConditions(chart)}
                 view={chart.view ? { mode: chart.view.mode, cond: chart.view.cond } : null} onView={this.onView}
                 onPlots={this.onPlots}
                 onMarkers={(m) => this.setState({ chart: { ...this.state.chart, markers: m } })}

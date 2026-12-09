@@ -209,6 +209,8 @@ describe('the pens as a view draws them', () => {
         const b = { start: T0 + 3 * H, end: T0 + 4 * H };
         const c = { start: T0 + 5 * H, end: T0 + 6 * H };
         expect(chosenColor({ [String(b.start)]: '#123456' }, [before, fine, b, c], c)).toBeUndefined();
+        // (Its start moved earlier by a finer read, the oldest too: the key within it is still its own.)
+        expect(chosenColor({ [String(fine.start + 60_000)]: '#654321' }, [fine], fine)).toBe('#654321');
         // (A capsule that is gone hands its colour to neither neighbour.)
         expect(chosenColor({ [String(b.start)]: '#123456' }, [before, fine, c], c)).toBeUndefined();
         // (Set under its start in whole ms, an older key of it replaced; null takes it away.)

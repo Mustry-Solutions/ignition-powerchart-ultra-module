@@ -286,7 +286,9 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
     const { s, held: held0, estimated: est0, stored, future, heldSince } = readAt(p, t, ctx);
     const pending = ctx.pending && !ctx.pen(p.id)?.bound;
     // (A point read from aggregated data is a bucket's average, and says so.)
-    const average = !pending && !!s && s.v !== null && fromAverages(p.data, s, ctx.lastReadEnd);
+    // (In a view, the sample's real time against the read's end.)
+    const average = !pending && !!s && s.v !== null && fromAverages(p.data, s.between ? { ...s, between: [realTime(s.between[0], ctx), realTime(s.between[1], ctx)] }
+        : { ...s, t: realTime(s.t, ctx) }, ctx.lastReadEnd);
     const held = held0 && !pending;
     const estimated = est0 && !pending;
     const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data'
