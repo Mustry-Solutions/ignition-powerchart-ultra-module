@@ -1519,12 +1519,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 ? `${caps.length} ${caps.length === 1 ? 'period' : 'periods'} in this range, true ${share}% of the time${caps.some((c) => c.open) ? ', the last still open' : ''}`
                 : 'Never true in this range.' };
         }
+        // (The points in the range on screen: data held from a wider read may reach past it.)
         let last = -1;
-        for (let i = d.t.length - 1; i >= 0; i--) if (d.q?.[i] !== 3 && d.v[i] !== null) { last = i; break; }
+        let count = 0;
+        for (let i = d.t.length - 1; i >= 0; i--) {
+            if (d.t[i] < chart.start || d.t[i] > chart.end) continue;
+            count++;
+            if (last < 0 && d.q?.[i] !== 3 && d.v[i] !== null) last = i;
+        }
         if (last < 0) return { ok: true, note: rough, text: 'No value in this range.' };
         const value = d.v[last];
         const shown = typeof value === 'number' ? formatNumber(value, pen.format) : String(value);
-        return { ok: true, note: rough, text: `${shown}${pen.unit ? ` ${pen.unit}` : ''} at ${formatLong(d.t[last], this.tz)}, ${d.t.length} ${d.t.length === 1 ? 'point' : 'points'}` };
+        return { ok: true, note: rough, text: `${shown}${pen.unit ? ` ${pen.unit}` : ''} at ${formatLong(d.t[last], this.tz)}, ${count} ${count === 1 ? 'point' : 'points'}` };
     }
 
     /** The unit a draft's expression gives from its inputs' units. */

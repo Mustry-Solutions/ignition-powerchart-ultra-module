@@ -423,7 +423,9 @@ export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Bru
         // (Capsule Time: a brush reaching from before a capsule into it starts where the capsules do,
         // one reaching past a capsule's end ends with it.)
         if (scale.kind === 'since') {
-            const into = [...scale.segments].reverse().find((g) => b.end > g.start && b.start < g.end);
+            // (The newest capsule only: the times x stands for.)
+            const newest = scale.segments[scale.segments.length - 1];
+            const into = newest && b.end > newest.start && b.start < newest.end ? newest : undefined;
             if (a === null && into && b.start < into.start) a = scale.min;
             if (e === null && into && b.end > into.end) e = scale.min + (into.end - into.start);
         }

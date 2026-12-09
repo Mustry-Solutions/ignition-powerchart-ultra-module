@@ -7,14 +7,14 @@ const none = { minMs: 0, bridgeMs: 0 };
 describe('a condition\'s periods (capsules)', () => {
     test('over raw data: from the point it turns true to the point it turns false', () => {
         const d: PenData = { mode: 'raw', t: [0, 10, 20, 30, 40], v: [0, 1, 1, 0, 1] };
-        expect(capsulesOf(d, none, 50)).toEqual([{ start: 10, end: 30 }, { start: 40, end: 50 }]);
+        expect(capsulesOf(d, none, 50)).toEqual([{ start: 10, end: 30 }, { start: 40, end: 50, after: true }]);
         // (Live, the last still true is open: it grows as values come.)
         expect(capsulesOf(d, none, 50, true)[1]).toEqual({ start: 40, end: 50, open: true });
     });
 
     test('bad values and gaps are no part of a period', () => {
         const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [1, 1, null, 1], q: [0, 2, GAP, 0] };
-        expect(capsulesOf(d, none, 40)).toEqual([{ start: 0, end: 10 }, { start: 30, end: 40 }]);
+        expect(capsulesOf(d, none, 40)).toEqual([{ start: 0, end: 10 }, { start: 30, end: 40, after: true }]);
     });
 
     test('gaps under the bridge are joined first, then periods under the minimum left out', () => {

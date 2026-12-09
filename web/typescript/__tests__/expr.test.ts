@@ -47,6 +47,12 @@ describe('the expression language (Ignition\'s, with trend functions)', () => {
         const pick = (ref: string) => (ref === 'Lab' ? lab : ref === 'None' ? none : a);
         expect(calculate('coalesce({Lab}, {Online})', pick).v[0]).toBe(a.v[0]);
         expect(calculate('coalesce({None}, {Online})', pick).v).toEqual(a.v);
+        // (Once it has a value, a gap of the fallback before the other starts is a gap.)
+        const online: PenData = { mode: 'raw', t: [0, 500, 3000], v: [1, null, 3] };
+        const late: PenData = { mode: 'raw', t: [2000], v: [9] };
+        const r = calculate('coalesce({Late}, {On})', (ref) => (ref === 'Late' ? late : online));
+        expect(r.t).toEqual([0, 500, 2000, 3000]);
+        expect(r.v).toEqual([1, null, 9, 9]);
         expect(Object.fromEntries([...FUNCTIONS.values()].map((f) => [f.name, f.from]))).toMatchObject({
             if: 'ignition', abs: 'ignition', min: 'ignition', max: 'ignition', round: 'ignition', floor: 'ignition', ceil: 'ignition',
             sqrt: 'ignition', pow: 'ignition', log: 'ignition', log10: 'ignition', exp: 'ignition', coalesce: 'ignition', isNull: 'ignition',

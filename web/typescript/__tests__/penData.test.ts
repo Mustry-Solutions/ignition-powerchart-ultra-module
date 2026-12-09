@@ -199,9 +199,15 @@ describe('the data a chart draws per pen', () => {
         // (An input known only to a cut: the period ends there, not open, whatever row follows.)
         const lag = { ...status, heldUntil: 25 };
         expect(evaluateCalcs(pens, { p1: { data: lag } }, facts(), { until: 50, from: 0, live: true }).k1.capsules)
-            .toEqual([{ start: 20, end: 25 }]);
+            .toEqual([{ start: 20, end: 25, after: true }]);
         // (One true past the range's end ends there.)
-        expect(evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 25, from: 0 }).k1.capsules).toEqual([{ start: 20, end: 25 }]);
+        expect(evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 25, from: 0 }).k1.capsules).toEqual([{ start: 20, end: 25, after: true }]);
+    });
+
+    test('a calculation from before 1.3 still calls a pen by the name the chart shows it with', () => {
+        const pens = [tag('p1', '[x]A', { name: 'Lab Flow' }), calc('c1', '{Lab Flow} * 60')];
+        const out = evaluateCalcs(pens, { p1: { data: raw([0, 10], [1, 2]) } }, facts());
+        expect(out.c1.data!.v).toEqual([60, 120]);
     });
 
     test('only the calculated pens asked for are worked out; each result is bounded before it is made', () => {

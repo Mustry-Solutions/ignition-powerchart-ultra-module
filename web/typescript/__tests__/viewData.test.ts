@@ -230,10 +230,14 @@ describe('the pens as a view draws them', () => {
         expect(viewPlan(since, [cut[0]], NOW, 1000, 'UTC')).toBeNull();
     });
 
-    test('Capsule Time: a brush over a whole capsule, from before it to after it, is that capsule', () => {
-        const plan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
+    test('Capsule Time: a brush over the newest capsule, from before it to after it, is that capsule; over an older one, hidden', () => {
+        const closed = caps.slice(0, 2);
+        const plan = viewPlan(since, closed, NOW, 1000, 'UTC')!;
         const [b] = viewBrushes([{ start: T0 + 4.9 * H, end: T0 + 6.1 * H }], plan.scale)!;
         expect(b).toEqual({ start: plan.scale.min, end: plan.scale.min + H });
+        // (x stands for the newest capsule's times: one over an older capsule would say them beside its numbers.)
+        const [old] = viewBrushes([{ start: T0 - 0.1 * H, end: T0 + 2.1 * H }], plan.scale)!;
+        expect(old.end).toBeLessThan(plan.scale.min);
     });
 
     test('a brush the view does not show is said by its own times; in Capsule Time its length is its one capsule\'s', () => {

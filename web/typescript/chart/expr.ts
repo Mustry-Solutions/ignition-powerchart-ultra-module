@@ -610,11 +610,11 @@ function elementwise(vals: Val[], f: (cells: Cell[], banded: boolean) => Cell, m
         series.forEach((s, k) => {
             while (at[k] + 1 < s.t.length && s.t[at[k] + 1] === now) at[k]++;
         });
-        // (A series not started yet has no value there: a point only where the result has one anyway,
-        // as coalesce's fallback before the first value it prefers.)
+        // (A series not started yet has no value there: no point until the result has one, as
+        // coalesce's fallback before the first value it prefers; from then on a gap as any.)
         const early = at.some((i) => i < 0);
         const c = f(vals.map((x, j) => (x.kind === 'const' ? cellOf(x, 0) : at[pos[j]] < 0 ? { v: null, q: GAP } : cellOf(x, at[pos[j]]))), banded);
-        if (early && c.v === null) continue;
+        if (early && c.v === null && !t.length) continue;
         t.push(now);
         v.push(c.v);
         q.push(c.v === null && c.q === GOOD ? BAD : c.q);

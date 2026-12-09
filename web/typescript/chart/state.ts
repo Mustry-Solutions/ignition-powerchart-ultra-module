@@ -754,8 +754,11 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 }
                 if (ids.has(id) && !found.some((f) => f.id === id)) found.push({ ref, id });
             }
-            const named = (names: string[]) => found.reduce((e, f, k) =>
-                e.replace(/\{([^{}]*)\}/g, (all, r: string) => (r.trim() === f.ref ? `{${names[k]}}` : all)), expr);
+            // (In one pass: a name given to one reference is never taken for another's.)
+            const named = (names: string[]) => expr.replace(/\{([^{}]*)\}/g, (all, r: string) => {
+                const k = found.findIndex((f) => f.ref === r.trim());
+                return k >= 0 ? `{${names[k]}}` : all;
+            });
             let names = inputNames(found.map((f) => pens.find((x) => x.id === f.id)!));
             // (Tag names longer than the ids they replace can take it past what an expression may hold:
             // short names then, which the editor can rename.)

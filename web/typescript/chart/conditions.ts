@@ -19,6 +19,8 @@ export interface Capsule {
     rough?: number;
     /** True since before the chart's range: its start is the range's, not when it began. */
     before?: true;
+    /** Still true where the range ends: its end is the range's, not when it ended. */
+    after?: true;
 }
 
 /**
@@ -102,7 +104,11 @@ export function capsulesOf(d: PenData, rules: ConditionRules, until: number, liv
             joined.push({ ...c });
         }
     }
-    return joined.filter((c) => c.end - c.start >= rules.minMs).map((c) => (live && c.end >= until ? { ...c, open: true } : c));
+    // (One true up to `until` with no row turning it false there: open on a live chart, else still
+    // true where the range ends, `after`.)
+    const ends = new Set(d.t);
+    return joined.filter((c) => c.end - c.start >= rules.minMs)
+        .map((c) => (c.end < until || ends.has(c.end) ? c : live ? { ...c, open: true } : { ...c, after: true }));
 }
 
 /**
@@ -122,7 +128,8 @@ export function capsuleSteps(caps: Capsule[], from: number): PenData {
             t.push(c.start);
             v.push(1);
         }
-        if (!c.open) {
+        // (One still true where the range or the data ends turns false nowhere in it.)
+        if (!c.open && !c.after) {
             t.push(c.end);
             v.push(0);
         }

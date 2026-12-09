@@ -235,7 +235,11 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
             let cut = Infinity;
             const raw = calculate(pen.expr ?? '', (ref) => {
                 const want = ref.trim().toLowerCase();
-                const input = (pen.inputs ?? []).find((i) => i.name.toLowerCase() === want);
+                // (A calculation from before 1.3 may still call a pen by a name only the chart knows as
+                // it shows, a binding's or a tag's friendly name: read as 1.2 read it, PenFacts.resolve.)
+                const legacy = (pen.inputs ?? []).some((i) => i.name.toLowerCase() === want) ? undefined : facts.resolve(pens, ref.trim());
+                const input = legacy && legacy.id !== pen.id ? { pen: legacy.id, name: ref.trim() }
+                    : (pen.inputs ?? []).find((i) => i.name.toLowerCase() === want);
                 if (!input) throw new ExprError(`No input is called {${ref}}: add it under Inputs, or correct the name.`);
                 if (!byId.has(input.pen)) throw new ExprError(`The pen of {${input.name}} is no longer on this chart: choose another for it.`);
                 const r = result[input.pen] ?? inputs[input.pen];
@@ -255,7 +259,8 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                     // when it was stored, which says nothing of when the period began. One true past
                     // the range's end ends there: the row after it is outside the range.)
                     .map((c) => (c.start < from || c.end > until
-                        ? { ...c, start: Math.max(c.start, from), end: Math.min(c.end, until), ...(c.start < from ? { before: true as const } : {}) } : c));
+                        ? { ...c, start: Math.max(c.start, from), end: Math.min(c.end, until), ...(c.start < from ? { before: true as const } : {}),
+                            ...(c.end > until ? { after: true as const } : {}) } : c));
                 const steps = capsuleSteps(capsules, data.t.length ? data.t[0] : until);
                 result[id] = { data: Number.isFinite(cut) ? { ...steps, heldUntil: cut } : steps, capsules };
                 made += steps.t.length;

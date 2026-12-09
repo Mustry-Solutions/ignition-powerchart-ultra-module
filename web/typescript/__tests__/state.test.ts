@@ -148,6 +148,13 @@ describe('chart state', () => {
         const st = normalizeState({ pens: [{ id: 'p1', path: '[x]Line1/Outlet flow', name: 'Line 1 outlet flow' }, { id: 'p2', path: '[x]Line2/Level' },
             { id: 'c1', kind: 'calc', expr: '{Line 1 outlet flow} - {level}' }] }, 1e12);
         expect(st.pens[2].inputs?.map((i) => i.pen)).toEqual(['p1', 'p2']);
+        // (A name given to one reference is never taken for another: {Inlet} becomes {Flow}, {Flow} {TotalFlow}.)
+        const swap = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow', name: 'Inlet' }, { id: 'p2', path: '[x]B/TotalFlow', name: 'Flow' },
+            { id: 'c1', kind: 'calc', expr: '{Inlet} - {Flow}' }] }, 1e12);
+        const [i1, i2] = swap.pens[2].inputs!;
+        expect(swap.pens[2].expr).toBe(`{${i1.name}} - {${i2.name}}`);
+        expect([i1.pen, i2.pen]).toEqual(['p1', 'p2']);
+        expect(i1.name).not.toBe(i2.name);
         const two = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow' }, { id: 'p2', path: '[x]B/Flow' },
             { id: 'c1', kind: 'calc', expr: '{Flow} * 2' }] }, 1e12);
         expect(two.pens[2].inputs).toBeUndefined();
