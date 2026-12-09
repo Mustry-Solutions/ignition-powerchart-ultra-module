@@ -5,6 +5,8 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-09
+
 ### Added
 
 - **Hide tags without history per chart.** The component's `hideTagsWithoutHistory` prop sets
