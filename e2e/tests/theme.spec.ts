@@ -86,7 +86,7 @@ test('a colour set in the component\'s style wins over the theme\'s, on the canv
     expect(await pixelsNear(page, '#2e2e2b')).toBeLessThan(20);
     expect(await styleOf(page, '.pcu-tab--on', 'border-bottom-color')).toBe('rgb(0, 160, 80)');
     // (The accent's shades are mixed from the accent set there.)
-    expect(await styleOf(page, '[data-testid=pcu-root]', '--pcu-accent-soft')).toMatch(/^color-mix\(in srgb, #00a050 25%, /);
+    expect(await styleOf(page, '[data-testid=pcu-root]', '--pcu-accent-soft')).toMatch(/^color-mix\(in srgb,\s*#00a050 25%,/);
     // The rest of the dark theme stays.
     expect(await styleOf(page, '[data-testid=pcu-root]', 'background-color')).toBe('rgb(26, 26, 25)');
     // The Time Range component takes the theme prop as well.
