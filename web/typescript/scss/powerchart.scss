@@ -1,9 +1,9 @@
 // PowerChart Ultra. Every colour is one of these custom properties, the chart's canvas too (read
 // by the component through chart/ink.ts), so the dark theme (`theme: "dark"`, class `pcu--dark`) is only
 // another set of values. They sit in :where(), which counts for nothing: a value set on the
-// component (its style, a style class, a stylesheet rule on `.pcu`) always wins, in either theme.
-// The README lists them (Themes and colours). Light: surface and ink from the validated reference
-// palette; status colours only for state (errors, bad quality, alarms).
+// component (its style, a style class, a stylesheet rule on `.pcu`) always wins over them, in either
+// theme. The README lists them (Themes and colours). Light: surface and ink from the validated
+// reference palette; status colours only for state (errors, bad quality, alarms).
 :where(.pcu) {
     // Surfaces, lines and text.
     --pcu-surface: #fcfcfb;
@@ -19,7 +19,8 @@
     --pcu-inverse-ink: #ffffff;
     --pcu-inverse-accent: #9cc3f5;
     --pcu-scrim: rgba(0, 0, 0, 0.28);
-    // Accent: primary buttons, focus, what is on or picked.
+    // Accent: primary buttons, focus, what is on or picked. Its shades below are derived from it
+    // where the browser can (the @supports block); these are for one that cannot.
     --pcu-accent: #2a78d6;
     --pcu-accent-hover: #256abf;
     --pcu-accent-soft: #e6effb;
@@ -64,22 +65,22 @@
     --pcu-inverse-accent: #1d5fb3;
     --pcu-scrim: rgba(0, 0, 0, 0.55);
     --pcu-accent: #2a78d6;
-    --pcu-accent-hover: #3d88e3;
-    --pcu-accent-soft: #1f3350;
-    --pcu-accent-line: #3f6ea8;
-    --pcu-accent-ink: #a9cbf7;
-    --pcu-accent-faint: #1b2838;
+    --pcu-accent-hover: #256bbe;
+    --pcu-accent-soft: #25384f;
+    --pcu-accent-line: #285a97;
+    --pcu-accent-ink: #a8c3e3;
+    --pcu-accent-faint: #242f3b;
     --pcu-on-fill: #ffffff;
-    --pcu-critical: #d9463f;
-    --pcu-critical-hover: #e5615a;
-    --pcu-critical-soft: #3b1f1e;
-    --pcu-critical-line: #74332f;
-    --pcu-critical-ink: #f28b82;
+    --pcu-critical: #c93c36;
+    --pcu-critical-hover: #af342f;
+    --pcu-critical-soft: #3e2725;
+    --pcu-critical-line: #76302c;
+    --pcu-critical-ink: #d98b87;
     --pcu-serious: #f18a59;
     --pcu-warning: #fbb315;
-    --pcu-warning-soft: #3a2f12;
-    --pcu-warning-line: #7a6224;
-    --pcu-warning-ink: #f2c766;
+    --pcu-warning-soft: #3d3420;
+    --pcu-warning-line: #795d1d;
+    --pcu-warning-ink: #f6c760;
     --pcu-good: #2cc48c;
     --pcu-limit-hi: #e0a526;
     --pcu-limit-hihi: #f07f4f;
@@ -89,6 +90,40 @@
     --pcu-star-ink: #f2c14e;
     --pcu-tree-provider: #9887ef;
     --pcu-tree-folder: #d9a400;
+}
+// The accent's, critical's and warning's shades from the colour itself, so setting
+// `--pcu-accent` alone recolours its hover, soft, line, ink and faint shades too. Each can still
+// be set on its own. (Declared on the same element as the colour, so they follow a value set there.)
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+    :where(.pcu) {
+        --pcu-accent-hover: color-mix(in srgb, var(--pcu-accent) 89%, #000000);
+        --pcu-accent-soft: color-mix(in srgb, var(--pcu-accent) 12%, var(--pcu-raised));
+        --pcu-accent-line: color-mix(in srgb, var(--pcu-accent) 55%, var(--pcu-raised));
+        --pcu-accent-ink: color-mix(in srgb, var(--pcu-accent) 68%, #000000);
+        --pcu-accent-faint: color-mix(in srgb, var(--pcu-accent) 8%, var(--pcu-raised));
+        --pcu-critical-hover: color-mix(in srgb, var(--pcu-critical) 87%, #000000);
+        --pcu-critical-soft: color-mix(in srgb, var(--pcu-critical) 10%, var(--pcu-raised));
+        --pcu-critical-line: color-mix(in srgb, var(--pcu-critical) 30%, var(--pcu-raised));
+        --pcu-critical-ink: color-mix(in srgb, var(--pcu-critical) 72%, #000000);
+        --pcu-warning-soft: color-mix(in srgb, var(--pcu-warning) 16%, var(--pcu-raised));
+        --pcu-warning-line: color-mix(in srgb, var(--pcu-warning) 70%, var(--pcu-raised));
+        --pcu-warning-ink: color-mix(in srgb, var(--pcu-warning) 42%, #000000);
+    }
+    // (On dark the pale shades lean to the ground less, and the inks to the light text.)
+    :where(.pcu.pcu--dark) {
+        --pcu-accent-hover: color-mix(in srgb, var(--pcu-accent) 89%, #000000);
+        --pcu-accent-soft: color-mix(in srgb, var(--pcu-accent) 25%, var(--pcu-raised));
+        --pcu-accent-line: color-mix(in srgb, var(--pcu-accent) 65%, var(--pcu-raised));
+        --pcu-accent-ink: color-mix(in srgb, var(--pcu-accent) 35%, var(--pcu-ink));
+        --pcu-accent-faint: color-mix(in srgb, var(--pcu-accent) 14%, var(--pcu-raised));
+        --pcu-critical-hover: color-mix(in srgb, var(--pcu-critical) 87%, #000000);
+        --pcu-critical-soft: color-mix(in srgb, var(--pcu-critical) 16%, var(--pcu-raised));
+        --pcu-critical-line: color-mix(in srgb, var(--pcu-critical) 50%, var(--pcu-raised));
+        --pcu-critical-ink: color-mix(in srgb, var(--pcu-critical) 55%, var(--pcu-ink));
+        --pcu-warning-soft: color-mix(in srgb, var(--pcu-warning) 12%, var(--pcu-raised));
+        --pcu-warning-line: color-mix(in srgb, var(--pcu-warning) 40%, var(--pcu-raised));
+        --pcu-warning-ink: color-mix(in srgb, var(--pcu-warning) 65%, var(--pcu-ink));
+    }
 }
 .pcu {
     position: relative;
@@ -485,8 +520,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-canvas__inner { position: relative; min-height: 100%; }
 .pcu-canvas__chart { position: absolute; inset: 0; }
 .pcu-canvas__overlay { position: absolute; inset: 0; touch-action: none; user-select: none; overflow: hidden; }
-.pcu-axis-handle { position: absolute; cursor: ns-resize; &:hover { background: color-mix(in srgb, var(--pcu-accent) 6%, transparent); } }
-.pcu-box { position: absolute; background: color-mix(in srgb, var(--pcu-accent) 12%, transparent); border-left: 1px solid var(--pcu-accent); border-right: 1px solid var(--pcu-accent); pointer-events: none; }
+.pcu-axis-handle { position: absolute; cursor: ns-resize; &:hover { background: rgba(42, 120, 214, 0.06); background: color-mix(in srgb, var(--pcu-accent) 6%, transparent); } }
+.pcu-box { position: absolute; background: rgba(42, 120, 214, 0.12); background: color-mix(in srgb, var(--pcu-accent) 12%, transparent); border-left: 1px solid var(--pcu-accent); border-right: 1px solid var(--pcu-accent); pointer-events: none; }
 
 .pcu-trace { position: absolute; inset: 0; pointer-events: none; }
 .pcu-trace__line { position: absolute; width: 0; border-left: 1px dashed var(--pcu-ink-2); }
@@ -514,7 +549,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     gap: 6px;
     height: 20px;
     padding: 0 6px;
-    background: color-mix(in srgb, var(--pcu-raised) 95%, transparent);
+    background: var(--pcu-raised); background: color-mix(in srgb, var(--pcu-raised) 95%, transparent);
     border: 1px solid var(--pcu-line);
     border-radius: 4px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -594,7 +629,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-toast__action { flex: 0 0 auto; border: 0; border-radius: 5px; background: transparent; color: var(--pcu-inverse-accent); font: inherit; font-weight: 600;
     padding: 4px 8px; min-height: 28px; cursor: pointer;
-    &:hover { background: color-mix(in srgb, var(--pcu-inverse-ink) 12%, transparent); }
+    &:hover { background: rgba(255, 255, 255, 0.12); background: color-mix(in srgb, var(--pcu-inverse-ink) 12%, transparent); }
     &:focus-visible { outline: 2px solid var(--pcu-inverse-accent); outline-offset: 1px; } }
 @media (pointer: coarse) { .pcu-toast__action { min-height: 40px; padding: 0 12px; } }
 
@@ -663,8 +698,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__zoom { width: 30px; justify-content: center; padding: 0; }
 .pcu-live { gap: 6px; }
 .pcu-live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pcu-ink-3); }
-.pcu-live--on .pcu-live__dot { background: var(--pcu-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pcu-good) 20%, transparent); animation: pcu-pulse 2s ease-in-out infinite; }
-@keyframes pcu-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--pcu-good) 8%, transparent); } }
+.pcu-live--on .pcu-live__dot { background: var(--pcu-good); box-shadow: 0 0 0 3px rgba(27, 175, 122, 0.2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pcu-good) 20%, transparent); animation: pcu-pulse 2s ease-in-out infinite; }
+@keyframes pcu-pulse { 50% { box-shadow: 0 0 0 5px rgba(27, 175, 122, 0.08); box-shadow: 0 0 0 5px color-mix(in srgb, var(--pcu-good) 8%, transparent); } }
 // ----- The time picker panel (TimePicker.tsx), after the Mustry range picker -----
 // Quick ranges beside From and To and a calendar of two months, or one; a sheet on a phone.
 .pcu-tp__panel {
@@ -753,13 +788,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &--today { box-shadow: inset 0 0 0 1px var(--pcu-accent); }
     &--future { color: var(--pcu-ink-3); }
     &--in, &--in:hover { border-radius: 0; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); }
-    &--preview, &--preview:hover { border-radius: 0; background: color-mix(in srgb, var(--pcu-accent) 7.3%, var(--pcu-raised));
-        box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pcu-accent) 26%, var(--pcu-raised)), inset 0 -1px 0 color-mix(in srgb, var(--pcu-accent) 26%, var(--pcu-raised)); }
+    &--preview, &--preview:hover { border-radius: 0; background: var(--pcu-accent-faint); background: color-mix(in srgb, var(--pcu-accent) 7.3%, var(--pcu-raised));
+        box-shadow: inset 0 1px 0 #c9dcf3, inset 0 -1px 0 #c9dcf3; box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pcu-accent) 26%, var(--pcu-raised)), inset 0 -1px 0 color-mix(in srgb, var(--pcu-accent) 26%, var(--pcu-raised)); }
     &--start, &--end, &--start:hover, &--end:hover { background: var(--pcu-accent); color: var(--pcu-on-fill); font-weight: 600; }
     &--start { border-radius: 6px 0 0 6px; }
     &--end { border-radius: 0 6px 6px 0; }
     &--start.pcu-tp__day--end { border-radius: 6px; }
-    &--off, &--off:hover { background: transparent; color: color-mix(in srgb, var(--pcu-ink-3) 50%, var(--pcu-raised)); cursor: not-allowed; } }
+    &--off, &--off:hover { background: transparent; color: #c9c7bf; color: color-mix(in srgb, var(--pcu-ink-3) 50%, var(--pcu-raised)); cursor: not-allowed; } }
 
 .pcu-tp__summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 29px; padding-top: 8px;
     border-top: 1px solid var(--pcu-surface-2); color: var(--pcu-ink-2); font-size: 12px;
@@ -868,10 +903,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tree__icon--folder { color: var(--pcu-tree-folder); }
 .pcu-tree__icon--tag { color: var(--pcu-ink-2); }
 .pcu-tree__tag--on { font-weight: 400; background: var(--pcu-accent-faint); .pcu-tree__name { font-weight: 600; } }
-.pcu-tree__tag--on:hover { background: color-mix(in srgb, var(--pcu-accent) 13%, var(--pcu-raised)) !important; }
+.pcu-tree__tag--on:hover { background: var(--pcu-accent-soft) !important; background: color-mix(in srgb, var(--pcu-accent) 13%, var(--pcu-raised)) !important; }
 .pcu-tree__help { margin: -4px 0 6px; }
 .pcu-tree-wrap { margin: 0 -4px; }
-.pcu-canvas-wrap--drop { outline: 2px dashed var(--pcu-accent); outline-offset: -4px; background: color-mix(in srgb, var(--pcu-accent) 4%, transparent); }
+.pcu-canvas-wrap--drop { outline: 2px dashed var(--pcu-accent); outline-offset: -4px; background: rgba(42, 120, 214, 0.04); background: color-mix(in srgb, var(--pcu-accent) 4%, transparent); }
 .pcu-plotgroup__units { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .pcu-tp--compact .pcu-tp__button { min-width: 0; max-width: 132px; }
 .pcu-toolbar--narrow .pcu-toolbar__row--tools { gap: 4px; flex-wrap: nowrap; }
@@ -917,9 +952,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     tbody tr { cursor: pointer; &:hover, &:focus-visible { background: var(--pcu-surface-2); outline: none; } } }
 .pcu-alarmlist__dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 
-.pcu-btn--primary:disabled { background: color-mix(in srgb, var(--pcu-accent) 40%, var(--pcu-raised)); border-color: color-mix(in srgb, var(--pcu-accent) 40%, var(--pcu-raised)); color: var(--pcu-on-fill); }
+.pcu-btn--primary:disabled { background: #a9c4e8; background: color-mix(in srgb, var(--pcu-accent) 40%, var(--pcu-raised)); border-color: #a9c4e8; border-color: color-mix(in srgb, var(--pcu-accent) 40%, var(--pcu-raised)); color: var(--pcu-on-fill); }
 @keyframes pcu-flash { 0%, 40% { background: var(--pcu-warning-soft); box-shadow: 0 0 0 2px var(--pcu-warning-line); } 100% { background: transparent; box-shadow: none; } }
-.pcu-trace-edge { position: absolute; z-index: 4; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: color-mix(in srgb, var(--pcu-inverse) 70%, transparent); color: var(--pcu-inverse-ink); pointer-events: auto; }
+.pcu-trace-edge { position: absolute; z-index: 4; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(11, 11, 11, 0.7); background: color-mix(in srgb, var(--pcu-inverse) 70%, transparent); color: var(--pcu-inverse-ink); pointer-events: auto; }
 @media (max-width: 640px) {
     // The alarm count first (always in view), its list a sheet within the screen, a card per alarm.
     .pcu-alarms-wrap { position: static; }
@@ -968,7 +1003,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-alarmlist__head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 8px;
     font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }
-.pcu .pcu-trace-edge { color: var(--pcu-inverse-ink); background: color-mix(in srgb, var(--pcu-inverse) 78%, transparent); } .pcu .pcu-trace-edge:hover { background: var(--pcu-inverse); color: var(--pcu-inverse-ink); }
+.pcu .pcu-trace-edge { color: var(--pcu-inverse-ink); background: rgba(11, 11, 11, 0.78); background: color-mix(in srgb, var(--pcu-inverse) 78%, transparent); } .pcu .pcu-trace-edge:hover { background: var(--pcu-inverse); color: var(--pcu-inverse-ink); }
 @media (max-width: 640px) {
     // Sheets keep their last row clear of a status dock in the page's bottom corner.
     .pcu-alarmlist, .pcu-menu__list { padding-bottom: 48px; }
@@ -1035,14 +1070,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 // The note hint above the flags, with a Cancel a finger can reach (Escape is not on a phone).
 .pcu-hint--note { z-index: 8; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
-.pcu-hint__cancel { pointer-events: auto; border: 1px solid color-mix(in srgb, var(--pcu-inverse-ink) 50%, transparent); background: transparent; color: var(--pcu-inverse-ink); border-radius: 4px;
-    padding: 2px 10px; min-height: 28px; cursor: pointer; font: inherit; &:hover { background: color-mix(in srgb, var(--pcu-inverse-ink) 15%, transparent); } }
+.pcu-hint__cancel { pointer-events: auto; border: 1px solid rgba(255, 255, 255, 0.5); border: 1px solid color-mix(in srgb, var(--pcu-inverse-ink) 50%, transparent); background: transparent; color: var(--pcu-inverse-ink); border-radius: 4px;
+    padding: 2px 10px; min-height: 28px; cursor: pointer; font: inherit; &:hover { background: rgba(255, 255, 255, 0.15); background: color-mix(in srgb, var(--pcu-inverse-ink) 15%, transparent); } }
 @media (max-width: 640px) {
     .pcu-tree__row { min-height: 36px; }
 }
 .pcu-notebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 8px 0; padding: 4px 4px 4px 10px;
     border-radius: 6px; background: var(--pcu-inverse); color: var(--pcu-inverse-ink); font-size: 12px;
-    .pcu-btn { background: transparent; color: var(--pcu-inverse-ink); border-color: color-mix(in srgb, var(--pcu-inverse-ink) 50%, transparent); } }
+    .pcu-btn { background: transparent; color: var(--pcu-inverse-ink); border-color: rgba(255, 255, 255, 0.5); border-color: color-mix(in srgb, var(--pcu-inverse-ink) 50%, transparent); } }
 @media (max-width: 640px) {
     // The calendar's days and month arrows as places to tap, like the rest of the picker.
     .pcu-cal__day { min-height: 36px; }
@@ -1283,7 +1318,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 
 // A pen's settings.
 .pcu-pened__who { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.pcu-pened__swatch { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 2px; border-radius: 3px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pcu-ink) 12%, transparent); }
+.pcu-pened__swatch { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 2px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pcu-ink) 12%, transparent); }
 .pcu-pened__text { display: grid; gap: 1px; min-width: 0; }
 .pcu-pened__name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .pcu-pened__src { font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
