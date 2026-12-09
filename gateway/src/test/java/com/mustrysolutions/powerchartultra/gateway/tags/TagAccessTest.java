@@ -172,15 +172,15 @@ class TagAccessTest {
         tag("[default]Plant/Flow", 110.0);
         TagManager tags = platform();
         TagRequests requests = new TagRequests(tags, () -> List.of("default"), new TagInfoReader(tags));
-        JsonArray bob = requests.browse(under(ENGINEER), "[default]Plant", Long.MAX_VALUE).getAsJsonArray("items");
+        JsonArray bob = requests.browse(under(ENGINEER), "[default]Plant", null, Long.MAX_VALUE).getAsJsonArray("items");
         assertFalse(bob.toString().contains("Dose"), bob.toString());
         assertTrue(bob.toString().contains("Flow"), bob.toString());
-        JsonArray alice = requests.browse(under(OPERATOR), "[default]Plant", Long.MAX_VALUE).getAsJsonArray("items");
+        JsonArray alice = requests.browse(under(OPERATOR), "[default]Plant", null, Long.MAX_VALUE).getAsJsonArray("items");
         assertTrue(alice.toString().contains("Dose"), alice.toString());
-        assertEquals(0, requests.search(under(ENGINEER), "dose", requests.searchArrived(), Long.MAX_VALUE).getAsJsonArray("items")
+        assertEquals(0, requests.search(under(ENGINEER), "dose", null, requests.searchArrived(), Long.MAX_VALUE).getAsJsonArray("items")
             .size());
         // (Every folder of this provider holds the same tags.)
-        assertFalse(requests.search(under(OPERATOR), "dose", requests.searchArrived(), Long.MAX_VALUE).getAsJsonArray("items")
+        assertFalse(requests.search(under(OPERATOR), "dose", null, requests.searchArrived(), Long.MAX_VALUE).getAsJsonArray("items")
             .isEmpty());
     }
 
@@ -222,7 +222,7 @@ class TagAccessTest {
                 return levels.getAndSet(ENGINEER);
             }
         };
-        assertThrows(SecurityException.class, () -> requests.browse(changing, "[default]Plant", Long.MAX_VALUE));
+        assertThrows(SecurityException.class, () -> requests.browse(changing, "[default]Plant", null, Long.MAX_VALUE));
     }
 
     // ----- a read is granted only when the provider verifiably answered under the session's levels -----

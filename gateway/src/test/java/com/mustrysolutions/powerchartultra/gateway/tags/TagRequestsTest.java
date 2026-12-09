@@ -49,23 +49,23 @@ class TagRequestsTest {
 
     @Test
     void aFolderBrowsedWhileTheRootsNarrowShowsOnlyWhatTheyAllowNow() throws Exception {
-        JsonArray all = requests.browse(changing(roots("[default]Plant"), roots("[default]Plant")), "[default]Plant", FAR)
+        JsonArray all = requests.browse(changing(roots("[default]Plant"), roots("[default]Plant")), "[default]Plant", null, FAR)
             .getAsJsonArray("items");
         assertEquals(12, all.size());
-        JsonArray now = requests.browse(changing(roots("[default]Plant"), roots("[default]Plant/Zone")), "[default]Plant", FAR)
+        JsonArray now = requests.browse(changing(roots("[default]Plant"), roots("[default]Plant/Zone")), "[default]Plant", null, FAR)
             .getAsJsonArray("items");
         assertEquals(1, now.size(), now.toString());
         assertEquals("[default]Plant/Zone", now.get(0).getAsJsonObject().get("path").getAsString());
         assertThrows(SecurityException.class, () -> requests.browse(changing(roots("[default]Plant"),
-            roots("[default]Other")), "[default]Plant", FAR));
+            roots("[default]Other")), "[default]Plant", null, FAR));
     }
 
     @Test
     void aSearchWhileTheRootsChangeFindsOnlyWhatTheyAllowNow() throws Exception {
         // (Every folder of this provider holds the same ten tags.)
-        assertTrue(requests.search(changing(roots("[default]Plant"), roots("[default]Plant")), "tag",
+        assertTrue(requests.search(changing(roots("[default]Plant"), roots("[default]Plant")), "tag", null,
             requests.searchArrived(), FAR).getAsJsonArray("items").size() >= 10);
-        assertEquals(0, requests.search(changing(roots("[default]Plant"), roots("[default]Other")), "tag",
+        assertEquals(0, requests.search(changing(roots("[default]Plant"), roots("[default]Other")), "tag", null,
             requests.searchArrived(), FAR).getAsJsonArray("items").size());
     }
 
@@ -225,7 +225,7 @@ class TagRequestsTest {
         assertEquals("forbidden", refused.get("error").getAsString(), refused.toString());
         assertTrue(refused.get("message").getAsString().contains("cannot be read"), refused.toString());
         assertTrue(reads.stream().noneMatch(k -> k.endsWith(".alarms")), "its alarms were not read: " + reads);
-        assertEquals(0, r.browse(historians("Core"), "[default]Plant", FAR).getAsJsonArray("items").size());
+        assertEquals(0, r.browse(historians("Core"), "[default]Plant", null, FAR).getAsJsonArray("items").size());
         // (No historians named: nothing to establish, its info and limits go out.)
         JsonObject open = liveRequests().tagInfo(historians(), 20, List.of("[default]Plant/Flow"),
             List.of("[default]Plant/Flow"), true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
@@ -253,12 +253,12 @@ class TagRequestsTest {
         tag("[default]Plant/Flow", "Core");
         tag("[default]Flow", "Core");
         TagRequests r = liveRequests();
-        assertEquals(1, r.browse(historians("Core"), "[default]Plant", FAR).getAsJsonArray("items").size());
-        assertTrue(r.search(historians("Core"), "flow", r.searchArrived(), FAR).getAsJsonArray("items").size() > 0);
+        assertEquals(1, r.browse(historians("Core"), "[default]Plant", null, FAR).getAsJsonArray("items").size());
+        assertTrue(r.search(historians("Core"), "flow", null, r.searchArrived(), FAR).getAsJsonArray("items").size() > 0);
         historian("[default]Plant/Flow", "Other");
         historian("[default]Flow", "Other");
-        assertEquals(0, r.browse(historians("Core"), "[default]Plant", FAR).getAsJsonArray("items").size());
-        assertEquals(0, r.search(historians("Core"), "flow", r.searchArrived(), FAR).getAsJsonArray("items").size());
+        assertEquals(0, r.browse(historians("Core"), "[default]Plant", null, FAR).getAsJsonArray("items").size());
+        assertEquals(0, r.search(historians("Core"), "flow", null, r.searchArrived(), FAR).getAsJsonArray("items").size());
     }
 
     /** The names of what a browse or search answered. */
@@ -288,7 +288,7 @@ class TagRequestsTest {
         // Set: the chart's, either way.
         assertEquals(List.of("Flow", "Setpoint"), names(r.browse(hiding, "[default]Plant", false, FAR)));
         assertEquals(List.of("Flow"), names(r.browse(showing, "[default]Plant", true, FAR)));
-        assertEquals(0, names(r.search(hiding, "setpoint", r.searchArrived(), FAR)).size());
+        assertEquals(0, names(r.search(hiding, "setpoint", null, r.searchArrived(), FAR)).size());
         assertTrue(names(r.search(hiding, "setpoint", false, r.searchArrived(), FAR)).contains("Setpoint"));
         assertEquals(0, names(r.search(showing, "setpoint", true, r.searchArrived(), FAR)).size());
         // Only what is listed: the roots in force when the answer goes out still decide.
@@ -324,7 +324,7 @@ class TagRequestsTest {
         kids.add(leaf("Zz_Match"));
         TagManager t = live(kids);
         TagRequests r = new TagRequests(t, () -> List.of("default"), new TagInfoReader(t));
-        JsonObject out = r.search(historians(), "match", r.searchArrived(), FAR);
+        JsonObject out = r.search(historians(), "match", null, r.searchArrived(), FAR);
         assertEquals(0, out.getAsJsonArray("items").size());
         assertTrue(!out.get("complete").getAsBoolean(), out.get("complete").toString());
     }
@@ -335,21 +335,21 @@ class TagRequestsTest {
         tag("[default]Plant/Flow", "Core");
         tag("[default]Flow", "Core");
         TagRequests r = liveRequests();
-        assertEquals(1, r.browse(historians(), "[default]Plant", FAR).getAsJsonArray("items").size());
-        assertTrue(r.search(historians(), "flow", r.searchArrived(), FAR).getAsJsonArray("items").size() > 0);
+        assertEquals(1, r.browse(historians(), "[default]Plant", null, FAR).getAsJsonArray("items").size());
+        assertTrue(r.search(historians(), "flow", null, r.searchArrived(), FAR).getAsJsonArray("items").size() > 0);
         // Its read permissions are tightened while its history settings are read: after the browser
         // checked it, before its path and settings go out.
         onHistory = () -> {
             denied.add("[default]plant/flow");
             denied.add("[default]flow");
         };
-        assertEquals(0, r.browse(historians(), "[default]Plant", FAR).getAsJsonArray("items").size());
+        assertEquals(0, r.browse(historians(), "[default]Plant", null, FAR).getAsJsonArray("items").size());
         denied.clear();
-        assertEquals(0, r.search(historians(), "flow", r.searchArrived(), FAR).getAsJsonArray("items").size());
+        assertEquals(0, r.search(historians(), "flow", null, r.searchArrived(), FAR).getAsJsonArray("items").size());
         // (Not tightened: shown again.)
         onHistory = () -> { };
         denied.clear();
-        assertEquals(1, r.browse(historians(), "[default]Plant", FAR).getAsJsonArray("items").size());
+        assertEquals(1, r.browse(historians(), "[default]Plant", null, FAR).getAsJsonArray("items").size());
     }
 
     // ----- tag info ends by the request's deadline -----

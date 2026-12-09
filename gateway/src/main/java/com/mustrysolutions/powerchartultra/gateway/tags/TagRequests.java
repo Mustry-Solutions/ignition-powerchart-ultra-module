@@ -101,11 +101,6 @@ public final class TagRequests {
         return rules.now().hidingTagsWithoutHistory(hideTagsWithoutHistory);
     }
 
-    /** A folder's children, or the roots for no path, as the configuration lists them; answered by {@code deadline}. */
-    public JsonObject browse(Rules rules, String path, long deadline) throws Exception {
-        return browse(rules, path, null, deadline);
-    }
-
     /**
      * A folder's children, or the roots for no path; answered by {@code deadline}. With
      * {@code hideTagsWithoutHistory} not null, tags that store no history are left out or listed as it
@@ -148,13 +143,9 @@ public final class TagRequests {
     /**
      * Tags matching the query (see {@link TagBrowser#search}), until the deadline
      * ({@link TagBrowser#SEARCH_TIMEOUT_MS} after it starts); one a newer search replaced stops
-     * with {@link TagBrowser.Replaced}. Answered by {@code deadline}, the request's.
+     * with {@link TagBrowser.Replaced}. Answered by {@code deadline}, the request's. Tags without
+     * history left out or listed as {@link #browse} does.
      */
-    public JsonObject search(Rules rules, String query, long number, long deadline) throws Exception {
-        return search(rules, query, null, number, deadline);
-    }
-
-    /** As {@link #search(Rules, String, long, long)}, tags without history left out or listed as {@link #browse} does. */
     public JsonObject search(Rules rules, String query, Boolean hideTagsWithoutHistory, long number, long deadline)
             throws Exception {
         if (query.length() > 200) {
