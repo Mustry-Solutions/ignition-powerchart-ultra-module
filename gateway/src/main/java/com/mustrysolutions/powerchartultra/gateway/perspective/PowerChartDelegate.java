@@ -124,13 +124,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * browser, and the configuration decides what the chart may do.
      */
     private final ConfigSelection selection = new ConfigSelection();
-    private PropertyTree.Subscription configSubscription;
+    private volatile PropertyTree.Subscription configSubscription;
     /**
      * Whether browse and search leave out tags without history, from the {@code hideTagsWithoutHistory}
      * prop, followed as {@code configuration} is: a browser's write is not followed.
      */
     private final ListingChoice listing = new ListingChoice();
-    private PropertyTree.Subscription listingSubscription;
+    private volatile PropertyTree.Subscription listingSubscription;
     /** What a request may do now (see {@link Authorization}): asked afresh before every answer and write. */
     private final Authorization authorization;
     /** How answers go out: a read's under the selection, a write's as made, a failure as told. */
@@ -182,6 +182,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         });
         started = true;
         session().queue().runOrSubmit(() -> {
+            // (Shut down before this ran: nothing to follow, and no subscription left behind.)
+            if (stopped) {
+                return;
+            }
             PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
             select(ConfigSelection.nameOf(props.read("configuration").map(QualifiedValue::getValue).orElse(null)));
             // (The value, not the event's json: a bound prop's json carries its quality and time too.)
@@ -190,6 +194,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             listing.set(props.read("hideTagsWithoutHistory").map(QualifiedValue::getValue).orElse(null));
             listingSubscription = props.subscribe("hideTagsWithoutHistory", Origin.allBut(Origin.Browser),
                 ev -> listing.set(Optional.ofNullable(ev.readValue()).map(QualifiedValue::getValue).orElse(null)));
+            // (Shut down while it subscribed: onShutdown may have looked before these were set.)
+            if (stopped) {
+                unsubscribe();
+            }
         });
     }
 
@@ -214,6 +222,17 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     private static final String NOT_STARTED = "The chart has not started yet. Try again in a moment.";
 
+    /** Stops following the configuration and hideTagsWithoutHistory props (each once). */
+    private synchronized void unsubscribe() {
+        for (PropertyTree.Subscription sub : new PropertyTree.Subscription[] {configSubscription, listingSubscription}) {
+            if (sub != null) {
+                sub.unsubscribe();
+            }
+        }
+        configSubscription = null;
+        listingSubscription = null;
+    }
+
     @Override
     protected void onShutdown() {
         stopped = true;
@@ -221,11 +240,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (l != null) {
             l.stop();
         }
-        for (PropertyTree.Subscription sub : new PropertyTree.Subscription[] {configSubscription, listingSubscription}) {
-            if (sub != null) {
-                sub.unsubscribe();
-            }
-        }
+        unsubscribe();
         Runnable u = unfollow;
         if (u != null) {
             u.run();
