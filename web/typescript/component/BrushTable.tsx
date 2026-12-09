@@ -11,6 +11,9 @@ export interface BrushActions {
 
 const OUTSIDE = 'Outside the data the chart holds now: show it to work it out.';
 
+/** A brush only part of which the data held reaches over: its numbers are of that part. */
+const partWords = (part: string) => `Of ${part} only, the part the chart holds now: zoom to the brush for all of it.`;
+
 /** Why a row's numbers need a second look: missing time, uncertain values. */
 function Flags({ row }: { row: BrushRow }) {
     if (!row.flags.length) return null;
@@ -19,7 +22,7 @@ function Flags({ row }: { row: BrushRow }) {
 
 /** "≈" beside a pen whose numbers come from aggregated data; the note under the group says how. */
 function Approx({ row }: { row: BrushRow }) {
-    return row.aggregated ? <span className="pcu-brushes__approx" title="From aggregated data: zoom in for raw values" aria-label="from aggregated data">≈</span> : null;
+    return row.aggregated ? <span className="pcu-brushes__approx" title="From aggregated data: zoom in for raw values"><span aria-hidden="true">≈</span><span className="pcu-sr">, from aggregated data</span></span> : null;
 }
 
 interface TableProps extends BrushActions {
@@ -56,10 +59,11 @@ export class BrushTable extends React.Component<TableProps> {
                                 <tr className="pcu-brushes__group">
                                     <th colSpan={STAT_COLUMNS.length + 1} scope="rowgroup">
                                         <span className="pcu-brushes__head">
-                                            <span className="pcu-brush__num" aria-label={`Range brush ${g.index + 1}`}>{g.index + 1}</span>
+                                            <span className="pcu-brush__num"><span className="pcu-sr">Range brush </span>{g.index + 1}</span>
                                             <span className="pcu-brushes__span" data-testid="pcu-brush-span">{g.words}</span>
                                             <span className="pcu-brushes__length">{g.length}</span>
                                             <button type="button" className="pcu-brushes__act" data-testid="pcu-brush-show"
+                                                aria-label={`Zoom to range brush ${g.index + 1}`}
                                                 title="Zoom the chart to this brush" onClick={() => this.props.onShow(g.index)}>Zoom to</button>
                                             <button type="button" className="pcu-brushes__act pcu-brushes__x" data-testid="pcu-brush-close"
                                                 aria-label={`Remove range brush ${g.index + 1}`} title="Remove this brush"
@@ -69,9 +73,14 @@ export class BrushTable extends React.Component<TableProps> {
                                 </tr>
                                 {g.outside ? (
                                     <tr><td colSpan={STAT_COLUMNS.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-outside">
-                                        {OUTSIDE} <button type="button" className="pcu-brushes__link" onClick={() => this.props.onShow(g.index)}>Show it</button>
+                                        {OUTSIDE} <button type="button" className="pcu-brushes__link" aria-label={`Show range brush ${g.index + 1}`}
+                                            onClick={() => this.props.onShow(g.index)}>Show it</button>
                                     </td></tr>
-                                ) : g.rows.map((r) => (
+                                ) : g.part && (
+                                    <tr><td colSpan={STAT_COLUMNS.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-partial">
+                                        {partWords(g.part)}</td></tr>
+                                )}
+                                {!g.outside && g.rows.map((r) => (
                                     <tr key={r.id} className={r.compare ? 'pcu-brushes__row pcu-brushes__row--compare' : 'pcu-brushes__row'}
                                         data-testid="pcu-brush-row" data-pen={r.id}>
                                         <th scope="row" className="pcu-brushes__pen" title={[r.name, r.unit].filter(Boolean).join(', ')}>
@@ -133,7 +142,9 @@ export class BrushReadout extends React.Component<ReadoutProps> {
                     </span>
                 </div>
                 <div className="pcu-readout__rows">
-                    {g.outside ? <div className="pcu-brushout__message" data-testid="pcu-brush-outside">{OUTSIDE}</div> : g.rows.map((r) => (
+                    {g.outside && <div className="pcu-brushout__message" data-testid="pcu-brush-outside">{OUTSIDE}</div>}
+                    {g.part && <div className="pcu-brushout__message" data-testid="pcu-brush-partial">{partWords(g.part)}</div>}
+                    {!g.outside && g.rows.map((r) => (
                         <div key={r.id} className={`pcu-brushout__row${r.compare ? ' pcu-brushout__row--compare' : ''}`} data-testid="pcu-brush-row" data-pen={r.id}>
                             <div className="pcu-brushes__name">
                                 <i className="pcu-brushes__swatch" style={{ background: r.color }} aria-hidden="true" />

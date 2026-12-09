@@ -1,4 +1,4 @@
-import { BrushPen, brushGroups, brushHeld, brushLength, brushWords, heldSpan, snapBrush, spanStats, statText, withBrush, aggregatedWords } from '../chart/brushStats';
+import { BrushPen, brushGroups, brushHeld, heldPart, brushLength, brushWords, heldSpan, snapBrush, spanStats, statText, withBrush, aggregatedWords } from '../chart/brushStats';
 import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
 import { normalizeState, MAX_BRUSHES } from '../chart/state';
 import { compact, sameInAddress } from '../chart/urlState';
@@ -224,7 +224,7 @@ describe('brushGroups', () => {
 
     test('aggregated data says how it was made; a brush outside the data held has no rows', () => {
         const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };
-        const [g, out] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }, { start: T0 - 120 * M, end: T0 }], pens: [pen({ data: d })] });
+        const [g, out] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }, { start: T0 - 180 * M, end: T0 - 120 * M }], pens: [pen({ data: d })] });
         expect(g.rows[0].aggregated).toBe(true);
         expect(g.aggregated).toBe('from averages of 1 minute with their min and max');
         expect(out.outside).toBe(true);
@@ -249,5 +249,73 @@ describe('brushGroups', () => {
         const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 20 * M }],
             pens: [pen({ line: 'step', data: raw([T0, T0 + 10 * M], [1, 2], [UNCERTAIN, BAD]) })] });
         expect(g.rows[0].flags).toEqual(['bad quality for 10 min', 'includes uncertain values']);
+    });
+});
+
+describe('brushes at the edges of the data held', () => {
+    const pen = (over: Partial<BrushPen>): BrushPen => ({ id: 'p1', name: 'Line1/Flow', color: '#2a78d6', unit: '', format: '#,##0.0',
+        discrete: false, line: 'linear', bars: false, calculated: false, fromAggregated: false, ...over });
+
+    test('an aggregated slice reaching into the brush gives its min and max, though it starts before it', () => {
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [5, 6, 7], min: [-9, 2, 3], max: [9, 20, 11] };
+        const s = spanStats(d, T0 + 30_000, T0 + 90_000, linear);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect(s.min).toBe(-9);
+        expect(s.max).toBe(20);
+    });
+
+    test('a step lane whose changes were reduced says at least how many, and why', () => {
+        const d: PenData = { ...raw([T0, T0 + M, T0 + 2 * M, T0 + 3 * M], [0, 1, 0, 1]), reduced: true };
+        const [g] = brushGroups({ held: { start: T0, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
+            brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ discrete: true, line: 'step', data: d })] });
+        expect(g.rows[0].cells.delta).toBe('at least 3 changes');
+        expect(g.rows[0].aggregated).toBe(true);
+        expect(g.aggregated).toContain('reduced');
+    });
+
+    test('past where a pen\'s data holds its value nothing is known: missing time', () => {
+        const d: PenData = { ...raw([T0], [4]), heldUntil: T0 + 10 * M };
+        const s = spanStats(d, T0, T0 + 20 * M, step);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect(s.avg).toBe(4);
+        expect(s.missing).toBe(10 * M);
+        expect(s.span).toBe(20 * M);
+    });
+
+    test('a comparison runs up to now plus its shift: its values after now count', () => {
+        const day = 24 * 60 * M;
+        const now = T0 + 5 * M;
+        const [g] = brushGroups({ held: { start: T0 - 60 * M, end: now }, now, tz: 'UTC', ref: T0, brushes: [{ start: T0, end: T0 + 10 * M }],
+            pens: [pen({ data: raw([T0, T0 + 5 * M], [1, 1]),
+                compare: [{ label: '1 day earlier', color: '#99c', shift: day, data: raw([T0, T0 + 10 * M], [0, 10]) }] })] });
+        const [own, cmp] = g.rows;
+        expect(own.cells.last).toBe('1.0');
+        expect(cmp.cells.last).toBe('10.0');
+        expect(cmp.cells.avg).toBe('5.0');
+    });
+
+    test('a fixed range ending after now holds up to now once its read reached its time', () => {
+        const chart = { start: T0, end: T0 + 60 * M, live: false };
+        const loaded = { start: T0, end: T0 + 30 * M, asOf: T0 + 30 * M, aggregated: false, width: 800 };
+        expect(heldSpan(loaded, chart, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 40 * M });
+        // (A read of a range ending in the past holds only what it read.)
+        expect(heldSpan({ ...loaded, asOf: T0 + 90 * M }, chart, T0 + 90 * M)).toEqual({ start: T0, end: T0 + 30 * M });
+    });
+
+    test('a drag from the plot\'s edge stays within the range on screen', () => {
+        expect(snapBrush(T0 - 50_000, T0 + 10 * M + 29_000, 30_000, { start: T0 - 20_000, end: T0 + 60 * M }))
+            .toEqual({ start: T0 - 20_000, end: T0 + 10 * M });
+    });
+
+    test('a brush partly outside the data held: the numbers of the part, said with its words', () => {
+        const held = { start: T0, end: T0 + 60 * M };
+        expect(heldPart({ start: T0 - 10 * M, end: T0 + 10 * M }, held, T0 + 60 * M)).toEqual({ start: T0, end: T0 + 10 * M });
+        expect(heldPart({ start: T0 - 20 * M, end: T0 - 10 * M }, held, T0 + 60 * M)).toBeNull();
+        const [g] = brushGroups({ held, now: T0 + 60 * M, tz: 'UTC', ref: T0, brushes: [{ start: T0 - 10 * M, end: T0 + 10 * M }],
+            pens: [pen({ data: raw([T0, T0 + 10 * M], [2, 4]) })] });
+        expect(g.outside).toBe(false);
+        expect(g.part).toBe('Thu 26 Nov 08:00 to 08:10');
+        expect(g.rows[0].cells.first).toBe('2.0');
+        expect(g.rows[0].flags).toEqual([]);
     });
 });

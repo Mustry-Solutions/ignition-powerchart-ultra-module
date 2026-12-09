@@ -1625,7 +1625,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const c = this.state.chart;
         const g = this.optionCache.geometry;
         const perPx = g ? (c.end - c.start) / Math.max(1, g.plotWidth) : 0;
-        const brushes = withBrush(c.brushes, snapBrush(a, b, perPx));
+        const brushes = withBrush(c.brushes, snapBrush(a, b, perPx, { start: c.start, end: c.live ? Math.max(c.end, Date.now()) : c.end }));
         this.setState({ chart: { ...c, brushes }, phoneShows: 'brush', brushPin: brushes.length - 1 });
     };
 
@@ -1658,13 +1658,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private brushGroups(pens: RenderPen[], rows: PenRow[]) {
         const chart = this.state.chart;
-        const now = Date.now();
+        // (To the second: a brush reaching beyond now is worked out again once a second, not on every hover frame.)
+        const now = Math.floor(Date.now() / 1000) * 1000;
         const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
             const row = rows.find((r) => r.pen.id === x.id);
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
                 line: x.line, data: x.data, bars: !!x.data?.ends, calculated: !!row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
-                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: compareColor(x.color, c.index), data: c.data })) };
+                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
         return brushGroups({ brushes: chart.brushes ?? [], pens: list, held: heldSpan(this.state.loaded, chart, now), now, tz: this.tz, ref: chart.start });
     }

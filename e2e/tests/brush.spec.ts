@@ -152,7 +152,7 @@ test('a brush the data does not reach over says so and shows it on request; aggr
     await expect(last.getByTestId('pcu-brush-row').locator('.pcu-brushes__approx')).toHaveCount(1);
 });
 
-test('from the keyboard: with the range brush, Enter marks its start and Enter again its end', async ({ page }) => {
+test('from the keyboard: with the range brush, Enter marks its start and Enter again its end; Escape cancels', async ({ page }) => {
     await openChart(page, `/trends#pcu=${stateOf([FLOW])}`);
     await page.getByTestId('pcu-tool-brush').click();
     const plot = page.getByTestId('pcu-plot');
@@ -168,6 +168,15 @@ test('from the keyboard: with the range brush, Enter marks its start and Enter a
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('pcu-brush')).toHaveCount(1);
     await expect(page.getByTestId('pcu-brush-drawing')).toHaveCount(0);
+    // Escape takes a brush begun back, and the chart keeps the one it has.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(page.getByTestId('pcu-brush-drawing')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pcu-brush-drawing')).toHaveCount(0);
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(page.getByTestId('pcu-brush-drawing')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-brush')).toHaveCount(1);
 });
 
 test.describe('on a phone', () => {

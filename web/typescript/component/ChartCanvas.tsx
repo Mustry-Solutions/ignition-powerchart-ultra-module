@@ -556,7 +556,7 @@ export class ChartCanvas extends React.Component<Props, State> {
             e.preventDefault();
             this.keyT = e.key === 'Home' ? start : end;
             this.props.onHover(this.keyT);
-        } else if (e.key === 'Enter' && this.keyT !== null && this.props.tool === 'brush') {
+        } else if (e.key === 'Enter' && this.keyT !== null && this.props.tool === 'brush' && !this.props.locked && !this.props.cleanNavigation) {
             // With the range brush: Enter marks its start, Enter again its end.
             e.preventDefault();
             const at = this.keyT;
@@ -567,6 +567,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                 if (Math.abs(at - from) >= 1) this.props.onBrush(Math.min(from, at), Math.max(from, at));
             }
         } else if (e.key === 'Escape' && this.state.keyBrush !== null) {
+            e.preventDefault();
             this.setState({ keyBrush: null });
         } else if (e.key === 'Enter' && this.keyT !== null) {
             e.preventDefault();

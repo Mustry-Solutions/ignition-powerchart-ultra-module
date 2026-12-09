@@ -105,7 +105,8 @@ activation, no fee per gateway.
   and gaps are left out of every number, and the row says for how long; uncertain values count
   and the row says so. A step lane gives its state at each edge and how often it changed, a pen
   shown as bars per period says to hover a bar. A brush keeps its times while you pan, zoom or go
-  Live; one outside the data the chart holds says so, with **Show it**. Brushes are a reading,
+  Live; one outside the data the chart holds says so, with **Show it**, and one only partly inside
+  it gives the numbers of that part and says so. Brushes are a reading,
   like pinned traces: they travel in the address, a link and a saved chart, and never mark it
   Changed. A phone picks the brush in the **⋯** menu; a brush's statistics then take the
   legend's place, one brush at a time with ‹ ›. A clean display has no brush.

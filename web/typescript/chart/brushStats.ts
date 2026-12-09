@@ -68,7 +68,7 @@ const cache = new WeakMap<PenData, Map<string, SpanStats>>();
 /**
  * A pen's statistics over [start, end] from the data the chart holds. A numeric pen: the lowest
  * and highest value it holds there (the line at the span's edges too, and an aggregated slice's
- * min and max for each slice inside it), the average of the line as drawn weighted by time (a
+ * min and max for each slice reaching into it, as the band draws them), the average of the line as drawn weighted by time (a
  * linear line between two values by its trapezoid, a held value by its rectangle), the line's
  * value at each edge and their difference. Bad quality, a gap and time before the data count as
  * missing, never as a value; uncertain values count and are said. A step lane or a pen of text: its
@@ -76,12 +76,16 @@ const cache = new WeakMap<PenData, Map<string, SpanStats>>();
  * kept per data and span.
  */
 export function spanStats(d: PenData, start: number, end: number, opts: SpanOptions): SpanStats {
-    const until = Math.min(end, opts.until ?? Infinity, d.heldUntil ?? Infinity);
+    const until = Math.min(end, opts.until ?? Infinity);
     const key = `${start}|${until}|${opts.linear}|${opts.discrete}`;
     let kept = cache.get(d);
     const hit = kept?.get(key);
     if (hit) return hit;
-    const out = compute(d, start, until, opts);
+    // (A range-bound pen's values end where its binding has answered for, heldUntil: the time after
+    // it is missing, not a shorter span.)
+    const held = Math.max(start, Math.min(until, d.heldUntil ?? Infinity));
+    const base = compute(d, start, held, opts);
+    const out = held < until ? { ...base, span: Math.max(0, until - start), missing: base.missing + (until - held) } : base;
     if (!kept) cache.set(d, (kept = new Map()));
     if (kept.size > 64) kept.clear();
     kept.set(key, out);
@@ -141,8 +145,10 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
             continue;
         }
         if (typeof v !== 'number') continue;
-        if (inside) {
-            see(v);
+        if (inside) see(v);
+        // (An aggregated slice from its start to the next: its min and max count wherever it reaches
+        // into the span, as the band under the line shows them there.)
+        if (next > a && t < b) {
             see(d.min?.[k]);
             see(d.max?.[k]);
         }
@@ -216,22 +222,33 @@ export function aggregatedWords(d: PenData, calculated: boolean): string {
 }
 
 /**
- * The time the data held reaches over: what the last history read covered (a live chart's
- * values since, up to now), else the range on screen.
+ * The time the data held reaches over: what the last history read covered, up to now when it
+ * read up to its own now (a live chart and its values since, or a range ending later than now,
+ * read again every 30 seconds), else the range on screen.
  */
 export function heldSpan(loaded: Loaded | null, chart: { start: number; end: number; live: boolean }, now: number): Brush {
-    if (!loaded) return { start: chart.start, end: chart.end };
+    if (!loaded) return { start: chart.start, end: chart.live ? Math.max(now, chart.end) : chart.end };
     const from = Math.max(loaded.start, loaded.droppedBefore ?? -Infinity);
-    const to = loaded.live && chart.live ? Math.max(now, loaded.end) : Math.max(loaded.end, loaded.coveredUntil ?? -Infinity);
-    return { start: from, end: to };
+    const toNow = (loaded.live && chart.live)
+        || (loaded.asOf !== undefined && loaded.end >= loaded.asOf - 1000 && chart.end > loaded.end + 1000);
+    const to = Math.max(loaded.end, loaded.coveredUntil ?? -Infinity);
+    return { start: from, end: toNow ? Math.max(now, to) : to };
 }
 
 /**
- * Whether the data held covers a brush (a second's leeway at each edge), so its statistics are
- * of the whole brush; a part of it beyond now counts as covered (nothing is stored there yet).
+ * The part of a brush the data held reaches over (a second's leeway at each edge; a part beyond
+ * now counts, as nothing is stored there yet), or null when none of it is held.
  */
+export function heldPart(brush: Brush, held: Brush, now: number): Brush | null {
+    const start = brush.start >= held.start - 1000 ? brush.start : held.start;
+    const end = Math.min(brush.end, now) <= held.end + 1000 ? brush.end : held.end;
+    return end > start ? { start, end } : null;
+}
+
+/** Whether the data held covers the whole of a brush. */
 export function brushHeld(brush: Brush, held: Brush, now: number): boolean {
-    return brush.start >= held.start - 1000 && Math.min(brush.end, now) <= held.end + 1000;
+    const part = heldPart(brush, held, now);
+    return !!part && part.start === brush.start && part.end === brush.end;
 }
 
 /** Steps a brush's edges are put on: whole seconds to a quarter hour, the same in every time zone. */
@@ -242,13 +259,15 @@ const STEPS = [1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_00
  * step within about three pixels (as a person reads them off the axis), never so large that the
  * brush shrinks to nothing; under a second a pixel, to the millisecond.
  */
-export function snapBrush(a: number, b: number, perPx: number): Brush {
+export function snapBrush(a: number, b: number, perPx: number, within?: Brush): Brush {
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
     const step = [...STEPS].reverse().find((s) => s <= perPx * 3 && s * 4 <= hi - lo);
     if (!step) return { start: Math.round(lo), end: Math.round(hi) };
-    const start = Math.round(lo / step) * step;
-    const end = Math.round(hi / step) * step;
+    // (Never past the range on screen: a drag from the plot's edge starts at the range's start, the
+    // data held reaching no further.)
+    const start = Math.max(Math.round(lo / step) * step, within ? Math.ceil(within.start) : -Infinity);
+    const end = Math.min(Math.round(hi / step) * step, within ? Math.floor(within.end) : Infinity);
     return end > start ? { start, end } : { start: Math.round(lo), end: Math.round(hi) };
 }
 
@@ -299,8 +318,11 @@ export interface BrushPen {
     discrete: boolean;
     line: 'linear' | 'step';
     data?: PenData;
-    /** Its comparisons: their words ("1 week earlier"), colour and data, already on the chart's time. */
-    compare?: Array<{ label: string; color: string; data: PenData }>;
+    /**
+     * Its comparisons: their words ("1 week earlier"), colour and data, already on the chart's time,
+     * and how far back each reads (its values reach to now plus that, as drawn).
+     */
+    compare?: Array<{ label: string; color: string; data: PenData; shift?: number }>;
     /** Shown as one bar per period. */
     bars: boolean;
     /** A calculated pen (its aggregated data is calculated from aggregated inputs). */
@@ -350,6 +372,8 @@ export interface BrushGroup {
     length: string;
     /** The data held does not reach over it: no rows until the chart shows it. */
     outside: boolean;
+    /** Only this part of it is held: the rows are of this part ("Thu 26 Nov 10:20 to 10:45"). */
+    part?: string;
     rows: BrushRow[];
     /** Rows from aggregated data, said under the group: how they were made. */
     aggregated: string;
@@ -369,11 +393,13 @@ const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', delta: '', f
 
 function rowOf(id: string, name: string, color: string, d: PenData | undefined, pen: BrushPen, brush: Brush, now: number,
     aggregated: boolean, compare: boolean): BrushRow {
+    const reduced = !!d?.reduced;
     const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
     if (pen.bars) return { ...base, cells: EMPTY, message: 'Shown as bars per period: hover a bar for its value', aggregated: false };
     if (!d) return { ...base, cells: EMPTY, message: pen.error ?? 'Not read yet', aggregated: false };
     const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now });
-    if (s.span <= 0) return { ...base, cells: EMPTY, message: 'Not yet: the brush starts after now', aggregated: false };
+    if (s.span <= 0) return { ...base, cells: EMPTY, message: compare ? 'No earlier values here yet' : 'Not yet: the brush starts after now',
+        aggregated: false };
     const flags: string[] = [];
     const part = (ms: number) => (ms >= s.span - 1 ? 'all of it' : brushLength({ start: 0, end: ms }));
     if (s.missing > 0) {
@@ -384,8 +410,10 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     if (s.kind === 'states') {
         const say = (v: Value) => (v === null ? '' : formatValue(v, pen.format, undefined, pen.states));
         if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? 'Bad quality' : 'No data in the brush', flags: [] };
+        // (Changes reduced to two per slice of the chart's width: at least as many as counted.)
+        const changes = s.changes === 1 ? '1 change' : `${s.changes} changes`;
         return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last),
-            delta: s.changes === 1 ? '1 change' : `${s.changes} changes` }, flags };
+            delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {
         return { ...base, cells: EMPTY, message: s.bad && !s.gap ? 'Bad quality in the whole brush' : s.gap && !s.bad ? 'Nothing stored in the brush'
@@ -403,24 +431,28 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
  */
 export function brushGroups(input: BrushTableInput): BrushGroup[] {
     const { brushes, pens, held, now, tz, ref } = input;
+    const how = (d: PenData, pen: BrushPen) => (d.reduced ? 'changes reduced to two per slice of the chart\'s width'
+        : pen.fromAggregated && d.mode !== 'agg' ? 'calculated from aggregated data' : aggregatedWords(d, pen.calculated));
     return brushes.map((brush, index) => {
-        const outside = !brushHeld(brush, held, now);
+        const part = heldPart(brush, held, now);
         const rows: BrushRow[] = [];
         const agg = new Set<string>();
-        if (!outside) {
+        if (part) {
             for (const pen of pens) {
                 const d = pen.data;
-                const aggregated = !pen.bars && (d?.mode === 'agg' || pen.fromAggregated);
-                if (aggregated && d) agg.add(pen.fromAggregated && d.mode !== 'agg' ? 'calculated from aggregated data' : aggregatedWords(d, pen.calculated));
-                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, brush, now, aggregated, false));
+                const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
+                if (aggregated && d) agg.add(how(d, pen));
+                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false));
                 (pen.compare ?? []).forEach((c, k) => {
-                    const ca = !pen.bars && c.data.mode === 'agg';
-                    if (ca) agg.add(aggregatedWords(c.data, false));
-                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, brush, now, ca, true));
+                    const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
+                    if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
+                    // (An earlier period's values are drawn up to now plus how far back it reads.)
+                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, part, now + (c.shift ?? 0), ca, true));
                 });
             }
         }
-        return { index, brush, words: brushWords(brush, tz, ref), length: brushLength(brush), outside, rows,
-            aggregated: [...agg].join('; ') };
+        const whole = !!part && part.start === brush.start && part.end === brush.end;
+        return { index, brush, words: brushWords(brush, tz, ref), length: brushLength(brush), outside: !part, rows,
+            ...(part && !whole ? { part: brushWords(part, tz, ref) } : {}), aggregated: [...agg].join('; ') };
     });
 }

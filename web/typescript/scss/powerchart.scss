@@ -1461,7 +1461,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (The accent, fainter than a zoom box and with dashed edges: the chart's own shading of days and nights is in the ink.)
 .pcu-brush { position: absolute; pointer-events: none; border-left: 1px dashed var(--pcu-accent); border-right: 1px dashed var(--pcu-accent);
     background: rgba(42, 120, 214, 0.09); background: color-mix(in srgb, var(--pcu-accent) 9%, transparent); }
-.pcu-brush--drawing { border-style: solid; background: rgba(42, 120, 214, 0.15); background: color-mix(in srgb, var(--pcu-accent) 15%, transparent); }
+.pcu-brush--drawing { border-left-style: solid; border-right-style: solid; background: rgba(42, 120, 214, 0.15); background: color-mix(in srgb, var(--pcu-accent) 15%, transparent); }
 .pcu-brush__tag { position: absolute; left: 3px; display: flex; align-items: center; gap: 2px; height: 18px; padding: 0 2px 0 0;
     border-radius: 4px; background: var(--pcu-accent); color: var(--pcu-on-fill); font-size: 11px; pointer-events: auto; z-index: 2; }
 .pcu-brush__num { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;

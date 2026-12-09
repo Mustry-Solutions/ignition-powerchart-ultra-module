@@ -12,7 +12,7 @@ each pen's statistics over it.
 |---|---|---|
 | Mark a span | Drag across the plot with the range brush | Pick **Range brush** in the **⋯** menu, then drag with one finger |
 | Mark a span from the keyboard | With the range brush picked: Enter on the plot at the start, move with the arrow keys, Enter again at the end (Escape cancels) | |
-| Pan while the brush is picked | Shift-drag, or drag with the middle button | Two fingers to pinch |
+| Pan while the brush is picked | Shift-drag, or drag with the middle button | Tap **Done**, then drag (two fingers pinch to zoom) |
 | Remove a brush | × beside its number, on the chart or in the table | × in its readout |
 | Remove them all | **Clear all** above the table | **Remove all** under the readout |
 
@@ -26,7 +26,7 @@ the pen's number format:
 | **Min**, **Max** | The lowest and highest value in the span |
 | **Avg** | The average over the span, weighted by time: a value held for an hour counts six times as much as one held for ten minutes |
 | **Delta** | **Last** minus **First** (a rise with a `+`) |
-| **First**, **Last** | The value at the span's start and at its end, as an x-trace reads it there |
+| **First**, **Last** | The value at the span's start and at its end, as an x-trace reads it there; where an edge has none (a gap, bad quality, before the data), the first or last good value inside the span |
 
 A pen compared with an earlier period has a row under it for each comparison, over the same span of
 the chart. Up to six brushes are kept, numbered in the order you drew them; a seventh takes the place
@@ -39,8 +39,8 @@ The statistics are worked out in the browser from the data the chart already hol
 for a brush. Over a long range a pen is read as one slice per pixel, its average with its minimum and
 maximum: then **Min** and **Max** are the slices' own minimum and maximum, **Avg** weighs the slices'
 averages, and the pen's row has a **≈** with a note under the group ("≈ From averages of 1 minute with
-their min and max: zoom in for raw values"). Zoom in on the brush (**Zoom to**) and the raw stored
-values come back, and with them the exact numbers.
+their min and max: zoom in for raw values"). Zoom in on the brush (**Zoom to**): once the chart's range
+holds few enough stored values for its width, it reads them raw, and the numbers are exact.
 
 - **Bad quality and gaps** are left out of every number. The row says for how long ("bad quality for
   2 h 3 min"); a pen without a good value in the whole span says so instead of numbers.
@@ -56,7 +56,8 @@ values come back, and with them the exact numbers.
 A brush keeps its times while you pan, zoom or go Live: on a live chart it moves left with the data.
 A brush outside the data the chart holds (you panned far away, or a link brought one from another
 day) is listed with "Outside the data the chart holds now" and **Show it**, which brings the chart
-there.
+there. A brush only partly inside it (part of it before the history read, or after now) gives the
+numbers of the part it holds and says so; **Zoom to** reads the rest.
 
 Like pinned x-traces, brushes are a reading rather than a change: they are kept in the address, a
 copied link and a saved chart, and never mark the chart **Changed**.
