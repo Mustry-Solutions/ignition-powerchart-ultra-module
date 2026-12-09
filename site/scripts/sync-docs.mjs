@@ -100,6 +100,12 @@ const README_PAGES = [
 		schema: TIME_RANGE_SCHEMA,
 	},
 	{
+		heading: 'Themes and colours',
+		slug: 'integrate/themes',
+		title: 'Themes and colours',
+		description: 'The light and dark themes, and every colour as a CSS variable you can set from a view.',
+	},
+	{
 		heading: 'Synchronised charts',
 		slug: 'integrate/sync',
 		title: 'Synchronised charts',

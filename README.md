@@ -237,6 +237,8 @@ activation, no fee per gateway.
 - **Mobile**: the side panel becomes a drawer (and starts closed on a screen under
   about 900 px wide), controls wrap, touch pans and pinches. The legend has rows a finger can hit, and a tap on the chart pins a
   trace whose values take the legend's place.
+- **Light and dark themes** (`theme`), with every colour, the chart's own too, a CSS
+  variable you can set from the view (see *Themes and colours*).
 - **Runtime restrictions**: browse roots, allowed historians, maximum pens,
   range and export size come from the gateway configuration and are checked on
   the gateway for every request. A typed or edited link cannot reach other tags,
@@ -694,6 +696,7 @@ times… or from Chart settings.
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
 | `cleanNavigation` | `false` | In clean display, enable drag to pan and Alt/Option-scroll to zoom time. Plain scrolling still moves the page. |
 | `liveDelivery` | `batched` | `responsive` sends live samples on changes, grouping bursts to at most ten batches per second. `batched` chooses an interval based on the time range and plot width. |
+| `theme` | `light` | `dark` for the dark theme. Every colour is a `--pcu-*` CSS variable that the component's `style` can set, in either theme (see *Themes and colours*). |
 | `legend` | `true` | In the clean display: show the legend under the plot. |
 | `quickRanges` | the 12 below | The time picker's quick ranges: `[{label, from, to}]`, `from` and `to` as in the time picker. `[]` hides the list (see *Quick ranges*). |
 | `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), in `timeZone` when it has one (else the chart's, so a change of the chart's `timeZone` moves it), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |
@@ -973,6 +976,7 @@ picker moves every chart; bind queries to its `start` and `end`.
 | `maxRangeDays` | `366` | Longest range that can be picked. |
 | `quickRanges` | the 12 above | The quick ranges, as on the chart (see *Quick ranges*). |
 | `refreshSeconds` | `10` | While live: how often `start` and `end` are written again. |
+| `theme` | `light` | `dark` for the dark theme, as the chart's (see *Themes and colours*). |
 | `start`, `end`, `live`, `label` | | Written by the component: the range in epoch ms, whether it follows the clock, and the range in words. |
 | `value` | | Written by the component: all of the above together with its `timeZone` and `source` (its id, new each time it shows), for a chart's `range`. A chart bound to it works From and To out in that zone, so it reads the same hours as the picker and the queries bound to `start` and `end`, also when the chart shows another zone. |
 
@@ -980,6 +984,92 @@ In the Designer the Time Range writes none of these (the Designer saves every pr
 component holds with the view): a chart bound to it follows it in a session.
 
 The sample project's `/dashboard` page shows it: one time range above four clean charts.
+
+## Themes and colours
+
+The chart and the Time Range component come in a light theme, the default, and a dark one:
+set `theme` to `dark`. Every colour they use is a CSS variable (a custom property) named
+`--pcu-...`, with a value for each theme: the toolbar, the side panel, menus, editors and the
+time picker, and the chart itself (grid, axes, limits, alarms, notes, step lanes), which reads
+the same variables. Set one on the component and it wins over the theme's value, in either
+theme, on the chart too.
+
+**Following the session's theme.** Perspective's theme is a session prop, so bind `theme` to an
+expression, for example for Perspective's `dark`, `dark-cool` and `dark-warm`:
+
+```
+if(indexOf({session.props.theme}, "dark") >= 0, "dark", "light")
+```
+
+**Changing a colour.** In the component's `style` (the Designer's property editor, or the view's
+JSON), add the variable as a key:
+
+```json
+"style": { "--pcu-surface": "#101418", "--pcu-grid": "#26303a", "--pcu-accent": "#00a050" }
+```
+
+A stylesheet rule on `.pcu` does the same for every chart in a project (in the project's
+Advanced Stylesheet or a Perspective theme file), and one on `.pcu--dark` only for charts in the
+dark theme:
+
+```css
+.pcu { --pcu-limit-hi: #b8860b; }
+.pcu--dark { --pcu-surface: #0d1117; --pcu-raised: #161b22; }
+```
+
+The defaults count for nothing in CSS (they sit in `:where()`), so any such value wins whatever
+the order of the stylesheets. A change applies at once, the chart's colours included. The
+accent's family (`--pcu-accent`, `-hover`, `-soft`, `-line`, `-ink`, `-faint`) is set
+together: `--pcu-accent` alone recolours primary buttons, focus rings and marks, while pressed
+buttons keep the theme's soft blue.
+
+Pen colours stay as chosen in both themes. The palette new pens take is the same too: each of
+its colours reads on both surfaces (at least 3:1 on the dark one). State colours set on the
+gateway page or in a binding stay as set; the chart's own grey for off and false, and a note's
+grey when none was picked, follow the theme.
+
+| Variable | Colours | Light | Dark |
+|---|---|---|---|
+| `--pcu-surface` | The component's and the plot's background | `#fcfcfb` | `#1a1a19` |
+| `--pcu-surface-2` | Hover, quiet fills, lines inside panels | `#f4f3ef` | `#2a2a27` |
+| `--pcu-raised` | Buttons, fields, menus, side panel, editors, dialogs, the time picker; the ground of labels and x-trace boxes on the chart | `#ffffff` | `#232322` |
+| `--pcu-line` | Borders | `#e0dfd9` | `#3b3a37` |
+| `--pcu-grid` | The chart's grid lines | `#e6e5e0` | `#2e2e2b` |
+| `--pcu-ink` | Text | `#0b0b0b` | `#ececea` |
+| `--pcu-ink-2` | Secondary text, axis labels and units, a note's line without a colour | `#52514e` | `#a6a59f` |
+| `--pcu-ink-3` | Muted and disabled text, axis lines and ticks | `#8a8984` | `#76756f` |
+| `--pcu-inverse` | Chips over the chart: the x-trace's time, toasts, hints | `var(--pcu-ink)` | `var(--pcu-ink)` |
+| `--pcu-inverse-ink` | Text on those chips | `#ffffff` | `#1a1a19` |
+| `--pcu-inverse-accent` | A toast's action | `#9cc3f5` | `#1d5fb3` |
+| `--pcu-scrim` | Behind a dialog or sheet | `rgba(0, 0, 0, 0.28)` | `rgba(0, 0, 0, 0.55)` |
+| `--pcu-accent` | Primary buttons, focus rings, the selected tab, ticked tags, the box zoom | `#2a78d6` | `#2a78d6` |
+| `--pcu-accent-hover` | A primary button under the pointer | `#256abf` | `#3d88e3` |
+| `--pcu-accent-soft` | A pressed button's ground, chips, the range in the calendar | `#e6effb` | `#1f3350` |
+| `--pcu-accent-line` | A pressed button's border | `#86b6ef` | `#3f6ea8` |
+| `--pcu-accent-ink` | A pressed button's text, links | `#184f95` | `#a9cbf7` |
+| `--pcu-accent-faint` | Selected rows, the pen being edited, info notices | `#eef4fc` | `#1b2838` |
+| `--pcu-on-fill` | Text on the accent, on Delete and on a state's colour in a step lane | `#ffffff` | `#ffffff` |
+| `--pcu-critical` | Bad quality, critical alarms, Delete, invalid fields | `#d03b3b` | `#d9463f` |
+| `--pcu-critical-hover` | Delete under the pointer | `#b53131` | `#e5615a` |
+| `--pcu-critical-soft` | Error notices, invalid fields | `#fdecec` | `#3b1f1e` |
+| `--pcu-critical-line` | Their borders | `#f2c2c2` | `#74332f` |
+| `--pcu-critical-ink` | Error text | `#9b2424` | `#f28b82` |
+| `--pcu-serious` | High priority alarms | `#ec835a` | `#f18a59` |
+| `--pcu-warning` | Medium priority alarms, the band beyond Hi and Lo | `#fab219` | `#fbb315` |
+| `--pcu-warning-soft` | Warnings and badges | `#fff4d6` | `#3a2f12` |
+| `--pcu-warning-line` | Their borders | `#f0c75e` | `#7a6224` |
+| `--pcu-warning-ink` | Their text | `#6b4a00` | `#f2c766` |
+| `--pcu-good` | The Live dot | `#1baf7a` | `#2cc48c` |
+| `--pcu-limit-hi` | Hi and Lo limits | `#a66f00` | `#e0a526` |
+| `--pcu-limit-hihi` | HiHi and LoLo limits | `#c25a2b` | `#f07f4f` |
+| `--pcu-state-off` | Off, false and 0 in a step lane without a colour of its own | `#c8c7c1` | `#4a4945` |
+| `--pcu-future` | The part of a range not read yet | `#5b7fa6` | `#7b9cc4` |
+| `--pcu-star` | A favourite's star | `#f2b822` | `#f2b822` |
+| `--pcu-star-ink` | Its text | `#a86f00` | `#f2c14e` |
+| `--pcu-tree-provider` | A tag provider's icon in the tag tree | `#6250d6` | `#9887ef` |
+| `--pcu-tree-folder` | A folder's icon | `#d9a400` | `#d9a400` |
+
+The sample project's `/dark` page shows the trend page in the dark theme.
 
 ## Synchronised charts
 
@@ -1305,11 +1395,11 @@ The sample project's pages on the local dev stack that `ops/setup.sh` starts (po
 your own machine, not a public site):
 <http://localhost:9188/data/perspective/client/powerchart/trends> (Core historian, with the
 bound pens Lab pH, Lab turbidity and Batch yield), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
-`/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
+`/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts), `/dark` (the dark theme),
 `/twocharts` (two charts with one `urlKey`); for the end-to-end tests `/limited` (a chart bound
 to a Time Range longer than it allows), `/ownrange`, `/pinned` (a tile beside a saved chart's
 page), `/switch` (a chart whose configuration two buttons switch), `/pair` (two editable charts,
-each with its own `urlKey`, on one saved chart's page), `/late` and `/longtext`; and the dev
+each with its own `urlKey`, on one saved chart's page), `/late`, `/longtext` and `/themed` (colours set in a component's style); and the dev
 gateway's PowerChart Ultra page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 

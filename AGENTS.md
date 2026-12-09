@@ -566,6 +566,12 @@ Perspective session.
     too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
+  - `ink.ts`: the colours the canvas is drawn with, the component's `--pcu-*` custom properties
+    (powerchart.scss) as the browser resolves them for its theme, style and stylesheets
+    (`readInk`, read again when the root's classes or style or a stylesheet change), the light
+    theme's when one does not read (`LIGHT_INK`); the chart's own greys kept with its data (a
+    false state, a note without a colour) in the theme's colours (`themed`, `themedCss` for the
+    page's styles).
   - `penFacts.ts`: what a chart knows of each pen beyond its settings (name, unit, format,
     lane, states and their colours by layer (binding, chart, configuration), style, bars key,
     limits from its source, calculation references, from the tag info and bindings handed in).
