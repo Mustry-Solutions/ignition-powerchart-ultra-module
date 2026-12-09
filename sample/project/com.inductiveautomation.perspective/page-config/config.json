@@ -44,6 +44,14 @@
       "title": "Batches",
       "viewPath": "Batches"
     },
+    "/pump": {
+      "title": "Pump runs",
+      "viewPath": "Pump"
+    },
+    "/pump/:chartId": {
+      "title": "Pump runs",
+      "viewPath": "Pump"
+    },
     "/sync": {
       "title": "Synchronised charts",
       "viewPath": "Sync"

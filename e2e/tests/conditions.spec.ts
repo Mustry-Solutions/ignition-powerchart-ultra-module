@@ -1,0 +1,86 @@
+import type { Page } from '@playwright/test';
+import { expect, openChart, openTab, test } from './helpers';
+
+/** Adds the condition "Running" on the line 2 pump's status from the Pens tab of /pump. */
+async function addRunning(page: Page): Promise<void> {
+    await openChart(page, '/pump');
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-add-menu').click();
+    await page.getByTestId('pcu-add-cond').click();
+    const editor = page.getByTestId('pcu-derived-editor');
+    await expect(editor).toContainText('Add a condition');
+    const add = editor.getByTestId('pcu-derived-add');
+    const status = await add.locator('option', { hasText: 'PumpStatus' }).getAttribute('value');
+    await add.selectOption(status!);
+    await expect(editor.getByTestId('pcu-derived-ref')).toHaveValue('PumpStatus');
+    await editor.getByTestId('pcu-derived-name').fill('Running');
+    await editor.getByTestId('pcu-derived-expr').fill('{PumpStatus} = "Running"');
+    // What it gives over the chart's data, before it is added.
+    await expect(editor.getByTestId('pcu-derived-result')).toContainText(/\d+ periods in this range, true \d+% of the time/);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(editor).toHaveCount(0);
+}
+
+test('a condition: its periods counted in the Pens tab, in the legend, and its two views', async ({ page }) => {
+    await addRunning(page);
+    const row = page.getByTestId('pcu-pen').filter({ hasText: 'Running' });
+    await expect(row).toContainText(/\d+ periods in this range/);
+    await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Running' })).toBeVisible();
+    // The View menu has no condition's choices without one... and with one, both.
+    await page.getByTestId('pcu-view').click();
+    await expect(page.getByTestId('pcu-view-capsule')).toHaveText(/Capsule Time: .*Running/);
+    await expect(page.getByTestId('pcu-view-chain')).toHaveText(/Chain View: .*Running/);
+    await page.getByTestId('pcu-view-chain').click();
+    const root = page.getByTestId('pcu-root');
+    await expect(root).toHaveAttribute('data-view', 'chain');
+    await expect(page.getByTestId('pcu-view-chip')).toContainText('Chain View');
+    // The capsules it shows are listed under the condition, the last 10 at first.
+    await expect(page.getByTestId('pcu-capsules')).toBeVisible();
+    await expect(page.getByTestId('pcu-capsules-last')).toHaveValue('10');
+    const listed = await page.getByTestId('pcu-capsule').count();
+    expect(listed).toBeGreaterThan(1);
+    await expect(root).toHaveAttribute('data-capsules', String(Math.min(10, listed)));
+    await page.getByTestId('pcu-capsules-last').selectOption('3');
+    await expect(root).toHaveAttribute('data-capsules', '3');
+    // The x-trace says the real time of a point in a capsule.
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * 0.3, plot.y + plot.height * 0.5);
+    await expect(page.getByTestId('pcu-trace-box').first()).toContainText(/\d\d:\d\d/);
+    // Capsule Time from the condition's row; Chain View goes.
+    await row.getByTestId('pcu-cond-capsule').click();
+    await expect(root).toHaveAttribute('data-view', 'capsule');
+    await expect(page.getByTestId('pcu-view-chip')).toContainText('Capsule Time');
+    // The older capsules in the legend's head, as comparisons are.
+    await expect(page.getByTestId('pcu-legend-compare').first()).toBeVisible();
+    // A comparison by the day ends it.
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-day').click();
+    await expect(root).not.toHaveAttribute('data-view', /./);
+    await expect(page.getByTestId('pcu-view-chip')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-capsules')).toHaveCount(0);
+});
+
+test('a view is part of the link, and its ✕ ends it', async ({ page }) => {
+    await addRunning(page);
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Running' }).getByTestId('pcu-cond-chain').click();
+    const root = page.getByTestId('pcu-root');
+    await expect(root).toHaveAttribute('data-view', 'chain');
+    await expect(page).toHaveURL(/#.*pump=/);
+    // The same link in another tab opens the same view of the same condition.
+    const url = page.url();
+    const other = await page.context().newPage();
+    await other.goto(url);
+    await expect(other.getByTestId('pcu-root')).toHaveAttribute('data-view', 'chain', { timeout: 60_000 });
+    await expect(other.getByTestId('pcu-legend-item').filter({ hasText: 'Running' })).toBeVisible();
+    await other.close();
+    await page.getByTestId('pcu-view-off').click();
+    await expect(root).not.toHaveAttribute('data-view', /./);
+});
+
+test('a hidden input is still read: the condition keeps its periods', async ({ page }) => {
+    await addRunning(page);
+    const status = page.getByTestId('pcu-pen').filter({ hasText: 'PumpStatus' });
+    await status.getByRole('checkbox').first().uncheck();
+    const row = page.getByTestId('pcu-pen').filter({ hasText: 'Running' });
+    await expect(row).toContainText(/\d+ periods in this range/);
+});

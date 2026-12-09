@@ -170,3 +170,15 @@ describe('the unit of a calculated pen', () => {
         expect(u('{p4} * 3')).toBe('');
     });
 });
+
+describe('the functions of charts saved before the expression language', () => {
+    const { parse } = require('../chart/expr') as typeof import('../chart/expr');
+    // (Where in the text each name stands is left out: only the shape counts.)
+    const shape = (src: string) => JSON.parse(JSON.stringify(parse(src), (k, v) => (k === 'at' ? undefined : v)));
+    test('offset, scale, sum and avg read as the operators they stand for', () => {
+        expect(shape('offset({a}, 2)')).toEqual(shape('{a} + 2'));
+        expect(shape('scale({a}, 1000)')).toEqual(shape('{a} * 1000'));
+        expect(shape('sum({a}, {b}, {c})')).toEqual(shape('{a} + {b} + {c}'));
+        expect(shape('avg({a}, {b})')).toEqual(shape('({a} + {b}) / 2'));
+    });
+});

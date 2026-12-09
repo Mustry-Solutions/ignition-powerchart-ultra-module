@@ -66,6 +66,7 @@ def header(title, dark=False):
                 link("timescale", "Timescale", "/timescale", dark),
                 link("dashboard", "Dashboard", "/dashboard", dark),
                 link("batches", "Batches", "/batches", dark),
+                link("pump", "Pump", "/pump", dark),
                 link("sync", "Synchronised", "/sync", dark),
                 link("dark", "Dark", "/dark", dark),
                 {"type": "ia.container.flex", "version": 0, "meta": {"name": "spacer"}, "position": {"grow": 1},
@@ -611,6 +612,16 @@ views = {
     "Late": late_page(),
     "LongText": long_text_page(),
     "Themed": themed_page(),
+    # The line 2 pump's status beside its flow: add a condition on it (Running) for Chain View and Capsule Time.
+    "Pump": view("PowerChart Ultra: pump runs", chart({
+        "configuration": "default",
+        "chartUrl": "/pump/{chartId}",
+        "newChartUrl": "/pump",
+        "urlKey": "pump",
+        "initial": {"pens": [{"path": "[default]PowerChartDemo/Line2/Flow"},
+                             {"path": "[default]PowerChartDemo/Line2/PumpStatus"}],
+                    "span": "2d", "live": True, "stacked": False},
+    }), {"chartId": ""}),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -642,6 +653,8 @@ pages = {"pages": {
     "/dashboard": {"title": "Dashboard", "viewPath": "Dashboard"},
     "/overview": {"title": "Overview", "viewPath": "Overview"},
     "/batches": {"title": "Batches", "viewPath": "Batches"},
+    "/pump": {"title": "Pump runs", "viewPath": "Pump"},
+    "/pump/:chartId": {"title": "Pump runs", "viewPath": "Pump"},
     "/sync": {"title": "Synchronised charts", "viewPath": "Sync"},
     "/twocharts": {"title": "Two charts", "viewPath": "TwoCharts"},
     "/limited": {"title": "Limited range", "viewPath": "Limited"},

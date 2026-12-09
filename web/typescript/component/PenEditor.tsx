@@ -82,7 +82,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                     {r.source !== r.name && r.pen.kind !== 'calc' && <span className="pcu-pened__src" title={r.source}><bdi>{r.source}</bdi></span>}
                     {/* (A calculated pen's expression where a tag pen shows its path: "= Line1/Flow / 60".) */}
                     {r.pen.kind === 'calc' && r.source !== r.name && (
-                        <span className="pcu-pened__src pcu-pened__src--calc" data-testid="pcu-pen-editor-src" title={r.source}>= {r.source.replace(/^Calculated: /, '')}</span>
+                        <span className="pcu-pened__src pcu-pened__src--calc" data-testid="pcu-pen-editor-src" title={r.source}>= {r.source.replace(/^(Calculated|Condition): /, '')}</span>
                     )}
                     {r.error
                         ? <span className="pcu-error pcu-pened__stat" data-testid="pcu-pen-editor-stat">{r.error}</span>
@@ -188,7 +188,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                 {r.pen.kind === 'calc' && (
                     <SheetSection title="Calculation">
                         {/* (Its pens by name: the stored expression names them by id.) */}
-                        <code className="pcu-pened__expr" data-testid="pcu-pen-editor-expr">{r.source.replace(/^Calculated: /, '')}</code>
+                        <code className="pcu-pened__expr" data-testid="pcu-pen-editor-expr">{r.source.replace(/^(Calculated|Condition): /, '')}</code>
                         <button type="button" className="pcu-btn" data-testid="pcu-pen-editor-expression" onClick={p.onEditExpression}>Edit the expression…</button>
                     </SheetSection>
                 )}

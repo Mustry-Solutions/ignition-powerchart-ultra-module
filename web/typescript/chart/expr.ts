@@ -82,6 +82,25 @@ export const OPERATORS: Array<{ ops: string; does: string }> = [
     { ops: '"text"  true  false  null', does: 'text in double or single quotes, true and false, no value' }
 ];
 
+/**
+ * Functions of the calculated pens before they took Ignition's expression language, still read in
+ * the charts saved with them (and not listed): each is written in the operators it stands for.
+ */
+const EARLIER = new Map<string, Pick<FunctionSpec, 'name' | 'min' | 'max' | 'signature'>>([
+    ['offset', { name: 'offset', min: 2, max: 2, signature: 'offset(x, k): x + k' }],
+    ['scale', { name: 'scale', min: 2, max: 2, signature: 'scale(x, k): x * k' }],
+    ['sum', { name: 'sum', min: 1, max: 50, signature: 'sum(a, b, ...): a + b + ...' }],
+    ['avg', { name: 'avg', min: 1, max: 50, signature: 'avg(a, b, ...): (a + b + ...) / n' }]
+]);
+
+function earlier(fn: string, args: Node[]): Node {
+    const plus = (xs: Node[]) => xs.reduce((acc, x) => ({ type: 'bin', op: '+', left: acc, right: x }) as Node);
+    if (fn === 'offset') return { type: 'bin', op: '+', left: args[0], right: args[1] };
+    if (fn === 'scale') return { type: 'bin', op: '*', left: args[0], right: args[1] };
+    if (fn === 'sum') return plus(args);
+    return { type: 'bin', op: '/', left: plus(args), right: { type: 'num', value: args.length } };
+}
+
 type Tok = { k: 'num'; v: number; at: number } | { k: 'str'; v: string; at: number } | { k: 'ref'; v: string; at: number }
     | { k: 'id'; v: string; at: number } | { k: 'op'; v: string; at: number };
 
@@ -202,7 +221,7 @@ export function parse(src: string): Node {
                 throw new ExprError(FUNCTIONS.has(word) ? `${FUNCTIONS.get(word)!.name} is a function: ${FUNCTIONS.get(word)!.signature}.`
                     : `Unknown word "${t.v}": a pen is named in braces, such as {${t.v}}.`, t.at);
             }
-            const spec = FUNCTIONS.get(word);
+            const spec = FUNCTIONS.get(word) ?? EARLIER.get(word);
             if (!spec) throw new ExprError(`Unknown function "${t.v}".`, t.at);
             eat('(');
             deeper();
@@ -220,7 +239,7 @@ export function parse(src: string): Node {
                 throw new ExprError(`${spec.name}() takes ${spec.min === spec.max ? spec.min : spec.max >= 50 ? `${spec.min} or more` : `${spec.min} or ${spec.max}`} `
                     + `argument${spec.max === 1 ? '' : 's'}: ${spec.signature}.`, t.at);
             }
-            return { type: 'call', fn: word, args };
+            return EARLIER.has(word) ? earlier(word, args) : { type: 'call', fn: word, args };
         }
         if (t.v === '(') {
             deeper();

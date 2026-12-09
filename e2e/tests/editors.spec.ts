@@ -103,25 +103,24 @@ test.describe('a pen\'s settings', () => {
 
     test('a calculated pen\'s expression opens from its settings, and closes back to them', async ({ page }) => {
         await openChart(page);
-        await openTab(page, 'tags');
+        await openTab(page, 'pens');
+        await page.getByTestId('pcu-add-menu').click();
         await page.getByTestId('pcu-add-calc').click();
-        await page.getByTestId('pcu-calc-preset-0').click();
+        const derived = page.getByTestId('pcu-derived-editor');
+        await derived.getByTestId('pcu-derived-name').fill('Derivative');
+        await derived.getByTestId('pcu-derived-start-1').click();
         await page.getByTestId('pcu-dialog-ok').click();
         await row(page, 'Derivative').getByTestId('pcu-pen-edit').click();
         const editor = page.getByTestId('pcu-pen-editor');
-        // (Its pens by their legend labels, never the tag's tooltip; the stored expression has their ids.)
-        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('derivative(Line1/Flow)');
-        // Its header says its expression where a tag pen's says its path.
-        await expect(editor.getByTestId('pcu-pen-editor-src')).toHaveText('= derivative(Line1/Flow)');
+        // (The expression with its inputs by their reference names.)
+        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('delta(Flow)');
         await editor.getByTestId('pcu-pen-editor-expression').click();
-        const calc = page.getByTestId('pcu-calc-dialog');
-        await expect(calc).toContainText('Calculated pen');
-        await expect(calc.getByTestId('pcu-calc-expr')).toHaveValue(/^derivative\(\{#?p1\}\)$/);
-        await calc.getByTestId('pcu-calc-expr').fill('scale({p1}, 2)');
-        await calc.getByTestId('pcu-dialog-ok').click();
-        await expect(calc).toHaveCount(0);
-        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('scale(Line1/Flow, 2)');
-        await expect(editor.getByTestId('pcu-pen-editor-src')).toHaveText('= scale(Line1/Flow, 2)');
+        await expect(derived).toContainText('Calculated pen');
+        await expect(derived.getByTestId('pcu-derived-expr')).toHaveValue('delta({Flow})');
+        await derived.getByTestId('pcu-derived-expr').fill('{Flow} * 2');
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(derived).toHaveCount(0);
+        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('Flow * 2');
         await page.keyboard.press('Escape');
         await expect(row(page, 'Derivative').getByTestId('pcu-pen-edit')).toBeFocused();
     });

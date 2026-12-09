@@ -92,19 +92,20 @@ test('an editor open on one chart closes when browser Back shows another with th
     await save(titleB);
     const b = page.url().split('#')[0];
     // A calculated pen's draft on B, naming its pens.
-    await page.getByTestId('pcu-tab-tags').click();
+    await page.getByTestId('pcu-tab-pens').click();
+    await page.getByTestId('pcu-add-menu').click();
     await page.getByTestId('pcu-add-calc').click();
-    await page.getByTestId('pcu-calc-expr').fill('{p1} * 2');
-    await expect(page.getByTestId('pcu-calc-dialog')).toBeVisible();
+    await page.getByTestId('pcu-derived-expr').fill('{Flow} * 2');
+    await expect(page.getByTestId('pcu-derived-editor')).toBeVisible();
     // Back to the chart before (the new chart over a day): the draft is gone, nothing added to that chart.
     await page.goBack();
     await expect(page.getByTestId('pcu-title-text')).not.toHaveText(titleB, { timeout: 30_000 });
-    await expect(page.getByTestId('pcu-calc-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-derived-editor')).toHaveCount(0);
     await expect(page.getByTestId('pcu-legend')).not.toContainText('* 2');
     // Back again to A: the same.
     await page.goBack();
     await expect(page.getByTestId('pcu-title-text')).toHaveText(titleA, { timeout: 30_000 });
-    await expect(page.getByTestId('pcu-calc-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-derived-editor')).toHaveCount(0);
     await chartAction(page, 'pcu-delete');
     await page.getByTestId('pcu-dialog-ok').click();
     await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');

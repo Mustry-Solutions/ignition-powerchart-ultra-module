@@ -207,8 +207,17 @@ activation, no fee per gateway.
   stored yet: the chart says so and asks the gateway for nothing. The file names
   and calculates its pens as they were when the export started, also when another
   chart is opened while it runs; a switch of the chart's configuration stops it.
-- **Calculated pens**: expressions over other pens (derivative, delta, offset,
-  scale, sum, ...).
+- **Calculated pens and conditions**: from the Pens tab's **+ Add…**, an expression in
+  Ignition's expression language over other pens, with trend functions of its own
+  (`derivative`, `delta`, `previous`, `movingAvg`). Its inputs have names it calls them by
+  (`{Flow}`), dragged or clicked into the expression and renamed there too; a hidden input is
+  still read. A **condition** is an expression that is true or false: its periods (capsules)
+  are a thin lane above the plots with a light shade over them, periods shorter than a minimum
+  left out and gaps shorter than a bridge joined.
+- **Chain View and Capsule Time**: a condition's capsules shown on their own. Chain View puts them
+  end to end, each cut between them a grey band that says how long it is; Capsule Time lays them
+  over each other from their start, the newest strongest. Both from the condition's row in the
+  Pens tab or the View menu, with the capsules to show (the last 3 to 20, or those ticked).
 - **Period comparison**: the same pens a day, week or year earlier, or from
   earlier starts you give (View > Compare with > Other times…, or the
   `compareTo` prop), up to four at once. Each comparison is the chart's span from
@@ -673,8 +682,8 @@ buttons say their word beside the icon.
 A pen's settings open from its name in the Pens tab, or from the pencil on its
 legend entry (shown on hover and focus with a mouse, always on a touch screen; Tab
 from a focused legend entry reaches it too; on a phone from the Pens sheet). **Chart settings** is
-at the foot of the View menu. A calculated pen's expression opens from its
-settings (or **+ Calculated pen** in the Tags tab), comparisons from View > Other
+at the foot of the View menu. A calculated pen's or a condition's expression opens from its
+settings (a new one from **+ Add…** in the Pens tab), comparisons from View > Other
 times… or from Chart settings.
 
 - **Where**: on a desktop, a sheet at the left of the chart in the side panel's
@@ -1343,28 +1352,89 @@ A query binding on `data` alone cannot say which range its rows cover, so leave
 `start` and `end` out there; use the script transform above (which returns
 both with the rows) when exports and comparisons must know.
 
-## Calculated pens
+## Calculated pens and conditions
 
-**+ Calculated pen** in the side panel adds a pen computed from others. Pick
-Input A (and B, for a sum or difference), each shown with its whole path, and a
-calculation: the editor shows a worked example of it in your pens' names and
-unit. Or write an expression (**How to write an expression** lists what it
-takes). Pens are referred to in braces by their id
-(`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`). When the pen
-is added, names become the ids of the pens they name then (`{#p1}`), so renaming
-or removing a pen never makes the calculation use another one: a removed input is
-reported. A name two pens share is refused.
+**+ Add…** at the foot of the Pens tab adds a **calculated pen** (a value worked out from
+other pens) or a **condition** (when something is true, as periods). Both open the same
+editor:
 
-| Expression | Result |
+- **Inputs**: the chart's pens the expression uses, each with the name it calls it by in
+  braces (`{Flow}`; a tag pen is named by the end of its path, made longer while two would
+  share a name). Rename one and the expression follows. Drag an input, or a pen row from the
+  Pens tab, into the expression where it goes, or click it to put it in at the cursor. The eye
+  hides an input from the chart; it is still read for the calculation. A pen that uses the one
+  being edited (also through others) cannot be its input. At most 20 inputs.
+- **Expression**: Ignition's expression language, as far as it fits a trend, with **Start
+  from** examples and the **Functions** reference in the editor. Under it, what it gives over
+  the chart's data now: the last value and how many points, or for a condition how many periods
+  and how much of the range it is true. A calculated pen's unit follows its inputs' (kept
+  through sums and differences, a rate per hour gets `/h`) until you type one.
+- A condition has a **minimum duration** (shorter periods are left out) and **gaps under …
+  bridged** (periods apart by less are one).
+
+Expressions are worked out in the browser, on the data on screen and on the raw data of an
+export. Series are combined at every timestamp of any of them, each holding its last value.
+
+### Expressions
+
+| Writes | Means |
 |---|---|
-| `derivative({p1})` | Change per second; `derivative({p1}, 3600)` per hour |
-| `delta({p1})` | Change since the previous point |
-| `offset({p1}, -2.5)`, `scale({p1}, 1000)` | Shifted or scaled |
-| `sum({p1}, {p2})`, `avg(...)`, `min(...)`, `max(...)` | Combined at every timestamp of any input, each holding its last value |
-| `({p1} - {p2}) / {p2} * 100` | Any arithmetic with `+ - * / ^`, `abs()` |
+| `{Flow}` | An input, by its name |
+| `+ - * / % ^` | Add, subtract, multiply, divide, remainder, power; `+` joins text |
+| `= != < <= > >=` | Compare (`==` and `<>` read as `=` and `!=`); text compares as written, in its letters |
+| `&& \|\| !` | And, or, not |
+| `"text"`, `true`, `false`, `null` | Text in double or single quotes, true and false, no value |
 
-Calculated pens are evaluated in the browser, on the data on screen and on the
-raw data of an export.
+Ignition's functions: `if(c, then, else)`, `abs`, `round(x[, decimals])`, `floor`, `ceil`,
+`sqrt`, `pow`, `log`, `log10`, `exp`, `min(a, b, ...)`, `max(a, b, ...)`,
+`coalesce(a, b, ...)` and `isNull(x)`, as Ignition has them. Trend functions, which Ignition
+has no equivalent of:
+
+| Function | Result |
+|---|---|
+| `derivative({Level})` | Change per second; `derivative({Level}, 3600)` per hour |
+| `delta({Counter})` | Change since the previous point |
+| `previous({Status})` | The value at the previous point, so `{Status} != previous({Status})` marks each change |
+| `movingAvg({Flow}, 600)` | The average of the points over the last 600 seconds |
+
+Over aggregated data (a long range) each point is a slice's average, and each slice's lowest
+and highest value go through the expression too where it keeps their order: a calculated pen
+gets a min/max band, and a condition knows whether a slice is wholly true, wholly false or holds
+an edge (put in its middle). The editor and the pen's tooltip then say **from aggregated data,
+zoom in for raw**. A chart saved before inputs had names keeps its expressions: their
+`offset(x, k)`, `scale(x, k)`, `sum(...)` and `avg(...)` still read as `x + k`, `x * k` and
+the sum or average of their arguments.
+
+### Conditions
+
+A condition is drawn as a thin lane above the plots, a block for each period it is true, with a
+light shade of its colour over every plot behind it. Its row in the Pens tab says how many
+periods the range holds (the last one still open on a live chart, growing as values come), and
+its legend entry and x-trace say whether it is true. Exported, a condition is a column of 1
+(true) and 0 (false) at the real times it changes.
+
+### Chain View and Capsule Time
+
+Both show only a condition's periods, and are turned on from the condition's row in the Pens
+tab (**⛓ Chain View**, **⧉ Capsule Time**) or the View menu, which lists them once the chart
+has a condition: **Capsule Time: …** under **Compare with**, and **Chain View: …** under
+**Time** beside **Continuous**. The view that is on is a chip beside View; its **✕** ends it.
+Under the condition's row the Pens tab lists its periods with their start and duration: show
+the last 3, 5, 10 or 20, or tick those you want (at most 20).
+
+- **Chain View**: the periods end to end, the time between them cut out. Each cut is a narrow
+  grey band that says how much it left out ("2 h 27 min cut"), each period's start is labelled
+  with its date and time, and the ticks inside a period are its own times. The x-trace, notes,
+  alarms and range brushes keep their real times; zoom and pan work along the chain. Each
+  period is read on its own, sized to its share of the chain, so a zoom reads raw data sooner.
+- **Capsule Time**: the periods laid over each other from their start, along a time axis that
+  counts from it ("+1 h"). The newest is the pens' own line, the older ones fainter and dashed;
+  the legend's head lists them by their start, as it lists comparisons. Picking a period
+  comparison (a day, a week, other times) ends it, and the regular comparisons are not drawn in
+  either view.
+
+The view, its condition and the periods picked are part of the chart's state: its link and its
+saved chart open on the same view. An export always has the real timestamps.
 
 ## URL state
 

@@ -2504,6 +2504,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             <div {...emit} data-testid="pcu-root" data-live={real.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(real.start, this.tz)} data-end={formatInput(real.end, this.tz)}
                 data-span={real.end - real.start} data-sync-group={p.syncGroup || undefined}
+                data-view={plan ? plan.view.mode : undefined} data-capsules={plan ? plan.caps.length : undefined}
                 data-url={this.address.urlOn() ? 'own' : this.address.urlShared() ? 'shared' : 'off'} data-hover={hover ? 'true' : 'false'}
                 // (A comparison pointed at goes when the mouse is anywhere else, also when its key's
                 // pointer-leave was missed; one tapped stays.)

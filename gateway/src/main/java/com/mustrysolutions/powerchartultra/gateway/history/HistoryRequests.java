@@ -138,8 +138,9 @@ public final class HistoryRequests {
      * is also taken), so a comparison's bars never replace the chart's.
      */
     static String barStream(String requested) {
+        // (Only the four comparisons have bars: a capsule of Chain View or Capsule Time draws none.)
         String s = requested != null && requested.endsWith("bars") ? requested.substring(0, requested.length() - 4) : requested;
-        return "bars:" + stream(s);
+        return "bars:" + (s != null && s.matches("compare[0-3]?") ? s : "chart");
     }
 
     /**

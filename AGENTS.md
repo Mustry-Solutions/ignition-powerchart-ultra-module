@@ -75,32 +75,40 @@ created and migrated automatically with Ignition's `DBTableSchema` on any
 database Ignition supports, with the prefix in front of each table name.
 A change applies without a gateway restart.
 
-### v1 features (all in scope)
+### Features
 
 - Tag browser with search, friendly names and an "already on the chart" mark.
 - Pens with engineering units, number format and colour; per-unit axes, left
   and right; auto-range on visible pens only; drag an axis to scale it.
 - Stack and unstack pens into separate plots in one click.
 - Raw as-stored data for many pens, automatic aggregation sized to the chart
-  width, min/max band.
+  width, min/max band; bars per period.
 - One time model: span presets, absolute range, span lock, "Go to now", live
   toggle. No separate realtime and historical modes.
 - Readable time axis: full date and time labels, logical tick boundaries,
   24-hour clock, the chart's time zone.
-- Zoom and pan (box zoom, wheel, axis drag) with history and reset.
+- Zoom and pan (box zoom, wheel, axis drag) with history and reset; the drag
+  tools (box zoom, pan, range brush) as one segmented control.
 - X-trace with values in each pen's units and format; traces stay at their
   timestamp while panning; no overlapping boxes.
+- Range brush: per-pen statistics over a span, in columns the user picks.
 - Boolean and discrete pens as step lanes, with text values for enums and
   strings.
 - Data point markers, gaps and bad quality shown clearly.
 - Saved charts, URL state and sharing as above.
 - CSV and xlsx export with pen names and real timestamps (raw, full range).
 - Loading and "no data" states.
-- Calculated pens (expressions over other pens: derivative, delta, offset,
-  scale, sum).
-- Period comparison (the same pens shifted by a day, week or year).
+- Calculated pens and conditions, added from the Pens tab: Ignition's
+  expression language over named inputs, with trend functions (`derivative`,
+  `delta`, `previous`, `movingAvg`); a condition's periods (capsules) as a lane
+  above the plots with shading, a minimum duration and bridged gaps.
+- Chain View (a condition's capsules end to end, the cuts between them marked)
+  and Capsule Time (its capsules over each other from their start).
+- Period comparison (the same pens shifted by a day, week or year, or from
+  earlier starts).
 - Alarm and annotation overlays.
 - Chart folders for saved charts.
+- Synchronised charts and the Time Range component.
 - Mobile-friendly layout.
 - Runtime restrictions from the configuration: no typing of arbitrary tag
   paths outside the allowed providers and root.
@@ -514,8 +522,34 @@ Perspective session.
     taken in their order, `columnsOf`, a row that is not a list unreadable; a quality as text read
     as its code or boolean) and a
     binding's annotations (`parseAnnotations`).
-  - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
-    and `calc.penReads`, its split into history and bar reads).
+  - `expr.ts`: the expression language of calculated pens and conditions (Ignition's operators
+    and logic and math functions, `FUNCTIONS`, with trend functions of our own: `derivative`,
+    `delta`, `previous`, `movingAvg`), its inputs named in braces; over aggregated data each
+    slice's lowest and highest value carried through as a band (interval arithmetic); a reference
+    renamed in the text (`renameReference`) and the unit a result has (`exprUnit`); the functions
+    of charts saved before it (`offset`, `scale`, `sum`, `avg`) read as their operators
+    (`EARLIER`).
+  - `calc.ts`: which pens are calculated pens and conditions (`derived`), their inputs
+    (`inputIds`), a cycle refused (`wouldCycle`), and the pens a chart needs
+    (`calc.penDependencies`, for exports, and `calc.penReads`, its split into history and bar
+    reads; a hidden input still read).
+  - `conditions.ts`: a condition's result as periods (capsules: a minimum duration and bridged
+    gaps; over aggregated data a slice wholly true, wholly false, or holding an edge; the last one
+    open on a live chart, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
+    at most `MAX_PICKED`, 20, `pickedCapsules`).
+  - `timeScale.ts`: the x of a view of a condition's capsules: Chain View's (`chainScale`, the
+    capsules end to end from the first one's start, each cut a share of the closed capsules' time
+    so an open one growing moves none) and Capsule Time's (`sinceScale`, from the newest one's
+    start), a time to x and back (`toX`, `toTime`, near a cut the edge asked for, `timeNear`,
+    `xNear`), its ticks with each capsule's start in full (`scaleTicks`) and the x-trace's time
+    (`scaleTimeText`).
+  - `viewData.ts`: what a view reads and draws (`viewPlan`: each closed capsule read as a
+    comparison of its own, `source: 'capsule'`, with its range along x and its own width; the open
+    one the chart's own live data moved onto x), its zoom (`clampWindow`), the pens as drawn
+    (`viewPens`: Chain View one line through the capsules, broken in each cut; Capsule Time the
+    newest as the line and the older ones as curves by age), the legend head's capsules
+    (`headWindows`), and notes, alarms, traces and brushes laid on the scale and back
+    (`viewNotes`, `viewAlarms`, `viewTraces`, `viewBrushes`, `brushTimes`).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
     digits below 1, `autoFormat`), the instant a day starts in a zone
     by Java's rule, as the gateway's `Periods` has it (`startOfDay`), a typed time to the
@@ -527,7 +561,9 @@ Perspective session.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
     they are drawn.
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
-    earlier bars' quality flags moved with them, `shiftForward`).
+    earlier bars' quality flags moved with them, `shiftForward`); a capsule's read is a comparison
+    with a `range` along x and a `width` of its own (`source: 'capsule'`), on streams `compare0` to
+    `compare19` (`HistoryRequests.stream`; bars only on `compare0` to `compare3`).
   - `timeAxis.ts`: the time axis.
   - `axes.ts`: axes and plot layouts; each manual scale under its plot and unit (`axisKey`; the
     unit alone, as charts kept it before, read where a plot has none of its own, `Axis.scaleKey`),
@@ -609,7 +645,8 @@ Perspective session.
     another chart is on screen (the editors and dialogs belong to it, so one opened while a saved
     chart is on its way is the chart's still on screen).
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
-  - `layout.ts`: the pixel geometry of plots, lanes and axes.
+  - `layout.ts`: the pixel geometry of plots, lanes and axes, and a condition's row above the
+    plots (`CONDITION_ROW`, `Geometry.conditions`).
   - `marks.ts`: bars and points at one spacing.
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
@@ -673,7 +710,8 @@ Perspective session.
     while the read still applies, the same pens, range, width and plan, else the whole range,
     `retry`; the component's 5 s clock of a range ending after now reads through `clockRead`,
     nothing while a failed read waits and never a range and pens the gateway refused).
-  - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history, on the
+  - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history (a view's
+    capsules too, each read over its own range along x less its shift), on the
     same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,
     whether or not that read succeeds, `readAll`; read again when the chart's range leaves what it
     covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or
@@ -755,7 +793,10 @@ Perspective session.
     transition of `Address`'s `Navigation` (`go`), and the chart generations (`gens`): a chart
     put on screen at once moves both on (`newGeneration`), a saved chart opening asks first and
     moves `shown` on only once it comes (`shownChanged`), which closes the editors of the chart
-    before (a calculated pen's draft too) and refuses their submits.
+    before (a calculated pen's draft too) and refuses their submits; a view of a condition
+    (`viewPlan`, `shownChart`: the chart as drawn, its range the part of the view's x shown,
+    `viewWindow`), with the chart's own state (`real`) kept for the toolbar, the address and saving,
+    and every pointer callback's x turned back into real time.
   - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
     comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
     in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every
@@ -764,11 +805,14 @@ Perspective session.
     the browser's deadline).
   - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the box zoom, pan and range brush
     tools (one button each, the one in use pressed; on a phone the brush in the chart menu), the time
-    picker and the Plots, View, Export and chart menus.
+    picker and the Plots, View, Export and chart menus; with a condition on the chart, View lists
+    Capsule Time under Compare with and Chain View under Time, and a chip beside it says the view on
+    (`ViewChoice`, `renderViewChip`).
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
-  - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens and Charts
-    tabs (a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
+  - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
+    **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
+    one is on, its capsules to pick) and Charts tabs (a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
   - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
@@ -788,7 +832,11 @@ Perspective session.
     and its border with the chart, dragged or moved with the arrow keys for another height, kept per
     chart in the browser's storage (`PowerChartUltra` `brushHeightKey`: a saved chart by its id, an
     unsaved one by its view and place in it, the height going with it when it is first saved).
-  - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
+  - `Dialogs.tsx`: the modal dialogs (save, confirm, note, comparison).
+  - `DerivedEditor.tsx`: the editor sheet of a calculated pen or a condition (its inputs with
+    their reference names, dragged or clicked into the expression and renamed there, a pen that
+    would make a cycle refused; Start from, the Functions reference, the result over the chart's
+    data now, and a condition's minimum and bridge).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why).
   - `LimitsEditor.tsx`: a pen's limits section in it.

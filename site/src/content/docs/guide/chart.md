@@ -37,10 +37,11 @@ On the right, things that move through time:
 
 ## Side panel
 
-- **Tags**: the tag tree and search, the bound pens of the view, and **+ Calculated pen**. See
+- **Tags**: the tag tree and search, and the bound pens of the view. See
   [Adding pens](/guide/pens/).
 - **Pens**: the pens on the chart, plot by plot, with their point counts, and the notes in the range.
-  Click a pen's name to open its settings; drag pens between plots.
+  Click a pen's name to open its settings; drag pens between plots. **+ Add…** at its foot adds a
+  calculated pen or a condition.
 - **Charts**: your favourites, your charts and the charts shared with you. See
   [Saved charts and favourites](/guide/saved-charts/).
 
