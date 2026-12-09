@@ -1497,7 +1497,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const data = this.penData();
         let r: PenResult | undefined;
         try {
-            r = evaluateCalcs(pens, data, this.facts(), { only: new Set([pen.id]), ...heldTo(chart, Date.now()), maxValues: 2_000_000 })[pen.id];
+            // (Over the range on screen, as the chart holds it: a constant from its start to its end, and
+            // only the periods of a condition that touch it.)
+            r = evaluateCalcs(pens, data, this.facts(), { only: new Set([pen.id]), from: chart.start, span: { start: chart.start, end: chart.end },
+                ...heldTo(chart, Date.now()), maxValues: 2_000_000 })[pen.id];
         } catch (e) {
             return { ok: false, error: errorText(e) };
         }

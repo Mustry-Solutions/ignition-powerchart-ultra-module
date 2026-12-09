@@ -574,6 +574,13 @@ export function inputNames(pens: Pick<PenState, 'kind' | 'path' | 'ref' | 'name'
     return names;
 }
 
+/** The name a calculation before 1.3 could call a pen by: its own, else its tag's. */
+function legacyName(p: PenState): string | undefined {
+    if (p.name) return p.name;
+    const parts = p.kind === 'tag' && p.path ? pathParts(p.path) : [];
+    return parts.length ? parts[parts.length - 1] : undefined;
+}
+
 /** A view as kept: Chain View or Capsule Time of a condition on the chart, with its pick; else none. */
 function viewOf(raw: unknown, pens: PenState[]): ChartView | undefined {
     if (!isObj(raw) || (raw.mode !== 'chain' && raw.mode !== 'capsule') || typeof raw.cond !== 'string') return undefined;
@@ -738,7 +745,13 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             const found: { ref: string; id: string }[] = [];
             for (const ref of refs) {
                 const bare = ref.startsWith('#') ? ref.slice(1) : ref;
-                const id = renamed.get(bare) ?? bare;
+                let id = renamed.get(bare) ?? bare;
+                // (As charts before 1.3 read them: by id first, else ({#…} excepted) by the name one pen
+                // alone has, its own name or its tag's.)
+                if (!ids.has(id) && !ref.startsWith('#')) {
+                    const named = pens.filter((x) => x !== p && legacyName(x)?.toLowerCase() === ref.trim().toLowerCase());
+                    if (named.length === 1) id = named[0].id;
+                }
                 if (ids.has(id) && !found.some((f) => f.id === id)) found.push({ ref, id });
             }
             const named = (names: string[]) => found.reduce((e, f, k) =>

@@ -144,6 +144,15 @@ describe('chart state', () => {
         expect(c.expr).toBe(`sum(${pens.map((_, i) => `{In${i + 1}}`).join(', ')})`);
     });
 
+    test('a calculation before 1.3 that named a pen, not its id, gets that pen as an input; a name two pens share gets none', () => {
+        const st = normalizeState({ pens: [{ id: 'p1', path: '[x]Line1/Outlet flow', name: 'Line 1 outlet flow' }, { id: 'p2', path: '[x]Line2/Level' },
+            { id: 'c1', kind: 'calc', expr: '{Line 1 outlet flow} - {level}' }] }, 1e12);
+        expect(st.pens[2].inputs?.map((i) => i.pen)).toEqual(['p1', 'p2']);
+        const two = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow' }, { id: 'p2', path: '[x]B/Flow' },
+            { id: 'c1', kind: 'calc', expr: '{Flow} * 2' }] }, 1e12);
+        expect(two.pens[2].inputs).toBeUndefined();
+    });
+
     test('a calculation keeps more inputs than the editor adds: one saved before inputs had names may use them', () => {
         const pens = Array.from({ length: 21 }, (_, i) => ({ id: `p${i + 1}`, path: `[x]T${i + 1}` }));
         const inputs = pens.map((p, i) => ({ pen: p.id, name: `T${i + 1}` }));
