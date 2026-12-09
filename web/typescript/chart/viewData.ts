@@ -53,7 +53,8 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
         const dur = seg.end - seg.start;
         const x0 = view.mode === 'chain' ? seg.x0 : scale.min;
         const width = Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, (plotWidth * dur) / span)));
-        const label = capsuleStartLabel(seg.start, tz, now);
+        // (Its year only when it is not the year of the newest capsule's end.)
+        const label = capsuleStartLabel(seg.start, tz, now || caps[caps.length - 1].end);
         windows.push({ key: capsuleKey(seg.start), shift: x0 - seg.start, label, tag: label,
             // (Capsule Time: by age, 0 the newest older one; the newest is the pen's own line.)
             index: view.mode === 'capsule' ? Math.max(0, n - 2 - k) : 0, source: 'capsule',
@@ -161,12 +162,14 @@ const segEnd = (s: Segment) => s.x0 + (s.end - s.start);
  * are the capsules' reads) and the chart's own data (`main`, for a capsule still open). Chain View:
  * each pen one line over its capsules, broken at each cut, and no comparisons. Capsule Time: the
  * newest capsule as the pen's line, each older one a curve from the same start, newest first. A
- * condition draws no lane here, and bars per period are not laid on a view.
+ * condition keeps its lane, its capsules laid on the scale (in Capsule Time only the viewed one's,
+ * each from the common start), and bars per period are not laid on a view.
  */
 export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string, PenResult>): RenderPen[] {
     const { scale, view } = plan;
     return pens.map((p) => {
-        if (p.condition || p.style === 'bar') return { ...p, condition: undefined, data: undefined, compare: undefined };
+        if (p.condition) return { ...p, data: undefined, compare: undefined, condition: { capsules: capsulesOn(p.id === view.cond ? plan.caps : p.condition.capsules, plan, p.id === view.cond) } };
+        if (p.style === 'bar') return { ...p, data: undefined, compare: undefined };
         const curves = new Map((p.compare ?? []).filter((c) => c.source === 'capsule' && c.key).map((c) => [c.key!, c]));
         const live = main[p.id]?.data;
         const partOf = (seg: Segment, at: number): PenData | undefined => {
@@ -191,6 +194,21 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
         }
         return { ...p, data, compare: older.length ? older : undefined };
     });
+}
+
+/** A condition's capsules laid on a view's scale: in Chain View where they meet its capsules; in Capsule Time the viewed one's from the common start. */
+function capsulesOn(caps: Capsule[], plan: ViewPlan, viewed: boolean): Capsule[] {
+    const { scale } = plan;
+    if (plan.view.mode === 'capsule') {
+        return viewed ? caps.map((c) => ({ start: scale.min, end: scale.min + (c.end - c.start), ...(c.open ? { open: true } : {}) })) : [];
+    }
+    const out: Capsule[] = [];
+    for (const c of caps) {
+        const a = xNear(scale, c.start);
+        const b = xNear(scale, c.end);
+        if (a !== null && b !== null && b > a) out.push({ start: a, end: b, ...(c.open ? { open: true } : {}) });
+    }
+    return out;
 }
 
 /** Notes laid on the scale: those it shows, at their place along x (a range note cut to what it shows). */
@@ -232,7 +250,8 @@ export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Bru
     return brushes.map((b) => {
         const a = xNear(scale, b.start);
         const e = xNear(scale, b.end);
-        return a !== null && e !== null && e > a ? { ...b, start: a, end: e } : { ...b, start: scale.min, end: scale.min };
+        // (One the view does not show stays in its place in the list, before the axis, so none is drawn for it.)
+        return a !== null && e !== null && e > a ? { ...b, start: a, end: e } : { ...b, start: scale.min - 2, end: scale.min - 1 };
     });
 }
 

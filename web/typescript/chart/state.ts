@@ -351,7 +351,13 @@ export type PenLimitSource = 'link' | 'view' | 'saved' | 'chart';
  */
 export function withinPenLimit(state: ChartState, max: number): { state: ChartState; leftOut: number } {
     if (state.pens.length <= max) return { state, leftOut: 0 };
-    return { state: { ...state, pens: state.pens.slice(0, max) }, leftOut: state.pens.length - max };
+    return { state: keptView({ ...state, pens: state.pens.slice(0, max) }), leftOut: state.pens.length - max };
+}
+
+/** The chart with its view of a condition only while that condition is one of its pens (else no view). */
+export function keptView(state: ChartState): ChartState {
+    const v = state.view;
+    return v && !state.pens.some((p) => p.id === v.cond && p.kind === 'cond') ? { ...state, view: undefined } : state;
 }
 
 /** What a chart cut to the pen limit says: how many pens it had, and that the first are shown. */
@@ -666,7 +672,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     for (const p of pens) {
         if (p.kind !== 'calc' && p.kind !== 'cond') continue;
         if (p.inputs) {
-            p.inputs = p.inputs.map((i) => ({ ...i, pen: renamed.get(i.pen) ?? i.pen }));
+            // (An input names a pen only by an id of newPenId's form: no "__proto__" keys a record.)
+            p.inputs = p.inputs.map((i) => ({ ...i, pen: renamed.get(i.pen) ?? i.pen })).filter((i) => PEN_ID.test(i.pen));
         } else if (p.expr) {
             const inputs: PenInput[] = [];
             let expr = p.expr;

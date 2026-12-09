@@ -45,7 +45,7 @@ test('a condition: its periods counted in the Pens tab, in the legend, and its t
     // The x-trace says the real time of a point in a capsule.
     const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
     await page.mouse.move(plot.x + plot.width * 0.3, plot.y + plot.height * 0.5);
-    await expect(page.getByTestId('pcu-trace-box').first()).toContainText(/\d\d:\d\d/);
+    await expect(page.locator('.pcu-trace__label').first()).toContainText(/\d\d:\d\d/);
     // Capsule Time from the condition's row; Chain View goes.
     await row.getByTestId('pcu-cond-capsule').click();
     await expect(root).toHaveAttribute('data-view', 'capsule');
@@ -62,10 +62,13 @@ test('a condition: its periods counted in the Pens tab, in the legend, and its t
 
 test('a view is part of the link, and its ✕ ends it', async ({ page }) => {
     await addRunning(page);
+    await expect(page).toHaveURL(/#.*pump=/);
+    const before = page.url();
     await page.getByTestId('pcu-pen').filter({ hasText: 'Running' }).getByTestId('pcu-cond-chain').click();
     const root = page.getByTestId('pcu-root');
     await expect(root).toHaveAttribute('data-view', 'chain');
-    await expect(page).toHaveURL(/#.*pump=/);
+    // The address takes the view once it is on.
+    await expect.poll(() => page.url()).not.toBe(before);
     // The same link in another tab opens the same view of the same condition.
     const url = page.url();
     const other = await page.context().newPage();

@@ -145,11 +145,14 @@ export function pickOf(raw: unknown): CapsulePick {
     return DEFAULT_PICK;
 }
 
-/** The capsules a pick shows, in time order: the latest so many, or the ticked ones still there. */
+/**
+ * The capsules a pick shows, in time order: the latest so many, or the ticked ones still there. A
+ * ticked start picks the capsule it falls in (or within its rough edge): a capsule whose start
+ * moved as its data was read finer, or one that grew from an earlier start, stays picked.
+ */
 export function pickedCapsules(caps: Capsule[], pick: CapsulePick): Capsule[] {
     if ('last' in pick) return caps.slice(-Math.max(1, Math.min(MAX_PICKED, pick.last)));
-    const starts = new Set(pick.starts);
-    return caps.filter((c) => starts.has(c.start)).slice(-MAX_PICKED);
+    return caps.filter((c) => pick.starts.some((t) => t >= c.start - (c.rough ?? 0) && t <= c.end + (c.rough ?? 0))).slice(-MAX_PICKED);
 }
 
 /** The pick with one capsule ticked or unticked: from then on the ticked ones, at most MAX_PICKED. */

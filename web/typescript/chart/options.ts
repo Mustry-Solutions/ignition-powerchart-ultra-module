@@ -4,7 +4,7 @@
  * Built from plain data so it can be checked without a browser.
  */
 import { AxisLayout } from './axes';
-import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
+import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips, capsuleOpacity, compareDash } from './compare';
 import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
 import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
@@ -566,7 +566,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 animation: false,
                 silent: true,
                 // Each comparison its own dash and a lighter shade of the pen's colour.
-                lineStyle: capsule ? { color: pen.color, width: 1.4, type: [5, 3], opacity: Math.max(0.18, 0.62 - c.index * 0.12) }
+                lineStyle: capsule ? { color: pen.color, width: 1.4, type: compareDash(c), opacity: capsuleOpacity(c.index) }
                     : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
                 emphasis: EMPHASIS,
                 blur: BLUR,
@@ -621,8 +621,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 label: { show: top && roomFor(input.until, 'last read', 160, 'center'), formatter: () => 'last read', position: 'end',
                     color: ink.secondary, fontSize: 10 } });
         }
-        // A condition's periods: light shading in its colour over the plots, under everything else.
-        if (i < g.plots.length) {
+        // A condition's periods: light shading in its colour over the plots, under everything else
+        // (not in a view of the capsules, which shows only them: its lane says where they are).
+        if (i < g.plots.length && !input.scale) {
             for (const pen of shownConditions) {
                 for (const c of pen.condition!.capsules) {
                     if (!inRange(c.start, c.end)) continue;

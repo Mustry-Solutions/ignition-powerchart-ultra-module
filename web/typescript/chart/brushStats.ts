@@ -441,6 +441,11 @@ export interface BrushTableInput {
     tz: string;
     /** The year the chart is in: a brush in another says its year. */
     ref: number;
+    /**
+     * A view of a condition's capsules: a span along its axis as the real times it says and the
+     * time in capsules it holds (the cuts left out). Absent: the axis is time.
+     */
+    real?: (b: Brush) => { brush: Brush; ms: number } | null;
 }
 
 const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', median: '', stddev: '', lcl: '', ucl: '', sum: '', delta: '', first: '', last: '' };
@@ -532,7 +537,9 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             }
         }
         const whole = !!part && part.start === brush.start && part.end === brush.end;
-        return { index, brush, words: brushWords(brush, tz, ref), length: brushLength(brush), outside: !part, rows,
-            ...(part && !whole ? { part: brushWords(part, tz, ref) } : {}), aggregated: [...agg].join('; ') };
+        const r = input.real?.(brush);
+        const rp = part && input.real ? input.real(part) : null;
+        return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !part, rows,
+            ...(part && !whole ? { part: brushWords(rp?.brush ?? part, tz, ref) } : {}), aggregated: [...agg].join('; ') };
     });
 }

@@ -119,11 +119,16 @@ describe('the pens as a view draws them', () => {
         expect(p.compare!.map((c) => [c.key, c.index, c.data.v[0]])).toEqual([[capsuleKey(T0 + 5 * H), 0, 5], [capsuleKey(T0), 1, 0]]);
     });
 
-    test('a condition and bars per period draw nothing in a view', () => {
+    test('a condition keeps its lane on the view\'s axis; bars per period draw nothing in a view', () => {
         const [c, b] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'b', style: 'bar', data: main.p1.data })], plan, main);
-        expect(c.condition).toBeUndefined();
+        expect(c.condition!.capsules.map((x) => [x.start, x.end])).toEqual(plan.scale.segments.map((g) => [g.x0, g.x0 + g.end - g.start]));
         expect(c.data).toBeUndefined();
         expect(b.data).toBeUndefined();
+        // (Capsule Time: the viewed condition's capsules from the common start; another condition's none.)
+        const since = viewPlan({ ...chain, mode: 'capsule' }, caps, NOW, 1000, 'UTC')!;
+        const [v, other] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'k2', condition: { capsules: caps } })], since, main);
+        expect(v.condition!.capsules.every((x) => x.start === since.scale.min)).toBe(true);
+        expect(other.condition!.capsules).toEqual([]);
     });
 });
 

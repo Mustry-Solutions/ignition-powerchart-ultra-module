@@ -43,6 +43,8 @@ interface Props {
     /** The name an input of this pen is called by, none of `taken`. */
     nameFor(penId: string, taken: string[]): string;
     check(d: DerivedDraft): DraftCheck;
+    /** What the check is worked out over (the chart's data): a new one works it out again. */
+    dataKey: unknown;
     /** The unit its expression gives from its inputs' units ('' for none known). */
     unitOf(d: DerivedDraft): string;
     box: EditorBox;
@@ -61,6 +63,8 @@ interface State extends DerivedDraft {
     dropping: boolean;
     /** Why an input could not be added (it uses this pen). */
     refusal: string | null;
+    /** A condition's durations as typed, with the unit picked (kept while a number is half typed). */
+    typedMs: Record<'minMs' | 'bridgeMs', { n: string; unit: string }>;
 }
 
 /** A stored reference by pen id, as a pen row dragged from the Pens tab drops it: {#p3}. */
@@ -108,7 +112,8 @@ export class DerivedEditor extends React.Component<Props, State> {
 
     constructor(props: Props) {
         super(props);
-        this.state = { ...props.initial, autoUnit: !props.initial.unit, naming: null, dropping: false, refusal: null };
+        this.state = { ...props.initial, autoUnit: !props.initial.unit, naming: null, dropping: false, refusal: null,
+            typedMs: { minMs: durationParts(props.initial.minMs), bridgeMs: durationParts(props.initial.bridgeMs) } };
     }
 
     private draft(s: State = this.state): DerivedDraft {
@@ -207,6 +212,18 @@ export class DerivedEditor extends React.Component<Props, State> {
         this.change({ inputs, expr: st.expr(a, b) });
     }
 
+    private checkCache: { key: string; data: unknown; value: DraftCheck } | null = null;
+
+    /** The check of a draft, worked out again only for another draft or other data (it may go over millions of values). */
+    private checked(d: DerivedDraft): DraftCheck {
+        const key = JSON.stringify([d.expr, d.inputs, d.minMs, d.bridgeMs, d.unit, this.props.kind]);
+        const c = this.checkCache;
+        if (c && c.key === key && c.data === this.props.dataKey) return c.value;
+        const value = this.props.check(d);
+        this.checkCache = { key, data: this.props.dataKey, value };
+        return value;
+    }
+
     private submit = () => {
         const d = this.draft();
         if (!this.blocked(d)) this.props.onSubmit({ ...d, name: d.name.trim(), unit: d.unit.trim(), expr: d.expr.trim() });
@@ -216,7 +233,7 @@ export class DerivedEditor extends React.Component<Props, State> {
     private blocked(d: DerivedDraft): string | null {
         if (!d.expr.trim()) return this.props.kind === 'cond' ? 'Write when the condition is true.' : 'Write an expression.';
         if (this.state.naming) return 'An input name is not one an input may have.';
-        const c = this.props.check(d);
+        const c = this.checked(d);
         if (!c.ok) return c.error;
         if (!d.name.trim()) return this.props.kind === 'cond' ? 'Name the condition to add it.' : 'Name the pen to add it.';
         return null;
@@ -306,12 +323,13 @@ export class DerivedEditor extends React.Component<Props, State> {
         );
     }
 
-    private renderDuration(label: string, after: string, ms: number, key: 'minMs' | 'bridgeMs', testId: string) {
-        const parts = durationParts(ms);
+    private renderDuration(label: string, after: string, key: 'minMs' | 'bridgeMs', testId: string) {
+        const parts = this.state.typedMs[key];
         const set = (n: string, unit: string) => {
             const u = DURATION_UNITS.find((x) => x.key === unit) ?? DURATION_UNITS[1];
             const v = Number(n);
-            this.change({ [key]: Number.isFinite(v) && v > 0 ? Math.round(v * u.ms) : 0 } as Partial<DerivedDraft>);
+            this.setState((st) => ({ typedMs: { ...st.typedMs, [key]: { n, unit: u.key } } }));
+            this.change({ [key]: n.trim() && Number.isFinite(v) && v > 0 ? Math.round(v * u.ms) : 0 } as Partial<DerivedDraft>);
         };
         return (
             <label className="pcu-derived__duration">{label}
@@ -332,7 +350,7 @@ export class DerivedEditor extends React.Component<Props, State> {
         const s = this.state;
         const cond = p.kind === 'cond';
         const d = this.draft();
-        const check = s.expr.trim() ? p.check(d) : null;
+        const check = s.expr.trim() ? this.checked(d) : null;
         const blocked = this.blocked(d);
         const what = cond ? 'condition' : 'calculated pen';
         return (
@@ -385,8 +403,8 @@ export class DerivedEditor extends React.Component<Props, State> {
                 {this.renderReference()}
                 {cond ? (
                     <div className="pcu-row pcu-derived__durations">
-                        {this.renderDuration('Shorter than', 'left out', s.minMs, 'minMs', 'pcu-derived-min')}
-                        {this.renderDuration('Gaps under', 'bridged', s.bridgeMs, 'bridgeMs', 'pcu-derived-bridge')}
+                        {this.renderDuration('Shorter than', 'left out', 'minMs', 'pcu-derived-min')}
+                        {this.renderDuration('Gaps under', 'bridged', 'bridgeMs', 'pcu-derived-bridge')}
                     </div>
                 ) : (
                     <label className="pcu-form__row">Unit

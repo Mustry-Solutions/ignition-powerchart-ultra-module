@@ -56,6 +56,19 @@ export function shiftForward(d: PenData, shift: number): PenData {
 /** A comparison's line per position on the chart: dashes that stay apart when lines cross. */
 export const COMPARE_DASHES: number[][] = [[6, 4], [2, 3], [10, 3, 2, 3], [1, 2]];
 
+/** The dash of a Capsule Time curve: one for all, the older fainter (capsuleOpacity). */
+export const CAPSULE_DASH = [5, 3];
+
+/** A comparison's dash: its own by its place, or a capsule's. */
+export function compareDash(c: { index: number; source?: string }): number[] {
+    return c.source === 'capsule' ? CAPSULE_DASH : COMPARE_DASHES[c.index % COMPARE_DASHES.length];
+}
+
+/** How strong a Capsule Time curve is drawn: the newest older one strongest. */
+export function capsuleOpacity(index: number): number {
+    return Math.max(0.18, 0.62 - index * 0.12);
+}
+
 /** How much lighter than the pen each comparison is drawn (mixed with white). */
 // (Far enough apart to tell comparisons by their shade too, not only by their dash.)
 const COMPARE_LIGHTEN = [0.18, 0.4, 0.56, 0.68];

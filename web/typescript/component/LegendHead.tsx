@@ -5,7 +5,7 @@
  * out what they show and hands it in, with what a click does.
  */
 import * as React from 'react';
-import { COMPARE_DASHES, compareInkCss, Comparison } from '../chart/compare';
+import { compareDash, compareInkCss, Comparison } from '../chart/compare';
 import { formatShort } from '../chart/format';
 import { AlarmEvent, alarmCss } from '../chart/options';
 import { Swatch } from './Legend';
@@ -24,7 +24,7 @@ export interface CompareFocus {
 
 function CompareSwatch(props: { c: Comparison }) {
     return <Swatch pen={{ color: compareInkCss(props.c.index), dash: 'solid', style: 'line' }}
-        compareDash={COMPARE_DASHES[props.c.index % COMPARE_DASHES.length]} />;
+        compareDash={compareDash(props.c)} />;
 }
 
 /**

@@ -75,3 +75,18 @@ describe('the capsules a view shows', () => {
         expect(durationText((3 * 24 + 4) * 60 * MIN)).toBe('3 d 4 h');
     });
 });
+
+describe('ticked capsules', () => {
+    const { pickedCapsules, togglePick } = require('../chart/conditions') as typeof import('../chart/conditions');
+    const caps = [{ start: 1000, end: 2000 }, { start: 5000, end: 6000, rough: 300 }];
+    test('a ticked start picks the capsule it falls in, also once its start moved', () => {
+        expect(pickedCapsules(caps, { starts: [1000] })).toEqual([caps[0]]);
+        // (Read finer: the capsule now starts at 1200, the tick at 1000 falls in its rough edge only when it has one.)
+        expect(pickedCapsules([{ start: 1200, end: 2000 }], { starts: [1000] })).toEqual([]);
+        expect(pickedCapsules([{ start: 1200, end: 2000, rough: 300 }], { starts: [1000] })).toHaveLength(1);
+        expect(pickedCapsules(caps, { starts: [5500] })).toEqual([caps[1]]);
+    });
+    test('unticking keeps the others by their starts now', () => {
+        expect(togglePick(caps, { starts: [1000, 5000] }, 1000)).toEqual({ starts: [5000] });
+    });
+});

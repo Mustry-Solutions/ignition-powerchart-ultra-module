@@ -351,3 +351,25 @@ describe('a colour as a chart keeps one (Fable, round 30)', () => {
         expect(normalizeState({ pens: [{ path: '[x]1', color: '#12345' }] }, NOW).pens[0].color).toBe(PALETTE[0]);
     });
 });
+
+describe('a view of a condition and the inputs a chart keeps', () => {
+    const { normalizeState, keptView, withinPenLimit } = require('../chart/state') as typeof import('../chart/state');
+    const raw = {
+        pens: [{ id: 'p1', kind: 'tag', path: '[default]Line2/PumpStatus' },
+            { id: 'k1', kind: 'cond', expr: '{S} = "Running"', inputs: [{ pen: 'p1', name: 'S' }, { pen: '__proto__', name: 'X' }] }],
+        view: { mode: 'chain', cond: 'k1', pick: { last: 5 } }
+    };
+
+    test('an input names a pen by an id of the pen id form only', () => {
+        const s = normalizeState(raw, 0);
+        expect(s.pens[1].inputs).toEqual([{ pen: 'p1', name: 'S' }]);
+        expect(s.view).toEqual({ mode: 'chain', cond: 'k1', pick: { last: 5 } });
+    });
+
+    test('a view ends with its condition: removed, or cut by the pen limit', () => {
+        const s = normalizeState(raw, 0);
+        expect(keptView({ ...s, pens: [s.pens[0]] }).view).toBeUndefined();
+        expect(keptView(s)).toBe(s);
+        expect(withinPenLimit(s, 1).state.view).toBeUndefined();
+    });
+});

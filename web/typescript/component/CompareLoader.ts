@@ -92,7 +92,8 @@ export class CompareLoader {
 
     /** What a comparison was read for: the pens, the comparison, its shift and range, and the zone. */
     private keyOf(key: string, cmp: Comparison): string {
-        return JSON.stringify([key, cmp.key, cmp.shift, cmp.range ?? null, cmp.width ?? null, this.host.view().tz]);
+        // (Not its width: a zoom reads again only when what it holds is too coarse, compareTooCoarse.)
+        return JSON.stringify([key, cmp.key, cmp.shift, cmp.range ?? null, this.host.view().tz]);
     }
 
     /** Where a comparison lands on the chart and how wide it is drawn: its own range, else the chart's. */
