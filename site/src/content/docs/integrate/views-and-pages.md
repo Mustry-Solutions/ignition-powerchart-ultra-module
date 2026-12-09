@@ -62,6 +62,24 @@ layout choice, not a permission: what a user may read and save is decided by the
 
 For a dashboard tile with only the plot, see [Dashboards](/integrate/dashboards/).
 
+## Realtime and historised tags
+
+A tag that stores no history is listed in the tag tree and search marked **live**, unless the
+configuration's **Hide Tags Without History** leaves such tags out. The chart's
+`hideTagsWithoutHistory` prop decides that for one chart, so one view can chart realtime tags and
+another only historised ones, on the same configuration:
+
+| `hideTagsWithoutHistory` | Tags without history in the tag tree and search |
+|---|---|
+| `null` (the default) | As the configuration's **Hide Tags Without History** says. |
+| `true` | Left out, whatever the configuration says. |
+| `false` | Listed, marked **live**, whatever the configuration says. |
+
+It changes only what is listed. The browse roots, excluded paths and allowed historians of the
+configuration still decide what the chart may show and read, and a tag already on the chart, in a
+saved chart or in a link stays. As with `configuration`, the gateway reads the prop itself and ignores
+writes to it from the browser: set it in the view, or by a binding or a script.
+
 ## Events
 
 | Event | Payload |

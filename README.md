@@ -270,7 +270,7 @@ overview trend and a page on a restricted configuration. Each release has it as
 import, with the example views (`Trends`, `Timescale`, `Dashboard`, `Overview`,
 `Restricted`, `Batches`, `Sync`, `SyncTile` and `TwoCharts`); the repository's
 sample also has views only its end-to-end tests use (`Late`, `Limited`, `Listing`, `LongText`,
-`OwnRange`, `Pair`, `Pinned` and `Switch`), left out of the ZIP. Copy its `Trends` view into your project to start. Its demo script
+`OwnRange`, `Pair`, `Pinned`, `Switch` and `Themed`), left out of the ZIP. Copy its `Trends` view into your project to start. Its demo script
 creates demo tags, users and history only on a gateway started with the
 environment variable `PCU_DEMO=1`, as the dev stack is; on any other gateway it
 does nothing, so no demo user with a known password appears.
