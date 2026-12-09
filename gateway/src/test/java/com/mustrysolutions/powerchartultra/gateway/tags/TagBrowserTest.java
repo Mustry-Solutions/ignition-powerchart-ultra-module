@@ -85,8 +85,8 @@ class TagBrowserTest {
 
     @Test
     void providerAndChildExclusionsAreAppliedBeforeListing() throws Exception {
-        TagBrowser browser = browser(tags(2, true), List.of("default", "PRF"), new PathRules(List.of(), List.of(),
-            List.of("[PRF]", "[default]Area", "[default]Tag00000")));
+        TagBrowser browser = browser(tags(2, true), List.of("default", "Site"), new PathRules(List.of(), List.of(),
+            List.of("[Site]", "[default]Area", "[default]Tag00000")));
         assertEquals(List.of("[default]"), browser.roots().stream().map(TagBrowser.Node::path).toList());
         var children = browser.children("[default]").items();
         assertEquals(List.of("Zone", "Tag00001"), children.stream().map(TagBrowser.Node::name).toList());

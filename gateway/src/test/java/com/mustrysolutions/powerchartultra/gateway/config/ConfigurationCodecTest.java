@@ -65,12 +65,12 @@ class ConfigurationCodecTest {
     @Test
     void exclusionsSurviveAStorageSwitchAndChangeTheReadRevision() throws Exception {
         ChartConfiguration c = CODEC.decodeFromJson(JsonParser.parseString("""
-            {"switchChartStorage": true, "browseRoots": ["[PRF]"], "excludedTagPaths": "[PRF]Plant/Diagnostics"}
+            {"switchChartStorage": true, "browseRoots": ["[Site]"], "excludedTagPaths": "[Site]Plant/Diagnostics"}
             """)).settled();
         assertFalse(c.switchChartStorage());
-        assertEquals(List.of("[PRF]Plant/Diagnostics"), c.validate().excludedTagPaths());
+        assertEquals(List.of("[Site]Plant/Diagnostics"), c.validate().excludedTagPaths());
         assertTrue(CODEC.encodeToJson(c).getAsJsonObject().get("excludedTagPaths").isJsonArray());
-        ChartConfiguration previous = CODEC.decodeFromJson(JsonParser.parseString("{\"browseRoots\": [\"[PRF]\"]}"));
+        ChartConfiguration previous = CODEC.decodeFromJson(JsonParser.parseString("{\"browseRoots\": [\"[Site]\"]}"));
         assertNotEquals(Configurations.readRevision(previous, false), Configurations.readRevision(c, false));
     }
 

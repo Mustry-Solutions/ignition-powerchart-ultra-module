@@ -15,9 +15,8 @@ packages match.
   parameter bound to the component's `chartId` prop. Ship a sample project
   with that page so it works almost out of the box.
 - **Engine:** our own component on Apache ECharts. IA's Power Chart is closed
-  source and is not extended. The UX takes its lead from the Explorer that Sam
-  built in revolve-wateros (`apps/web/src/features/explorer/`, ADR 0009 for
-  saved charts). Rebuild it; do not copy Revolve code.
+  source and is not extended. Build the UX from the decisions in this file;
+  do not copy code from other applications.
 - **Licence:** free and open source, `isFreeModule()=true`, Apache-2.0, in this
   standalone repository (not the commercial `ignition-modules` monorepo).
 - **Ignition:** 8.3 only, from 8.3.0. The build compiles against the 8.3.0 SDK
