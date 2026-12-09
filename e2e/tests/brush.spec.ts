@@ -41,10 +41,10 @@ const num = (text: string) => Number(text.replace(/,/g, '').replace(/^\+/, ''));
 test('the range brush is a third drag tool: a drag marks a span, the chart keeps its range, a table gives each pen\'s statistics', async ({ page }) => {
     await openChart(page, `/trends#pcu=${stateOf([FLOW, LEVEL, MODE])}`);
     const brushTool = page.getByTestId('pcu-tool-brush');
-    await expect(brushTool).toHaveAttribute('aria-pressed', 'false');
+    await expect(brushTool).toHaveAttribute('aria-checked', 'false');
     await brushTool.click();
-    await expect(brushTool).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('pcu-tool-zoom')).toHaveAttribute('aria-pressed', 'false');
+    await expect(brushTool).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('pcu-tool-zoom')).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByTestId('pcu-brush-table')).toHaveCount(0);
     const span = await spanMs(page);
     await dragAcross(page, 0.3, 0.6);

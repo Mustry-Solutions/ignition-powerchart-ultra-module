@@ -65,17 +65,17 @@ test.describe('trend basics', () => {
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
     });
 
-    test('the drag tools are two buttons, the one in use pressed; a middle-button drag pans with either', async ({ page }) => {
+    test('the drag tools are one control of three segments, the one in use checked; a middle-button drag pans with either', async ({ page }) => {
         await openChart(page);
         const zoom = page.getByTestId('pcu-tool-zoom');
         const pan = page.getByTestId('pcu-tool-pan');
-        await expect(zoom).toHaveAttribute('aria-pressed', 'true');
-        await expect(pan).toHaveAttribute('aria-pressed', 'false');
+        await expect(zoom).toHaveAttribute('aria-checked', 'true');
+        await expect(pan).toHaveAttribute('aria-checked', 'false');
         await pan.click();
-        await expect(pan).toHaveAttribute('aria-pressed', 'true');
-        await expect(zoom).toHaveAttribute('aria-pressed', 'false');
+        await expect(pan).toHaveAttribute('aria-checked', 'true');
+        await expect(zoom).toHaveAttribute('aria-checked', 'false');
         await zoom.click();
-        await expect(zoom).toHaveAttribute('aria-pressed', 'true');
+        await expect(zoom).toHaveAttribute('aria-checked', 'true');
         // With box zoom in use, the middle button moves the time, keeps the span and pins no trace.
         const span = await spanMs(page);
         const before = await fromText(page);

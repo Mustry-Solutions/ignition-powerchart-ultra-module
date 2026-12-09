@@ -679,6 +679,20 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-btn__text { margin-left: 2px; }
 .pcu-caret { font-size: 10px; color: var(--pcu-ink-3); margin-left: 2px; }
 .pcu-group--tight { gap: 2px; }
+// The drag tool: one control of three joined segments (a radio group), the tool in use filled. As
+// high as the buttons beside it: the border is the control's, so each segment is 2 px lower.
+.pcu-toolseg { display: inline-flex; flex: 0 0 auto; height: 28px; border: 1px solid var(--pcu-line); border-radius: 6px;
+    background: var(--pcu-raised); overflow: hidden; }
+.pcu .pcu-toolseg__item { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 100%; padding: 0;
+    border: 0; border-left: 1px solid var(--pcu-line); background: transparent; color: var(--pcu-ink-2); cursor: pointer;
+    &:first-child { border-left: 0; }
+    &:hover { background: var(--pcu-surface-2); color: var(--pcu-ink); }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
+    &--on, &--on:hover { background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); box-shadow: inset 0 -2px 0 var(--pcu-accent); }
+    // (The divider beside a filled segment takes its colour, so the fill reads as one piece.)
+    &--on + .pcu-toolseg__item { border-left-color: var(--pcu-accent-line); } }
+.pcu .pcu-toolseg__item--on { border-left-color: var(--pcu-accent-line); }
+.pcu .pcu-toolseg__item--on:first-child { border-left-color: transparent; }
 .pcu-toolbar__row--tools { gap: 8px; }
 .pcu-spinner { display: inline-block; width: 11px; height: 11px; margin-right: 5px; vertical-align: -1px; border-radius: 50%;
     border: 2px solid var(--pcu-line); border-top-color: var(--pcu-accent); animation: pcu-spin 0.8s linear infinite; }
@@ -978,6 +992,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     // Fingers: at least 40 px to hit.
     .pcu-btn { height: 40px; min-width: 40px; }
     .pcu-btn--icon, .pcu-tp__shift, .pcu-tp__zoom { width: 40px; }
+    .pcu-toolseg { height: 40px; }
+    .pcu .pcu-toolseg__item { width: 40px; }
     .pcu-icon { min-width: 40px; min-height: 40px; }
     .pcu-pen__row input[type="checkbox"] { width: 22px; height: 22px; }
     .pcu-flag-hit { width: 40px; height: 40px; margin-left: -20px; margin-top: -8px; }
@@ -1055,6 +1071,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     // Larger places to tap on a small screen, also with a mouse or pen.
     .pcu-btn { height: 36px; min-width: 36px; }
     .pcu-btn--icon, .pcu-tp__shift, .pcu-tp__zoom { width: 36px; }
+    .pcu-toolseg { height: 36px; }
+    .pcu .pcu-toolseg__item { width: 36px; }
     .pcu-flag-hit { width: 32px; height: 32px; margin-left: -16px; margin-top: -6px; }
 }
 .pcu-note-tz { margin-top: -6px; }
