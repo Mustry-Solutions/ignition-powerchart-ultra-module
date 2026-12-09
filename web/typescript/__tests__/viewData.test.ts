@@ -110,7 +110,7 @@ describe('the pens as a view draws them', () => {
         const a: PenData = { mode: 'raw', t: [0, 10], v: [1, 1] };
         const b: PenData = { mode: 'raw', t: [20, 30], v: [2, 2] };
         const d = joinParts([{ data: a, end: 15 }, { data: b, end: 30 }])!;
-        expect(d.t).toEqual([0, 10, 17.5, 20, 30]);
+        expect(d.t).toEqual([0, 10, 16, 20, 30]);
         expect(d.v).toEqual([1, 1, null, 2, 2]);
         expect(joinParts([{ data: undefined, end: 1 }])).toBeUndefined();
         expect(d.heldUntil).toBeUndefined();

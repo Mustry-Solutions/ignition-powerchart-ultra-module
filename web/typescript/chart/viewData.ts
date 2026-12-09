@@ -150,12 +150,13 @@ export const NO_ZOOM_BACK: ZoomBack = { axis: '', stack: [] };
 const MAX_ZOOM_BACK = 50;
 
 /**
- * What a view's axis is, for its zooms: its view and where each capsule lies along x (the open one
- * by its start only, as it grows). Another pick, range or capsule is another axis, whose windows
+ * What a view's axis is, for its zooms: its view and its capsules (the open one by its start only,
+ * as it grows). Another pick, range or capsule is another axis, whose windows
  * Back does not take.
  */
 export function viewAxisKey(plan: ViewPlan): string {
-    const segs = plan.scale.segments.map((g) => (g.open ? `${g.x0}+` : `${g.x0}:${g.end - g.start}`)).join(',');
+    // (By their real times: a cut widening as an open one grows moves no capsule to another axis.)
+    const segs = plan.scale.segments.map((g) => (g.open ? `${g.start}+` : `${g.start}:${g.end - g.start}`)).join(',');
     return `${plan.view.mode}:${plan.view.cond}:${segs}`;
 }
 
@@ -264,8 +265,9 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
         const end = Math.max(p.end, out.t[out.t.length - 1]);
         const next = k < shown.length - 1 ? shown[k + 1].data!.t[0] : end;
         if (next > end) {
-            // (The line breaks in the cut after the capsule: the cut is no time it held a value through.)
-            out.t.push((end + next) / 2);
+            // (The line breaks right after the capsule: neither the cut nor a capsule after it whose
+            // data has not come is time it held a value through.)
+            out.t.push(Math.min((end + next) / 2, end + 1));
             out.v.push(null);
             out.q!.push(GAP);
             if (agg) {

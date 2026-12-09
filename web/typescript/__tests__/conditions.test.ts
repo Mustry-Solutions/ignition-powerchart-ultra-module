@@ -54,6 +54,10 @@ describe('the capsules a view shows', () => {
         expect(pickedCapsules(caps, { last: 3 }).map((c) => c.start)).toEqual([2700, 2800, 2900]);
         expect(pickedCapsules(caps, { last: 99 })).toHaveLength(20);
         expect(pickedCapsules(caps, { starts: [100, 500, 12345] }).map((c) => c.start)).toEqual([100, 500]);
+        // (A finer read moved a ticked one's start: found again after the capsule before it ended.)
+        const finer = caps.map((c) => (c.start === 500 ? { ...c, start: 512 } : c));
+        expect(pickedCapsules(finer, { starts: [500] }).map((c) => c.start)).toEqual([512]);
+        expect(pickedCapsules(finer, { starts: [440] }).map((c) => c.start)).toEqual([400]);
     });
 
     test('a tick from the last few keeps them and adds or takes one', () => {

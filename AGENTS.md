@@ -539,7 +539,8 @@ Perspective session.
     at most `MAX_PICKED`, 20, `pickedCapsules`).
   - `timeScale.ts`: the x of a view of a condition's capsules: Chain View's (`chainScale`, the
     capsules end to end from the first one's start, each cut a small share of the closed capsules'
-    time, `CUT_SHARE`, so neither the plot's width nor an open one growing moves any) and Capsule Time's (`sinceScale`, from the newest one's
+    time, `CUT_SHARE`, so the plot's width moves none and an open one growing moves them only as the
+    capsules' time doubles) and Capsule Time's (`sinceScale`, from the newest one's
     start), a time to x and back (`toX`, `toTime`, near a cut the edge asked for, `timeNear`,
     `xNear`), its ticks with each capsule's start in full (`scaleTicks`) and the x-trace's time
     (`scaleTimeText`).
