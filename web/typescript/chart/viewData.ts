@@ -423,9 +423,9 @@ export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Bru
         // (Capsule Time: a brush reaching from before a capsule into it starts where the capsules do,
         // one reaching past a capsule's end ends with it.)
         if (scale.kind === 'since') {
-            const into = scale.segments.find((g) => b.end > g.start && b.start < g.end);
-            if (a === null && e !== null && into && b.start < into.start) a = scale.min;
-            if (e === null && a !== null && into && b.end > into.end) e = scale.min + (into.end - into.start);
+            const into = [...scale.segments].reverse().find((g) => b.end > g.start && b.start < g.end);
+            if (a === null && into && b.start < into.start) a = scale.min;
+            if (e === null && into && b.end > into.end) e = scale.min + (into.end - into.start);
         }
         // (One the view does not show stays in its place in the list, before the axis, so none is drawn for it.)
         return a !== null && e !== null && e > a ? { ...b, start: a, end: e } : { ...b, start: scale.min - 2, end: scale.min - 1 };

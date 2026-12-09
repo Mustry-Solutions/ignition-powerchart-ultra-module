@@ -41,6 +41,12 @@ describe('the expression language (Ignition\'s, with trend functions)', () => {
         expect(calculate('log({a})', resolve).q![0]).toBe(BAD);
         expect(calculate('if({a} > 20, 1, 2)', resolve).v).toEqual([2, 2, 1, 1]);
         expect(calculate('coalesce(null, {a})', resolve).v).toEqual(a.v);
+        // (A series not started yet, or with no rows: the fallback stands in until it starts.)
+        const lab: PenData = { mode: 'raw', t: [a.t[1]], v: [100] };
+        const none: PenData = { mode: 'raw', t: [], v: [] };
+        const pick = (ref: string) => (ref === 'Lab' ? lab : ref === 'None' ? none : a);
+        expect(calculate('coalesce({Lab}, {Online})', pick).v[0]).toBe(a.v[0]);
+        expect(calculate('coalesce({None}, {Online})', pick).v).toEqual(a.v);
         expect(Object.fromEntries([...FUNCTIONS.values()].map((f) => [f.name, f.from]))).toMatchObject({
             if: 'ignition', abs: 'ignition', min: 'ignition', max: 'ignition', round: 'ignition', floor: 'ignition', ceil: 'ignition',
             sqrt: 'ignition', pow: 'ignition', log: 'ignition', log10: 'ignition', exp: 'ignition', coalesce: 'ignition', isNull: 'ignition',

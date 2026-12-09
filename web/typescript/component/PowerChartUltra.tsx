@@ -536,6 +536,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const otherRange = chart.live && prevState.chart.live
             ? ex?.from !== pex?.from || ex?.to !== pex?.to || (!ex && chart.end - chart.start !== prevState.chart.end - prevState.chart.start)
             : chart.start !== prevState.chart.start || chart.end !== prevState.chart.end;
+        // (Another range: its zooms go too, though the same capsules may be on it.)
+        if (otherRange && !otherView) this.zoomBack = NO_ZOOM_BACK;
         if (this.state.viewWindow && (otherView || otherRange)) {
             this.setState({ viewWindow: null });
         }
@@ -2241,7 +2243,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // (Columns named by the tag's whole path, or the name set on the chart.)
                 column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: facts.unit(p),
                     source: this.penSource(p) }),
-                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, facts, opts),
+                // (Over the range in the file, as the chart works them out: a condition held to its end
+                // or now, a constant across it.)
+                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, facts, { from: chart.start,
+                    span: { start: chart.start, end: chart.live ? now : Math.min(chart.end, now) }, ...heldTo(chart, now), ...opts }),
                 range,
                 info: { title, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },

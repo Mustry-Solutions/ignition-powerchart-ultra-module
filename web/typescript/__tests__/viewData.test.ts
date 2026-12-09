@@ -230,6 +230,12 @@ describe('the pens as a view draws them', () => {
         expect(viewPlan(since, [cut[0]], NOW, 1000, 'UTC')).toBeNull();
     });
 
+    test('Capsule Time: a brush over a whole capsule, from before it to after it, is that capsule', () => {
+        const plan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
+        const [b] = viewBrushes([{ start: T0 + 4.9 * H, end: T0 + 6.1 * H }], plan.scale)!;
+        expect(b).toEqual({ start: plan.scale.min, end: plan.scale.min + H });
+    });
+
     test('a brush the view does not show is said by its own times; in Capsule Time its length is its one capsule\'s', () => {
         const plan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
         const own = { start: T0 - 5 * H, end: T0 - 4 * H };
