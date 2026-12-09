@@ -338,7 +338,8 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
             const end = at + (seg.end - seg.start);
             if (seg.open) return live ? clipTo(live, at, end, at - seg.start) : undefined;
             const c = curves.get(capsuleKey(seg.start));
-            return c ? clipTo(c.data, at, end) : undefined;
+            // (Until its own read comes, as a capsule that just closed: the chart's own data, which holds it too.)
+            return c ? clipTo(c.data, at, end) : live ? clipTo(live, at, end, at - seg.start) : undefined;
         };
         if (view.mode === 'chain') {
             const data = joinParts(scale.segments.map((seg) => ({ data: partOf(seg, seg.x0), end: segEnd(seg) })));

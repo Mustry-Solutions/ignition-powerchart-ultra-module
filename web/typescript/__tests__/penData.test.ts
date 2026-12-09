@@ -1,7 +1,7 @@
 import { parseBoundPens } from '../chart/boundPens';
 import { colorFor } from '../chart/discrete';
 import { Comparison, comparisonsOf } from '../chart/compare';
-import { CalcTooLarge, coverStates, compareData, evaluateCalcs, penData, PenDataCache, withinCover } from '../chart/penData';
+import { CalcTooLarge, coverStates, compareData, evaluateCalcs, heldTo, penData, PenDataCache, withinCover } from '../chart/penData';
 import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
 import { PenData, PenResult } from '../chart/series';
 import { PenState } from '../chart/state';
@@ -192,6 +192,10 @@ describe('the data a chart draws per pen', () => {
         // (Clipped to now, shorter than the minimum: not yet a period, though a planned row ends it later.)
         const longer = [tag('p1', '[x]Status'), cond('k1', '{S} = "Running"', { S: 'p1' }, { minMs: 8 })];
         expect(evaluateCalcs(longer, { p1: { data: status } }, facts(), { until: 25, from: 0, live: true }).k1.capsules).toEqual([]);
+        // (Where conditions hold to: a fixed range ending after now to now, a period true there open.)
+        expect(heldTo({ start: 0, end: 100, live: false }, 50)).toEqual({ live: true, until: 50 });
+        expect(heldTo({ start: 0, end: 100, live: false }, 150)).toEqual({ live: false, until: 100 });
+        expect(heldTo({ start: 0, end: 100, live: true }, 150)).toEqual({ live: true, until: 150 });
         // (An input known only to a cut: the period ends there, not open, whatever row follows.)
         const lag = { ...status, heldUntil: 25 };
         expect(evaluateCalcs(pens, { p1: { data: lag } }, facts(), { until: 50, from: 0, live: true }).k1.capsules)

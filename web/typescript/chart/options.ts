@@ -32,6 +32,13 @@ function storedOnly(d: PenData): [number[], Array<number | string | null>] {
     return [t, v];
 }
 
+/** A line's points with no marker on the rows a view only draws (held in from before a capsule or on to its end). */
+function unmarked(points: Array<[number, number | null]>, drawnOnly: number[] | undefined): Array<[number, number | null] | { value: [number, number | null]; symbol: 'none' }> {
+    if (!drawnOnly?.length) return points;
+    const skip = new Set(drawnOnly);
+    return points.map((p) => (skip.has(p[0]) ? { value: p, symbol: 'none' as const } : p));
+}
+
 export interface RenderPen {
     id: string;
     name: string;
@@ -548,7 +555,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
-            data: marks ? marks.data : points,
+            data: marks ? marks.data : symbols ? unmarked(points, pen.data.drawnOnly) : points,
             animation: false,
             silent: true,
             emphasis: EMPHASIS,

@@ -50,6 +50,8 @@ export function flagX(c: NoteFlag[]): number {
 export interface NoteFlagInput {
     /** Every note: the chart's own, the view's (bound) and the historians'. */
     notes: Note[];
+    /** In a view, where notes lie along its x: each note as it is in real time, for the times its flag says. */
+    real?: (id: string) => Note | undefined;
     chart: { start: number; end: number; pens: PenState[] };
     geometry: Geometry;
     layout: AxisLayout;
@@ -76,7 +78,8 @@ export function noteFlags(input: NoteFlagInput): NoteFlag[] {
             rect = lane >= 0 ? g.lanes[lane] : axis ? g.plots[axis.plot] : rect;
         }
         if (!rect) continue;
-        const when = n.t2 ? `${formatLong(n.t, tz)} to ${formatLong(n.t2, tz)}` : formatLong(n.t, tz);
+        const r = input.real?.(n.id) ?? n;
+        const when = r.t2 ? `${formatLong(r.t, tz)} to ${formatLong(r.t2, tz)}` : formatLong(r.t, tz);
         const pen = n.penId ? c.pens.find((x) => x.id === n.penId) : undefined;
         const editable = input.editable(n.id);
         out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: themedCss(n.color ?? NOTE_COLOR),

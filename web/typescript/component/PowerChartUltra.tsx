@@ -26,7 +26,7 @@ import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
 import { chartModel } from '../chart/chartModel';
 import { InkFollower } from '../chart/ink';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
-import { CompareBars, CompareHistory, evaluateCalcs, PenDataCache } from '../chart/penData';
+import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
@@ -535,15 +535,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState({ viewWindow: null });
         }
         const plan = this.viewPlan();
-        // (The same capsules laid out anew, a cut widening as an open one grows: the zoom and its
-        // Back keep the real times they showed.)
-        if (plan && this.laidOut && this.laidOut.axis === viewAxisKey(plan) && this.laidOut.scale !== plan.scale
-            && plan.scale.segments.some((g, k) => g.x0 !== this.laidOut!.scale.segments[k]?.x0)) {
-            const moved = movedZoom(this.state.viewWindow, this.zoomBack, this.laidOut.scale, plan.scale);
-            this.zoomBack = moved.back;
+        // (The same view laid out anew, a cut widening as an open capsule grows or a capsule coming or
+        // leaving on a live chart: the zoom and its Back keep the real times they showed.)
+        const laid = this.laidOut;
+        if (plan && laid && laid.view === JSON.stringify(plan.view) && laid.scale !== plan.scale
+            && (plan.scale.segments.length !== laid.scale.segments.length
+                || plan.scale.segments.some((g, k) => g.x0 !== laid.scale.segments[k].x0 || g.start !== laid.scale.segments[k].start))) {
+            const moved = movedZoom(this.state.viewWindow, this.zoomBack, laid.scale, plan.scale);
+            this.zoomBack = moved.back.axis === laid.axis ? { axis: viewAxisKey(plan), stack: moved.back.stack } : moved.back;
             if (this.state.viewWindow) this.setState({ viewWindow: moved.window });
         }
-        this.laidOut = plan ? { axis: viewAxisKey(plan), scale: plan.scale } : null;
+        this.laidOut = plan ? { view: JSON.stringify(plan.view), axis: viewAxisKey(plan), scale: plan.scale } : null;
         const windows = plan ? plan.windows.map((w) => `${w.key}:${w.range?.start}:${w.range?.end}:${w.width}`).join() : '';
         if (windows !== this.followedWindows) {
             this.followedWindows = windows;
@@ -1490,8 +1492,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const data = this.penData();
         let r: PenResult | undefined;
         try {
-            r = evaluateCalcs(pens, data, this.facts(), { only: new Set([pen.id]), live: chart.live,
-                until: chart.live ? Math.max(chart.end, Date.now()) : chart.end, maxValues: 2_000_000 })[pen.id];
+            r = evaluateCalcs(pens, data, this.facts(), { only: new Set([pen.id]), ...heldTo(chart, Date.now()), maxValues: 2_000_000 })[pen.id];
         } catch (e) {
             return { ok: false, error: errorText(e) };
         }
@@ -1625,7 +1626,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** A view's zooms, for Back (chart/viewData.ts), and when the wheel last zoomed it. */
     private zoomBack: ZoomBack = NO_ZOOM_BACK;
     /** The view's axis and scale as last laid out, to move a zoom along when its capsules are laid out anew. */
-    private laidOut: { axis: string; scale: TimeScale } | null = null;
+    private laidOut: { view: string; axis: string; scale: TimeScale } | null = null;
     private wheelAt = 0;
 
     /** A view's axis zoomed or panned: the part of it shown, within it; a box or wheel zoom is one Back can take back. */
@@ -2352,7 +2353,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!g || !layout) return [];
         const plan = this.viewPlan();
         const c = this.shownChart(plan);
-        return noteFlags({ notes: plan ? viewNotes(this.shownNotes().drawn, plan.scale) : this.shownNotes().drawn, chart: c, geometry: g, layout, tz: this.tz,
+        const drawn = this.shownNotes().drawn;
+        const real = plan ? new Map(drawn.map((n) => [n.id, n])) : null;
+        return noteFlags({ notes: plan ? viewNotes(drawn, plan.scale) : drawn, chart: c, geometry: g, layout, tz: this.tz,
+            ...(real ? { real: (id: string) => real.get(id) } : {}),
             label: (pen) => this.shortLabel(pen), editable: (id) => this.canNote() && this.changeableNote(id) !== undefined,
             source: (id) => this.noteSource(id) });
     }

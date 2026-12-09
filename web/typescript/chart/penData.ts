@@ -101,9 +101,16 @@ export function penData(input: PenDataInput): Record<string, PenResult> {
     // (Calculated each time the pens' data changes: the cache key has every input, bars per
     // period too, so a calculation over bars follows them as they load.)
     if (!chart.pens.some(derived)) return out;
-    // (A live chart's condition holds to now: a period still true there is open.)
-    return { ...out, ...evaluateCalcs(chart.pens, out, facts, { live: chart.live, from: chart.start,
-        until: chart.live ? Math.max(chart.end, Date.now()) : chart.end }) };
+    return { ...out, ...evaluateCalcs(chart.pens, out, facts, { from: chart.start, ...heldTo(chart, Date.now()) }) };
+}
+
+/**
+ * Up to where a chart's conditions hold, and whether a period true there is open: a live chart's to
+ * now, past its end too; a fixed range's to its end, or to now while that is still to come.
+ */
+export function heldTo(chart: { start: number; end: number; live?: boolean }, now: number): { live: boolean; until: number } {
+    if (chart.live) return { live: true, until: Math.max(chart.end, now) };
+    return chart.end > now ? { live: true, until: Math.max(chart.start, now) } : { live: false, until: chart.end };
 }
 
 /**

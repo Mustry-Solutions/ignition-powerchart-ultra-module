@@ -130,6 +130,10 @@ describe('the pens as a view draws them', () => {
             expect(caps.some((c) => t! >= c.start && t! <= c.end)).toBe(true);
         }
         expect(d.v.filter((v) => v === null)).toHaveLength(2);
+        // (A capsule whose own read has not come, one that just closed: the chart's own data stands in.)
+        const [q] = viewPens([pen({ data: main.p1.data, compare: [] })], plan, main);
+        expect(q.data!.t.length).toBeGreaterThan(0);
+        expect(q.data!.v.filter((v) => v === null)).toHaveLength(2);
     });
 
     test('Capsule Time: the open capsule as the line, each older one a curve from the same start', () => {
