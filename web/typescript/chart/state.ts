@@ -3,6 +3,7 @@
  * encoded in the URL. Pure; no DOM.
  */
 
+import { NOTE_COLOR } from './ink';
 import { limitsOf, PenLimits } from './limits';
 import { KEPT_ABSOLUTE, parseTime } from './timeRange';
 
@@ -499,7 +500,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                     note.t2 = n.t2;
                 }
                 if (typeof n.color === 'string') {
-                    note.color = color(n.color, '#52514e');
+                    note.color = color(n.color, NOTE_COLOR);
                 }
                 notes.push(note);
             }

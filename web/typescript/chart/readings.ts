@@ -11,7 +11,8 @@ import { comparedAt, compareColor, CompareCurve, compareTraceTag, compareValueTe
 import { STATE_PALETTE, stateColor } from './discrete';
 import { formatBoxTime, formatLong, formatShort, formatValue, shortDateParts } from './format';
 import { Geometry, xOf, yOf } from './layout';
-import { breachWords, LIMIT_INK, LIMIT_NAMES, limitBreach } from './limits';
+import { themedCss } from './ink';
+import { breachWords, LIMIT_CSS, LIMIT_NAMES, limitBreach } from './limits';
 import { RenderPen } from './options';
 import { BAD, GAP, indexAtOrBefore, PenData, Sample, sampleAt, typicalStep, Value, windowOf } from './series';
 import { BarSpec } from './state';
@@ -274,7 +275,7 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
         average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
         stored !== null && !pending && `stored ${formatShort(stored, ctx.tz, 'none').slice(0, 5)}`,
         heldSince !== undefined && !pending && `held from ${sampleWhen(heldSince, t, ctx)}`]);
-    const color = p.discrete && s && s.v !== null ? stateColor(s.v, p.states, STATE_PALETTE, p.stateColors) : p.color;
+    const color = p.discrete && s && s.v !== null ? themedCss(stateColor(s.v, p.states, STATE_PALETTE, p.stateColors)) : p.color;
     return { s, text: valueText + quality, muted: s === null || s.v === null || held, held, note: pending ? '' : sampleNote(p, t, ctx), color };
 }
 
@@ -289,7 +290,7 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)
     const words = breachWords(over, formatValue(over.value, p.format, p.unit));
     return { ...r, limit: { mark: high ? '▲' : '▼', name: `${over.current ? 'current ' : ''}${LIMIT_NAMES[over.level]}`,
-        color: LIMIT_INK[over.level], words } };
+        color: LIMIT_CSS[over.level], words } };
 }
 
 // ----- comparisons -----

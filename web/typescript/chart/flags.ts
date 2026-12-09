@@ -1,6 +1,7 @@
 /** Note flags along the top of a plot, grouped where they would sit on one another. Pure. */
 import { AxisLayout } from './axes';
 import { formatLong } from './format';
+import { NOTE_COLOR, themedCss } from './ink';
 import { Geometry, xOf } from './layout';
 import { Note, PenState } from './state';
 
@@ -78,7 +79,7 @@ export function noteFlags(input: NoteFlagInput): NoteFlag[] {
         const when = n.t2 ? `${formatLong(n.t, tz)} to ${formatLong(n.t2, tz)}` : formatLong(n.t, tz);
         const pen = n.penId ? c.pens.find((x) => x.id === n.penId) : undefined;
         const editable = input.editable(n.id);
-        out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: n.color ?? '#52514e',
+        out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: themedCss(n.color ?? NOTE_COLOR),
             text: `${n.text}\n${when}${pen ? `\nOn ${input.label(pen)}` : ''}${editable ? '\nClick to change or delete' : `\n${input.source(n.id)}`}`, open: editable });
     }
     return out;

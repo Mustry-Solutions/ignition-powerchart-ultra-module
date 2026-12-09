@@ -1,5 +1,6 @@
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
+import { carryColours } from '../chart/ink';
 import { formatLong, MONTHS, offsetAt, wallTime } from '../chart/format';
 import {
     addMonths, CalendarMarks, DayKey, dayByKey, dayMarks, dayOf, describeRange, EdgeText, edgeInput, edgeText, expressionMeaning, monthCells,
@@ -258,6 +259,9 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             this.root.current?.querySelector<HTMLElement>('[data-testid="pcu-range"]')?.focus();
         }
         if (!prev.open && this.state.open) {
+            // (On the page itself, out of the component: in the component's colours.)
+            const owner = this.root.current?.closest('.pcu');
+            if (owner && this.layer.current) carryColours(owner, this.layer.current);
             this.place();
             window.addEventListener('resize', this.resize);
             window.addEventListener('scroll', this.place, true);

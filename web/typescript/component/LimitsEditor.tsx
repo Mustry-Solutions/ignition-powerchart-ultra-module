@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {
-    checkLimitChange, conflictMarks, conflictWords, formatLimit, LimitConflict, LIMIT_INK, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, PenLimits,
+    checkLimitChange, conflictMarks, conflictWords, formatLimit, LimitConflict, LIMIT_CSS, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, PenLimits,
     readLimitInput, ResolvedLimits, resolveLimits, typedConflicts
 } from '../chart/limits';
 import { PenKind, PenState } from '../chart/state';
@@ -280,7 +280,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                     }} />
                                 <label htmlFor={id} className="pcu-limits__name">
                                     <i className={`pcu-limits__key pcu-limits__key--${level === 'hihi' || level === 'lolo' ? 'outer' : 'inner'}`}
-                                        style={{ color: LIMIT_INK[level] }} aria-hidden="true" />
+                                        style={{ color: LIMIT_CSS[level] }} aria-hidden="true" />
                                     {LIMIT_NAMES[level]}
                                 </label>
                                 <input id={id} className={`pcu-input pcu-limits__value${bad || conflict ? ' pcu-invalid' : ''}`} inputMode="decimal" spellCheck={false}

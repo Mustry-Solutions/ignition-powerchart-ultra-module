@@ -252,6 +252,15 @@
             "description": "batched sends live samples at intervals based on the range and plot width. responsive sends them as they arrive, grouping bursts to at most ten batches per second. Sample timestamps and values are unchanged.",
             "default": "batched"
         },
+        "theme": {
+            "type": "string",
+            "enum": [
+                "light",
+                "dark"
+            ],
+            "description": "Colours: light or dark. Each colour is a --pcu-* CSS variable (see the README, Themes and colours) that the component's style, a style class or a theme stylesheet can set, for either theme. To follow the session's Perspective theme, bind it to an expression such as if(indexOf({session.props.theme}, \"dark\") >= 0, \"dark\", \"light\").",
+            "default": "light"
+        },
         "legend": {
             "type": "boolean",
             "description": "In the clean display: show the legend under the plot (the pen names; the values show on hover).",

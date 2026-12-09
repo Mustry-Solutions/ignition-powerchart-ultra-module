@@ -1,15 +1,96 @@
-// PowerChart Ultra. Light surface and ink from the validated reference palette; status
-// colours only for state (errors, bad quality, alarms).
-.pcu {
+// PowerChart Ultra. Every colour is one of these custom properties, the chart's canvas too (read
+// by the component through chart/ink.ts), so the dark theme (`theme: "dark"`, class `pcu--dark`) is only
+// another set of values. They sit in :where(), which counts for nothing: a value set on the
+// component (its style, a style class, a stylesheet rule on `.pcu`) always wins, in either theme.
+// The README lists them (Themes and colours). Light: surface and ink from the validated reference
+// palette; status colours only for state (errors, bad quality, alarms).
+:where(.pcu) {
+    // Surfaces, lines and text.
     --pcu-surface: #fcfcfb;
     --pcu-surface-2: #f4f3ef;
+    --pcu-raised: #ffffff;
     --pcu-line: #e0dfd9;
+    --pcu-grid: #e6e5e0;
     --pcu-ink: #0b0b0b;
     --pcu-ink-2: #52514e;
     --pcu-ink-3: #8a8984;
+    // Chips over the chart (the x-trace's time, toasts, hints): the other way round.
+    --pcu-inverse: var(--pcu-ink);
+    --pcu-inverse-ink: #ffffff;
+    --pcu-inverse-accent: #9cc3f5;
+    --pcu-scrim: rgba(0, 0, 0, 0.28);
+    // Accent: primary buttons, focus, what is on or picked.
     --pcu-accent: #2a78d6;
+    --pcu-accent-hover: #256abf;
+    --pcu-accent-soft: #e6effb;
+    --pcu-accent-line: #86b6ef;
+    --pcu-accent-ink: #184f95;
+    --pcu-accent-faint: #eef4fc;
+    --pcu-on-fill: #ffffff;
+    // Status.
     --pcu-critical: #d03b3b;
+    --pcu-critical-hover: #b53131;
+    --pcu-critical-soft: #fdecec;
+    --pcu-critical-line: #f2c2c2;
+    --pcu-critical-ink: #9b2424;
+    --pcu-serious: #ec835a;
     --pcu-warning: #fab219;
+    --pcu-warning-soft: #fff4d6;
+    --pcu-warning-line: #f0c75e;
+    --pcu-warning-ink: #6b4a00;
+    --pcu-good: #1baf7a;
+    // The chart.
+    --pcu-limit-hi: #a66f00;
+    --pcu-limit-hihi: #c25a2b;
+    --pcu-state-off: #c8c7c1;
+    --pcu-future: #5b7fa6;
+    // Marks.
+    --pcu-star: #f2b822;
+    --pcu-star-ink: #a86f00;
+    --pcu-tree-provider: #6250d6;
+    --pcu-tree-folder: #d9a400;
+}
+:where(.pcu.pcu--dark) {
+    color-scheme: dark;
+    --pcu-surface: #1a1a19;
+    --pcu-surface-2: #2a2a27;
+    --pcu-raised: #232322;
+    --pcu-line: #3b3a37;
+    --pcu-grid: #2e2e2b;
+    --pcu-ink: #ececea;
+    --pcu-ink-2: #a6a59f;
+    --pcu-ink-3: #76756f;
+    --pcu-inverse-ink: #1a1a19;
+    --pcu-inverse-accent: #1d5fb3;
+    --pcu-scrim: rgba(0, 0, 0, 0.55);
+    --pcu-accent: #2a78d6;
+    --pcu-accent-hover: #3d88e3;
+    --pcu-accent-soft: #1f3350;
+    --pcu-accent-line: #3f6ea8;
+    --pcu-accent-ink: #a9cbf7;
+    --pcu-accent-faint: #1b2838;
+    --pcu-on-fill: #ffffff;
+    --pcu-critical: #d9463f;
+    --pcu-critical-hover: #e5615a;
+    --pcu-critical-soft: #3b1f1e;
+    --pcu-critical-line: #74332f;
+    --pcu-critical-ink: #f28b82;
+    --pcu-serious: #f18a59;
+    --pcu-warning: #fbb315;
+    --pcu-warning-soft: #3a2f12;
+    --pcu-warning-line: #7a6224;
+    --pcu-warning-ink: #f2c766;
+    --pcu-good: #2cc48c;
+    --pcu-limit-hi: #e0a526;
+    --pcu-limit-hihi: #f07f4f;
+    --pcu-state-off: #4a4945;
+    --pcu-future: #7b9cc4;
+    --pcu-star: #f2b822;
+    --pcu-star-ink: #f2c14e;
+    --pcu-tree-provider: #9887ef;
+    --pcu-tree-folder: #d9a400;
+}
+.pcu {
     position: relative;
     display: flex;
     flex-direction: column;
@@ -54,7 +135,7 @@
     padding: 0 7px;
     border: 1px solid var(--pcu-line);
     border-radius: 6px;
-    background: #fff;
+    background: var(--pcu-raised);
     color: var(--pcu-ink);
     cursor: pointer;
     white-space: nowrap;
@@ -62,17 +143,17 @@
     &:hover:not(:disabled) { background: var(--pcu-surface-2); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 1px; }
     &:disabled { color: var(--pcu-ink-3); cursor: default; }
-    &--on { background: #e6effb; border-color: #86b6ef; color: #184f95; }
-    &--primary { background: var(--pcu-accent); border-color: var(--pcu-accent); color: #fff;
-        &:hover:not(:disabled) { background: #256abf; } }
-    &--danger { background: var(--pcu-critical); border-color: var(--pcu-critical); color: #fff;
-        &:hover:not(:disabled) { background: #b53131; } }
+    &--on { background: var(--pcu-accent-soft); border-color: var(--pcu-accent-line); color: var(--pcu-accent-ink); }
+    &--primary { background: var(--pcu-accent); border-color: var(--pcu-accent); color: var(--pcu-on-fill);
+        &:hover:not(:disabled) { background: var(--pcu-accent-hover); } }
+    &--danger { background: var(--pcu-critical); border-color: var(--pcu-critical); color: var(--pcu-on-fill);
+        &:hover:not(:disabled) { background: var(--pcu-critical-hover); } }
     &--wide { width: 100%; justify-content: center; margin-top: 10px; }
 }
 // (Above `.pcu button { color: inherit }`, which one class does not outweigh: the white of Save and
 // Delete, and a pressed button's ink.)
-.pcu .pcu-btn--primary, .pcu .pcu-btn--danger { color: #fff; }
-.pcu .pcu-btn--on { color: #184f95; }
+.pcu .pcu-btn--primary, .pcu .pcu-btn--danger { color: var(--pcu-on-fill); }
+.pcu .pcu-btn--on { color: var(--pcu-accent-ink); }
 // (Delete while it is being carried out: still white, but faded, as a disabled Save is lighter.)
 .pcu .pcu-btn--danger:disabled { opacity: 0.6; }
 
@@ -103,15 +184,15 @@
 .pcu-badge {
     padding: 1px 7px;
     border-radius: 9px;
-    background: #fff4d6;
-    border: 1px solid #f0c75e;
-    color: #6b4a00;
+    background: var(--pcu-warning-soft);
+    border: 1px solid var(--pcu-warning-line);
+    color: var(--pcu-warning-ink);
     font-size: 11px;
     font-weight: 600;
 }
 
 .pcu-field { display: inline-flex; align-items: center; gap: 4px;
-    input { height: 28px; border: 1px solid var(--pcu-line); border-radius: 6px; padding: 0 6px; background: #fff; }
+    input { height: 28px; border: 1px solid var(--pcu-line); border-radius: 6px; padding: 0 6px; background: var(--pcu-raised); }
     input:disabled { color: var(--pcu-ink-2); background: var(--pcu-surface-2); }
 }
 .pcu-field__label { color: var(--pcu-ink-2); font-size: 12px; }
@@ -130,7 +211,7 @@
     padding: 4px;
     border: 1px solid var(--pcu-line);
     border-radius: 8px;
-    background: #fff;
+    background: var(--pcu-raised);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
     button { text-align: left; border: 0; background: transparent; padding: 6px 10px; border-radius: 5px; cursor: pointer;
         &:hover:not(:disabled) { background: var(--pcu-surface-2); }
@@ -148,8 +229,8 @@
     padding: 6px 10px;
     font-size: 13px;
     border-bottom: 1px solid var(--pcu-line);
-    &--error { background: #fdecec; color: #7a1d1d; border-color: #f2c2c2; }
-    &--info { background: #eef4fc; color: #184f95; }
+    &--error { background: var(--pcu-critical-soft); color: var(--pcu-critical-ink); border-color: var(--pcu-critical-line); }
+    &--info { background: var(--pcu-accent-faint); color: var(--pcu-accent-ink); }
 }
 
 .pcu-main {
@@ -165,7 +246,7 @@
     flex: 0 0 auto;
     min-height: 0;
     border-right: 1px solid var(--pcu-line);
-    background: #fff;
+    background: var(--pcu-raised);
 }
 // On a phone the panel is a bottom sheet: the chart stays visible above it, so what a tag
 // or a pen change does shows at once.
@@ -216,15 +297,15 @@
     padding: 0 8px;
     border: 1px solid var(--pcu-line);
     border-radius: 6px;
-    background: #fff;
-    &:focus { outline: 2px solid #86b6ef; outline-offset: 0; }
+    background: var(--pcu-raised);
+    &:focus { outline: 2px solid var(--pcu-accent-line); outline-offset: 0; }
 }
 textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-search { margin-bottom: 8px; }
 .pcu-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .pcu-muted { color: var(--pcu-ink-2); padding: 4px 0; }
 .pcu-small { font-size: 12px; }
-.pcu-error { color: #9b2424; padding: 4px 0; font-size: 12px; }
+.pcu-error { color: var(--pcu-critical-ink); padding: 4px 0; font-size: 12px; }
 .pcu-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; label { flex: 1 1 120px; } }
 .pcu-section { margin-top: 12px; }
 .pcu-h { margin: 6px 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--pcu-ink-3); font-weight: 600; }
@@ -259,7 +340,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     color: var(--pcu-ink-2);
     flex: 0 0 auto;
 }
-.pcu-tree__tag--on .pcu-tree__mark { background: var(--pcu-accent); border-color: var(--pcu-accent); color: #fff; }
+.pcu-tree__tag--on .pcu-tree__mark { background: var(--pcu-accent); border-color: var(--pcu-accent); color: var(--pcu-on-fill); }
 .pcu-tree__tag--on { font-weight: 600; }
 .pcu-tree__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-tree__sub { color: var(--pcu-ink-3); font-weight: 400; }
@@ -286,7 +367,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-pen__src { display: block; font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; }
 .pcu-pen__stat { font-size: 11px; color: var(--pcu-ink-3); padding-left: 52px; }
-.pcu-pen--editing { background: #eef4fc; box-shadow: inset 3px 0 0 var(--pcu-accent); }
+.pcu-pen--editing { background: var(--pcu-accent-faint); box-shadow: inset 3px 0 0 var(--pcu-accent); }
 .pcu-panel[hidden] { display: none; }
 .pcu-check { display: flex !important; align-items: center; gap: 6px; grid-template-columns: none; }
 .pcu-notes { list-style: none; margin: 0; padding: 0;
@@ -309,7 +390,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     border-radius: 5px;
     cursor: pointer;
     &:hover { background: var(--pcu-surface-2); }
-    &--current { background: #e6effb; }
+    &--current { background: var(--pcu-accent-soft); }
 }
 .pcu-chart__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 3px 0; }
 .pcu-chart__title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -350,7 +431,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     cursor: pointer;
     &:hover { background: var(--pcu-surface-2); color: var(--pcu-ink-2); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -1px; }
-    &--on { color: #a86f00; .pcu-star__icon path { fill: #f2b822; } &:hover { color: #8a5b00; } }
+    &--on { color: var(--pcu-star-ink); .pcu-star__icon path { fill: var(--pcu-star); } &:hover { color: var(--pcu-warning-ink); } }
     &--off { color: var(--pcu-ink-3); opacity: 0.7; cursor: help; }
 }
 .pcu-star__icon { display: block; flex: 0 0 auto; }
@@ -359,8 +440,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-star--pending { cursor: progress; .pcu-star__icon { animation: pcu-star-wait 0.9s ease-in-out infinite alternate; } }
 @keyframes pcu-star-wait { from { opacity: 0.75; } to { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .pcu-star--pending .pcu-star__icon { animation: none; opacity: 0.45; } }
-.pcu-star--failed { color: #a12c2c; }
-.pcu-star__failed { font-size: 11px; font-weight: 600; color: #a12c2c; white-space: nowrap; }
+.pcu-star--failed { color: var(--pcu-critical-ink); }
+.pcu-star__failed { font-size: 11px; font-weight: 600; color: var(--pcu-critical-ink); white-space: nowrap; }
 .pcu-star__count { font-size: 11px; color: var(--pcu-ink-2); font-variant-numeric: tabular-nums; }
 // (With a mouse, a row's empty star stays faint until the row is pointed at: a list of
 // outlines would be noise. A count, a filled star and the keyboard focus always show.)
@@ -373,7 +454,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-chartsort { display: inline-flex; border: 1px solid var(--pcu-line); border-radius: 6px; overflow: hidden; }
 .pcu-chartsort__opt {
     border: 0;
-    background: #fff;
+    background: var(--pcu-raised);
     padding: 2px 9px;
     font-size: 12px;
     color: var(--pcu-ink-2);
@@ -381,7 +462,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     & + & { border-left: 1px solid var(--pcu-line); }
     &:hover { background: var(--pcu-surface-2); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
-    &--on { background: #e6effb; color: #184f95; }
+    &--on { background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); }
 }
 @media (pointer: coarse) {
     // (A finger's target: 44 px, the row as tall.)
@@ -392,7 +473,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-plot-area { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
 /* A comparison's legend entry and dialog row: its dash, in its shade. */
 .pcu-legend__dash { flex: 0 0 auto; display: block; }
-.pcu-menu__count { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #e6effb; color: #184f95; }
+.pcu-menu__count { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); }
 .pcu-cmp-list { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 2px; }
 .pcu-cmp-list__row { display: flex; align-items: center; gap: 10px; padding: 4px 2px 4px 6px; border-radius: 4px;
     &:hover { background: var(--pcu-surface-2); } }
@@ -404,8 +485,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-canvas__inner { position: relative; min-height: 100%; }
 .pcu-canvas__chart { position: absolute; inset: 0; }
 .pcu-canvas__overlay { position: absolute; inset: 0; touch-action: none; user-select: none; overflow: hidden; }
-.pcu-axis-handle { position: absolute; cursor: ns-resize; &:hover { background: rgba(42, 120, 214, 0.06); } }
-.pcu-box { position: absolute; background: rgba(42, 120, 214, 0.12); border-left: 1px solid #2a78d6; border-right: 1px solid #2a78d6; pointer-events: none; }
+.pcu-axis-handle { position: absolute; cursor: ns-resize; &:hover { background: color-mix(in srgb, var(--pcu-accent) 6%, transparent); } }
+.pcu-box { position: absolute; background: color-mix(in srgb, var(--pcu-accent) 12%, transparent); border-left: 1px solid var(--pcu-accent); border-right: 1px solid var(--pcu-accent); pointer-events: none; }
 
 .pcu-trace { position: absolute; inset: 0; pointer-events: none; }
 .pcu-trace__line { position: absolute; width: 0; border-left: 1px dashed var(--pcu-ink-2); }
@@ -414,8 +495,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     position: absolute;
     transform: translateX(-50%);
     padding: 2px 6px;
-    background: var(--pcu-ink);
-    color: #fff;
+    background: var(--pcu-inverse);
+    color: var(--pcu-inverse-ink);
     font-size: 11px;
     border-radius: 4px;
     white-space: nowrap;
@@ -425,7 +506,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     gap: 4px;
 }
 .pcu-trace:not(.pcu-trace--pinned) .pcu-trace__time { background: var(--pcu-ink-2); }
-.pcu-trace__close { border: 0; background: transparent; color: #fff; cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1; }
+.pcu-trace__close { border: 0; background: transparent; color: var(--pcu-inverse-ink); cursor: pointer; padding: 0 2px; font-size: 13px; line-height: 1; }
 .pcu-trace__box {
     position: absolute;
     display: flex;
@@ -433,7 +514,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     gap: 6px;
     height: 20px;
     padding: 0 6px;
-    background: rgba(255, 255, 255, 0.95);
+    background: color-mix(in srgb, var(--pcu-raised) 95%, transparent);
     border: 1px solid var(--pcu-line);
     border-radius: 4px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -450,8 +531,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     height: 20px;
     line-height: 20px;
     padding: 0 6px;
-    background: var(--pcu-ink);
-    color: #fff;
+    background: var(--pcu-inverse);
+    color: var(--pcu-inverse-ink);
     font-size: 11px;
     border-radius: 4px;
     white-space: nowrap;
@@ -491,8 +572,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     transform: translateX(-50%);
     padding: 4px 10px;
     border-radius: 6px;
-    background: var(--pcu-ink);
-    color: #fff;
+    background: var(--pcu-inverse);
+    color: var(--pcu-inverse-ink);
     font-size: 12px;
     pointer-events: none;
 }
@@ -504,17 +585,17 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     z-index: 40;
     padding: 8px 14px;
     border-radius: 8px;
-    background: var(--pcu-ink);
-    color: #fff;
+    background: var(--pcu-inverse);
+    color: var(--pcu-inverse-ink);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
     max-width: 90%;
     &--action { display: flex; align-items: center; gap: 12px; padding-right: 6px; }
     &--bottom { top: auto; bottom: 14px; }
 }
-.pcu-toast__action { flex: 0 0 auto; border: 0; border-radius: 5px; background: transparent; color: #9cc3f5; font: inherit; font-weight: 600;
+.pcu-toast__action { flex: 0 0 auto; border: 0; border-radius: 5px; background: transparent; color: var(--pcu-inverse-accent); font: inherit; font-weight: 600;
     padding: 4px 8px; min-height: 28px; cursor: pointer;
-    &:hover { background: rgba(255, 255, 255, 0.12); }
-    &:focus-visible { outline: 2px solid #9cc3f5; outline-offset: 1px; } }
+    &:hover { background: color-mix(in srgb, var(--pcu-inverse-ink) 12%, transparent); }
+    &:focus-visible { outline: 2px solid var(--pcu-inverse-accent); outline-offset: 1px; } }
 @media (pointer: coarse) { .pcu-toast__action { min-height: 40px; padding: 0 12px; } }
 
 .pcu-modal {
@@ -524,7 +605,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(11, 11, 11, 0.28);
+    background: var(--pcu-scrim);
     padding: 12px;
 }
 .pcu-modal__box {
@@ -532,7 +613,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     max-width: 100%;
     max-height: 100%;
     overflow: auto;
-    background: #fff;
+    background: var(--pcu-raised);
     border-radius: 10px;
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
     padding: 16px;
@@ -546,7 +627,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-check { color: var(--pcu-ink); font-size: 13px; padding: 2px 0; }
 }
 .pcu-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.pcu-chip { border: 1px solid var(--pcu-line); background: #fff; border-radius: 12px; padding: 2px 9px; cursor: pointer; font-size: 12px;
+.pcu-chip { border: 1px solid var(--pcu-line); background: var(--pcu-raised); border-radius: 12px; padding: 2px 9px; cursor: pointer; font-size: 12px;
     &:hover { background: var(--pcu-surface-2); } }
 
 @media (max-width: 640px) {
@@ -555,7 +636,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 
 .pcu-field input { width: 150px; font-size: 12px; }
-.pcu-field input.pcu-invalid { border-color: #d03b3b; background: #fdecec; }
+.pcu-field input.pcu-invalid { border-color: var(--pcu-critical); background: var(--pcu-critical-soft); }
 .pcu-field input { font-variant-numeric: tabular-nums; }
 
 // ----- Toolbar, second generation: icon buttons, menus with checks, the time picker -----
@@ -570,7 +651,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-menu__list button { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .pcu-menu__check { width: 12px; flex: 0 0 auto; color: var(--pcu-accent); font-weight: 700; }
 .pcu-menu__note { padding: 6px 10px 4px; font-size: 11px; color: var(--pcu-ink-2); max-width: 240px; white-space: normal; line-height: 1.4; }
-.pcu-menu__list .pcu-menu__danger { color: #9b2424; }
+.pcu-menu__list .pcu-menu__danger { color: var(--pcu-critical-ink); }
 
 .pcu-tp { position: relative; }
 .pcu-tp__bar { display: inline-flex; align-items: center; gap: 2px; }
@@ -582,20 +663,18 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__zoom { width: 30px; justify-content: center; padding: 0; }
 .pcu-live { gap: 6px; }
 .pcu-live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pcu-ink-3); }
-.pcu-live--on .pcu-live__dot { background: #1baf7a; box-shadow: 0 0 0 3px rgba(27, 175, 122, 0.2); animation: pcu-pulse 2s ease-in-out infinite; }
-@keyframes pcu-pulse { 50% { box-shadow: 0 0 0 5px rgba(27, 175, 122, 0.08); } }
+.pcu-live--on .pcu-live__dot { background: var(--pcu-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pcu-good) 20%, transparent); animation: pcu-pulse 2s ease-in-out infinite; }
+@keyframes pcu-pulse { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--pcu-good) 8%, transparent); } }
 // ----- The time picker panel (TimePicker.tsx), after the Mustry range picker -----
 // Quick ranges beside From and To and a calendar of two months, or one; a sheet on a phone.
 .pcu-tp__panel {
-    --pcu-accent-soft: #e6effb;
-    --pcu-accent-ink: #184f95;
     position: absolute;
     top: 34px;
     right: 0;
     z-index: 40;
     display: grid;
     grid-template-areas: "ranges main" "foot foot";
-    background: #fff;
+    background: var(--pcu-raised);
     border: 1px solid var(--pcu-line);
     border-radius: 8px;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
@@ -624,8 +703,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__rangetext { overflow: hidden; text-overflow: ellipsis; }
 .pcu-tp__check { font-size: 14px; font-weight: 700; text-align: center; }
 .pcu-tp__range--on .pcu-tp__check::before { content: '\2713'; }
-.pcu-tp__warn { font-size: 12px; color: #9b6a00; &::before { content: '\26A0'; } }
-.pcu-live__dot.pcu-tp__dot { width: 6px; height: 6px; background: #1baf7a; }
+.pcu-tp__warn { font-size: 12px; color: var(--pcu-warning-ink); &::before { content: '\26A0'; } }
+.pcu-live__dot.pcu-tp__dot { width: 6px; height: 6px; background: var(--pcu-good); }
 .pcu-tp__sep { flex: 0 0 auto; height: 1px; margin: 8px 6px; background: var(--pcu-line); }
 .pcu-tp__search.pcu-input { flex: 0 0 auto; height: 30px; margin-bottom: 4px; }
 .pcu-tp__none { padding: 6px 8px; color: var(--pcu-ink-2); }
@@ -645,9 +724,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__panel .pcu-tp__expr { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 .pcu-tp__panel .pcu-tp__input--now:not(:focus) { background: var(--pcu-surface-2); color: var(--pcu-ink-3); }
 .pcu-tp__now { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border: 1px solid var(--pcu-line);
-    border-radius: 16px; background: #fff; white-space: nowrap; cursor: pointer;
+    border-radius: 16px; background: var(--pcu-raised); white-space: nowrap; cursor: pointer;
     &:hover { background: var(--pcu-surface-2); }
-    &[aria-pressed="true"] { border-color: #86b6ef; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); font-weight: 600; } }
+    &[aria-pressed="true"] { border-color: var(--pcu-accent-line); background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); font-weight: 600; } }
 .pcu-tp__resolved { min-height: 16px; overflow: hidden; color: var(--pcu-ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums;
     text-overflow: ellipsis; white-space: nowrap; }
 .pcu-tp__rel { color: var(--pcu-ink-2); font-size: 11.5px; line-height: 1.45;
@@ -674,12 +753,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &--today { box-shadow: inset 0 0 0 1px var(--pcu-accent); }
     &--future { color: var(--pcu-ink-3); }
     &--in, &--in:hover { border-radius: 0; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); }
-    &--preview, &--preview:hover { border-radius: 0; background: #f0f5fc; box-shadow: inset 0 1px 0 #c9dcf3, inset 0 -1px 0 #c9dcf3; }
-    &--start, &--end, &--start:hover, &--end:hover { background: var(--pcu-accent); color: #fff; font-weight: 600; }
+    &--preview, &--preview:hover { border-radius: 0; background: color-mix(in srgb, var(--pcu-accent) 7.3%, var(--pcu-raised));
+        box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pcu-accent) 26%, var(--pcu-raised)), inset 0 -1px 0 color-mix(in srgb, var(--pcu-accent) 26%, var(--pcu-raised)); }
+    &--start, &--end, &--start:hover, &--end:hover { background: var(--pcu-accent); color: var(--pcu-on-fill); font-weight: 600; }
     &--start { border-radius: 6px 0 0 6px; }
     &--end { border-radius: 0 6px 6px 0; }
     &--start.pcu-tp__day--end { border-radius: 6px; }
-    &--off, &--off:hover { background: transparent; color: #c9c7bf; cursor: not-allowed; } }
+    &--off, &--off:hover { background: transparent; color: color-mix(in srgb, var(--pcu-ink-3) 50%, var(--pcu-raised)); cursor: not-allowed; } }
 
 .pcu-tp__summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 29px; padding-top: 8px;
     border-top: 1px solid var(--pcu-surface-2); color: var(--pcu-ink-2); font-size: 12px;
@@ -689,13 +769,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__what { font-variant-numeric: tabular-nums; }
 .pcu-tp__span { flex: 0 0 auto; padding: 0 8px; border-radius: 9px; background: var(--pcu-surface-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .pcu-tp__hint { color: var(--pcu-accent-ink); }
-.pcu-tp__error { color: #9b2424; }
+.pcu-tp__error { color: var(--pcu-critical-ink); }
 // An error of From or To under its field, in place of what the field stands for.
-.pcu-tp__fielderror { color: #9b2424; font-size: 11.5px; line-height: 1.4; }
+.pcu-tp__fielderror { color: var(--pcu-critical-ink); font-size: 11.5px; line-height: 1.4; }
 .pcu-tp__foot .pcu-btn--primary:disabled { opacity: 0.45; cursor: not-allowed; }
 // The sheet's two sections, one open at a time: the quick ranges, or a range of your own.
 .pcu-tp__section { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 0;
-    border-bottom: 1px solid var(--pcu-surface-2); background: #fff; color: var(--pcu-ink); font-size: 14px; font-weight: 600; text-align: left;
+    border-bottom: 1px solid var(--pcu-surface-2); background: var(--pcu-raised); color: var(--pcu-ink); font-size: 14px; font-weight: 600; text-align: left;
     cursor: pointer;
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
     > span:first-child { flex: 0 0 auto; white-space: nowrap; }
@@ -707,13 +787,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     border-top: 1px solid var(--pcu-line); border-radius: 0 0 8px 8px; background: var(--pcu-surface); color: var(--pcu-ink-2); font-size: 12px;
     .pcu-spacer { flex: 1 1 auto; }
     .pcu-btn { height: 30px; padding: 0 12px; }
-    .pcu-btn--primary { color: #fff; } }
+    .pcu-btn--primary { color: var(--pcu-on-fill); } }
 .pcu-tp__zone { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .pcu-tp__offset { color: var(--pcu-ink-2); font-variant-numeric: tabular-nums; }
 .pcu-tp__foot .pcu-tp__lockspan { color: var(--pcu-ink); font-size: 13px; white-space: nowrap; }
 
 // The sheet (a phone, or a short touch screen): the whole width at the bottom, over a scrim.
-.pcu-tp__scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.28); }
+.pcu-tp__scrim { position: fixed; inset: 0; background: var(--pcu-scrim); }
 .pcu-tp__panel--sheet { position: fixed; top: auto; right: 0; bottom: 0; left: 0; width: auto; max-height: 92vh;
     // (A column: the title, then each section's header over what it holds, then the buttons.)
     display: flex; flex-direction: column; border-radius: 12px 12px 0 0;
@@ -722,7 +802,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--pcu-surface-2); }
     .pcu-tp__range { display: flex; justify-content: center; gap: 6px; height: 40px; padding: 0 10px; border: 1px solid var(--pcu-line);
         border-radius: 20px; text-align: center;
-        &[aria-checked="true"] { border-color: #86b6ef; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); } }
+        &[aria-checked="true"] { border-color: var(--pcu-accent-line); background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); } }
     .pcu-tp__more { grid-column: 1 / -1; border-style: dashed; color: var(--pcu-accent-ink); }
     .pcu-tp__main { padding: 12px; }
     .pcu-input { height: 40px; font-size: 14px; }
@@ -737,12 +817,12 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         .pcu-spacer { flex: 0 0 100%; height: 0; }
         .pcu-btn { flex: 1 1 0; justify-content: center; height: 40px; } } }
 .pcu-tp__title { grid-area: title; position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between;
-    height: 48px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--pcu-surface-2); background: #fff;
+    height: 48px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--pcu-surface-2); background: var(--pcu-raised);
     .pcu-h { margin: 0; color: var(--pcu-ink); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; }
     .pcu-icon { width: 44px; min-width: 44px; height: 44px; font-size: 20px; } }
-.pcu-tp__cal { border: 1px solid var(--pcu-line); background: #fff; width: 32px; display: inline-flex; align-items: center; justify-content: center; }
-.pcu-icon--on { background: #e6effb; color: #184f95; }
-.pcu-input.pcu-invalid { border-color: #d03b3b; background: #fdecec; }
+.pcu-tp__cal { border: 1px solid var(--pcu-line); background: var(--pcu-raised); width: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.pcu-icon--on { background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); }
+.pcu-input.pcu-invalid { border-color: var(--pcu-critical); background: var(--pcu-critical-soft); }
 .pcu-cal { border: 1px solid var(--pcu-line); border-radius: 6px; padding: 8px; }
 .pcu-cal__head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 6px; }
 .pcu-cal__grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
@@ -751,11 +831,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:hover { background: var(--pcu-surface-2); }
     &--out { color: var(--pcu-ink-3); }
     &--today { box-shadow: inset 0 0 0 1px var(--pcu-accent); }
-    &--on { background: var(--pcu-accent); color: #fff; &:hover { background: #256abf; } } }
+    &--on { background: var(--pcu-accent); color: var(--pcu-on-fill); &:hover { background: var(--pcu-accent-hover); } } }
 
 // ----- Pens grouped by plot, and the notes list -----
 .pcu-plotgroup { margin-bottom: 8px; }
-.pcu-plotgroup--framed { border: 1px solid var(--pcu-line); border-radius: 8px; padding: 2px 8px; background: #fff; }
+.pcu-plotgroup--framed { border: 1px solid var(--pcu-line); border-radius: 8px; padding: 2px 8px; background: var(--pcu-raised); }
 .pcu-plotgroup--framed .pcu-pen:last-child { border-bottom: 0; }
 .pcu-plotgroup__title { margin: 6px 0 2px; }
 .pcu-plotgroup--new { border: 1px dashed var(--pcu-line); border-radius: 8px; padding: 10px; text-align: center; color: var(--pcu-ink-3); font-size: 12px; }
@@ -784,14 +864,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tree__caret--open { transform: rotate(90deg); }
 .pcu-tree__check { margin: 0; width: 14px; height: 14px; flex: 0 0 auto; pointer-events: none; accent-color: var(--pcu-accent); }
 .pcu-tree__icon { flex: 0 0 auto; }
-.pcu-tree__icon--provider { color: #6250d6; }
-.pcu-tree__icon--folder { color: #d9a400; }
+.pcu-tree__icon--provider { color: var(--pcu-tree-provider); }
+.pcu-tree__icon--folder { color: var(--pcu-tree-folder); }
 .pcu-tree__icon--tag { color: var(--pcu-ink-2); }
-.pcu-tree__tag--on { font-weight: 400; background: #eef4fc; .pcu-tree__name { font-weight: 600; } }
-.pcu-tree__tag--on:hover { background: #e3edfa !important; }
+.pcu-tree__tag--on { font-weight: 400; background: var(--pcu-accent-faint); .pcu-tree__name { font-weight: 600; } }
+.pcu-tree__tag--on:hover { background: color-mix(in srgb, var(--pcu-accent) 13%, var(--pcu-raised)) !important; }
 .pcu-tree__help { margin: -4px 0 6px; }
 .pcu-tree-wrap { margin: 0 -4px; }
-.pcu-canvas-wrap--drop { outline: 2px dashed var(--pcu-accent); outline-offset: -4px; background: rgba(42, 120, 214, 0.04); }
+.pcu-canvas-wrap--drop { outline: 2px dashed var(--pcu-accent); outline-offset: -4px; background: color-mix(in srgb, var(--pcu-accent) 4%, transparent); }
 .pcu-plotgroup__units { text-transform: none; letter-spacing: 0; font-weight: 500; }
 .pcu-tp--compact .pcu-tp__button { min-width: 0; max-width: 132px; }
 .pcu-toolbar--narrow .pcu-toolbar__row--tools { gap: 4px; flex-wrap: nowrap; }
@@ -805,7 +885,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 @media (pointer: coarse) { .pcu-tree__check { width: 20px; height: 20px; } .pcu-tree__row { min-height: 36px; } }
 .pcu-link { border: 0; background: transparent; color: var(--pcu-accent); padding: 2px 0 6px; cursor: pointer; text-align: left; &:hover { text-decoration: underline; } }
 .pcu-axis-auto { position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); z-index: 6; font-size: 10px; line-height: 14px;
-    padding: 0 6px; border-radius: 8px; border: 1px solid #86b6ef; background: #e6effb; color: #184f95; cursor: pointer; white-space: nowrap; }
+    padding: 0 6px; border-radius: 8px; border: 1px solid var(--pcu-accent-line); background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); cursor: pointer; white-space: nowrap; }
 // A flag is drawn small, but its button (the place to tap) is larger, centred on the note's time.
 .pcu-flag-hit { position: absolute; z-index: 5; width: 22px; height: 22px; margin-left: -11px; margin-top: -3px; padding: 0; border: 0;
     background: transparent; cursor: pointer; display: flex; align-items: flex-start; justify-content: center;
@@ -813,7 +893,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-flag { display: block; width: 10px; height: 12px; margin-top: 3px; background: currentColor;
     clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); opacity: 0.9; }
 .pcu-flag--static { cursor: help; }
-.pcu-btn__chip { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #e6effb; color: #184f95; }
+.pcu-btn__chip { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); }
 .pcu-chart__vis { color: var(--pcu-ink-2); display: inline-flex; } .pcu-folder__name { display: flex; align-items: center; gap: 5px; }
 .pcu-tab:focus:not(:focus-visible), .pcu-btn:focus:not(:focus-visible), .pcu-tree__row:focus:not(:focus-visible) { outline: none; }
 .pcu-tp__dur { font-size: 11px; color: var(--pcu-ink-2); background: var(--pcu-surface-2); border-radius: 8px; padding: 0 6px; flex: 0 0 auto; }
@@ -821,15 +901,15 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-badge--dot { width: 9px; height: 9px; padding: 0; border-radius: 50%; align-self: center; }
 .pcu-flag--many { width: 16px; height: 15px; font-size: 9px; font-weight: 700; line-height: 11px; color: inherit;
     clip-path: none; border-radius: 8px; background: currentColor; }
-.pcu-flag--many { color: #fff !important; background: var(--pcu-ink-2); }
-.pcu-flaglist { position: absolute; z-index: 30; width: 260px; max-height: 220px; overflow: auto; background: #fff; border: 1px solid var(--pcu-line);
+.pcu-flag--many { color: var(--pcu-inverse-ink) !important; background: var(--pcu-ink-2); }
+.pcu-flaglist { position: absolute; z-index: 30; width: 260px; max-height: 220px; overflow: auto; background: var(--pcu-raised); border: 1px solid var(--pcu-line);
     border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); padding: 0 4px 4px;
     button[role="menuitem"] { display: flex; gap: 6px; align-items: flex-start; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 8px;
         border-radius: 5px; cursor: pointer; font-size: 12px; white-space: pre-line; &:hover:not(:disabled) { background: var(--pcu-surface-2); }
         &:disabled { cursor: default; color: var(--pcu-ink); } } }
 .pcu-flaglist__dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex: 0 0 auto; }
 .pcu-alarms-wrap { position: static; display: inline-flex; align-items: center; }
-.pcu-alarmlist { position: absolute; top: 100%; right: 8px; z-index: 30; width: min(560px, 92vw); max-width: calc(100% - 16px); max-height: 300px; overflow: auto; background: #fff;
+.pcu-alarmlist { position: absolute; top: 100%; right: 8px; z-index: 30; width: min(560px, 92vw); max-width: calc(100% - 16px); max-height: 300px; overflow: auto; background: var(--pcu-raised);
     border: 1px solid var(--pcu-line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); padding: 4px;
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th { text-align: left; color: var(--pcu-ink-3); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--pcu-line); }
@@ -837,9 +917,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     tbody tr { cursor: pointer; &:hover, &:focus-visible { background: var(--pcu-surface-2); outline: none; } } }
 .pcu-alarmlist__dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 
-.pcu-btn--primary:disabled { background: #a9c4e8; border-color: #a9c4e8; color: #fff; }
-@keyframes pcu-flash { 0%, 40% { background: #fff1b8; box-shadow: 0 0 0 2px #f0c75e; } 100% { background: transparent; box-shadow: none; } }
-.pcu-trace-edge { position: absolute; z-index: 4; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(11,11,11,0.7); color: #fff; pointer-events: auto; }
+.pcu-btn--primary:disabled { background: color-mix(in srgb, var(--pcu-accent) 40%, var(--pcu-raised)); border-color: color-mix(in srgb, var(--pcu-accent) 40%, var(--pcu-raised)); color: var(--pcu-on-fill); }
+@keyframes pcu-flash { 0%, 40% { background: var(--pcu-warning-soft); box-shadow: 0 0 0 2px var(--pcu-warning-line); } 100% { background: transparent; box-shadow: none; } }
+.pcu-trace-edge { position: absolute; z-index: 4; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: color-mix(in srgb, var(--pcu-inverse) 70%, transparent); color: var(--pcu-inverse-ink); pointer-events: auto; }
 @media (max-width: 640px) {
     // The alarm count first (always in view), its list a sheet within the screen, a card per alarm.
     .pcu-alarms-wrap { position: static; }
@@ -856,7 +936,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         .pcu-alarmlist__cleared, .pcu-alarmlist__active { grid-area: to; text-align: right; }
         td:nth-child(4)::before { content: 'Active '; color: var(--pcu-ink-3); }
         td.pcu-alarmlist__cleared::before { content: 'Cleared '; color: var(--pcu-ink-3); }
-        td.pcu-alarmlist__active { color: #9b2424; font-weight: 600; } }
+        td.pcu-alarmlist__active { color: var(--pcu-critical-ink); font-weight: 600; } }
 }
 .pcu-trace__name--short { color: var(--pcu-ink-2); }
 @media (pointer: coarse) {
@@ -869,11 +949,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-flag { width: 14px; height: 16px; margin-top: 8px; }
     .pcu-flag--many { width: 24px; height: 20px; font-size: 11px; line-height: 20px; margin-top: 6px; }
 }
-.pcu-warning { color: #6b4a00; background: #fff4d6; border: 1px solid #f0c75e; border-radius: 6px; padding: 6px 8px; }
+.pcu-warning { color: var(--pcu-warning-ink); background: var(--pcu-warning-soft); border: 1px solid var(--pcu-warning-line); border-radius: 6px; padding: 6px 8px; }
 .pcu-btn[aria-label^="Save: "] { color: var(--pcu-ink-3); }
-.pcu-trace-edge { border: 0; cursor: pointer; font: inherit; font-size: 10px; } .pcu-trace-edge:hover { background: #0b0b0b; }
+.pcu-trace-edge { border: 0; cursor: pointer; font: inherit; font-size: 10px; } .pcu-trace-edge:hover { background: var(--pcu-inverse); }
 .pcu-flaglist__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    margin: 0 -4px 2px; padding: 2px 4px 2px 12px; background: #fff; border-bottom: 1px solid var(--pcu-surface-2);
+    margin: 0 -4px 2px; padding: 2px 4px 2px 12px; background: var(--pcu-raised); border-bottom: 1px solid var(--pcu-surface-2);
     font-size: 11px; color: var(--pcu-ink-3); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
     .pcu-icon { flex: 0 0 auto; width: auto; } }
 @media (max-width: 640px) {
@@ -888,16 +968,16 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-alarmlist__head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 8px;
     font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }
-.pcu .pcu-trace-edge { color: #fff; background: rgba(11, 11, 11, 0.78); } .pcu .pcu-trace-edge:hover { background: #0b0b0b; color: #fff; }
+.pcu .pcu-trace-edge { color: var(--pcu-inverse-ink); background: color-mix(in srgb, var(--pcu-inverse) 78%, transparent); } .pcu .pcu-trace-edge:hover { background: var(--pcu-inverse); color: var(--pcu-inverse-ink); }
 @media (max-width: 640px) {
     // Sheets keep their last row clear of a status dock in the page's bottom corner.
     .pcu-alarmlist, .pcu-menu__list { padding-bottom: 48px; }
 }
 .pcu-menu__sheethead { display: none; }
 @media (max-width: 640px) {
-    .pcu-menu__sheethead { display: flex; justify-content: flex-end; position: sticky; top: -4px; z-index: 1; margin: -4px -4px 0; padding: 2px; background: #fff; }
+    .pcu-menu__sheethead { display: flex; justify-content: flex-end; position: sticky; top: -4px; z-index: 1; margin: -4px -4px 0; padding: 2px; background: var(--pcu-raised); }
 }
-.pcu-chip--on { background: #e6effb; border-color: #86b6ef; color: #184f95; }
+.pcu-chip--on { background: var(--pcu-accent-soft); border-color: var(--pcu-accent-line); color: var(--pcu-accent-ink); }
 .pcu-flush { margin: 0; }
 .pcu-trace__close { min-width: 18px; }
 // On touch the trace's × keeps its size (badge rows stay put) and gets a 40 px hit area around it.
@@ -955,14 +1035,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 // The note hint above the flags, with a Cancel a finger can reach (Escape is not on a phone).
 .pcu-hint--note { z-index: 8; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
-.pcu-hint__cancel { pointer-events: auto; border: 1px solid rgba(255,255,255,0.5); background: transparent; color: #fff; border-radius: 4px;
-    padding: 2px 10px; min-height: 28px; cursor: pointer; font: inherit; &:hover { background: rgba(255,255,255,0.15); } }
+.pcu-hint__cancel { pointer-events: auto; border: 1px solid color-mix(in srgb, var(--pcu-inverse-ink) 50%, transparent); background: transparent; color: var(--pcu-inverse-ink); border-radius: 4px;
+    padding: 2px 10px; min-height: 28px; cursor: pointer; font: inherit; &:hover { background: color-mix(in srgb, var(--pcu-inverse-ink) 15%, transparent); } }
 @media (max-width: 640px) {
     .pcu-tree__row { min-height: 36px; }
 }
 .pcu-notebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 8px 0; padding: 4px 4px 4px 10px;
-    border-radius: 6px; background: var(--pcu-ink); color: #fff; font-size: 12px;
-    .pcu-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.5); } }
+    border-radius: 6px; background: var(--pcu-inverse); color: var(--pcu-inverse-ink); font-size: 12px;
+    .pcu-btn { background: transparent; color: var(--pcu-inverse-ink); border-color: color-mix(in srgb, var(--pcu-inverse-ink) 50%, transparent); } }
 @media (max-width: 640px) {
     // The calendar's days and month arrows as places to tap, like the rest of the picker.
     .pcu-cal__day { min-height: 36px; }
@@ -970,13 +1050,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 // (Above `.pcu button { color: inherit }`: days of another month grey, the picked ones white.)
 .pcu .pcu-cal__day--out { color: var(--pcu-ink-3); }
-.pcu .pcu-cal__day--on, .pcu .pcu-cal__day--on:hover { color: #fff; }
+.pcu .pcu-cal__day--on, .pcu .pcu-cal__day--on:hover { color: var(--pcu-on-fill); }
 @media (max-width: 640px) {
     .pcu .pcu-cal__day { min-height: 36px; }
     .pcu .pcu-cal__head .pcu-icon { min-width: 36px; min-height: 36px; }
 }
 .pcu-canvas__more-wrap { position: sticky; z-index: 7; height: 0; display: flex; justify-content: flex-end; pointer-events: none; }
-.pcu .pcu-canvas__more { pointer-events: auto; height: 26px; padding: 0 10px; border: 0; border-radius: 13px; background: var(--pcu-ink); color: #fff;
+.pcu .pcu-canvas__more { pointer-events: auto; height: 26px; padding: 0 10px; border: 0; border-radius: 13px; background: var(--pcu-inverse); color: var(--pcu-inverse-ink);
     font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }
 // Trace times above every trace line, so a line never runs through a time.
 .pcu-trace__time { z-index: 3; }
@@ -1029,14 +1109,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu .pcu-cmplist__row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 5px;
     background: transparent; font: inherit; font-size: 12px; color: var(--pcu-ink); text-align: left; cursor: pointer;
     &:hover, &:focus-visible { background: var(--pcu-surface-2); outline: none; }
-    &[aria-pressed="true"] { background: #e6effb; } }
+    &[aria-pressed="true"] { background: var(--pcu-accent-soft); } }
 .pcu-cmplist__label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcu-cmplist__state { flex: 0 0 auto; color: #184f95; font-size: 11px; }
+.pcu-cmplist__state { flex: 0 0 auto; color: var(--pcu-accent-ink); font-size: 11px; }
 .pcu-cmplist__row--on .pcu-cmplist__label { font-weight: 600; }
 @media (pointer: coarse) { .pcu .pcu-cmplist__row { min-height: 44px; font-size: 13px; } }
 @media (max-width: 640px) { .pcu-alarmlist.pcu-cmplist { bottom: 0; width: auto; max-width: none; padding-bottom: 16px; } }
 .pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
-.pcu-legend__error { color: #9b2424; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pcu-legend__error { color: var(--pcu-critical-ink); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pcu-legend__more { color: var(--pcu-ink-2); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-legend__grid { display: grid; column-gap: 8px; overflow: hidden; }
 .pcu-legend--expanded .pcu-legend__grid { overflow-y: auto; scrollbar-width: thin; }
@@ -1060,7 +1140,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // A hidden pen keeps its cell: its swatch faint, its words light.
 .pcu-legend__item--off { .pcu-legend__label, .pcu-legend__unit, .pcu-legend__qual { color: var(--pcu-ink-3); }
     .pcu-legend__swatch { opacity: 0.35; } }
-.pcu .pcu-legend__more { height: 100%; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--pcu-accent-ink, #184f95);
+.pcu .pcu-legend__more { height: 100%; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--pcu-accent-ink, var(--pcu-accent-ink));
     text-align: left; cursor: pointer; font-size: 12px; font-weight: 600; white-space: nowrap;
     &:hover { background: var(--pcu-surface-2); }
     &:focus { outline: none; }
@@ -1074,20 +1154,20 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend--phone .pcu-legend__item, .pcu-legend--phone .pcu-legend__more { font-size: 13px; }
 
 // Every pen of a tile, over the tile (which keeps its size).
-.pcu-legend-pop { position: absolute; left: 8px; right: 8px; bottom: 100%; z-index: 20; overflow: auto; background: #fff; border: 1px solid var(--pcu-line);
+.pcu-legend-pop { position: absolute; left: 8px; right: 8px; bottom: 100%; z-index: 20; overflow: auto; background: var(--pcu-raised); border: 1px solid var(--pcu-line);
     border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); padding: 4px 6px 6px; font-size: 12px;
     .pcu-legend__item { width: 100%; height: 22px; } }
 .pcu-legend-pop__head { position: sticky; top: -4px; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: -4px -6px 4px;
-    padding: 2px 4px 2px 12px; background: #fff; color: var(--pcu-ink-2); font-size: 11px; border-bottom: 1px solid var(--pcu-surface-2);
+    padding: 2px 4px 2px 12px; background: var(--pcu-raised); color: var(--pcu-ink-2); font-size: 11px; border-bottom: 1px solid var(--pcu-surface-2);
     .pcu-icon { flex: 0 0 auto; } }
 .pcu-legend-pop__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 // The phone's Pens sheet: every pen with its whole path, shown or hidden with a tap.
-.pcu-sheet-scrim { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, 0.28); }
-.pcu-legend-sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80%; overflow: auto; background: #fff; border-radius: 12px 12px 0 0;
+.pcu-sheet-scrim { position: fixed; inset: 0; z-index: 30; background: var(--pcu-scrim); }
+.pcu-legend-sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80%; overflow: auto; background: var(--pcu-raised); border-radius: 12px 12px 0 0;
     padding: 0 0 48px; font-size: 13px; }
 .pcu-legend-sheet__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; height: 48px;
-    padding: 0 4px 0 16px; background: #fff; border-bottom: 1px solid var(--pcu-line); font-weight: 600;
+    padding: 0 4px 0 16px; background: var(--pcu-raised); border-bottom: 1px solid var(--pcu-line); font-weight: 600;
     .pcu-icon { width: 44px; height: 44px; font-size: 18px; } }
 .pcu-legend-sheet__group { padding: 10px 16px 4px; font-size: 11px; color: var(--pcu-ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
 .pcu-legend-sheet__line { display: flex; align-items: stretch; border-bottom: 1px solid var(--pcu-surface-2); }
@@ -1149,7 +1229,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // component on a phone. Modal for the keyboard: the toolbar waits meanwhile.
 .pcu-toolbar-slot { display: contents; }
 .pcu-toolbar-slot[inert] .pcu-toolbar { opacity: 0.55; }
-.pcu-sheet { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; background: #fff; border-right: 1px solid var(--pcu-line);
+.pcu-sheet { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; background: var(--pcu-raised); border-right: 1px solid var(--pcu-line);
     &:focus { outline: none; }
     .pcu-input { color: var(--pcu-ink); }
     select.pcu-input { padding-right: 4px; } }
@@ -1176,13 +1256,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu .pcu-sheet__h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
 .pcu-sheet__aside { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .pcu-sheet__footer { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 14px;
-    padding-bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--pcu-cover, 0px)); border-top: 1px solid var(--pcu-line); background: #fff; }
+    padding-bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--pcu-cover, 0px)); border-top: 1px solid var(--pcu-line); background: var(--pcu-raised); }
 .pcu-sheet__more { margin-top: 6px; }
 // The comparison editor's earlier start: the field, the calendar and Add on one line.
 .pcu-sheet span.pcu-tp__input { display: flex; align-items: center; gap: 6px; color: var(--pcu-ink);
     .pcu-input { flex: 1 1 auto; min-width: 0; }
     .pcu-icon { flex: 0 0 auto; width: 32px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
-        border: 1px solid var(--pcu-line); border-radius: 6px; background: #fff; }
+        border: 1px solid var(--pcu-line); border-radius: 6px; background: var(--pcu-raised); }
     .pcu-btn { height: 30px; } }
 .pcu-sheet--takeover span.pcu-tp__input { .pcu-icon, .pcu-btn { height: 38px; } .pcu-icon { width: 40px; } }
 // (The calculated pen and comparison editors keep their form layout from the dialog they were.)
@@ -1203,7 +1283,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 
 // A pen's settings.
 .pcu-pened__who { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.pcu-pened__swatch { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 2px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.pcu-pened__swatch { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 2px; border-radius: 3px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pcu-ink) 12%, transparent); }
 .pcu-pened__text { display: grid; gap: 1px; min-width: 0; }
 .pcu-pened__name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .pcu-pened__src { font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
@@ -1211,12 +1291,12 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (An expression is read from its start: cut at its end.)
 .pcu-pened__src--calc { direction: ltr; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
 .pcu .pcu-pened__stat { padding: 0; font-size: 11.5px; color: var(--pcu-ink-2); }
-.pcu .pcu-pened__stat.pcu-error { color: #9b2424; }
+.pcu .pcu-pened__stat.pcu-error { color: var(--pcu-critical-ink); }
 .pcu-pened__field { display: grid; gap: 3px; min-width: 0; margin-bottom: 10px; font-size: 12px; color: var(--pcu-ink-2); }
 .pcu-pened__pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; align-items: end;
     .pcu-pened__field { margin-bottom: 10px; } }
 .pcu-pened__color { display: flex; align-items: center; gap: 8px; height: 30px; color: var(--pcu-ink-2);
-    input[type="color"] { width: 44px; height: 30px; padding: 2px; border: 1px solid var(--pcu-line); border-radius: 6px; background: #fff; cursor: pointer; } }
+    input[type="color"] { width: 44px; height: 30px; padding: 2px; border: 1px solid var(--pcu-line); border-radius: 6px; background: var(--pcu-raised); cursor: pointer; } }
 .pcu-pened__shown { align-self: end; .pcu-check { height: 30px; color: var(--pcu-ink); font-size: 13px; cursor: pointer; } }
 .pcu-pened__help { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--pcu-ink-2); }
 .pcu-pened__order { display: flex; align-items: center; gap: 6px; }
@@ -1224,7 +1304,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-pened__expr { display: block; margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--pcu-surface-2);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .pcu-sheet .pcu-states, .pcu-sheet .pcu-bars { margin: 2px 0 6px; }
-.pcu .pcu-btn--quiet-danger { color: #9b2424; &:hover:not(:disabled) { background: #fdecec; border-color: #f2c2c2; } }
+.pcu .pcu-btn--quiet-danger { color: var(--pcu-critical-ink); &:hover:not(:disabled) { background: var(--pcu-critical-soft); border-color: var(--pcu-critical-line); } }
 
 // Chart settings: a choice per row, its help under it.
 .pcu-choices { display: grid; gap: 1px; }
@@ -1232,7 +1312,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     font-size: 13px;
     &:hover { background: var(--pcu-surface-2); }
     input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--pcu-accent); }
-    &--on { background: #eef4fc; &:hover { background: #e6effb; } }
+    &--on { background: var(--pcu-accent-faint); &:hover { background: var(--pcu-accent-soft); } }
     &--off { color: var(--pcu-ink-3); cursor: default; &:hover { background: transparent; } } }
 .pcu-choice__text { display: grid; gap: 1px; min-width: 0; }
 .pcu-choice__help { font-size: 11.5px; color: var(--pcu-ink-2); }
@@ -1245,7 +1325,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     > .pcu-legend__item { flex: 1 1 auto; } }
 .pcu .pcu-legend__edit { position: absolute; top: 50%; right: 0; transform: translateY(-50%); display: flex; align-items: center; justify-content: center;
     width: 26px; height: 100%; max-height: 22px; padding: 0; border: 0; border-radius: 4px; color: var(--pcu-ink-2); cursor: pointer;
-    background: linear-gradient(to right, rgba(244, 243, 239, 0), var(--pcu-surface-2) 30%); opacity: 0; pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--pcu-surface-2) 30%); opacity: 0; pointer-events: none;
     &:hover { color: var(--pcu-accent); }
     &:focus { outline: none; }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; } }
@@ -1256,7 +1336,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     pointer-events: auto; color: var(--pcu-ink-3); }
 .pcu-legend--phone .pcu-legend__cell--always .pcu-legend__edit { flex-basis: 32px; }
 .pcu-legend__cell--editing {
-    > .pcu-legend__item, &:hover > .pcu-legend__item { background: #e6effb; box-shadow: inset 0 0 0 1px #86b6ef; }
+    > .pcu-legend__item, &:hover > .pcu-legend__item { background: var(--pcu-accent-soft); box-shadow: inset 0 0 0 1px var(--pcu-accent-line); }
     .pcu-legend__edit { color: var(--pcu-accent); background: transparent; } }
 .pcu .pcu-legend-sheet__edit { flex: 0 0 52px; display: flex; align-items: center; justify-content: center; border: 0; background: transparent;
     color: var(--pcu-ink-2); cursor: pointer; svg { width: 16px; height: 16px; } }
@@ -1266,13 +1346,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-limits { display: grid; gap: 8px; }
 .pcu-limits__on { min-height: 26px; color: var(--pcu-ink); font-size: 13px; cursor: pointer; }
 .pcu-limits__draw { display: flex; align-items: center; gap: 10px; .pcu-pened__label { flex: 0 0 auto; } }
-.pcu-seg { display: inline-flex; border: 1px solid var(--pcu-line); border-radius: 6px; overflow: hidden; background: #fff; }
+.pcu-seg { display: inline-flex; border: 1px solid var(--pcu-line); border-radius: 6px; overflow: hidden; background: var(--pcu-raised); }
 .pcu .pcu-seg__item { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-left: 1px solid var(--pcu-line);
     background: transparent; color: var(--pcu-ink-2); font-size: 12px; cursor: pointer;
     &:first-child { border-left: 0; }
     &:hover { background: var(--pcu-surface-2); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
-    &--on, &--on:hover { background: #eef4fc; color: #1c5cab; font-weight: 600; } }
+    &--on, &--on:hover { background: var(--pcu-accent-faint); color: var(--pcu-accent-ink); font-weight: 600; } }
 .pcu-seg__icon { flex: 0 0 auto; }
 .pcu-limits__levels { display: grid; gap: 4px; padding: 6px 10px; border: 1px solid var(--pcu-line); border-radius: 6px; }
 .pcu-limits__row { display: grid; grid-template-columns: 16px 58px minmax(60px, 80px) minmax(0, 1fr); align-items: center; gap: 8px; min-height: 30px;
@@ -1292,14 +1372,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-limits__opt { align-items: flex-start !important; color: var(--pcu-ink); font-size: 13px; cursor: pointer;
     input { margin: 2px 0 0; accent-color: var(--pcu-accent); } }
 .pcu-limits__muted { font-size: 11.5px; color: var(--pcu-ink-2); }
-.pcu .pcu-limits__problem { color: #7a5200; }
+.pcu .pcu-limits__problem { color: var(--pcu-warning-ink); }
 // A level its source does not give, nothing typed: "Not set", greyed, so it never reads as a level drawn.
 .pcu-limits__row--unset { .pcu-limits__name { color: var(--pcu-ink-2); font-weight: 400; } .pcu-limits__key { opacity: 0.35; }
     .pcu-limits__from { color: var(--pcu-ink-3); } }
 // Typed out of order: the conflict beside each field it concerns, and below them what the chart does and the way back.
-.pcu .pcu-limits__from--wrong { color: #a12c2c; font-weight: 600; }
-.pcu-limits__held { display: grid; gap: 6px; justify-items: start; padding: 8px 10px; border: 1px solid #f2c2c2; border-radius: 6px;
-    background: #fdf3f3; color: #7d1f1f; font-size: 12px; line-height: 1.35;
+.pcu .pcu-limits__from--wrong { color: var(--pcu-critical-ink); font-weight: 600; }
+.pcu-limits__held { display: grid; gap: 6px; justify-items: start; padding: 8px 10px; border: 1px solid var(--pcu-critical-line); border-radius: 6px;
+    background: var(--pcu-critical-soft); color: var(--pcu-critical-ink); font-size: 12px; line-height: 1.35;
     p { margin: 0; } }
 .pcu .pcu-limits__restore { height: 28px; }
 .pcu-sheet--takeover .pcu-limits__row { grid-template-columns: 20px 62px minmax(72px, 104px) minmax(0, 1fr); min-height: 40px; }
@@ -1336,8 +1416,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (A readout whose rows do not all fit says how many are below, over a fade, until scrolled to them.)
 .pcu-readout { position: relative; }
 .pcu-readout__more { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; border: 0; padding: 8px 10px 0; cursor: pointer;
-    background: linear-gradient(to bottom, rgba(252, 252, 251, 0), var(--pcu-surface) 45%); color: var(--pcu-accent); font-size: 12px;
+    background: linear-gradient(to bottom, transparent, var(--pcu-surface) 45%); color: var(--pcu-accent); font-size: 12px;
     font-weight: 600; text-align: center; }
 // (Rows scrolled out above: the same cue at the top, pointing up.)
 .pcu-readout__more--above { top: 37px; bottom: auto; padding: 0 10px 8px;
-    background: linear-gradient(to top, rgba(252, 252, 251, 0), var(--pcu-surface) 55%); }
+    background: linear-gradient(to top, transparent, var(--pcu-surface) 55%); }

@@ -47,7 +47,8 @@ describe('the flags of the notes on screen', () => {
         expect(flags.map((f) => f.id)).toEqual(['h:1', 'n2']);
         expect(flags[0]).toMatchObject({ y: geometry.plots[1].top + 1, color: '#222', open: true });
         expect(flags[0].text).toBe('Valve\nMon 30 Nov 2026 11:30:00\nOn [default]B\nClick to change or delete');
-        expect(flags[1]).toMatchObject({ y: geometry.plots[0].top + 1, color: '#52514e', open: false });
+        // (A note without a colour in the theme's secondary ink.)
+        expect(flags[1]).toMatchObject({ y: geometry.plots[0].top + 1, color: 'var(--pcu-ink-2)', open: false });
         expect(flags[1].text).toMatch(/^Run\n.+ to .+\nKept with this chart\.$/);
     });
 });

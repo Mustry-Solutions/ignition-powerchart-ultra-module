@@ -4,6 +4,7 @@ import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
 import { COMPARE_DASHES } from '../chart/compare';
 import { LegendPen, ReadoutRow } from '../chart/legend';
+import { themedCss } from '../chart/ink';
 
 export type LegendMode = 'full' | 'clean' | 'phone';
 
@@ -72,42 +73,50 @@ const CHAIN = (
     </svg>
 );
 
+/**
+ * A fill or stroke: as an attribute, or through style for a theme's custom property (ink.themedCss),
+ * which an attribute does not take.
+ */
+function paint(kind: 'fill' | 'stroke', color: string): { fill?: string; stroke?: string; style?: React.CSSProperties } {
+    return color.startsWith('var(') || color.startsWith('color-mix(') ? { style: { [kind]: color } } : { [kind]: color };
+}
+
 /** A pen's swatch, 20 x 10: its line in its dash, an area, bars, a dot, or a lane's state colours. */
 export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData'>; compareDash?: number[] }) {
     const { pen, compareDash } = props;
-    const c = pen.color;
+    const c = themedCss(pen.color);
     let inner: React.ReactNode;
     if (compareDash) {
-        inner = <line x1="0" y1="5" x2="20" y2="5" stroke={c} strokeWidth="2" strokeDasharray={compareDash.join(' ')} />;
+        inner = <line x1="0" y1="5" x2="20" y2="5" {...paint('stroke', c)} strokeWidth="2" strokeDasharray={compareDash.join(' ')} />;
     } else if (pen.noData) {
-        inner = <rect x="1.5" y="2" width="17" height="6" rx="1.5" fill="none" stroke={c} strokeWidth="1" />;
+        inner = <rect x="1.5" y="2" width="17" height="6" rx="1.5" fill="none" {...paint('stroke', c)} strokeWidth="1" />;
     } else if (pen.style === 'lane') {
-        const colors = (pen.laneColors?.length ? pen.laneColors : [c]).slice(0, 4);
+        const colors = (pen.laneColors?.length ? pen.laneColors.map(themedCss) : [c]).slice(0, 4);
         const w = 20 / colors.length;
         inner = (
             <>
-                {colors.map((x, i) => <rect key={i} x={i * w} y="1" width={w} height="8" fill={x} />)}
-                <rect x="0" y="1" width="20" height="8" rx="1.5" fill="none" stroke="rgba(0,0,0,.08)" />
+                {colors.map((x, i) => <rect key={i} x={i * w} y="1" width={w} height="8" {...paint('fill', x)} />)}
+                <rect x="0" y="1" width="20" height="8" rx="1.5" fill="none" {...paint('stroke', 'color-mix(in srgb, var(--pcu-ink) 8%, transparent)')} />
             </>
         );
     } else if (pen.style === 'area') {
         inner = (
             <>
-                <rect x="0" y="2" width="20" height="8" fill={c} opacity=".25" />
-                <line x1="0" y1="2" x2="20" y2="2" stroke={c} strokeWidth="2.5" />
+                <rect x="0" y="2" width="20" height="8" {...paint('fill', c)} opacity=".25" />
+                <line x1="0" y1="2" x2="20" y2="2" {...paint('stroke', c)} strokeWidth="2.5" />
             </>
         );
     } else if (pen.style === 'bar') {
         inner = (
             <>
-                <rect x="2" y="3" width="6" height="7" rx="1" fill={c} />
-                <rect x="11" y="0" width="6" height="10" rx="1" fill={c} />
+                <rect x="2" y="3" width="6" height="7" rx="1" {...paint('fill', c)} />
+                <rect x="11" y="0" width="6" height="10" rx="1" {...paint('fill', c)} />
             </>
         );
     } else if (pen.style === 'points') {
-        inner = <circle cx="10" cy="5" r="3.5" fill={c} />;
+        inner = <circle cx="10" cy="5" r="3.5" {...paint('fill', c)} />;
     } else {
-        inner = <line x1="1.5" y1="5" x2="18.5" y2="5" stroke={c} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={DASH[pen.dash]} />;
+        inner = <line x1="1.5" y1="5" x2="18.5" y2="5" {...paint('stroke', c)} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={DASH[pen.dash]} />;
     }
     return <svg className="pcu-legend__swatch" viewBox="0 0 20 10" width="20" height="10" aria-hidden="true">{inner}</svg>;
 }
@@ -612,7 +621,7 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                                 {((fit) => <span className={labelClass('pcu-readout__label', fit)}><LabelText fit={fit} /></span>)(
                                     fitLabel(r.pen.label, room, this.measure, true))}
                                 <span className={`pcu-readout__value${r.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
-                                    {r.state && <i style={{ background: r.state }} />}
+                                    {r.state && <i style={{ background: themedCss(r.state) }} />}
                                     {r.value}
                                     {r.limit && <span className="pcu-trace__limit" data-testid="pcu-readout-limit"><i style={{ color: r.limit.color }}>{r.limit.mark}</i>{r.limit.name}</span>}
                                 </span>
@@ -625,7 +634,7 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                                     compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
                                 <span className="pcu-readout__label pcu-readout__when">{c.when}</span>
                                 <span className={`pcu-readout__value${c.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
-                                    {c.state && <i style={{ background: c.state }} />}
+                                    {c.state && <i style={{ background: themedCss(c.state) }} />}
                                     {c.value}
                                 </span>
                             </div>

@@ -3,9 +3,10 @@
  */
 import { capLabelInset, FLAG_HALF } from './bars';
 import { COMPARE_DASHES, compareColor, CompareCurve } from './compare';
-import { alpha, EMPHASIS, group, INK } from './draw';
+import { alpha, EMPHASIS, group } from './draw';
 import { formatValue } from './format';
-import { Limit, LIMIT_INK, limitBreach } from './limits';
+import { Ink, LIGHT_INK } from './ink';
+import { Limit, limitBreach, limitInk } from './limits';
 import type { RenderPen } from './options';
 
 /**
@@ -17,8 +18,9 @@ import type { RenderPen } from './options';
  * outside the view. Under the line pens: a line over a bar stays in view.
  */
 export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[number, number, number, number, number]>,
-    bad: Array<[number, number]>, start: number, end: number, limits: Limit[] = []): Record<string, unknown> {
+    bad: Array<[number, number]>, start: number, end: number, limits: Limit[] = [], ink: Ink = LIGHT_INK): Record<string, unknown> {
     // (A bar beyond a limit is in that limit's colour, as a line is.)
+    const limitColors = limitInk(ink);
     const colorOf = (v: number) => (limits.length ? limitBreach(v, limits) : null)?.level;
     return {
         id: `pen:${pen.id}`,
@@ -46,7 +48,7 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
             const running = api.value(3) === 1;
             const cut = api.value(4) as number;
             const over = colorOf(api.value(2));
-            const color = over ? LIMIT_INK[over] : pen.color;
+            const color = over ? limitColors[over] : pen.color;
             const strong = running ? 0.4 : 0.85;
             // (Drawn as far as the plot's edges, so a cut bar fades out where the view cuts it.)
             const x0 = Math.max(cs.x, a[0] + gap);
@@ -63,7 +65,7 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
         },
         markArea: bad.length ? {
             silent: true,
-            itemStyle: { color: 'rgba(208,59,59,0.10)', borderColor: 'rgba(208,59,59,0.5)', borderWidth: 0 },
+            itemStyle: { color: alpha(ink.critical, 0.10), borderColor: alpha(ink.critical, 0.5), borderWidth: 0 },
             label: { show: false },
             data: bad.map(([a, b]) => [{ xAxis: Math.max(a, start) }, { xAxis: Math.min(b, end) }])
         } : undefined
@@ -100,7 +102,7 @@ export function capText(v: number, dir: number, running: boolean, format?: strin
  * a flag, or a period's title, it would cover.
  */
 export function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<[number, number, number, number, number]>,
-    unit: string | undefined, flags: Array<[number, number]>): Record<string, unknown> {
+    unit: string | undefined, flags: Array<[number, number]>, ink: Ink = LIGHT_INK): Record<string, unknown> {
     return {
         id: `barcap:${pen.id}`,
         type: 'custom',
@@ -135,8 +137,8 @@ export function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<
                 const flagged = up && flags.some(([a, b]) => cs.x + a - FLAG_HALF < cx + tw / 2 && cs.x + b + FLAG_HALF > cx - tw / 2);
                 const inset = capLabelInset(flagged);
                 children.push({ type: 'text', x: cx, y: up ? edge + inset : edge - inset,
-                    style: { text, align: 'center', verticalAlign: up ? 'top' : 'bottom', fill: INK.primary,
-                        font: '600 11px sans-serif', backgroundColor: 'rgba(255,255,255,0.94)', borderColor: pen.color,
+                    style: { text, align: 'center', verticalAlign: up ? 'top' : 'bottom', fill: ink.primary,
+                        font: '600 11px sans-serif', backgroundColor: alpha(ink.raised, 0.94), borderColor: pen.color,
                         borderWidth: 1, borderRadius: 3, padding: [2, 5] },
                     blur: { style: { opacity: 0.18 } } });
             }

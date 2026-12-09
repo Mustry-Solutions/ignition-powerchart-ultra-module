@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { CALC_PRESETS, unitOf } from '../chart/calc';
-import { COMPARE_DASHES, compareColor, Comparison } from '../chart/compare';
+import { COMPARE_DASHES, compareInkCss, Comparison } from '../chart/compare';
+import { NOTE_COLOR } from '../chart/ink';
 import { formatInput, formatLong, inputTime, wallTime } from '../chart/format';
 import { MAX_COMPARISONS } from '../chart/state';
 import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
@@ -468,7 +469,7 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
         const penId = props.pens.some((x) => x.id === props.penId) ? props.penId : props.pens[0]?.id ?? null;
         // (To the millisecond, so a note's times stay as they are when only its text is edited.)
         this.state = { text: props.text, penId, start: formatInput(props.t, props.tz, true),
-            end: props.endTime ? formatInput(props.endTime, props.tz, true) : '', color: '#52514e', confirmDelete: false };
+            end: props.endTime ? formatInput(props.endTime, props.tz, true) : '', color: NOTE_COLOR, confirmDelete: false };
     }
 
     private values(): NoteValues | string {
@@ -618,7 +619,7 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
                     {p.comparisons.map((c) => (
                         <li key={c.key} className="pcu-cmp-list__row" data-testid="pcu-compare-row" data-key={c.key}>
                             <svg className="pcu-legend__dash" viewBox="0 0 22 4" width="22" height="4" aria-hidden="true">
-                                <line x1="0" y1="2" x2="22" y2="2" stroke={compareColor('#52514e', c.index)} strokeWidth="2"
+                                <line x1="0" y1="2" x2="22" y2="2" style={{ stroke: compareInkCss(c.index) }} strokeWidth="2"
                                     strokeDasharray={COMPARE_DASHES[c.index % COMPARE_DASHES.length].join(' ')} />
                             </svg>
                             <span className="pcu-cmp-list__text">

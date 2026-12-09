@@ -5,7 +5,9 @@
  * and the pen's line takes the limit's colour while it is outside a limit. Pure.
  */
 
+import { alpha } from './draw';
 import { formatValue } from './format';
+import { Ink, LIGHT_INK } from './ink';
 
 export type LimitLevel = 'hihi' | 'hi' | 'lo' | 'lolo';
 /** From the top down, as the editor lists them. */
@@ -16,31 +18,47 @@ export type LimitDraw = 'line' | 'band' | 'both';
 /**
  * Limit colours: an amber for Hi and Lo and a burnt orange for HiHi and LoLo, darker steps of the
  * status palette's warning and serious (red is for bad quality and critical alarms), dark enough
- * for a 1 px line on the chart's surface (4.2:1 and 4.3:1). The two are close in hue on purpose
- * (one escalates the other), so they are never told apart by colour alone: HiHi and LoLo are
- * drawn heavier, and every line and trace mark carries its level's name.
+ * for a 1 px line on the chart's surface (4.2:1 and 4.3:1; the dark theme's lighter steps likewise
+ * on its surface). The two are close in hue on purpose (one escalates the other), so they are never
+ * told apart by colour alone: HiHi and LoLo are drawn heavier, and every line and trace mark carries
+ * its level's name. From the chart's ink (`--pcu-limit-hi`, `--pcu-limit-hihi`).
  */
-export const LIMIT_INK: Record<LimitLevel, string> = { hihi: '#c25a2b', hi: '#a66f00', lo: '#a66f00', lolo: '#c25a2b' };
+export function limitInk(ink: Ink = LIGHT_INK): Record<LimitLevel, string> {
+    return { hihi: ink.limitHihi, hi: ink.limitHi, lo: ink.limitHi, lolo: ink.limitHihi };
+}
+export const LIMIT_INK = limitInk();
+/** The limit colours as the page's styles have them, for the x-trace's marks and the limits editor. */
+export const LIMIT_CSS: Record<LimitLevel, string> = {
+    hihi: 'var(--pcu-limit-hihi)', hi: 'var(--pcu-limit-hi)', lo: 'var(--pcu-limit-hi)', lolo: 'var(--pcu-limit-hihi)'
+};
 /**
  * The band beyond a limit: the status palette's warning (Hi, Lo) and the HiHi line's burnt orange,
  * faint, so the trend reads through it and it never looks like the red of bad quality.
  */
-export const LIMIT_FILL: Record<LimitLevel, string> = {
-    hihi: 'rgba(194,90,43,0.085)', hi: 'rgba(250,178,25,0.10)', lo: 'rgba(250,178,25,0.10)', lolo: 'rgba(194,90,43,0.085)'
-};
+export function limitFill(ink: Ink = LIGHT_INK): Record<LimitLevel, string> {
+    const outer = alpha(ink.limitHihi, 0.085);
+    const inner = alpha(ink.warning, 0.10);
+    return { hihi: outer, hi: inner, lo: inner, lolo: outer };
+}
+export const LIMIT_FILL = limitFill();
 
 /**
  * The shade between a limit and the line where the line is beyond it: the limit's ink, light, so a
  * value beyond a limit shows by an area as well as by the line's colour (on an amber or orange pen
  * the line's colour hardly changes). Beyond HiHi the line is also beyond Hi: the shades add up.
  */
-export const LIMIT_EXCURSION_FILL: Record<LimitLevel, string> = {
-    hihi: 'rgba(194,90,43,0.26)', hi: 'rgba(166,111,0,0.20)', lo: 'rgba(166,111,0,0.20)', lolo: 'rgba(194,90,43,0.26)'
-};
+export function limitExcursionFill(ink: Ink = LIGHT_INK): Record<LimitLevel, string> {
+    const outer = alpha(ink.limitHihi, 0.26);
+    const inner = alpha(ink.limitHi, 0.20);
+    return { hihi: outer, hi: inner, lo: inner, lolo: outer };
+}
+export const LIMIT_EXCURSION_FILL = limitExcursionFill();
 /** A halo along the line where it is beyond a limit (under it, wider), so the line reads thicker there. */
-export const LIMIT_EXCURSION_HALO: Record<LimitLevel, string> = {
-    hihi: 'rgba(194,90,43,0.42)', hi: 'rgba(166,111,0,0.36)', lo: 'rgba(166,111,0,0.36)', lolo: 'rgba(194,90,43,0.42)'
-};
+export function limitExcursionHalo(ink: Ink = LIGHT_INK): Record<LimitLevel, string> {
+    const outer = alpha(ink.limitHihi, 0.42);
+    const inner = alpha(ink.limitHi, 0.36);
+    return { hihi: outer, hi: inner, lo: inner, lolo: outer };
+}
 
 /**
  * A limit line's dash: Hi and Lo a fine dash, 1 px; HiHi and LoLo dash-dotted, 2 px, so they are told
@@ -50,8 +68,8 @@ export const LIMIT_EXCURSION_HALO: Record<LimitLevel, string> = {
 export const LIMIT_DASH = { inner: [5, 4], outer: [10, 3, 2, 3] };
 
 /**
- * The stitch along a line where it is beyond a limit: short white gaps over the pen's own line, so
- * an excursion shows in any pen colour and on a plot only a few dozen pixels high.
+ * The stitch along a line where it is beyond a limit: short gaps in the plot's ground over the pen's
+ * own line, so an excursion shows in any pen colour and on a plot only a few dozen pixels high.
  */
 export const EXCURSION_STITCH = [3, 3];
 
@@ -259,7 +277,7 @@ export interface LimitPiece {
  * With `extent` (the axis's min and max), the outermost pieces end a span beyond the axis instead of
  * at infinity: ECharts draws a line's colours only from pieces with two ends.
  */
-export function limitPieces(levels: Limit[], extent?: [number, number]): LimitPiece[] {
+export function limitPieces(levels: Limit[], extent?: [number, number], ink: Ink = LIGHT_INK): LimitPiece[] {
     const cuts = [...new Set(levels.map((l) => l.value))].sort((a, b) => a - b);
     if (!cuts.length) return [];
     // (The values in order: below the lowest cut, each cut on its own, between two cuts, above the
@@ -267,7 +285,7 @@ export function limitPieces(levels: Limit[], extent?: [number, number]): LimitPi
     type Part = { from?: number; to?: number; point?: number; color?: string };
     const colorAt = (v: number) => {
         const over = limitBreach(v, levels);
-        return over ? LIMIT_INK[over.level] : undefined;
+        return over ? limitInk(ink)[over.level] : undefined;
     };
     const parts: Part[] = [{ to: cuts[0], color: colorAt(cuts[0] - 1 - Math.abs(cuts[0])) }];
     cuts.forEach((c, i) => {

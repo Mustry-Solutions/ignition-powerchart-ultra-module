@@ -5,6 +5,7 @@ import { barQualifier } from '../chart/bars';
 import type { NoteRow, PenRow } from '../chart/penRows';
 
 import { formatLong } from '../chart/format';
+import { NOTE_COLOR, themedCss } from '../chart/ink';
 import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './pageCover';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
@@ -207,7 +208,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {r.discrete && r.states && r.states.length > 0 ? (
                         <button type="button" className="pcu-pen__color pcu-pen__color--states" data-testid="pcu-pen-states-swatch"
                             aria-label={`State colours of ${r.name}`} title="A colour per state: click to set them" disabled={p.readOnly}
-                            style={{ background: stateStripes(r.states.map((st) => st.color)) }}
+                            style={{ background: stateStripes(r.states.map((st) => themedCss(st.color))) }}
                             aria-haspopup="dialog" onClick={() => p.onPenEdit(r.pen.id)} />
                     ) : (
                         <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={`Colour of ${r.name}`}
@@ -294,7 +295,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <ul className="pcu-notes">
                     {p.notes.slice().sort((a, b) => a.t - b.t).map((n) => (
                         <li key={n.id} data-testid="pcu-note-item">
-                            <span className="pcu-notes__dot" style={{ background: n.color ?? '#52514e' }} aria-hidden="true" />
+                            <span className="pcu-notes__dot" style={{ background: themedCss(n.color ?? NOTE_COLOR) }} aria-hidden="true" />
                             <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote || n.readOnly || !!n.fixed}
                                 title={n.readOnly ? 'From the view (a binding): change it at its source' : n.fixed ? n.fixed
                                     : n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian: you may not change notes here') : 'Kept with this chart'}

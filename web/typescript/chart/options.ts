@@ -10,7 +10,8 @@ import { Geometry } from './layout';
 import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
 import { barOverflows } from './bars';
 import { barSeries, capSeries, compareBarSeries } from './barSeries';
-import { alpha, BLUR, EMPHASIS, group, INK } from './draw';
+import { alpha, BLUR, EMPHASIS, group } from './draw';
+import { Ink, LIGHT_INK, themed } from './ink';
 import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limitSeries';
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
@@ -95,11 +96,18 @@ export interface RenderInput {
     band: boolean;
     notes: Note[];
     alarms: AlarmEvent[];
+    /** The colours it is drawn with (the component's theme and styles); the light theme's when not given. */
+    ink?: Ink;
 }
 
 /** Alarm colours from the status palette, by Ignition priority (0 diagnostic .. 4 critical). */
-export function alarmColor(level: number): string {
-    return level >= 4 ? '#d03b3b' : level === 3 ? '#ec835a' : level === 2 ? '#fab219' : '#8a8984';
+export function alarmColor(level: number, ink: Ink = LIGHT_INK): string {
+    return level >= 4 ? ink.critical : level === 3 ? ink.serious : level === 2 ? ink.warning : ink.muted;
+}
+
+/** The same, as the page's styles have them (the alarm list). */
+export function alarmCss(level: number): string {
+    return `var(--pcu-${level >= 4 ? 'critical' : level === 3 ? 'serious' : level === 2 ? 'warning' : 'ink-3'})`;
 }
 
 /** Line points of a pen in the window (plus one each side), the last value held to `until`. */
@@ -191,6 +199,7 @@ function showSymbols(mode: MarkerMode, points: number, plotWidth: number): boole
 
 export function buildOption(input: RenderInput): Record<string, unknown> {
     const { geometry: g, layout, start, end, tz } = input;
+    const ink = input.ink ?? LIGHT_INK;
     // (A narrow chart keeps at least three time labels: closer together, they still fit.)
     const step = chooseStep(end - start, g.plotWidth, g.plotWidth < 420 ? Math.max(44, Math.min(90, g.plotWidth / 5)) : 90);
     const tickTimes = ticks(start, end, step, tz);
@@ -229,20 +238,20 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         gridIndex: i,
         min: start,
         max: end,
-        axisLine: { show: i === last, lineStyle: { color: INK.muted } },
-        axisTick: { show: i === last, customValues: tickTimes, lineStyle: { color: INK.muted } },
+        axisLine: { show: i === last, lineStyle: { color: ink.muted } },
+        axisTick: { show: i === last, customValues: tickTimes, lineStyle: { color: ink.muted } },
         axisLabel: {
             show: i === last,
             customValues: tickTimes,
             formatter: (v: number) => labelOf.get(v) ?? '',
-            color: INK.secondary,
+            color: ink.secondary,
             fontSize: 11,
             lineHeight: 14,
             hideOverlap: true,
             ...(atStart ? { alignMinLabel: 'left' } : {}),
             ...(atEnd ? { alignMaxLabel: 'right' } : {})
         },
-        splitLine: { show: true, lineStyle: { color: INK.grid, width: 1 } },
+        splitLine: { show: true, lineStyle: { color: ink.grid, width: 1 } },
         axisPointer: { show: true, label: { show: false } }
     }));
 
@@ -277,15 +286,15 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             // lands on the labels of the plot above.
             ...(layout.plots > 1
                 ? { nameLocation: 'middle', nameRotate: a.side === 'left' ? 90 : -90, nameGap: 44,
-                    nameTextStyle: { color: INK.secondary, fontSize: 11, rich: swatches(a) } }
+                    nameTextStyle: { color: ink.secondary, fontSize: 11, rich: swatches(a) } }
                 : { nameLocation: 'end', nameGap: 8,
-                    nameTextStyle: { color: INK.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left', rich: swatches(a) } }),
+                    nameTextStyle: { color: ink.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left', rich: swatches(a) } }),
             // An axis of one pen wears that pen's colour on its line, so it is clear whose it is.
-            axisLine: { show: true, lineStyle: { color: soloColor(a) ?? (a.manual ? INK.primary : INK.muted), width: a.manual || soloColor(a) ? 2 : 1 } },
-            axisTick: { show: true, lineStyle: { color: INK.muted } },
-            axisLabel: { color: INK.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
+            axisLine: { show: true, lineStyle: { color: soloColor(a) ?? (a.manual ? ink.primary : ink.muted), width: a.manual || soloColor(a) ? 2 : 1 } },
+            axisTick: { show: true, lineStyle: { color: ink.muted } },
+            axisLabel: { color: ink.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
                 showMinLabel: false, showMaxLabel: false },
-            splitLine: { show: a.slot === 0 && a.side === 'left', lineStyle: { color: INK.grid } },
+            splitLine: { show: a.slot === 0 && a.side === 'left', lineStyle: { color: ink.grid } },
             axisPointer: { show: false }
         });
     });
@@ -367,7 +376,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     // make ECharts read the column as numbers ("1", NaN for "A03").
                     dimensions: ['from', 'to', 'y', { name: 'text', type: 'ordinal' }, { name: 'fill', type: 'ordinal' }, 'bad'],
                     encode: { x: [0, 1], y: 2 },
-                    data: segs.map((sg) => [sg.start, sg.end, 0.5, sg.text, sg.bad ? '#d03b3b' : stateColor(sg.value, pen.states, STATE_PALETTE, pen.stateColors), sg.bad ? 1 : 0]),
+                    data: segs.map((sg) => [sg.start, sg.end, 0.5, sg.text, sg.bad ? ink.critical : themed(stateColor(sg.value, pen.states, STATE_PALETTE, pen.stateColors), ink), sg.bad ? 1 : 0]),
                     renderItem: (_params: unknown, api: any) => {
                         const x0 = api.coord([api.value(0), 0])[0];
                         const x1 = api.coord([api.value(1), 0])[0];
@@ -381,7 +390,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         const children: any[] = [{
                             type: 'rect',
                             shape: { x: x0, y, width: w, height: h, r: 2 },
-                            style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
+                            style: { fill: bad ? alpha(ink.critical, 0.18) : fill, stroke: bad ? ink.critical : ink.surface,
                                 lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity },
                             blur: { style: { opacity: 0.18 * opacity } }
                         }];
@@ -390,7 +399,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                             children.push({
                                 type: 'text',
                                 style: { text, x: tx, y: y + h / 2, verticalAlign: 'middle',
-                                    fill: fill === '#c8c7c1' || bad || opacity < 1 ? INK.primary : '#ffffff', fontSize: 11 }
+                                    fill: fill === ink.stateOff || bad || opacity < 1 ? ink.primary : ink.onFill, fontSize: 11 }
                             });
                         }
                         return group(children);
@@ -412,7 +421,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const yi = axisIndex.get(axisId(axis))!;
         const lim = pen.limits?.levels.length ? pen.limits : undefined;
         // (Beyond a limit the line takes the limit's colour: a piecewise visual map on its values.)
-        const pieces = lim?.outside ? limitPieces(lim.levels, [axis.min, axis.max]) : [];
+        const pieces = lim?.outside ? limitPieces(lim.levels, [axis.min, axis.max], ink) : [];
         // A bar pen's comparisons are bars of the earlier periods (read with the pen's own period and
         // value), never a line of earlier values beside them.
         // (An earlier bar is never still filling: drawn as of the end of time.)
@@ -453,10 +462,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const marks = style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null;
         const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
         if (rects) {
-            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : []));
+            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : [], ink));
             const caps = barOverflows(rects, axis.min, axis.max);
-            if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot)));
-            if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
+            if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot), ink));
+            if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
             series.push(...compareBars());
             continue;
         }
@@ -469,7 +478,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // (Its stitch goes over the pen's line, after it.)
         let stitch: Record<string, unknown> | undefined;
         if (pieces.length && !whole && style !== 'points') {
-            const [shade, over] = excursionSeries(pen, limitExcursions(points, lim!.levels, pen.line === 'step'), axis, yi, start);
+            const [shade, over] = excursionSeries(pen, limitExcursions(points, lim!.levels, pen.line === 'step'), axis, yi, start, ink);
             series.push(shade);
             stitch = over;
         }
@@ -485,7 +494,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { ...own } }
                     : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
                         connectNulls: false, sampling: undefined, lineStyle: { ...own, width: 2, type: pen.dash },
-                        itemStyle: { ...own, borderColor: INK.surface, borderWidth: 1 },
+                        itemStyle: { ...own, borderColor: ink.surface, borderWidth: 1 },
                         // An area fills down to the bottom of the plot, lightly, so lines over it still read.
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
@@ -498,7 +507,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             z: style === 'area' ? 2 : 3,
             markArea: bad.length ? {
                 silent: true,
-                itemStyle: { color: 'rgba(208,59,59,0.10)', borderColor: 'rgba(208,59,59,0.5)', borderWidth: 0 },
+                itemStyle: { color: alpha(ink.critical, 0.10), borderColor: alpha(ink.critical, 0.5), borderWidth: 0 },
                 label: { show: false },
                 data: bad.map(([a, b]) => [{ xAxis: Math.max(a, start) }, { xAxis: Math.min(b, end) }])
             } : undefined
@@ -506,7 +515,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         if (stitch) series.push(stitch);
         }
         // (Bars have theirs pushed with them, above.)
-        if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
+        if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
         for (const c of curves) {
             if (c.data.ends) {
                 series.push(compareBar(c));
@@ -574,20 +583,20 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // nothing has been read yet.
         if (input.until < end - 1000 && input.until > start) {
             // (Blue-grey and named, unlike a note's grey band: this part has simply not happened yet.)
-            markAreas.push([{ xAxis: input.until, itemStyle: { color: alpha('#5b7fa6', 0.11) },
+            markAreas.push([{ xAxis: input.until, itemStyle: { color: alpha(ink.future, 0.11) },
                 label: { show: top && (end - input.until) * pxPerMs > 70, formatter: () => 'not yet read', position: 'insideTop',
-                    color: INK.secondary, fontSize: 10, distance: 18 } }, { xAxis: end }]);
+                    color: ink.secondary, fontSize: 10, distance: 18 } }, { xAxis: end }]);
             // ("last read", not "now": the line stays where the data was read until the next read.)
-            markLines.push({ xAxis: input.until, lineStyle: { color: INK.secondary, type: 'dashed', width: 1 },
+            markLines.push({ xAxis: input.until, lineStyle: { color: ink.secondary, type: 'dashed', width: 1 },
                 label: { show: top && roomFor(input.until, 'last read', 160, 'center'), formatter: () => 'last read', position: 'end',
-                    color: INK.secondary, fontSize: 10 } });
+                    color: ink.secondary, fontSize: 10 } });
         }
         const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;
         const dense = periods > g.plotWidth / 30;
         for (const n of notes) {
             // A note on a pen is drawn on that pen's plot only (its flag shows its text there).
             if (n.penId !== undefined && rectOf(n.penId) >= 0 && rectOf(n.penId) !== i) continue;
-            const color = n.color ?? INK.secondary;
+            const color = themed(n.color ?? ink.secondary, ink);
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
                 // A period of the whole chart (a batch from the view) is drawn on the plots, not
                 // across the step lanes, where it would hide the states.
@@ -597,23 +606,23 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 // alarms (its flag carries the pen's colour).
                 // (A bound annotation's own colour stays on the band's edge and its flag.)
                 // (A chart-wide period is a light band without a border: its flag marks where it starts.)
-                const band = dense ? { color: alpha(INK.secondary, 0.045), borderWidth: 0 }
+                const band = dense ? { color: alpha(ink.secondary, 0.045), borderWidth: 0 }
                     : n.penId !== undefined
-                        ? { color: alpha(INK.secondary, 0.07), borderColor: alpha(INK.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
-                        : { color: alpha(INK.secondary, 0.06), borderWidth: 0 };
+                        ? { color: alpha(ink.secondary, 0.07), borderColor: alpha(ink.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
+                        : { color: alpha(ink.secondary, 0.06), borderWidth: 0 };
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: band,
                     // (Its label only inside its own band, whole, on a light ground so a line under it
                     // stays apart; a band too narrow for it has its text on the flag.)
                     label: { show: top && !dense && roomFor(n.t, n.text, w, 'left', 'alarm', true), formatter: () => n.text, position: 'insideTopLeft',
-                        color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12),
-                        backgroundColor: 'rgba(255,255,255,0.85)', padding: [1, 3], borderRadius: 3 } },
+                        color: ink.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12),
+                        backgroundColor: alpha(ink.raised, 0.85), padding: [1, 3], borderRadius: 3 } },
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {
                 // Near an edge the label runs inwards, so it is never cut off.
                 const x = (n.t - start) * pxPerMs;
                 const align = x > g.plotWidth - 80 ? 'right' : x < 80 ? 'left' : 'center';
                 markLines.push({ xAxis: n.t, lineStyle: { color, type: 'solid', width: 1.5 },
-                    label: { show: top && roomFor(n.t, n.text, 160, align), formatter: () => n.text, position: 'end', color: INK.primary,
+                    label: { show: top && roomFor(n.t, n.text, 160, align), formatter: () => n.text, position: 'end', color: ink.primary,
                         fontSize: 11, align, width: 150, overflow: 'truncate' } });
             }
         }
@@ -621,11 +630,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             // A very short alarm is still a visible band (3 px at least).
             const until = Math.max(a.clear ?? input.until, a.active + 3 / Math.max(1e-12, pxPerMs));
             if (!inRange(a.active, until)) continue;
-            const c = alarmColor(a.priorityLevel);
+            const c = alarmColor(a.priorityLevel, ink);
             const aw = (Math.min(until, end) - Math.max(a.active, start)) * pxPerMs;
             // (A short alarm is drawn stronger: a faint 3 px band is easy to miss.)
             markAreas.push([{ xAxis: Math.max(a.active, start), itemStyle: { color: alpha(c, aw < 8 ? 0.45 : 0.13) },
-                label: { show: top && roomFor(a.active, a.label, aw, 'left', 'alarm'), formatter: () => a.label, position: 'insideTopLeft', color: INK.primary,
+                label: { show: top && roomFor(a.active, a.label, aw, 'left', 'alarm'), formatter: () => a.label, position: 'insideTopLeft', color: ink.primary,
                     fontSize: 10, overflow: 'truncate', width: Math.max(10, aw - 6) } },
             { xAxis: Math.min(until, end) }]);
         }
@@ -658,10 +667,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const esc = (t: string) => t.replace(/[{}|]/g, ' ');
         const key = head ? head.key.map((k, j) => `  {k${j}|}{t|${esc(k.text)}}`).join('') + (head.more ? `  {t|+${head.more}}` : '') : '';
         const rich: Record<string, unknown> = {
-            l: { fill: INK.secondary, font: '600 10px sans-serif' },
-            t: { fill: INK.secondary, font: '10px sans-serif', padding: [0, 0, 0, 3] }
+            l: { fill: ink.secondary, font: '600 10px sans-serif' },
+            t: { fill: ink.secondary, font: '10px sans-serif', padding: [0, 0, 0, 3] }
         };
-        head?.key.forEach((k, j) => { rich[`k${j}`] = { backgroundColor: k.color, width: 8, height: 8, borderRadius: 2 }; });
+        head?.key.forEach((k, j) => { rich[`k${j}`] = { backgroundColor: themed(k.color, ink), width: 8, height: 8, borderRadius: 2 }; });
         return {
             type: 'text', silent: true, z: 100, left: r.left, top: r.top - 13,
             style: { text: `{l|${esc(head?.label ?? pen.name)}}${key}`, rich, width: r.width, overflow: 'truncate' }
@@ -677,6 +686,6 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         series,
         ...(visualMaps.length ? { visualMap: visualMaps } : {}),
         graphic,
-        axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: INK.secondary, type: 'dashed' } }
+        axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: ink.secondary, type: 'dashed' } }
     };
 }
