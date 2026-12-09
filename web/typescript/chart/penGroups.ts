@@ -1,11 +1,11 @@
 /**
  * The groups pens are listed in, the same in the Pens tab and in the phone's Pens sheet: the plot
- * a pen is drawn in (top first), then the step lanes, then the hidden pens. Pure.
+ * a pen is drawn in (top first), then the step lanes, then the conditions, then the hidden pens. Pure.
  */
 
 export interface PenGroup {
     key: string;
-    /** "Plot 2", "Step lanes", "Hidden". */
+    /** "Plot 2", "Step lanes", "Conditions", "Hidden". */
     title: string;
     /** A plot's units, said after its title. */
     units: string;
@@ -13,8 +13,12 @@ export interface PenGroup {
     order: number;
 }
 
-/** A pen's group: `plot` is the plot it is drawn in (1 = top), 0 for a step lane or a hidden pen. */
-export function penGroup(p: { discrete: boolean; plot: number; plotUnits?: string }): PenGroup {
+/**
+ * A pen's group: `plot` is the plot it is drawn in (1 = top), 0 for a step lane, a condition or a
+ * hidden pen; a condition shown is drawn in its own lane at the top.
+ */
+export function penGroup(p: { discrete: boolean; plot: number; plotUnits?: string; condition?: { shown: boolean } }): PenGroup {
+    if (p.condition) return p.condition.shown ? { key: 'conditions', title: 'Conditions', units: '', order: 1500 } : { key: 'hidden', title: 'Hidden', units: '', order: 2000 };
     if (p.discrete) return { key: 'lanes', title: 'Step lanes', units: '', order: 1000 };
     if (!p.plot) return { key: 'hidden', title: 'Hidden', units: '', order: 2000 };
     return { key: `plot${p.plot}`, title: `Plot ${p.plot}`, units: p.plotUnits ?? '', order: p.plot };

@@ -43,7 +43,9 @@ export interface PenRow {
     bars?: { count: number; running: boolean;
         /** The last one, still filling, beyond the plot: its value and where ("102,138.9, above the plot"). */
         beyond?: string };
-    /** The plot the pen is drawn in (1 = top); 0 for a step lane or a hidden pen. */
+    /** A condition: its periods in the range, whether the last is still open, and whether it is shown. */
+    condition?: { count: number; open: boolean; shown: boolean };
+    /** The plot the pen is drawn in (1 = top); 0 for a step lane, a condition or a hidden pen. */
     plot: number;
     /** Units on that plot, for its heading. */
     plotUnits?: string;
@@ -128,7 +130,7 @@ export function penRows(input: PenRowInput): PenRow[] {
         const labels = facts.states(pen);
         // A calculated pen is as aggregated as its inputs; a pen with no sample in the range
         // holds its last earlier value, and says from when.
-        const fromAgg = pen.kind === 'calc' && input.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
+        const fromAgg = (pen.kind === 'calc' || pen.kind === 'cond') && input.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
         const heldFrom = d && w[1] === w[0] && w[0] > 0
             ? gapText(d, w[0], { discrete, line: pen.line, format, unit, states: labels }, input.tz) : undefined;
         // A step lane's states (the first 20 seen) with the colour each is drawn in, for its settings.
@@ -147,14 +149,22 @@ export function penRows(input: PenRowInput): PenRow[] {
             pen, name: input.name(pen), unit, format, source: input.source(pen), discrete,
             // (Its values, not the gap points where its line breaks.)
             points: d ? pointsIn(d, chart.start, chart.end) : 0,
-            aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
+            aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc' || pen.kind === 'cond', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
             bars: d?.ends ? barSummary(d, { start: chart.start, end: chart.end, now: input.now, axis,
                 format: pen.bars?.value === 'count' ? '' : format, unit: facts.shownUnit(pen) }) : undefined,
             error: r?.error?.message ?? facts.infoError(pen),
+            condition: pen.kind === 'cond' ? conditionSummary(r?.capsules ?? [], chart.start, chart.end, pen.visible) : undefined,
             plot: pen.visible && !discrete ? groups.plotOf.get(pen.id) ?? 0 : 0,
             plotUnits: unitsOf(groups, pen.id)
         };
     });
+}
+
+/** A condition's row: its periods that touch the range, and whether the last of them is still open. */
+export function conditionSummary(caps: ReadonlyArray<{ start: number; end: number; open?: boolean }>, start: number, end: number,
+    shown: boolean): NonNullable<PenRow['condition']> {
+    const inRange = caps.filter((c) => c.end > start && c.start < end);
+    return { count: inRange.length, open: !!inRange[inRange.length - 1]?.open, shown };
 }
 
 /** Where a pen's bars are summed up: the range on screen, now, its axis and how its values are said. */

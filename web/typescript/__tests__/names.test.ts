@@ -61,21 +61,16 @@ describe('the label model', () => {
         expect(fullLabel(m.labels.get('b')!)).toBe('Line2/Flow');
     });
 
-    it('names bound pens by their binding and calculated pens by their inputs', () => {
+    it('names bound pens by their binding, and calculated pens and conditions by their name or their expression as typed', () => {
         const pens: LabelPen[] = [...DEMO.slice(0, 2), DEMO[8], { id: 'lab', kind: 'bound', ref: 'labPh', boundName: 'Lab pH' },
-            { id: 'c1', kind: 'calc', expr: 'derivative({#p1}, 1m)' }, { id: 'c2', kind: 'calc', expr: '{p1} - {p9}' },
-            { id: 'c3', kind: 'calc', expr: '{Lab pH} * 2' }, { id: 'c4', kind: 'calc', expr: '{c2} + 1', name: 'Gap' }];
-        const m = labelModel(pens, (ref) => (ref.startsWith('#') ? ref.slice(1) : ref === 'Lab pH' ? 'lab' : pens.some((p) => p.id === ref) ? ref : undefined));
+            { id: 'c1', kind: 'calc', expr: 'derivative({PV}, 60)' }, { id: 'c2', kind: 'calc', expr: '{Line1/PV}  -  {Line2/PV}' },
+            { id: 'c4', kind: 'calc', expr: '{c2} + 1', name: 'Gap' }, { id: 'k1', kind: 'cond', expr: '{Status} = "Running"' }];
+        const m = labelModel(pens);
         expect(m.labels.get('lab')).toMatchObject({ kind: 'bound', text: 'Lab pH' });
-        expect(m.labels.get('c1')!.text).toBe('derivative(Line1/…/TIC101/PV, 1m)');
-        expect(m.labels.get('c2')!.text).toBe('Line1/…/TIC101/PV - Line2/…/TIC101/PV');
-        expect(m.labels.get('c3')!.text).toBe('Lab pH * 2');
+        expect(m.labels.get('c1')!.text).toBe('derivative(PV, 60)');
+        expect(m.labels.get('c2')!.text).toBe('Line1/PV - Line2/PV');
         expect(m.labels.get('c4')).toMatchObject({ kind: 'calc', text: 'Gap' });
-        // (A calculation in another: in brackets, unless it is a whole argument.)
-        const n = labelModel([...DEMO.slice(0, 2), { id: 'd', kind: 'calc', expr: '{#p1} - {#p2}' }, { id: 'e', kind: 'calc', expr: 'abs({#d})' },
-            { id: 'f', kind: 'calc', expr: '{#d} * 2' }]);
-        expect(n.labels.get('e')!.text).toBe('abs(TIC101/PV - TIC101/SP)');
-        expect(n.labels.get('f')!.text).toBe('(TIC101/PV - TIC101/SP) * 2');
+        expect(m.labels.get('k1')).toMatchObject({ kind: 'calc', text: 'Status = "Running"' });
     });
 });
 
@@ -181,18 +176,8 @@ describe('a label over more lines', () => {
     });
 });
 
-describe('review round 2: a named calculated pen\'s expression', () => {
-    test('names its inputs by their legend labels, never by id or a tag\'s tooltip; the stored expression keeps its ids', () => {
-        const pens: LabelPen[] = [
-            { id: 'p1', kind: 'tag', path: '[default]PowerChartDemo/Line1/Flow' },
-            { id: 'p2', kind: 'tag', path: '[default]PowerChartDemo/Line1/Pressure' },
-            { id: 'p3', kind: 'calc', name: 'Derivative of Line1/Flow', expr: 'derivative({#p1}, 3600) + {#p9}' }
-        ];
-        const { labels } = labelModel(pens);
-        expect(exprLabel(pens[2].expr!, 'p3', labels)).toBe('derivative(Line1/Flow, 3600) + {#p9}');
-        expect(pens[2].expr).toBe('derivative({#p1}, 3600) + {#p9}');
-        // (A name typed in braces, resolved as the chart resolves it.)
-        expect(exprLabel('scale({Line 1 outlet flow}, 2)', 'p3', labels, (r) => (r === 'Line 1 outlet flow' ? 'p1' : undefined)))
-            .toBe('scale(Line1/Flow, 2)');
+describe('a calculated pen\'s expression in words', () => {
+    test('its inputs by the names it calls them, without braces', () => {
+        expect(exprLabel('derivative({Line1/Flow}, 3600)  +  {Lab pH}')).toBe('derivative(Line1/Flow, 3600) + Lab pH');
     });
 });

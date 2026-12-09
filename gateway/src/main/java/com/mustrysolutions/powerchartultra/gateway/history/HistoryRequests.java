@@ -123,9 +123,13 @@ public final class HistoryRequests {
         this.sink = sink;
     }
 
-    /** The stream a history request belongs to: "compare0" to "compare3" (or "compare"), else the chart's own. */
+    /**
+     * The stream a history request belongs to: "compare0" to "compare19" (or "compare"), else the chart's
+     * own. A comparison's earlier period, or one period of a condition (Chain View and Capsule Time
+     * read each of at most 20 on its own), is read on a stream of its own.
+     */
     public static String stream(String requested) {
-        return requested != null && requested.matches("compare[0-3]?") ? requested : "chart";
+        return requested != null && requested.matches("compare(?:1?[0-9])?") ? requested : "chart";
     }
 
     /**

@@ -64,6 +64,9 @@ export function compact(state: ChartState): Record<string, unknown> {
             if (p.path !== undefined) o.path = p.path;
             if (p.ref !== undefined) o.ref = p.ref;
             if (p.expr !== undefined) o.expr = p.expr;
+            if (p.inputs !== undefined) o.inputs = p.inputs;
+            if (p.minMs) o.minMs = p.minMs;
+            if (p.bridgeMs) o.bridgeMs = p.bridgeMs;
             if (p.name !== undefined) o.name = p.name;
             if (p.unit !== undefined) o.unit = p.unit;
             if (p.format !== undefined) o.format = p.format;
@@ -101,6 +104,7 @@ export function compact(state: ChartState): Record<string, unknown> {
     if (state.brushes?.length) out.brushes = state.brushes;
     if (state.brushColumns?.length) out.brushColumns = state.brushColumns;
     if (state.notes.length) out.notes = state.notes;
+    if (state.view) out.view = state.view;
     return out;
 }
 

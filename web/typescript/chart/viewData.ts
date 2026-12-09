@@ -1,0 +1,244 @@
+/**
+ * Chain View and Capsule Time: what the chart reads and draws when it shows only a condition's
+ * periods (capsules). Each closed capsule is read on its own, as a comparison with its own range
+ * along x and its own width (one read per capsule; raw where it fits), and lands there moved by its
+ * shift; a capsule still open is the chart's own live data, moved the same way. The pens, notes,
+ * alarms, traces and brushes are then laid on the scale (timeScale.ts), so the canvas, the axis and
+ * the x-trace work in x as they work in time. Pure.
+ */
+import { Capsule, pickedCapsules } from './conditions';
+import { CompareCurve, Comparison, shiftForward } from './compare';
+import type { AlarmEvent, RenderPen } from './options';
+import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
+import { Brush, ChartView, Note } from './state';
+import { capsuleStartLabel, chainScale, Segment, sinceScale, TimeScale, timeNear, xNear } from './timeScale';
+
+/** Narrowest and widest a capsule's read is sized for, px. */
+const MIN_WIDTH = 8;
+const MAX_WIDTH = 20_000;
+
+/** What a view shows: its scale, its capsules (oldest first) and the read of each closed one. */
+export interface ViewPlan {
+    view: ChartView;
+    scale: TimeScale;
+    caps: Capsule[];
+    /** One per closed capsule, oldest first: its range along x, the shift its own time is read with, its width. */
+    windows: Comparison[];
+}
+
+/** The part of a view's axis shown: all of it, or what a zoom or pan left (within it). */
+export interface ViewWindow {
+    x0: number;
+    x1: number;
+}
+
+/** The key of a capsule's read. */
+export const capsuleKey = (start: number) => `cap:${start}`;
+
+/**
+ * The plan of a view of a condition whose capsules are `all`: those it picks, laid on its scale, and
+ * the read of each closed one sized so the whole chain (or the longest capsule) fits the plot's
+ * width, or the part of it a zoom shows. Null when the condition has no capsule to show.
+ */
+export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth: number, tz: string,
+    shown?: ViewWindow | null): ViewPlan | null {
+    const caps = pickedCapsules(all, view.pick);
+    if (!caps.length) return null;
+    const scale = view.mode === 'chain' ? chainScale(caps, now) : sinceScale(caps, now);
+    const span = shown ? Math.max(1, shown.x1 - shown.x0) : Math.max(1, scale.max - scale.min);
+    const windows: Comparison[] = [];
+    const n = scale.segments.length;
+    scale.segments.forEach((seg, k) => {
+        if (seg.open) return;
+        const dur = seg.end - seg.start;
+        const x0 = view.mode === 'chain' ? seg.x0 : scale.min;
+        const width = Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, (plotWidth * dur) / span)));
+        const label = capsuleStartLabel(seg.start, tz, now);
+        windows.push({ key: capsuleKey(seg.start), shift: x0 - seg.start, label, tag: label,
+            // (Capsule Time: by age, 0 the newest older one; the newest is the pen's own line.)
+            index: view.mode === 'capsule' ? Math.max(0, n - 2 - k) : 0, source: 'capsule',
+            range: { start: x0, end: x0 + dur }, width });
+    });
+    return { view, scale, caps, windows };
+}
+
+/**
+ * The capsules the legend's head lists as it lists comparisons: none in Chain View (one line runs
+ * through them all); in Capsule Time each older one, newest first (the newest is the pens' own line).
+ */
+export function headWindows(plan: ViewPlan): Comparison[] {
+    if (plan.view.mode === 'chain') return [];
+    const segs = plan.scale.segments;
+    const newest = segs.length ? capsuleKey(segs[segs.length - 1].start) : null;
+    return plan.windows.filter((w) => w.key !== newest).sort((a, b) => a.index - b.index);
+}
+
+/** A view window within the scale, at least a second wide; null for all of it. */
+export function clampWindow(scale: TimeScale, w: ViewWindow | null): ViewWindow | null {
+    if (!w) return null;
+    const full = scale.max - scale.min;
+    const span = Math.max(1000, Math.min(full, w.x1 - w.x0));
+    if (span >= full) return null;
+    const x0 = Math.max(scale.min, Math.min(scale.max - span, w.x0));
+    return { x0, x1: x0 + span };
+}
+
+/**
+ * A capsule's data on x from `a` to `b`: the rows there, the one before held from `a`, and the last
+ * value held to `b`. `shift` moves real time onto x (0: already moved).
+ */
+export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
+    const moved = shift ? shiftForward(d, shift) : d;
+    // (The row before is held from `a` only when no row is at `a` itself.)
+    const s = sliceData(moved, a, b, !moved.t.includes(a));
+    if (!s.t.length) return s;
+    const t = s.t.slice();
+    if (t[0] < a) t[0] = a;
+    const out: PenData = { ...s, t };
+    // (Held to the capsule's end, as the chart holds a value to the range's end.)
+    const last = t.length - 1;
+    if (t[last] < b && s.v[last] !== null && (!s.q || s.q[last] !== GAP)) {
+        out.t = [...t, b];
+        out.v = [...s.v, s.v[last]];
+        if (s.q) out.q = [...s.q, s.q[last]];
+        if (s.min && s.max) {
+            out.min = [...s.min, s.min[last]];
+            out.max = [...s.max, s.max[last]];
+        }
+    }
+    return out;
+}
+
+/** Parts laid one after another along x, a gap point between one's end and the next one's start. */
+export function joinParts(parts: Array<{ data: PenData | undefined; end: number }>): PenData | undefined {
+    const shown = parts.filter((p) => p.data && p.data.t.length);
+    if (!shown.length) return undefined;
+    const agg = shown.some((p) => p.data!.mode === 'agg' && p.data!.min);
+    const out: PenData = { mode: shown.some((p) => p.data!.mode === 'agg') ? 'agg' : 'raw', t: [], v: [], q: [] };
+    const min: Array<number | null> = [];
+    const max: Array<number | null> = [];
+    shown.forEach((p, k) => {
+        const d = p.data!;
+        for (let i = 0; i < d.t.length; i++) {
+            if (out.t.length && d.t[i] <= out.t[out.t.length - 1]) continue;
+            out.t.push(d.t[i]);
+            out.v.push(d.v[i]);
+            out.q!.push(d.q ? d.q[i] : GOOD);
+            if (agg) {
+                const v = d.v[i];
+                min.push(d.min ? d.min[i] : typeof v === 'number' ? v : null);
+                max.push(d.max ? d.max[i] : typeof v === 'number' ? v : null);
+            }
+        }
+        const end = Math.max(p.end, out.t[out.t.length - 1]);
+        const next = k < shown.length - 1 ? shown[k + 1].data!.t[0] : end;
+        if (next > end) {
+            // (The line breaks in the cut after the capsule: the cut is no time it held a value through.)
+            out.t.push((end + next) / 2);
+            out.v.push(null);
+            out.q!.push(GAP);
+            if (agg) {
+                min.push(null);
+                max.push(null);
+            }
+        }
+    });
+    if (out.q!.every((x) => x === GOOD)) delete out.q;
+    if (agg) {
+        out.min = min;
+        out.max = max;
+    }
+    const gaps = shown.map((p) => p.data!.gapAfter).filter((x): x is number => x !== undefined);
+    if (gaps.length) out.gapAfter = Math.max(...gaps);
+    return out;
+}
+
+/** The end of a segment along x. */
+const segEnd = (s: Segment) => s.x0 + (s.end - s.start);
+
+/**
+ * The pens as a view draws them, from the pens as drawn on time (`pens`, whose comparison curves
+ * are the capsules' reads) and the chart's own data (`main`, for a capsule still open). Chain View:
+ * each pen one line over its capsules, broken at each cut, and no comparisons. Capsule Time: the
+ * newest capsule as the pen's line, each older one a curve from the same start, newest first. A
+ * condition draws no lane here, and bars per period are not laid on a view.
+ */
+export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string, PenResult>): RenderPen[] {
+    const { scale, view } = plan;
+    return pens.map((p) => {
+        if (p.condition || p.style === 'bar') return { ...p, condition: undefined, data: undefined, compare: undefined };
+        const curves = new Map((p.compare ?? []).filter((c) => c.source === 'capsule' && c.key).map((c) => [c.key!, c]));
+        const live = main[p.id]?.data;
+        const partOf = (seg: Segment, at: number): PenData | undefined => {
+            const end = at + (seg.end - seg.start);
+            if (seg.open) return live ? clipTo(live, at, end, at - seg.start) : undefined;
+            const c = curves.get(capsuleKey(seg.start));
+            return c ? clipTo(c.data, at, end) : undefined;
+        };
+        if (view.mode === 'chain') {
+            const data = joinParts(scale.segments.map((seg) => ({ data: partOf(seg, seg.x0), end: segEnd(seg) })));
+            return { ...p, data, compare: undefined };
+        }
+        const segs = scale.segments;
+        const newest = segs[segs.length - 1];
+        const data = partOf(newest, scale.min);
+        const older: CompareCurve[] = [];
+        for (let k = segs.length - 2, age = 0; k >= 0; k--, age++) {
+            const seg = segs[k];
+            const d = partOf(seg, scale.min);
+            const c = curves.get(capsuleKey(seg.start));
+            if (d && c) older.push({ ...c, index: age, data: d });
+        }
+        return { ...p, data, compare: older.length ? older : undefined };
+    });
+}
+
+/** Notes laid on the scale: those it shows, at their place along x (a range note cut to what it shows). */
+export function viewNotes(notes: Note[], scale: TimeScale): Note[] {
+    const out: Note[] = [];
+    for (const n of notes) {
+        const x = scale.toX(n.t);
+        if (n.t2 === undefined) {
+            if (x !== null) out.push({ ...n, t: x });
+            continue;
+        }
+        const a = xNear(scale, n.t);
+        const b = xNear(scale, n.t2);
+        if (a !== null && b !== null && b > a) out.push({ ...n, t: a, t2: b });
+    }
+    return out;
+}
+
+/** Alarms laid on the scale: their periods cut to what it shows. */
+export function viewAlarms(alarms: AlarmEvent[], scale: TimeScale, now: number): AlarmEvent[] {
+    const out: AlarmEvent[] = [];
+    for (const a of alarms) {
+        const x0 = xNear(scale, a.active);
+        const x1 = xNear(scale, a.clear ?? now);
+        if (x0 === null || x1 === null || x1 < x0 || (x1 === x0 && scale.toX(a.active) === null)) continue;
+        out.push({ ...a, active: x0, ...(a.clear !== undefined ? { clear: x1 } : {}), ...(a.ack !== undefined ? { ack: xNear(scale, a.ack) ?? undefined } : {}) });
+    }
+    return out;
+}
+
+/** Pinned traces (real times) laid on the scale: those it shows. */
+export function viewTraces(traces: number[], scale: TimeScale): number[] {
+    return traces.map((t) => scale.toX(t)).filter((x): x is number => x !== null);
+}
+
+/** Range brushes (real times) laid on the scale, their edges at the nearest edge it shows. */
+export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Brush[] | undefined {
+    if (!brushes) return undefined;
+    return brushes.map((b) => {
+        const a = xNear(scale, b.start);
+        const e = xNear(scale, b.end);
+        return a !== null && e !== null && e > a ? { ...b, start: a, end: e } : { ...b, start: scale.min, end: scale.min };
+    });
+}
+
+/** A brush drawn along x as real times: an edge in a cut moves to the capsule on the brush's side. */
+export function brushTimes(scale: TimeScale, a: number, b: number): { start: number; end: number } | null {
+    const start = timeNear(scale, Math.min(a, b), 1);
+    const end = timeNear(scale, Math.max(a, b), -1);
+    return start !== null && end !== null && end > start ? { start, end } : null;
+}

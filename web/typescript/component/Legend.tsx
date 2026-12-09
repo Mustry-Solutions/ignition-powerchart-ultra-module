@@ -99,6 +99,15 @@ export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' 
                 <rect x="0" y="1" width="20" height="8" rx="1.5" fill="none" {...paint('stroke', 'color-mix(in srgb, var(--pcu-ink) 8%, transparent)')} />
             </>
         );
+    } else if (pen.style === 'condition') {
+        // (A condition's lane: its capsules on a thin line.)
+        inner = (
+            <>
+                <line x1="0" y1="5" x2="20" y2="5" {...paint('stroke', c)} strokeWidth="1" opacity=".45" />
+                <rect x="1" y="2" width="7" height="6" rx="1.5" {...paint('fill', c)} />
+                <rect x="11" y="2" width="8" height="6" rx="1.5" {...paint('fill', c)} />
+            </>
+        );
     } else if (pen.style === 'area') {
         inner = (
             <>

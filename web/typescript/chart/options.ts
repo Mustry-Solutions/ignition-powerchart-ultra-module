@@ -16,6 +16,8 @@ import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limi
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
+import type { Capsule } from './conditions';
+import { Cut, cutText, ScaleTick } from './timeScale';
 import { chooseStep, labels, ticks } from './timeAxis';
 
 export interface RenderPen {
@@ -43,6 +45,8 @@ export interface RenderPen {
     laneHead?: { label: string; key: Array<{ text: string; color: string }>; more: number };
     /** The limits it shows (a numeric pen), with how they are drawn. */
     limits?: ResolvedLimits;
+    /** A condition: its periods, drawn in a lane at the top and as light shading over the plots. */
+    condition?: { capsules: Capsule[] };
 }
 
 /**
@@ -61,7 +65,7 @@ export function sameRenderPens(a: readonly RenderPen[], b: readonly RenderPen[])
         const q = b[i];
         if (p.id !== q.id || p.name !== q.name || p.unit !== q.unit || p.format !== q.format || p.color !== q.color
             || p.dash !== q.dash || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
-            || p.style !== q.style || p.data !== q.data || p.compare !== q.compare) return false;
+            || p.style !== q.style || p.data !== q.data || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules) return false;
         if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || json(p.limits) !== json(q.limits)
             || json(p.laneHead) !== json(q.laneHead)) return false;
     }
@@ -98,6 +102,8 @@ export interface RenderInput {
     alarms: AlarmEvent[];
     /** The colours it is drawn with (the component's theme and styles); the light theme's when not given. */
     ink?: Ink;
+    /** Chain View or Capsule Time: the axis's own ticks, and the cuts between capsules (grey bands that say how long). */
+    scale?: { ticks: ScaleTick[]; cuts: Cut[] };
 }
 
 /** Alarm colours from the status palette, by Ignition priority (0 diagnostic .. 4 critical). */
@@ -226,7 +232,23 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         labelled = keep;
         tickLabels = labels(labelled, step, tz);
     }
-    const labelOf = new Map<number, string>(labelled.map((t, i) => [t, fits(t, tickLabels[i]) ? tickLabels[i] : '']));
+    let labelOf = new Map<number, string>(labelled.map((t, i) => [t, fits(t, tickLabels[i]) ? tickLabels[i] : '']));
+    // A view's axis has ticks of its own: a capsule's start with its date and time (in bold), the
+    // times of day inside it; or the time since each start. A label that runs into the one before is left out.
+    if (input.scale) {
+        tickTimes.length = 0;
+        labelOf = new Map();
+        let lastRight = -Infinity;
+        for (const tk of input.scale.ticks) {
+            tickTimes.push(tk.x);
+            const x = g.plotLeft + ((tk.x - start) / Math.max(1, end - start)) * g.plotWidth;
+            const w = tk.label.length * (tk.strong ? 6.8 : 6.2) + 6;
+            const left = tk.strong ? x : x - w / 2;
+            const show = left >= lastRight && left + w <= g.width;
+            labelOf.set(tk.x, show ? (tk.strong ? `{b|${tk.label}}` : tk.label) : '');
+            if (show) lastRight = left + w;
+        }
+    }
 
     const rects = [...g.plots, ...g.lanes];
     // Exactly these rectangles: ECharts 6 would otherwise shrink a grid to fit its axis
@@ -249,8 +271,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             fontSize: 11,
             lineHeight: 14,
             hideOverlap: true,
-            ...(atStart ? { alignMinLabel: 'left' } : {}),
-            ...(atEnd ? { alignMaxLabel: 'right' } : {})
+            ...(atStart && !input.scale ? { alignMinLabel: 'left' } : {}),
+            ...(atEnd && !input.scale ? { alignMaxLabel: 'right' } : {}),
+            ...(input.scale ? { rich: { b: { fontWeight: 600, color: ink.primary, fontSize: 11, align: 'left' } } } : {})
         },
         splitLine: { show: true, lineStyle: { color: ink.grid, width: 1 } },
         axisPointer: { show: true, label: { show: false } }
@@ -349,6 +372,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const series: Record<string, unknown>[] = [];
     const visualMaps: Record<string, unknown>[] = [];
     for (const pen of input.pens) {
+        // (A condition is drawn in its row at the top and as shading, below.)
+        if (pen.condition) continue;
         // (A pen whose data is not here yet can still have its comparison drawn.)
         const curves = pen.compare ?? [];
         if (!pen.visible || (!pen.data && !curves.length)) continue;
@@ -523,9 +548,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 series.push(compareBar(c));
                 continue;
             }
+            // Capsule Time: each older period in the pen's own colour, fainter and dashed the older it is.
+            const capsule = c.source === 'capsule';
             series.push({
                 // (The first keeps the id it always had.)
-                id: c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
+                id: capsule ? `cap${c.index}:${pen.id}` : c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
                 name: `${pen.name} (${c.label})`,
                 type: 'line',
                 xAxisIndex: axis.plot,
@@ -539,8 +566,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 animation: false,
                 silent: true,
                 // Each comparison its own dash and a lighter shade of the pen's colour.
-                lineStyle: { color: compareColor(pen.color, c.index), width: 1.5,
-                    type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
+                lineStyle: capsule ? { color: pen.color, width: 1.4, type: [5, 3], opacity: Math.max(0.18, 0.62 - c.index * 0.12) }
+                    : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
                 emphasis: EMPHASIS,
                 blur: BLUR,
                 z: 2
@@ -550,6 +577,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
 
     // Notes and alarms on an empty series per plot and lane, so every plot shows them.
     const inRange = (a: number, b: number) => b >= start && a <= end;
+    const shownConditions = input.pens.filter((p) => p.condition && p.visible);
     rects.forEach((_, i) => {
         const top = i === 0;
         const markLines: any[] = [];
@@ -592,6 +620,23 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             markLines.push({ xAxis: input.until, lineStyle: { color: ink.secondary, type: 'dashed', width: 1 },
                 label: { show: top && roomFor(input.until, 'last read', 160, 'center'), formatter: () => 'last read', position: 'end',
                     color: ink.secondary, fontSize: 10 } });
+        }
+        // A condition's periods: light shading in its colour over the plots, under everything else.
+        if (i < g.plots.length) {
+            for (const pen of shownConditions) {
+                for (const c of pen.condition!.capsules) {
+                    if (!inRange(c.start, c.end)) continue;
+                    markAreas.push([{ xAxis: Math.max(c.start, start), itemStyle: { color: alpha(pen.color, 0.08) } }, { xAxis: Math.min(c.end, end) }]);
+                }
+            }
+        }
+        // Chain View: each cut a narrow grey band, which says on the top plot how much time it leaves out.
+        for (const cut of input.scale?.cuts ?? []) {
+            if (!inRange(cut.x0, cut.x1)) continue;
+            const w = (Math.min(cut.x1, end) - Math.max(cut.x0, start)) * pxPerMs;
+            markAreas.push([{ xAxis: Math.max(cut.x0, start), itemStyle: { color: alpha(ink.muted, 0.22) },
+                label: { show: top && w >= 12, formatter: () => cutText(cut.ms), position: 'inside', rotate: 90, color: ink.secondary, fontSize: 10 } },
+            { xAxis: Math.min(cut.x1, end) }]);
         }
         const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;
         const dense = periods > g.plotWidth / 30;
@@ -661,7 +706,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
 
     // Each step lane says whose it is above its left end (never over a state), with the colour key of
     // its states after the label: 8 px squares and the states' names.
-    const graphic = layout.lanes.map((id, i) => {
+    const graphic: Array<Record<string, unknown>> = layout.lanes.map((id, i) => {
         const pen = input.pens.find((p) => p.id === id);
         const r = g.lanes[i];
         if (!pen || !r) return null;
@@ -677,7 +722,30 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             type: 'text', silent: true, z: 100, left: r.left, top: r.top - 13,
             style: { text: `{l|${esc(head?.label ?? pen.name)}}${key}`, rich, width: r.width, overflow: 'truncate' }
         };
-    }).filter(Boolean);
+    }).filter((x): x is NonNullable<typeof x> => x !== null);
+    // Each condition's row at the top: its periods in its colour, its name before the row (or in it,
+    // with no room before it), a period still open with an open end.
+    const msToPx = g.plotWidth / Math.max(1, end - start);
+    shownConditions.forEach((pen, k) => {
+        const r = g.conditions[k];
+        if (!r) return;
+        graphic.push({ type: 'rect', silent: true, z: 1, shape: { x: r.left, y: r.top, width: r.width, height: r.height, r: 2 },
+            style: { fill: alpha(ink.muted, 0.12) } });
+        for (const c of pen.condition!.capsules) {
+            if (!inRange(c.start, c.end)) continue;
+            const x0 = r.left + (Math.max(c.start, start) - start) * msToPx;
+            const x1 = r.left + (Math.min(c.end, end) - start) * msToPx;
+            graphic.push({ type: 'rect', silent: true, z: 2, shape: { x: x0, y: r.top, width: Math.max(2, x1 - x0), height: r.height, r: 2 },
+                style: { fill: pen.color, opacity: 0.85, ...(c.open ? { stroke: pen.color, lineDash: [3, 2] } : {}) } });
+        }
+        const room = r.left - 8;
+        const name = pen.name.length * 6 > room && room > 0 ? `${pen.name.slice(0, Math.max(1, Math.floor(room / 6) - 1))}…` : pen.name;
+        graphic.push(room >= 36
+            ? { type: 'text', silent: true, z: 3, left: Math.max(0, r.left - 4 - Math.min(room, name.length * 6)), top: r.top,
+                style: { text: name, fill: ink.secondary, font: '600 10px sans-serif', width: room, overflow: 'truncate' } }
+            : { type: 'text', silent: true, z: 3, left: r.left + 3, top: r.top, style: { text: pen.name, fill: ink.primary, font: '600 10px sans-serif',
+                width: Math.max(10, r.width - 6), overflow: 'truncate' } });
+    });
     return {
         animation: false,
         backgroundColor: 'transparent',

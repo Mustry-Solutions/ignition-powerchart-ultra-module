@@ -370,7 +370,8 @@ export async function runExport(r: ExportRequest, save: (file: Blob, name: strin
     const text = Object.values(calc).reduce((n, c) => n + (c?.data ? textSize(c.data) : 0), read.text);
     if (text > MAX_EXPORT_TEXT) throw new ExportTooLarge(textTooLarge());
     const pens: ExportPen[] = r.pens.map((p) => {
-        if (p.kind === 'calc') {
+        if (p.kind === 'calc' || p.kind === 'cond') {
+            // (A condition: 1 inside its capsules, 0 outside.)
             const c = calc[p.id];
             if (!c?.data) throw new Error(`${p.name} cannot be exported: ${c?.error?.message ?? 'it could not be calculated'}`);
             return { name: p.name, unit: p.unit, source: p.source, data: c.data };

@@ -20,8 +20,12 @@ const tag = (id: string, path: string, over: Partial<PenState> = {}): PenState =
     ({ id, kind: 'tag', path, color: '#2a78d6', visible: true, axis: 'auto', line: 'linear', ...over });
 const bound = (id: string, ref: string, over: Partial<PenState> = {}): PenState =>
     ({ id, kind: 'bound', ref, color: '#eb6834', visible: true, axis: 'auto', line: 'linear', ...over });
-const calc = (id: string, expr: string, over: Partial<PenState> = {}): PenState =>
-    ({ id, kind: 'calc', expr, color: '#1baf7a', visible: true, axis: 'auto', line: 'linear', ...over });
+/** A calculated pen: its inputs by name, each the pen of that id ({ A: 'p1' }). */
+const calc = (id: string, expr: string, inputs: Record<string, string> = {}, over: Partial<PenState> = {}): PenState =>
+    ({ id, kind: 'calc', expr, inputs: Object.entries(inputs).map(([name, pen]) => ({ pen, name })), color: '#1baf7a', visible: true,
+        axis: 'auto', line: 'linear', ...over });
+const cond = (id: string, expr: string, inputs: Record<string, string>, over: Partial<PenState> = {}): PenState =>
+    ({ ...calc(id, expr, inputs, over), kind: 'cond', line: 'step' });
 
 const raw = (t: number[], v: number[]): PenData => ({ mode: 'raw', t, v });
 
@@ -153,22 +157,36 @@ describe('the data a chart draws per pen', () => {
     });
 
     test('calculated pens over their inputs: in order, a missing input, a loop and a cut said', () => {
-        const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{#p1} * 2'), calc('c2', '{#c1} + {#p1}'), calc('c3', '{#c3} + 1'),
-            calc('c4', '{#p9} + 1'), calc('c5', '{A} - 1')];
+        const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{A} * 2', { A: 'p1' }), calc('c2', '{X} + {a}', { X: 'c1', A: 'p1' }),
+            calc('c3', '{Me} + 1', { Me: 'c3' }), calc('c4', '{Gone} + 1', { Gone: 'p9' }), calc('c5', '{Other} - 1', { A: 'p1' })];
         const out = evaluateCalcs(pens, { p1: { data: { ...raw([1, 2], [3, 4]), heldUntil: 1.5 } } }, facts());
         expect(out.c1.data!.v).toEqual([6, 8]);
         expect(out.c1.data!.heldUntil).toBe(1.5);
+        // (Input names in any letters.)
         expect(out.c2.data!.v).toEqual([9, 12]);
-        expect(out.c3.error?.message).toBe('This expression refers to itself.');
-        expect(out.c4.error?.message).toBe('The pen it used ({p9}) is no longer on this chart.');
-        expect(out.c5.data!.v).toEqual([2, 3]);
+        expect(out.c3.error?.message).toBe('It uses itself, through its inputs: remove that input.');
+        expect(out.c4.error?.message).toBe('The pen of {Gone} is no longer on this chart: choose another for it.');
+        expect(out.c5.error?.message).toBe('No input is called {Other}: add it under Inputs, or correct the name.');
         expect(evaluateCalcs(pens.slice(0, 2), { p1: { error: { code: 'x', message: 'Not read.' } } }, facts()).c1.error?.message)
-            .toBe('{#p1}: Not read.');
+            .toBe('{A}: Not read.');
+        // A constant of no input holds over the span it is given.
+        expect(evaluateCalcs([calc('c9', '50')], {}, facts(), { span: { start: 5, end: 9 } }).c9.data).toEqual({ mode: 'raw', t: [5, 9], v: [50, 50] });
+    });
+
+    test('a condition: its capsules and 1/0 steps, open at the end of a live chart, which another pen can use', () => {
+        const pens = [tag('p1', '[x]Status'), cond('k1', '{S} = "Running"', { S: 'p1' }, { minMs: 2 }), calc('c1', '{K} * 10', { K: 'k1' })];
+        const status = raw([0, 10, 11, 20, 30, 40], [0, 0, 0, 0, 0, 0]);
+        status.v = ['Stopped', 'Running', 'Stopped', 'Running', 'Stopped', 'Running'];
+        const out = evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 50, live: true });
+        // (10 to 11 is shorter than the minimum: left out.)
+        expect(out.k1.capsules).toEqual([{ start: 20, end: 30 }, { start: 40, end: 50, open: true }]);
+        expect(out.k1.data).toEqual({ mode: 'raw', t: [0, 20, 30, 40], v: [0, 1, 0, 1] });
+        expect(out.c1.data!.v).toEqual([0, 10, 0, 10]);
     });
 
     test('only the calculated pens asked for are worked out; each result is bounded before it is made', () => {
-        const pens = [tag('p1', '[x]A'), calc('c1', 'scale({#p1}, 2)'), calc('c2', 'offset({#c1}, 1)'), calc('c3', '{#p1} * 3'),
-            calc('c4', '{#p1} + {#c1}')];
+        const pens = [tag('p1', '[x]A'), calc('c1', '{A} * 2', { A: 'p1' }), calc('c2', '{B} + 1', { B: 'c1' }), calc('c3', '{A} * 3', { A: 'p1' }),
+            calc('c4', '{A} + {B}', { A: 'p1', B: 'c1' })];
         const input = { p1: { data: raw([1, 2, 3], [1, 2, 3]) } };
         const some = evaluateCalcs(pens, input, facts(), { only: new Set(['p1', 'c1', 'c2']) });
         expect(Object.keys(some).sort()).toEqual(['c1', 'c2']);
@@ -184,7 +202,7 @@ describe('the data a chart draws per pen', () => {
         // A result over two inputs is bounded by both together (a value at each time of either), each input once.
         expect(() => evaluateCalcs([pens[0], pens[1], pens[4]], input, facts(), { maxValues: 8 })).toThrow(CalcTooLarge);
         expect(Object.keys(evaluateCalcs([pens[0], pens[1], pens[4]], input, facts(), { maxValues: 9 }))).toEqual(['c1', 'c4']);
-        expect(Object.keys(evaluateCalcs([pens[0], calc('c5', '{#p1} + {#p1}')], input, facts(), { maxValues: 3 }))).toEqual(['c5']);
+        expect(Object.keys(evaluateCalcs([pens[0], calc('c5', '{A} + {a}', { A: 'p1' })], input, facts(), { maxValues: 3 }))).toEqual(['c5']);
     });
 
     test('each comparison: a tag pen\'s earlier history, a bar pen only its bars for the same shift, a calculation over them', () => {
@@ -192,7 +210,7 @@ describe('the data a chart draws per pen', () => {
         const bars = { every: 1, unit: 'hour' as const, value: 'sum' as const };
         const f = facts();
         const asBars = tag('p2', '[x]B', { style: 'bar', bars });
-        const pens = [tag('p1', '[x]A'), asBars, calc('c1', '{#p1} + 1')];
+        const pens = [tag('p1', '[x]A'), asBars, calc('c1', '{A} + 1', { A: 'p1' })];
         const chart = { pens, start: T0 - 2 * H, end: T0 };
         const compare = { day: { shift: day.shift, pens: { p1: raw([T0 - H], [5]) } } };
         const spec = f.barsKey(asBars)!;

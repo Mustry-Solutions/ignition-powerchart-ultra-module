@@ -83,7 +83,9 @@ describe('chart state', () => {
         s.pens.forEach((p) => { rec[p.id] = { path: p.path ?? p.expr! }; });
         expect(Object.getPrototypeOf(rec)).toBe(Object.prototype);
         s.pens.forEach((p) => expect(rec[p.id].path).toBe(p.path ?? p.expr));
-        expect(s.pens[5].expr).toBe(`{#${ids[0]}} + {#${ids[1]}} + {#p2}`);
+        // (A calculation stored before inputs had names gets them: its pens by the ids they have now.)
+        expect(s.pens[5].inputs?.map((i) => i.pen)).toEqual([ids[0], ids[1], 'p2']);
+        expect(s.pens[5].expr).toBe('{A} + {B} + {E}');
     });
 
     test('bad colours fall back to the palette', () => {
@@ -120,15 +122,26 @@ describe('chart state', () => {
         const pens = [{ id: 'p1' }, { id: 'c2' }] as never[];
         expect(newPenId(pens)).toBe('p3');
         expect(newPenId(pens, 'c')).toBe('c3');
-        // An id a calculation still refers to is not given out again.
-        const left = [{ id: 'p1' }, { id: 'c2', kind: 'calc', expr: 'derivative({p3})' }] as never[];
+        // An id a calculation still has as an input is not given out again.
+        const left = [{ id: 'p1' }, { id: 'c2', kind: 'calc', expr: 'derivative({X})', inputs: [{ pen: 'p3', name: 'X' }] }] as never[];
         expect(newPenId(left)).toBe('p4');
     });
 
-    test('a bare id in a saved calculation becomes an id reference', () => {
-        const st = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A' },
-            { id: 'c2', kind: 'calc', expr: 'scale({p1}, 2) + {Other name}' }] }, 1e12);
-        expect(st.pens[1].expr).toBe('scale({#p1}, 2) + {Other name}');
+    test('a saved calculation that named its pens by id gets inputs named as those pens', () => {
+        const st = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]Area/A' },
+            { id: 'c2', kind: 'calc', expr: '{p1} * 2 + {Other name}' }] }, 1e12);
+        expect(st.pens[1].expr).toBe('{A} * 2 + {Other name}');
+        expect(st.pens[1].inputs).toEqual([{ pen: 'p1', name: 'A' }]);
+    });
+
+    test('a condition keeps its inputs, durations and a view of it; a view of no condition is dropped', () => {
+        const st = normalizeState({ pens: [{ id: 'p1', path: '[default]Pump/Status' },
+            { id: 'k1', kind: 'cond', expr: '{Status} = "Running"', inputs: [{ pen: 'p1', name: 'Status' }], minMs: 60_000, bridgeMs: -5 }],
+        view: { mode: 'chain', cond: 'k1', pick: { last: 5 } } }, 1e12);
+        expect(st.pens[1]).toMatchObject({ kind: 'cond', inputs: [{ pen: 'p1', name: 'Status' }], minMs: 60_000 });
+        expect(st.pens[1].bridgeMs).toBeUndefined();
+        expect(st.view).toEqual({ mode: 'chain', cond: 'k1', pick: { last: 5 } });
+        expect(normalizeState({ pens: [{ id: 'p1', path: '[x]A' }], view: { mode: 'chain', cond: 'p1' } }, 1e12).view).toBeUndefined();
     });
 });
 

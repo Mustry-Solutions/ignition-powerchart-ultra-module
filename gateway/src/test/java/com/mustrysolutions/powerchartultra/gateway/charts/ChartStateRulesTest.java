@@ -29,8 +29,12 @@ class ChartStateRulesTest {
     @Test
     void aStateInsideTheRulesIsStored() {
         assertDoesNotThrow(() -> ChartStateRules.validate(3, LINE1, state(
-            "{\"pens\":[{\"path\":\"[default]Line1/Flow\"},{\"kind\":\"calc\",\"expr\":\"{p1}*2\"},"
+            "{\"pens\":[{\"path\":\"[default]Line1/Flow\"},{\"kind\":\"calc\",\"expr\":\"{Flow}*2\"},"
                 + "{\"kind\":\"bound\",\"path\":\"anything\"}],\"start\":1764000000000,\"end\":1764003600000}")));
+        // (A condition is no tag pen: its inputs are the chart's other pens.)
+        assertDoesNotThrow(() -> ChartStateRules.validate(3, LINE1, state(
+            "{\"pens\":[{\"path\":\"[default]Line1/Pump\"},{\"kind\":\"cond\",\"expr\":\"{Pump} = 1\","
+                + "\"inputs\":[{\"pen\":\"p1\",\"name\":\"Pump\"}]}],\"view\":{\"mode\":\"chain\",\"cond\":\"k2\"}}")));
         assertDoesNotThrow(() -> ChartStateRules.validate(3, LINE1, null));
         assertDoesNotThrow(() -> ChartStateRules.validate(3, LINE1, state("{}")));
     }

@@ -13,12 +13,12 @@ export type LabelKind = 'path' | 'named' | 'bound' | 'calc';
 /** A pen as the label rule needs it. */
 export interface LabelPen {
     id: string;
-    kind: 'tag' | 'bound' | 'calc';
+    kind: 'tag' | 'bound' | 'calc' | 'cond';
     /** A tag pen's path, such as [default]Plant/Line1/FIC201/PV. */
     path?: string;
     /** A name set on the chart (or a calculated pen's name). */
     name?: string;
-    /** A calculated pen's expression, pens in braces ({#p1}, {p1} or {Pen name}). */
+    /** A calculated pen's or a condition's expression, its inputs by name in braces ({Level}). */
     expr?: string;
     /** A bound pen's name from its binding (else its id is used). */
     boundName?: string;
@@ -59,11 +59,8 @@ function parsePath(path: string): { provider: string; segs: string[] } {
     return { provider: m ? m[1] : '', segs: (m ? m[2] : path).split('/').filter(Boolean) };
 }
 
-/**
- * The chart's labels and the prefix every path pen shares. `resolve` finds the pen an expression's
- * reference is to ({#p1}, {p1} or a name), for calculated pens' labels.
- */
-export function labelModel(pens: LabelPen[], resolve?: (ref: string) => string | undefined): { prefix: string; labels: Map<string, PenLabel> } {
+/** The chart's labels and the prefix every path pen shares. */
+export function labelModel(pens: LabelPen[]): { prefix: string; labels: Map<string, PenLabel> } {
     const pathPens = pens.filter((p) => p.kind === 'tag' && !p.name && p.path);
     const parsed = new Map(pathPens.map((p) => [p.id, parsePath(p.path!)]));
     const providers = new Set([...parsed.values()].map((x) => x.provider));
@@ -102,36 +99,20 @@ export function labelModel(pens: LabelPen[], resolve?: (ref: string) => string |
             const text = p.name || p.boundName || p.ref || p.id;
             labels.set(p.id, { kind: 'bound', rel: [], keep: new Set(), text, full: text });
         } else {
-            labels.set(p.id, { kind: 'calc', rel: [], keep: new Set(), text: p.name || p.expr || p.id, full: p.name || p.expr || p.id });
+            const text = p.name || exprLabel(p.expr ?? '') || p.id;
+            labels.set(p.id, { kind: 'calc', rel: [], keep: new Set(), text, full: text });
         }
-    }
-    // A calculated pen without a name of its own names its inputs by their shortest label.
-    for (const p of pens) {
-        const l = labels.get(p.id)!;
-        if (l.kind !== 'calc' || p.name) continue;
-        const text = exprLabel(p.expr ?? '', p.id, labels, resolve);
-        l.text = text;
-        l.full = text;
     }
     return { prefix, labels };
 }
 
 /**
- * A calculated pen's expression as people read it: each pen it refers to ({#p1}, {p1} or a name) by
- * its shortest label, as in the legend, never by an id or a tag's tooltip: "derivative(Line1/Flow)".
- * Only for showing: the pen keeps its expression with ids. A reference to no pen stays as written;
- * another calculation is put in brackets unless it is a whole argument already.
+ * A calculated pen's or a condition's expression as people read it: its inputs by their names,
+ * without the braces ("Level * 2", "Status = \"Running\""). What one without a name of its own is
+ * called.
  */
-export function exprLabel(expr: string, selfId: string, labels: Map<string, PenLabel>, resolve?: (ref: string) => string | undefined): string {
-    return expr.replace(/\{\s*([^{}]+?)\s*\}/g, (whole, ref: string, at: number) => {
-        const id = resolve ? resolve(ref) : ref.replace(/^#/, '');
-        const r = id !== undefined && id !== selfId ? labels.get(id) : undefined;
-        if (!r) return whole;
-        if (r.kind !== 'calc') return shortestLabel(r);
-        const before = expr.slice(0, at).trimEnd().slice(-1);
-        const after = expr.slice(at + whole.length).trimStart().charAt(0);
-        return /[(,]/.test(before) && /[),]/.test(after) ? r.text : `(${r.text})`;
-    });
+export function exprLabel(expr: string): string {
+    return expr.replace(/\{\s*([^{}]*?)\s*\}/g, '$1').replace(/\s+/g, ' ').trim();
 }
 
 /** The segments of a path label, those not shown written as one "…" per run. */

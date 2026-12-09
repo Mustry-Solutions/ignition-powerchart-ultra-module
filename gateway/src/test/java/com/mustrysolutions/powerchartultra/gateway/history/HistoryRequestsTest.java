@@ -282,6 +282,10 @@ class HistoryRequestsTest {
         assertEquals("stale", sent.get("p1").get("error").getAsString());
         // (Comparisons are streams of their own.)
         assertEquals("compare2", HistoryRequests.stream("compare2"));
+        // (A condition's periods too, one stream each, at most 20.)
+        assertEquals("compare19", HistoryRequests.stream("compare19"));
+        assertEquals("chart", HistoryRequests.stream("compare20"));
+        assertEquals("chart", HistoryRequests.stream("compare02x"));
         assertEquals("chart", HistoryRequests.stream("other"));
     }
 

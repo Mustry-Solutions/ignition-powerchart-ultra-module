@@ -9,10 +9,23 @@ import { starClass, starFailure, starIcon } from './Star';
 import { starAction, starsText, StarStatus } from '../chart/favourites';
 import { plotChoice } from '../chart/layout';
 
+/** A view of a condition's capsules: Chain View (end to end) or Capsule Time (over each other). */
+export type ViewMode = 'chain' | 'capsule';
+export const VIEW_LABEL: Record<ViewMode, string> = { chain: 'Chain View', capsule: 'Capsule Time' };
+export const VIEW_GLYPH: Record<ViewMode, string> = { chain: '⛓', capsule: '⧉' };
+
+/** The chart's conditions and the view of one that is on, as the View menu and the chart settings offer them. */
+export interface ViewChoice {
+    conditions?: Array<{ id: string; name: string }>;
+    view?: { mode: ViewMode; cond: string } | null;
+    /** Turns a view on, or off with null. */
+    onView?(mode: ViewMode | null, cond?: string): void;
+}
+
 /** How the chart's pens share plots, as the Plots menu offers it. */
 export type PlotLayout = 'single' | PlotMode;
 
-export interface ToolbarProps {
+export interface ToolbarProps extends ViewChoice {
     title: string;
     saved: boolean;
     changed: boolean;
@@ -380,20 +393,39 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         );
     }
 
+    /** The view on now, beside View with a ✕ that turns it off. */
+    private renderViewChip() {
+        const p = this.props;
+        const v = p.view;
+        const cond = v && p.conditions?.find((c) => c.id === v.cond);
+        if (!v || !cond || !p.onView) return null;
+        const label = `${VIEW_LABEL[v.mode]}: ${cond.name}`;
+        return (
+            <span className="pcu-viewchip" data-testid="pcu-view-chip" title={label}>
+                <span aria-hidden="true" className="pcu-viewchip__glyph">{VIEW_GLYPH[v.mode]}</span>
+                <span className="pcu-viewchip__text">{p.narrow ? cond.name : label}</span>
+                <button type="button" className="pcu-viewchip__off" data-testid="pcu-view-off" aria-label={`Turn ${VIEW_LABEL[v.mode]} off`}
+                    title={`Back to the continuous time axis`} onClick={() => p.onView!(null)}>✕</button>
+            </span>
+        );
+    }
+
     private renderView() {
         const p = this.props;
+        const conds = p.onView ? p.conditions ?? [] : [];
+        const v = p.view ?? null;
         return (
             <div className="pcu-menu">
                 {/* (Narrow, the eye says "View" too: an eye alone was a riddle, and a phone shows no tooltip.) */}
                 {this.button(p.narrow ? <>{ICON.view}<span className="pcu-btn__text pcu-btn__text--keep">View</span></>
-                    : <>View{p.compareChip && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
+                    : <>View{p.compareChip && !v && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
                     { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', ariaLabel: 'View',
                         title: 'View: comparisons, data points, min/max band, notes, alarms and chart settings' })}
                 {this.state.menu === 'view' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
                         <div className="pcu-menu__head">Compare with</div>
-                        {this.item('No comparison', p.onNoCompare, { checked: p.compareCount === 0, testId: 'pcu-compare-none',
+                        {this.item('No comparison', p.onNoCompare, { checked: p.compareCount === 0 && v?.mode !== 'capsule', testId: 'pcu-compare-none',
                             title: p.otherCount && p.compareCount > 0 ? 'Takes off the presets and the times typed' : undefined })}
                         {(['day', 'week', 'year'] as CompareOffset[]).map((c) => {
                             // (A fifth comparison does not fit: the preset takes the place of one only if there is one.)
@@ -404,6 +436,18 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {this.item(<>Other times…{p.otherCount > 0 && <span className="pcu-menu__count">{p.otherCount}</span>}</>, p.onOtherTimes,
                             { testId: 'pcu-compare-other',
                                 title: 'Compare with periods from earlier starts you give, such as the start of a batch' })}
+                        {/* (A condition's capsules over each other: a comparison of its own periods, so it is listed here.) */}
+                        {conds.map((c) => this.item(`${VIEW_LABEL.capsule}: ${c.name}`, () => p.onView!('capsule', c.id),
+                            { checked: v?.mode === 'capsule' && v.cond === c.id, testId: 'pcu-view-capsule',
+                                title: 'Each capsule of the condition over the others, from its start' }))}
+                        {conds.length > 0 && <>
+                            <div className="pcu-menu__head">Time</div>
+                            {this.item('Continuous', () => v?.mode === 'chain' && p.onView!(null), { checked: v?.mode !== 'chain', testId: 'pcu-view-continuous',
+                                title: 'The time axis as it runs' })}
+                            {conds.map((c) => this.item(`${VIEW_LABEL.chain}: ${c.name}`, () => p.onView!('chain', c.id),
+                                { checked: v?.mode === 'chain' && v.cond === c.id, testId: 'pcu-view-chain',
+                                    title: 'Only the condition\'s capsules, end to end, the time between them cut out' }))}
+                        </>}
                         <div className="pcu-menu__head">Data points</div>
                         {(['auto', 'on', 'off'] as MarkerMode[]).map((m) => this.item(
                             m === 'auto' ? 'Markers when sparse' : m === 'on' ? 'Always markers' : 'No markers', () => p.onMarkers(m),
@@ -455,6 +499,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                     title: p.noteMode ? 'Click the chart where the note goes (Esc cancels)'
                         : `${p.tight ? 'Note: a' : 'A'}${p.canNote ? 'dd a note on a pen, stored in its historian' : `dd a note to this chart (${p.noteHint.toLowerCase()} in the historian)`}` })}
                 {this.renderView()}
+                {this.renderViewChip()}
                 {!p.narrow && this.renderExport()}
             </div>
         );

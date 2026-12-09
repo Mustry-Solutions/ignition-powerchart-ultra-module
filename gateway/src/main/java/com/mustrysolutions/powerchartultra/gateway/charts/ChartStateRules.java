@@ -48,9 +48,9 @@ public final class ChartStateRules {
             throw new ChartException(Code.INVALID, "A chart here has at most " + maxPens + " pens.");
         }
         for (JsonObject pen : pens) {
-            // (The browser opens every pen that is neither bound nor calculated as a tag pen.)
+            // (The browser opens every pen that is neither bound, calculated nor a condition as a tag pen.)
             String kind = str(pen, "kind", "tag");
-            if (!"bound".equals(kind) && !"calc".equals(kind) && rules.allowedTag(str(pen, "path", "")).isEmpty()) {
+            if (!"bound".equals(kind) && !"calc".equals(kind) && !"cond".equals(kind) && rules.allowedTag(str(pen, "path", "")).isEmpty()) {
                 throw new ChartException(Code.INVALID, "A pen is outside the tags this chart may use: "
                     + str(pen, "path", ""));
             }

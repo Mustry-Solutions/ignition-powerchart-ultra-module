@@ -4,6 +4,7 @@
  * start, nothing in between is touched. Pure.
  */
 
+import type { Capsule } from './conditions';
 import { crc32 } from './zip';
 
 export type Value = number | string | null;
@@ -170,6 +171,8 @@ export interface LiveFold {
 export interface PenResult {
     data?: PenData;
     error?: { code: string; message: string };
+    /** A condition: its periods (its data is then 1 inside, 0 outside). */
+    capsules?: Capsule[];
 }
 
 export function emptyData(): PenData {

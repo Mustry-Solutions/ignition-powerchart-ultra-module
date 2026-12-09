@@ -331,7 +331,7 @@ describe('export reads', () => {
         const big = (n: number) => ({ mode: 'raw' as const, t: new Array<number>(n), v: new Array<number>(n) });
         const lab: PenState = { id: 'p1', kind: 'bound', ref: 'lab', color: '#000', visible: false, axis: 'auto', line: 'linear' };
         const flow: PenState = { id: 'p2', kind: 'tag', path: '[default]Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
-        const calc: PenState = { id: 'p3', kind: 'calc', expr: 'offset({#p1}, 0)', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const calc: PenState = { id: 'p3', kind: 'calc', expr: '{A} + 0', inputs: [{ pen: 'p1', name: 'A' }], color: '#000', visible: true, axis: 'auto', line: 'linear' };
         const run = async (bound: number, tagPoints: number) => {
             const g = gateway(tagPoints, 1_000, null);
             let calculated = 0;
@@ -495,7 +495,7 @@ describe('an export waits for its bound pens', () => {
 
     test('the export\'s input: the visible pens as columns, bound rows as bound, calculations over raw and bound rows', () => {
         const flow: PenState = { id: 'p3', kind: 'tag', path: '[default]Line1/Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
-        const sum: PenState = { id: 'p4', kind: 'calc', expr: '{#p1} + {#p3}', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const sum: PenState = { id: 'p4', kind: 'calc', expr: '{A} + {B}', inputs: [{ pen: 'p1', name: 'A' }, { pen: 'p3', name: 'B' }], color: '#000', visible: true, axis: 'auto', line: 'linear' };
         const hidden = { ...lab, visible: false };
         const seen: Array<Record<string, unknown>> = [];
         const r = exportRequest({
@@ -514,10 +514,10 @@ describe('an export waits for its bound pens', () => {
 
     test('one visible tag and many hidden calculations: none of them is worked out, nor bounded against', () => {
         const flow: PenState = { id: 'p1', kind: 'tag', path: '[default]Line1/Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
-        const hidden: PenState[] = Array.from({ length: 80 }, (_, i) => ({ id: `c${i}`, kind: 'calc', expr: `scale({#p1}, ${i + 2})`,
+        const hidden: PenState[] = Array.from({ length: 80 }, (_, i) => ({ id: `c${i}`, kind: 'calc', expr: `{A} * ${i + 2}`, inputs: [{ pen: 'p1', name: 'A' }],
             color: '#000', visible: false, axis: 'auto', line: 'linear' }));
         const all = [flow, ...hidden];
-        const needed = penDependencies(all, (ref) => all.find((p) => `#${p.id}` === ref));
+        const needed = penDependencies(all);
         expect([...needed]).toEqual(['p1']);
         const made: string[][] = [];
         const f = new PenFacts({ tagInfo: {}, tagLimits: {}, bound: [], tz: 'UTC', stateColors: [] });
@@ -543,7 +543,7 @@ describe('an export waits for its bound pens', () => {
     test('a sum of two tags over 500,001 timestamps is made within the export\'s budget, not the chart\'s', () => {
         const a: PenState = { id: 'p1', kind: 'tag', path: '[default]A', color: '#000', visible: false, axis: 'auto', line: 'linear' };
         const b: PenState = { id: 'p2', kind: 'tag', path: '[default]B', color: '#000', visible: false, axis: 'auto', line: 'linear' };
-        const sum: PenState = { id: 'c1', kind: 'calc', expr: '{#p1} + {#p2}', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const sum: PenState = { id: 'c1', kind: 'calc', expr: '{A} + {B}', inputs: [{ pen: 'p1', name: 'A' }, { pen: 'p2', name: 'B' }], color: '#000', visible: true, axis: 'auto', line: 'linear' };
         const all = [a, b, sum];
         const f = new PenFacts({ tagInfo: {}, tagLimits: {}, bound: [], tz: 'UTC', stateColors: [] });
         const r = exportRequest({
@@ -572,7 +572,7 @@ describe('an export waits for its bound pens', () => {
 
     test('a calculation the file needs that could take the calculated values past the budget is refused, named, unmade', () => {
         const flow: PenState = { id: 'p1', kind: 'tag', path: '[default]Line1/Flow', color: '#000', visible: false, axis: 'auto', line: 'linear' };
-        const big: PenState = { id: 'c1', kind: 'calc', expr: 'scale({#p1}, 2)', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const big: PenState = { id: 'c1', kind: 'calc', expr: '{A} * 2', inputs: [{ pen: 'p1', name: 'A' }], color: '#000', visible: true, axis: 'auto', line: 'linear' };
         const asked: Array<CalcOptions> = [];
         const r = exportRequest({
             kind: 'csv', pens: [flow, big], visible: [big], needed: new Set(['p1', 'c1']), tags: [{ id: 'p1', path: flow.path! }], bound: [],
@@ -632,7 +632,7 @@ describe('an export\'s text budget', () => {
         const t = Array.from({ length: n }, (_, i) => i);
         const lab: PenState = { id: 'p1', kind: 'bound', ref: 'lab', color: '#000', visible: false, axis: 'auto', line: 'linear' };
         const flow: PenState = { id: 'p2', kind: 'tag', path: '[default]Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
-        const calc: PenState = { id: 'p3', kind: 'calc', expr: 'offset({#p1}, 0)', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const calc: PenState = { id: 'p3', kind: 'calc', expr: '{A} + 0', inputs: [{ pen: 'p1', name: 'A' }], color: '#000', visible: true, axis: 'auto', line: 'linear' };
         // (Another hidden bound pen no visible pen uses is not held: not counted.)
         const unused: PenState = { ...lab, id: 'p4', ref: 'other' };
         const rows = { mode: 'raw' as const, t, v: t.map(() => KIB4) };
@@ -696,7 +696,7 @@ describe('an export from start to file', () => {
     const pen = (id: string, over: Partial<PenState>): PenState => ({ id, kind: 'tag', color: '#000', visible: true, axis: 'auto', line: 'linear', ...over });
     const flow = pen('p1', { path: '[default]Line1/Flow' });
     const lab = pen('p2', { kind: 'bound', ref: 'lab' });
-    const words = pen('p3', { kind: 'calc', expr: 'scale({#p1}, 2)' });
+    const words = pen('p3', { kind: 'calc', expr: '{A} * 2', inputs: [{ pen: 'p1', name: 'A' }] });
     const page = (t: number[], v: Array<number | string>) => ({ t, v, done: true });
 
     function setup(o: { pens: PenState[]; behindFor?: number; range?: { start: number; end: number; dataStart: number }; calc?: (inputs: Record<string, unknown>) => Record<string, { data?: any }>; tagPage?: object;

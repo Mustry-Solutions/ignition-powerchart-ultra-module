@@ -70,13 +70,23 @@ export interface Comparison {
     label: string;
     /** Where there is little room (an x-trace box short of it): "1 week earlier", "20 Nov 08:00". */
     tag: string;
-    /** Its place on the chart (0 to 3): its dash and shade. */
+    /** Its place on the chart (0 to 3; a capsule's from 0 for the newest older one): its dash and shade. */
     index: number;
-    source: 'preset' | 'custom' | 'binding';
+    /** A day, week or year back, a time typed, one the view binds, or a period of a condition (Chain View, Capsule Time). */
+    source: 'preset' | 'custom' | 'binding' | 'capsule';
+    /**
+     * Where along the chart's x it lands, when not the chart's range: a condition's period, read on
+     * its own (its own time is this range less the shift) and at its own width.
+     */
+    range?: { start: number; end: number };
+    /** The plot width its range is drawn across, px (with `range`). */
+    width?: number;
 }
 
 /** The comparison curve of one pen. */
 export interface CompareCurve {
+    /** Its comparison's key (a condition's period: "cap:" and its start). */
+    key?: string;
     index: number;
     label: string;
     tag: string;

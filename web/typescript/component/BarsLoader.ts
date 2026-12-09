@@ -159,7 +159,8 @@ export class BarsLoader {
         if (final && this.owed === null) this.owed = this.host.now();
         // (A read still owed is forced: what was read before it does not cover it.)
         force = force || this.owed !== null;
-        const { chart, bars, comparisons, liveDelivery } = this.host.view();
+        const { chart, bars, liveDelivery } = this.host.view();
+        const comparisons = this.comparisons();
         const key = this.keyOf(bars, comparisons);
         if (!bars.length) {
             this.cover = null;
@@ -203,6 +204,11 @@ export class BarsLoader {
             this.settled = { start: range.start, end: range.end };
             this.schedule(true, true);
         }
+    }
+
+    /** The comparisons that read bars: a day, week or year back and times given; never a condition's period. */
+    private comparisons(): Comparison[] {
+        return this.host.view().comparisons.filter((c) => !c.range);
     }
 
     /** What bars are read for: the bar pens' settings and the comparisons (each reads its own bars). */
@@ -260,7 +266,8 @@ export class BarsLoader {
      */
     private retry(stream: string, owed: Owed): void {
         if (!this.host.mounted()) return;
-        const { chart, bars: pens, tz, comparisons } = this.host.view();
+        const { chart, bars: pens, tz } = this.host.view();
+        const comparisons = this.comparisons();
         const pensKey = JSON.stringify(pens.map((p) => [p.id, p.spec]));
         const slot = stream === 'bars' ? -1 : Number(stream.slice('compare'.length, -'bars'.length));
         const cmp = comparisons[slot];
@@ -311,7 +318,8 @@ export class BarsLoader {
      * read again: a refresh reads from the oldest period still open and adds that to the bars kept.
      */
     private async query(): Promise<void> {
-        const { chart, bars: pens, tz, comparisons } = this.host.view();
+        const { chart, bars: pens, tz } = this.host.view();
+        const comparisons = this.comparisons();
         if (!pens.length) return;
         const start = chart.start;
         const now = this.host.now();

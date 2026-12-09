@@ -1,0 +1,170 @@
+import { layoutAxes } from '../chart/axes';
+import { CONDITION_GAP, CONDITION_ROW, geometry, TOP } from '../chart/layout';
+import type { RenderPen } from '../chart/options';
+import { PenData } from '../chart/series';
+import { ChartView } from '../chart/state';
+import {
+    brushTimes, capsuleKey, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens, viewPlan, viewTraces
+} from '../chart/viewData';
+
+const H = 3_600_000;
+const T0 = Date.UTC(2026, 11, 8, 8, 0);
+const NOW = T0 + 10 * H;
+// Three capsules: 2 h, 1 h, and one still open from T0 + 8 h.
+const caps = [{ start: T0, end: T0 + 2 * H }, { start: T0 + 5 * H, end: T0 + 6 * H }, { start: T0 + 8 * H, end: NOW, open: true }];
+const chain: ChartView = { mode: 'chain', cond: 'k1', pick: { last: 10 } };
+const since: ChartView = { mode: 'capsule', cond: 'k1', pick: { last: 10 } };
+
+/** A line of a value an hour, valued by its hour since T0. */
+const hourly = (from: number, to: number): PenData => {
+    const t: number[] = [];
+    const v: number[] = [];
+    for (let x = from; x <= to; x += H) {
+        t.push(x);
+        v.push((x - T0) / H);
+    }
+    return { mode: 'raw', t, v };
+};
+
+const pen = (over: Partial<RenderPen> = {}): RenderPen => ({ id: 'p1', name: 'Flow', unit: 'm³/h', color: '#2a78d6', dash: 'solid', line: 'linear',
+    side: 'left', visible: true, discrete: false, ...over } as RenderPen);
+
+describe('a view\'s plan', () => {
+    test('none without a capsule', () => {
+        expect(viewPlan(chain, [], NOW, 1000, 'UTC')).toBeNull();
+    });
+
+    test('Chain View: a read per closed capsule on its own range along x, the open one left to the live data', () => {
+        const plan = viewPlan(chain, caps, NOW, 1000, 'UTC')!;
+        expect(plan.windows.map((w) => w.key)).toEqual([capsuleKey(T0), capsuleKey(T0 + 5 * H)]);
+        plan.windows.forEach((w, k) => {
+            const seg = plan.scale.segments[k];
+            expect(w.source).toBe('capsule');
+            expect(w.range).toEqual({ start: seg.x0, end: seg.x0 + (seg.end - seg.start) });
+            // (Its own time, read with the shift, lands at its place along x.)
+            expect(w.range!.start - w.shift).toBe(seg.start);
+        });
+        // (Each sized by its share of the chain: the 2 h capsule twice as wide as the 1 h one.)
+        expect(plan.windows[0].width! / plan.windows[1].width!).toBeCloseTo(2, 1);
+    });
+
+    test('Capsule Time: every capsule from the same start, the older ones numbered by age', () => {
+        const plan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
+        expect(plan.windows.every((w) => w.range!.start === plan.scale.min)).toBe(true);
+        expect(plan.windows.map((w) => w.index)).toEqual([1, 0]);
+        // (The legend's head: the older ones, newest first; the open one is the pens' own line.)
+        expect(headWindows(plan).map((w) => w.key)).toEqual([capsuleKey(T0 + 5 * H), capsuleKey(T0)]);
+        expect(headWindows(viewPlan(chain, caps, NOW, 1000, 'UTC')!)).toEqual([]);
+    });
+
+    test('a pick of the last one: that one alone', () => {
+        const plan = viewPlan({ ...chain, pick: { last: 1 } }, caps, NOW, 1000, 'UTC')!;
+        expect(plan.caps).toEqual([caps[2]]);
+        expect(plan.windows).toEqual([]);
+    });
+
+    test('a zoom: a window within the scale, at least a second wide; the whole scale is none', () => {
+        const plan = viewPlan(chain, caps, NOW, 1000, 'UTC')!;
+        const s = plan.scale;
+        expect(clampWindow(s, null)).toBeNull();
+        expect(clampWindow(s, { x0: s.min - H, x1: s.max + H })).toBeNull();
+        expect(clampWindow(s, { x0: s.max - 10, x1: s.max + 10 })).toEqual({ x0: s.max - 1000, x1: s.max });
+        expect(clampWindow(s, { x0: s.min - H, x1: s.min })).toEqual({ x0: s.min, x1: s.min + H });
+    });
+});
+
+describe('the pens as a view draws them', () => {
+    const plan = viewPlan(chain, caps, NOW, 1000, 'UTC')!;
+    const curves = plan.windows.map((w) => ({ key: w.key, label: w.label, tag: w.tag, shift: w.shift, index: w.index, source: 'capsule' as const,
+        data: clipTo(hourly(w.range!.start - w.shift - H, w.range!.end - w.shift + H), w.range!.start, w.range!.end, w.shift) }));
+    const main = { p1: { data: hourly(T0, NOW) } };
+
+    test('a capsule\'s data cut to its range along x, its last value held to its end', () => {
+        const d = clipTo(hourly(T0, T0 + 3 * H), T0 + 0.5 * H, T0 + 2.5 * H);
+        expect(d.t[0]).toBe(T0 + 0.5 * H);
+        expect(d.t[d.t.length - 1]).toBe(T0 + 2.5 * H);
+        expect(d.v[d.v.length - 1]).toBe(2);
+    });
+
+    test('parts joined with a gap where one ends', () => {
+        const a: PenData = { mode: 'raw', t: [0, 10], v: [1, 1] };
+        const b: PenData = { mode: 'raw', t: [20, 30], v: [2, 2] };
+        const d = joinParts([{ data: a, end: 15 }, { data: b, end: 30 }])!;
+        expect(d.t).toEqual([0, 10, 17.5, 20, 30]);
+        expect(d.v).toEqual([1, 1, null, 2, 2]);
+        expect(joinParts([{ data: undefined, end: 1 }])).toBeUndefined();
+    });
+
+    test('Chain View: one line over every capsule, broken at each cut, and no comparison', () => {
+        const [p] = viewPens([pen({ data: main.p1.data, compare: curves })], plan, main);
+        expect(p.compare).toBeUndefined();
+        const d = p.data!;
+        // (Every value from inside a capsule, at its place along x.)
+        for (let i = 0; i < d.t.length; i++) {
+            if (d.v[i] === null) continue;
+            const t = plan.scale.toTime(d.t[i]);
+            expect(t).not.toBeNull();
+            expect(caps.some((c) => t! >= c.start && t! <= c.end)).toBe(true);
+        }
+        expect(d.v.filter((v) => v === null)).toHaveLength(2);
+    });
+
+    test('Capsule Time: the open capsule as the line, each older one a curve from the same start', () => {
+        const sPlan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
+        const sCurves = sPlan.windows.map((w) => ({ key: w.key, label: w.label, tag: w.tag, shift: w.shift, index: w.index, source: 'capsule' as const,
+            data: clipTo(hourly(w.range!.start - w.shift, w.range!.end - w.shift), w.range!.start, w.range!.end, w.shift) }));
+        const [p] = viewPens([pen({ data: main.p1.data, compare: sCurves })], sPlan, main);
+        expect(p.data!.t[0]).toBe(sPlan.scale.min);
+        expect(p.data!.v[0]).toBe(8);
+        expect(p.compare!.map((c) => [c.key, c.index, c.data.v[0]])).toEqual([[capsuleKey(T0 + 5 * H), 0, 5], [capsuleKey(T0), 1, 0]]);
+    });
+
+    test('a condition and bars per period draw nothing in a view', () => {
+        const [c, b] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'b', style: 'bar', data: main.p1.data })], plan, main);
+        expect(c.condition).toBeUndefined();
+        expect(c.data).toBeUndefined();
+        expect(b.data).toBeUndefined();
+    });
+});
+
+describe('what is laid on a view\'s scale', () => {
+    const s = viewPlan(chain, caps, NOW, 1000, 'UTC')!.scale;
+
+    test('traces in a capsule, none in a cut', () => {
+        expect(viewTraces([T0 + H, T0 + 3 * H], s)).toEqual([T0 + H]);
+    });
+
+    test('a note in a cut is left out; a range note is cut to what the view shows', () => {
+        const notes = viewNotes([{ id: 'a', t: T0 + 3 * H, text: 'cut' }, { id: 'b', t: T0 + H, t2: T0 + 5.5 * H, text: 'range' }] as never, s);
+        expect(notes.map((n) => n.id)).toEqual(['b']);
+        expect(notes[0].t).toBe(T0 + H);
+        expect(notes[0].t2).toBe(s.toX(T0 + 5.5 * H));
+    });
+
+    test('an alarm across a cut keeps its place on both sides', () => {
+        const [a] = viewAlarms([{ active: T0 + H, clear: T0 + 5.5 * H } as never], s, NOW);
+        expect(a.active).toBe(T0 + H);
+        expect(a.clear).toBe(s.toX(T0 + 5.5 * H));
+    });
+
+    test('a brush drawn across a cut is real times inside the capsules, and laid back where it was', () => {
+        const x0 = s.toX(T0 + H)!;
+        const x1 = s.toX(T0 + 5.5 * H)!;
+        expect(brushTimes(s, x0, x1)).toEqual({ start: T0 + H, end: T0 + 5.5 * H });
+        expect(brushTimes(s, s.cuts[0].x0 + 1, s.cuts[0].x1 - 1)).toBeNull();
+        expect(viewBrushes([{ id: 'b1', start: T0 + H, end: T0 + 5.5 * H }] as never, s)![0]).toMatchObject({ start: x0, end: x1 });
+    });
+});
+
+describe('conditions in the layout', () => {
+    test('a thin row each above the plots, which start below them', () => {
+        const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'left', visible: true, discrete: false, data: hourly(T0, NOW) }], T0, NOW, false, {});
+        const plain = geometry(800, 400, layout);
+        const g = geometry(800, 400, layout, 0, undefined, 2);
+        expect(plain.conditions).toEqual([]);
+        expect(g.conditions.map((r) => [r.top, r.height])).toEqual([[TOP + CONDITION_GAP, CONDITION_ROW],
+            [TOP + 2 * CONDITION_GAP + CONDITION_ROW, CONDITION_ROW]]);
+        expect(g.plots[0].top).toBe(plain.plots[0].top + 2 * (CONDITION_ROW + CONDITION_GAP) + CONDITION_GAP);
+        expect(g.conditions[0].width).toBe(g.plotWidth);
+    });
+});

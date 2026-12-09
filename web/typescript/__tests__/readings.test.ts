@@ -185,7 +185,7 @@ describe('a reading: comparisons', () => {
 
 describe('one reading for the x-trace and the phone readout', () => {
     const g: Geometry = { width: 1100, height: 400, plotLeft: 60, plotWidth: 1000, plots: [{ left: 60, top: 26, width: 1000, height: 200 }],
-        lanes: [{ left: 60, top: 260, width: 1000, height: 24 }], axes: [], timeAxis: { left: 60, top: 300, width: 1000, height: 56 } };
+        lanes: [{ left: 60, top: 260, width: 1000, height: 24 }], axes: [], conditions: [], timeAxis: { left: 60, top: 300, width: 1000, height: 56 } };
     const layout: AxisLayout = { axes: [{ key: 'm³/h', unit: 'm³/h', side: 'left', slot: 0, plot: 0, penIds: ['p1'], min: 0, max: 100, manual: false }],
         plots: 1, lanes: ['mode'] };
     const flow = pen(raw([T0 - 40 * MIN, T0 - 30 * MIN], [10, 20]),

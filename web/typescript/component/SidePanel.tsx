@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { MAX_PLOTS, PenState } from '../chart/state';
+import { ChartView, MAX_PLOTS, PenState } from '../chart/state';
+import { Capsule, CapsulePick, durationText, LAST_CHOICES, MAX_PICKED, pickedCapsules, togglePick } from '../chart/conditions';
 import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
 import type { NoteRow, PenRow } from '../chart/penRows';
@@ -76,7 +77,15 @@ export interface SidePanelProps {
     /** A bound pen already on the chart: points it out (its checkbox removes it). */
     onRevealBound?(id: string): void;
     onToggleBound(id: string): void;
-    onAddCalc(): void;
+    /** Opens the editor of a new calculated pen or condition. */
+    onAddDerived(kind: 'calc' | 'cond'): void;
+    /** The Chain View or Capsule Time on, if any, with the capsules of its condition. */
+    view?: ChartView | null;
+    viewCapsules?: Capsule[];
+    /** Turns a view of a condition on (or, the same again, off). */
+    onView?(mode: ChartView['mode'], cond: string): void;
+    /** The capsules a view shows: the last few, or those ticked. */
+    onPick?(pick: CapsulePick): void;
     /** Opens a pen's settings. */
     onPenEdit(id: string): void;
     /** The pen whose settings are open, marked in the list. */
@@ -104,6 +113,8 @@ interface State {
     chartSort: ChartSort;
     /** The panel's inner width as last drawn: a long chart title is cut to two lines of it. */
     listW: number;
+    /** The "+ Add…" menu under the pens is open. */
+    addOpen: boolean;
 }
 
 const VIS_SVG = { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true } as const;
@@ -118,7 +129,7 @@ const VIS_ICON: Record<string, React.ReactElement> = {
  * It keeps the tag tree and search while it is open, whichever tab shows.
  */
 export class SidePanel extends React.Component<SidePanelProps, State> {
-    state: State = { tagTree: 0, chartFilter: '', chartSort: 'name', listW: 0 };
+    state: State = { tagTree: 0, chartFilter: '', chartSort: 'name', listW: 0, addOpen: false };
     private tags = new TagTreeLoader({
         browse: (path) => this.props.browse(path),
         search: (query) => this.props.search(query),
@@ -192,11 +203,6 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         </ul>
                     </div>
                 )}
-                {!p.readOnly && (
-                    <button type="button" className="pcu-btn pcu-btn--wide" data-testid="pcu-add-calc" onClick={p.onAddCalc}>
-                        + Calculated pen
-                    </button>
-                )}
             </div>
         );
     }
@@ -206,8 +212,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const open = p.editingPen === r.pen.id;
         return (
             <li key={r.pen.id} className={`pcu-pen${open ? ' pcu-pen--editing' : ''}`} data-testid="pcu-pen" data-id={r.pen.id} data-plot={r.plot}
-                draggable={!p.readOnly && !r.discrete}
-                onDragStart={(e) => { e.dataTransfer.setData('application/x-pcu-pen', r.pen.id); e.dataTransfer.effectAllowed = 'move'; }}>
+                draggable={!p.readOnly}
+                onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-pcu-pen', r.pen.id);
+                    // (Dropped into a calculation's expression: that pen, made one of its inputs there.)
+                    e.dataTransfer.setData('text/plain', `{#${r.pen.id}}`);
+                    e.dataTransfer.effectAllowed = 'copyMove';
+                }}>
                 <div className="pcu-pen__row">
                     <input type="checkbox" checked={r.pen.visible} aria-label={`Show ${r.name}`}
                         onChange={(e) => p.onPenChange(r.pen.id, { visible: e.target.checked })} />
@@ -241,15 +252,118 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
                 {!r.error && <div className="pcu-pen__stat">{penStat(r)}</div>}
+                {!r.error && r.condition && this.renderConditionViews(r)}
+                {p.view?.cond === r.pen.id && this.renderCapsules()}
                 {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take: some were skipped, and no history read since shows that all of them were stored.</div>}
             </li>
+        );
+    }
+
+    /** A condition's two views, each a toggle: the capsules end to end, or over each other. */
+    private renderConditionViews(r: PenRow) {
+        const p = this.props;
+        if (!p.onView) return null;
+        const on = (mode: ChartView['mode']) => p.view?.mode === mode && p.view.cond === r.pen.id;
+        const none = !r.condition?.count;
+        const btn = (mode: ChartView['mode'], glyph: string, label: string, title: string) => (
+            <button type="button" className={`pcu-btn pcu-btn--small pcu-condview${on(mode) ? ' pcu-btn--on' : ''}`} aria-pressed={on(mode)}
+                data-testid={`pcu-cond-${mode}`} disabled={none && !on(mode)} title={none ? 'No period of it in this range' : title}
+                onClick={() => p.onView!(mode, r.pen.id)}><span aria-hidden="true">{glyph}</span> {label}</button>
+        );
+        return (
+            <div className="pcu-condviews" role="group" aria-label={`Views of ${r.name}`}>
+                {btn('chain', '⛓', 'Chain View', 'Only its periods, end to end, the time between them cut out')}
+                {btn('capsule', '⧉', 'Capsule Time', 'Its periods laid over each other from their start, to compare them')}
+            </div>
+        );
+    }
+
+    /** The capsules a view shows (Last N, or those ticked), with their start and duration, newest first. */
+    private renderCapsules() {
+        const p = this.props;
+        const v = p.view;
+        const caps = p.viewCapsules ?? [];
+        if (!v || !p.onPick) return null;
+        const picked = new Set(pickedCapsules(caps, v.pick).map((c) => c.start));
+        const ticked = 'starts' in v.pick;
+        const last = 'last' in v.pick ? v.pick.last : 0;
+        return (
+            <div className="pcu-capsules" data-testid="pcu-capsules">
+                <div className="pcu-capsules__head">
+                    <label className="pcu-small">Show
+                        <select className="pcu-input pcu-input--small" value={ticked ? 'ticked' : String(last)} data-testid="pcu-capsules-last"
+                            onChange={(e) => { if (e.target.value !== 'ticked') p.onPick!({ last: Number(e.target.value) }); }}>
+                            {LAST_CHOICES.map((n) => <option key={n} value={n}>the last {n}</option>)}
+                            {ticked && <option value="ticked">those ticked ({picked.size})</option>}
+                        </select>
+                    </label>
+                    <span className="pcu-muted pcu-small">of {plural(caps.length, 'period')}{caps.length > MAX_PICKED ? `, at most ${MAX_PICKED}` : ''}</span>
+                </div>
+                {caps.length === 0 ? <p className="pcu-muted pcu-small">No period of the condition in this range.</p> : (
+                    <ul className="pcu-capsules__list">
+                        {caps.slice().reverse().map((c) => (
+                            <li key={c.start}>
+                                <label className="pcu-capsules__item" data-testid="pcu-capsule">
+                                    <input type="checkbox" checked={picked.has(c.start)} onChange={() => p.onPick!(togglePick(caps, v.pick, c.start))}
+                                        disabled={!picked.has(c.start) && picked.size >= MAX_PICKED} />
+                                    <span className="pcu-capsules__start">{formatLong(c.start, p.tz)}</span>
+                                    <span className="pcu-capsules__dur">{durationText(c.end - c.start)}{c.open ? ', still open' : ''}</span>
+                                </label>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        );
+    }
+
+    /** "+ Add…" under the pens: a calculated pen or a condition, made from the pens on the chart. */
+    private renderAdd() {
+        const p = this.props;
+        if (p.readOnly) return null;
+        const close = (focus: boolean) => {
+            this.setState({ addOpen: false });
+            if (focus) requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid=pcu-add-menu]')?.focus());
+        };
+        const pick = (kind: 'calc' | 'cond') => { this.setState({ addOpen: false }); p.onAddDerived(kind); };
+        return (
+            <div className="pcu-menu pcu-addmenu" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ addOpen: false }); }}
+                onKeyDown={(e) => {
+                    if (e.key === 'Escape' && this.state.addOpen) { e.stopPropagation(); close(true); }
+                    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && this.state.addOpen) {
+                        const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitem]'));
+                        const i = items.indexOf(document.activeElement as HTMLElement);
+                        items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1) + items.length) % items.length]?.focus();
+                        e.preventDefault();
+                    }
+                }}>
+                <button type="button" className="pcu-btn pcu-btn--wide" data-testid="pcu-add-menu" aria-haspopup="menu" aria-expanded={this.state.addOpen}
+                    onClick={(e) => {
+                        const byKeyboard = e.detail === 0;
+                        this.setState((s) => ({ addOpen: !s.addOpen }), () => {
+                            if (byKeyboard && this.state.addOpen) document.querySelector<HTMLElement>('[data-testid=pcu-add-calc]')?.focus();
+                        });
+                    }}>+ Add…</button>
+                {this.state.addOpen && (
+                    <div className="pcu-menu__list pcu-addmenu__list" role="menu">
+                        <button type="button" role="menuitem" data-testid="pcu-add-calc" onClick={() => pick('calc')}>
+                            <span className="pcu-addmenu__glyph" aria-hidden="true">ƒ</span>
+                            <span><b>Calculated pen</b><span className="pcu-addmenu__hint">A value worked out from other pens: a sum, a rate, a scale</span></span>
+                        </button>
+                        <button type="button" role="menuitem" data-testid="pcu-add-cond" onClick={() => pick('cond')}>
+                            <span className="pcu-addmenu__glyph" aria-hidden="true">▭</span>
+                            <span><b>Condition</b><span className="pcu-addmenu__hint">The periods when something is true, such as a pump running</span></span>
+                        </button>
+                    </div>
+                )}
+            </div>
         );
     }
 
     private renderPens() {
         const p = this.props;
         if (p.pens.length === 0) {
-            return <div className="pcu-panel__body"><p className="pcu-muted">No pens yet. Add tags from the Tags tab.</p></div>;
+            return <div className="pcu-panel__body"><p className="pcu-muted">No pens yet. Add tags from the Tags tab.</p>{this.renderAdd()}</div>;
         }
         // Grouped as the chart draws them: plot by plot, then the step lanes, then hidden pens.
         const groups = groupPens(p.pens, penGroup);
@@ -259,7 +373,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('application/x-pcu-pen')) e.preventDefault(); },
             onDrop: (e: React.DragEvent) => {
                 const id = e.dataTransfer.getData('application/x-pcu-pen');
-                if (id) { e.preventDefault(); p.onPenPlot(id, plot); }
+                // (A step lane or a condition is in no plot: dragged, it is only for an expression.)
+                const row = p.pens.find((r) => r.pen.id === id);
+                if (row && !row.discrete && !row.condition) { e.preventDefault(); p.onPenPlot(id, plot); }
             }
         } : {};
         return (
@@ -287,6 +403,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         {p.plotCount >= MAX_PLOTS ? `At most ${MAX_PLOTS} plots: drop a pen on one of them` : 'Drop a pen here for a new plot below'}
                     </div>
                 )}
+                {this.renderAdd()}
                 {this.renderNotes()}
             </div>
         );
@@ -523,6 +640,10 @@ const ICONS = {
 /** What a pen shows in the range: its points (raw or aggregated), bars, or why there are none. */
 export function penStat(r: PenRow): string {
     if (!r.pen.visible) return 'Hidden: click its legend entry or tick it to show it';
+    if (r.condition) {
+        return `${plural(r.condition.count, 'period')} in this range${r.condition.open ? ', the last still open' : ''}${r.aggregated
+            ? ', from aggregated data: zoom in for raw' : ''}`;
+    }
     if (r.bars && r.pen.bars) return `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ` (the last one so far${r.bars.beyond ? `: ${r.bars.beyond}` : ''})` : ''}`;
     if (r.points) {
         return `${plural(r.points, 'point')}${r.aggregated
