@@ -530,6 +530,10 @@ def listing_page():
     e2e test that uses this page."""
     current = ("if(isNull({view.custom.hideTagsWithoutHistory}), 'as the configuration',"
                " if({view.custom.hideTagsWithoutHistory}, 'hidden', 'listed'))")
+    # (The chart's prop as the gateway holds it: a binding runs on the gateway, so a browser's write
+    # of the prop shows here once it arrived there.)
+    seen = "{../../PowerChartUltra.props.hideTagsWithoutHistory}"
+    prop_seen = "'on the gateway: ' + if(isNull(%s), 'null', toStr(%s))" % (seen, seen)
     bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
            "props": {"direction": "row", "alignItems": "center",
                      "style": {"gap": "8px", "padding": "6px 12px", "borderBottom": "1px solid #e0dfd9"}},
@@ -537,7 +541,8 @@ def listing_page():
                         listing_button("asConfiguration", "As configured", "None"),
                         listing_button("hide", "Hide them", "True"),
                         listing_button("list", "List them", "False"),
-                        label("current", binding={"type": "expr", "config": {"expression": current}})]}
+                        label("current", binding={"type": "expr", "config": {"expression": current}}),
+                        label("gatewaySees", binding={"type": "expr", "config": {"expression": prop_seen}})]}
     c = chart({"configuration": "listing", "chartUrl": "", "newChartUrl": "", "urlState": False,
                "hideTagsWithoutHistory": None,
                "initial": {"pens": [], "span": "1h", "live": True, "stacked": False}}, chart_id=False)

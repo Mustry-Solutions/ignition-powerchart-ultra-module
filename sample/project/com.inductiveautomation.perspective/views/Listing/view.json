@@ -460,6 +460,31 @@
                 }
               }
             }
+          },
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "gatewaySees"
+            },
+            "props": {
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            },
+            "propConfig": {
+              "props.text": {
+                "binding": {
+                  "type": "expr",
+                  "config": {
+                    "expression": "'on the gateway: ' + if(isNull({../../PowerChartUltra.props.hideTagsWithoutHistory}), 'null', toStr({../../PowerChartUltra.props.hideTagsWithoutHistory}))"
+                  }
+                }
+              }
+            }
           }
         ]
       },

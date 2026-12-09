@@ -85,7 +85,15 @@ test('the pen limit and range limit come from the configuration', async ({ page 
     await expect(page.getByTestId('pcu-tp-apply')).toBeDisabled();
 });
 
+/** The text frames the page sends the gateway over Perspective's websocket, from now on. */
+function framesSent(page: Page): string[] {
+    const sent: string[] = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => { if (typeof f.payload === 'string') sent.push(f.payload); }));
+    return sent;
+}
+
 test('a configuration written from the browser is ignored', async ({ page }) => {
+    const sent = framesSent(page);
     await openChart(page, '/restricted');
     // What a tampered client could send: a write of the component's configuration prop.
     const wrote = await page.evaluate(() => {
@@ -107,7 +115,8 @@ test('a configuration written from the browser is ignored', async ({ page }) => 
         return chart.props.read('configuration') === 'default';
     });
     expect(wrote).toBe(true);
-    await page.waitForTimeout(1500);
+    // (The write went out to the gateway, so what follows is the gateway ignoring it, not a write never sent.)
+    await expect.poll(() => sent.some((f) => f.includes('"configuration"') && f.includes('"default"'))).toBe(true);
     // The gateway still applies the restricted configuration: Tank is outside its root.
     await page.getByTestId('pcu-search').fill('level');
     await expect(page.getByText('No tags match')).toBeVisible();
@@ -208,6 +217,9 @@ test('a hideTagsWithoutHistory written from the browser is ignored', async ({ pa
         await openTab(page, 'tags');
         await expect(page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo"]')).toBeVisible();
         await expect(marker(page)).toHaveCount(0);
+        // (A label bound to the chart's prop on the gateway: a binding runs there.)
+        const gatewaySees = (value: string) => page.getByText(`on the gateway: ${value}`, { exact: true });
+        await expect(gatewaySees('null')).toBeVisible();
         // What a tampered client could send: a write of the component's prop, which the configuration hides.
         const wrote = await page.evaluate(() => {
             const client = (window as any).__client;
@@ -228,9 +240,11 @@ test('a hideTagsWithoutHistory written from the browser is ignored', async ({ pa
             return chart.props.read('hideTagsWithoutHistory') === false;
         });
         expect(wrote).toBe(true);
+        // The write reached the gateway's copy of the prop, so what follows is the gateway ignoring it.
+        await expect(gatewaySees('false')).toBeVisible();
         // The browser starts its tree again, and the gateway still lists as the configuration says.
         await expect(page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo"]')).toBeVisible();
-        await page.waitForTimeout(1500);
+        await expect(marker(page)).toHaveCount(0);
         await page.getByTestId('pcu-search').fill('PowerChartDemo');
         await expect.poll(() => listsMarker(page), { timeout: 30_000 }).toBe(false);
         await page.getByTestId('pcu-search').fill('');
