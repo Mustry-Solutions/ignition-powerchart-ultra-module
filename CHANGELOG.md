@@ -5,6 +5,19 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-09
+
+### Added
+
+- **A dark theme.** Set `theme` to `dark` on a chart or a Time Range component for the dark
+  theme; `light` stays the default, so existing views look as before. Bind it to the session's
+  Perspective theme to follow it.
+- **Every colour is a CSS variable.** The toolbar, panels, menus, editors, time picker and the
+  chart itself (grid, axes, limits, alarms, notes, step lanes) take their colours from `--pcu-*`
+  variables. Set one in the component's `style` or in a stylesheet and it wins over the theme's
+  value, on the chart too. The README lists them with their light and dark values (Themes and
+  colours).
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
