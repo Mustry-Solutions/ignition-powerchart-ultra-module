@@ -568,8 +568,9 @@ Perspective session.
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
   - `ink.ts`: the colours the canvas is drawn with, the component's `--pcu-*` custom properties
     (powerchart.scss) as the browser resolves them for its theme, style and stylesheets
-    (`readInk`, read again when the root's classes or style or a stylesheet change), the light
-    theme's when one does not read (`LIGHT_INK`); the chart's own greys kept with its data (a
+    (`readInk`; `InkFollower` reads again when the root's classes or style change, a stylesheet
+    in the head changes or a stylesheet link loads), the theme's own when one does not read
+    (`LIGHT_INK`, `DARK_INK`); the chart's own greys kept with its data (a
     false state, a note without a colour) in the theme's colours (`themed`, `themedCss` for the
     page's styles).
   - `penFacts.ts`: what a chart knows of each pen beyond its settings (name, unit, format,

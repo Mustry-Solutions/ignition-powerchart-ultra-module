@@ -402,12 +402,17 @@ def view(title, chart_component, params=None, dark=False):
                      "children": [header(title, dark), chart_component]}}
 
 
+# The chart's theme bound to the session's: dark under any of Perspective's dark themes.
+SESSION_THEME = 'if(indexOf({session.props.theme}, "dark") >= 0, "dark", "light")'
+
+
 def dark_page():
-    """The trend page in the dark theme (theme "dark"), on a dark page: the tank level with its
-    limits, temperature, flow and two step lanes, and the lab values bound as on /trends."""
-    return view("PowerChart Ultra: dark theme", chart({
+    """The trend page in the dark theme, on a dark page: the tank level with its limits,
+    temperature, flow and two step lanes, and the lab values bound as on /trends. The chart's
+    theme is bound to the session's (SESSION_THEME, as the README shows), and the page switches
+    the session to Perspective's dark theme while it is open."""
+    c = chart({
         "configuration": "default",
-        "theme": "dark",
         "chartUrl": "/dark/{chartId}",
         "newChartUrl": "/dark",
         "initial": {"pens": [{"path": "[default]PowerChartDemo/Tank/Level", "limits": {"draw": "both"}},
@@ -418,7 +423,13 @@ def dark_page():
                     "span": "1d", "live": True, "stacked": False},
         "quickRanges": TREND_RANGES,
         "boundPens": [], "annotations": [],
-    }, bound=True), {"chartId": ""}, dark=True)
+    }, bound=True)
+    c["propConfig"]["props.theme"] = {"binding": {"type": "expr", "config": {"expression": SESSION_THEME}}}
+    v = view("PowerChart Ultra: dark theme", c, {"chartId": ""}, dark=True)
+    v["root"]["events"] = {"system": {
+        "onStartup": {"type": "script", "scope": "G", "config": {"script": "\tself.session.props.theme = 'dark'"}},
+        "onShutdown": {"type": "script", "scope": "G", "config": {"script": "\tself.session.props.theme = 'light'"}}}}
+    return v
 
 
 def themed_page():

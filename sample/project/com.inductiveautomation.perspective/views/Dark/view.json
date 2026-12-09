@@ -344,7 +344,6 @@
         },
         "props": {
           "configuration": "default",
-          "theme": "dark",
           "chartUrl": "/dark/{chartId}",
           "newChartUrl": "/dark",
           "initial": {
@@ -493,9 +492,35 @@
                 }
               ]
             }
+          },
+          "props.theme": {
+            "binding": {
+              "type": "expr",
+              "config": {
+                "expression": "if(indexOf({session.props.theme}, \"dark\") >= 0, \"dark\", \"light\")"
+              }
+            }
           }
         }
       }
-    ]
+    ],
+    "events": {
+      "system": {
+        "onStartup": {
+          "type": "script",
+          "scope": "G",
+          "config": {
+            "script": "\tself.session.props.theme = 'dark'"
+          }
+        },
+        "onShutdown": {
+          "type": "script",
+          "scope": "G",
+          "config": {
+            "script": "\tself.session.props.theme = 'light'"
+          }
+        }
+      }
+    }
   }
 }

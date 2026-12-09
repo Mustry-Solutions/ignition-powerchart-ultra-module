@@ -15,8 +15,10 @@ All notable changes to PowerChart Ultra. The format follows
 - **Every colour is a CSS variable.** The toolbar, panels, menus, editors, time picker and the
   chart itself (grid, axes, limits, alarms, notes, step lanes) take their colours from `--pcu-*`
   variables. Set one in the component's `style` or in a stylesheet and it wins over the theme's
-  value, on the chart too. The README lists them with their light and dark values (Themes and
-  colours).
+  value, on the chart too. Ten main colours cover most changes; the hover, soft, line and text
+  shades of the accent, critical and warning colours are mixed from them, so setting
+  `--pcu-accent` alone recolours its shades as well. The README lists them all with their light
+  and dark values (Themes and colours).
 
 ## [1.2.0] - 2026-12-07
 
