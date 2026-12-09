@@ -3,7 +3,8 @@ import { expect, openChart, test } from './helpers';
 
 // Themes: the light colours unless the theme prop says dark, the canvas drawn in the same
 // `--pcu-*` colours as the rest, and a colour set in the component's style winning over either
-// theme's (/dark, and /themed: a dark chart with its grid and accent set in its style).
+// theme's (/dark: theme bound to the session's, which the page switches to dark; /themed: a dark
+// chart with its grid and accent set in its style).
 
 /** The chart's canvas pixels near a colour (within a small distance). */
 function pixelsNear(page: Page, hex: string): Promise<number> {
@@ -50,14 +51,31 @@ test('theme dark: the dark surface and panels, and the canvas in the dark grid c
     await page.getByTestId('pcu-range').first().click();
     expect(await styleOf(page, '[data-testid=pcu-tp-panel]', 'background-color')).toBe('rgb(35, 35, 34)');
     await page.keyboard.press('Escape');
-    // A stylesheet added later (a theme file, the project's stylesheet) wins as well, at once.
+    // A stylesheet that arrives later as a link, as a Perspective theme or the project's stylesheet
+    // does, wins as well, the canvas too, once it has loaded.
+    const sheets: Record<string, string> = {
+        '/pcu-e2e/one.css': '.pcu--dark { --pcu-grid: #00ffff; --pcu-surface: #101418; }',
+        // (A colour the browser gives back as color(srgb ...), not rgb(): read through a pixel.)
+        '/pcu-e2e/two.css': '.pcu--dark { --pcu-grid: color-mix(in srgb, #00ff00 100%, #000000); }'
+    };
+    await page.route('**/pcu-e2e/*.css', async (route) => {
+        await new Promise((r) => setTimeout(r, 600));
+        await route.fulfill({ contentType: 'text/css', body: sheets[new URL(route.request().url()).pathname] });
+    });
     await page.evaluate(() => {
-        const sheet = document.createElement('style');
-        sheet.textContent = '.pcu--dark { --pcu-grid: #00ffff; --pcu-surface: #101418; }';
-        document.head.appendChild(sheet);
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.id = 'pcu-e2e-sheet';
+        link.href = '/pcu-e2e/one.css';
+        document.head.appendChild(link);
     });
     await expect.poll(() => pixelsNear(page, '#00ffff')).toBeGreaterThan(200);
     expect(await styleOf(page, '[data-testid=pcu-root]', 'background-color')).toBe('rgb(16, 20, 24)');
+    // (Another sheet in the same link, as when the session's theme changes.)
+    await page.evaluate(() => { (document.getElementById('pcu-e2e-sheet') as HTMLLinkElement).href = '/pcu-e2e/two.css'; });
+    await expect.poll(() => pixelsNear(page, '#00ff00')).toBeGreaterThan(200);
+    expect(await pixelsNear(page, '#00ffff')).toBeLessThan(20);
+    expect(await styleOf(page, '[data-testid=pcu-root]', 'background-color')).toBe('rgb(26, 26, 25)');
 });
 
 test('a colour set in the component\'s style wins over the theme\'s, on the canvas too', async ({ page }) => {
@@ -67,6 +85,8 @@ test('a colour set in the component\'s style wins over the theme\'s, on the canv
     await expect.poll(() => pixelsNear(page, '#ff00ff')).toBeGreaterThan(200);
     expect(await pixelsNear(page, '#2e2e2b')).toBeLessThan(20);
     expect(await styleOf(page, '.pcu-tab--on', 'border-bottom-color')).toBe('rgb(0, 160, 80)');
+    // (The accent's shades are mixed from the accent set there.)
+    expect(await styleOf(page, '[data-testid=pcu-root]', '--pcu-accent-soft')).toMatch(/^color-mix\(in srgb, #00a050 25%, /);
     // The rest of the dark theme stays.
     expect(await styleOf(page, '[data-testid=pcu-root]', 'background-color')).toBe('rgb(26, 26, 25)');
     // The Time Range component takes the theme prop as well.
@@ -78,4 +98,6 @@ test('a colour set in the component\'s style wins over the theme\'s, on the canv
     await page.keyboard.press('Escape');
     await page.getByTestId('pcu-root').getByTestId('pcu-range').click();
     expect(await styleOf(page, '[data-testid=pcu-tp-panel]', '--pcu-accent')).toBe('#00a050');
+    expect(await styleOf(page, '[data-testid=pcu-tp-panel]', '--pcu-accent-hover')).toMatch(/#00a050 89%/);
+    expect(await styleOf(page, '[data-testid=pcu-tp-panel]', 'background-color')).toBe('rgb(35, 35, 34)');
 });
