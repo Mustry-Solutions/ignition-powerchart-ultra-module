@@ -181,6 +181,22 @@ function sameWindow(a: ViewWindow | null, b: ViewWindow | null): boolean {
     return a === b || (!!a && !!b && a.x0 === b.x0 && a.x1 === b.x1);
 }
 
+/**
+ * A view's zooms moved from the scale `from` to `to` with the same capsules laid out anew (a cut
+ * widening as an open capsule grows): each window kept on the real times it showed.
+ */
+export function movedZoom(w: ViewWindow | null, back: ZoomBack, from: TimeScale, to: TimeScale): { window: ViewWindow | null; back: ZoomBack } {
+    const move = (x: ViewWindow | null): ViewWindow | null => {
+        if (!x) return null;
+        const a = timeNear(from, x.x0, 1);
+        const b = timeNear(from, x.x1, -1);
+        const x0 = a === null ? null : xNear(to, a, 1);
+        const x1 = b === null ? null : xNear(to, b, -1);
+        return x0 !== null && x1 !== null && x1 > x0 ? clampWindow(to, { x0, x1 }) : null;
+    };
+    return { window: move(w), back: { axis: back.axis, stack: back.stack.map(move) } };
+}
+
 /** A view window within the scale, at least a second wide; null for all of it. */
 export function clampWindow(scale: TimeScale, w: ViewWindow | null): ViewWindow | null {
     if (!w) return null;
@@ -357,7 +373,7 @@ function capsulesOn(caps: Capsule[], plan: ViewPlan, viewed: boolean): Capsule[]
     const out: Capsule[] = [];
     for (const c of caps) {
         const a = xNear(scale, c.start);
-        const b = xNear(scale, c.end);
+        const b = xNear(scale, c.end, -1);
         if (a !== null && b !== null && b > a) out.push({ start: a, end: b, ...(c.open ? { open: true } : {}) });
     }
     return out;
@@ -373,7 +389,7 @@ export function viewNotes(notes: Note[], scale: TimeScale): Note[] {
             continue;
         }
         const a = xNear(scale, n.t);
-        const b = xNear(scale, n.t2);
+        const b = xNear(scale, n.t2, -1);
         if (a !== null && b !== null && b > a) out.push({ ...n, t: a, t2: b });
     }
     return out;
@@ -384,7 +400,7 @@ export function viewAlarms(alarms: AlarmEvent[], scale: TimeScale, now: number):
     const out: AlarmEvent[] = [];
     for (const a of alarms) {
         const x0 = xNear(scale, a.active);
-        const x1 = xNear(scale, a.clear ?? now);
+        const x1 = xNear(scale, a.clear ?? now, -1);
         if (x0 === null || x1 === null || x1 < x0 || (x1 === x0 && scale.toX(a.active) === null)) continue;
         out.push({ ...a, active: x0, ...(a.clear !== undefined ? { clear: x1 } : {}), ...(a.ack !== undefined ? { ack: xNear(scale, a.ack) ?? undefined } : {}) });
     }
@@ -401,7 +417,7 @@ export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Bru
     if (!brushes) return undefined;
     return brushes.map((b) => {
         const a = xNear(scale, b.start);
-        const e = xNear(scale, b.end);
+        const e = xNear(scale, b.end, -1);
         // (One the view does not show stays in its place in the list, before the axis, so none is drawn for it.)
         return a !== null && e !== null && e > a ? { ...b, start: a, end: e } : { ...b, start: scale.min - 2, end: scale.min - 1 };
     });

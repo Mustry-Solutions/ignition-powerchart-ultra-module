@@ -20,6 +20,18 @@ import type { Capsule } from './conditions';
 import { Cut, cutText, ScaleTick } from './timeScale';
 import { chooseStep, labels, ticks } from './timeAxis';
 
+/** A pen's rows without those a view only draws (held in from before a capsule or on to its end): its points. */
+function storedOnly(d: PenData): [number[], Array<number | string | null>] {
+    if (!d.drawnOnly?.length) return [d.t, d.v];
+    const skip = new Set(d.drawnOnly);
+    const t: number[] = [];
+    const v: Array<number | string | null> = [];
+    d.t.forEach((x, i) => {
+        if (!skip.has(x)) { t.push(x); v.push(d.v[i]); }
+    });
+    return [t, v];
+}
+
 export interface RenderPen {
     id: string;
     name: string;
@@ -496,7 +508,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // (Points are the stored points only, not the line's last value held on to the end, at one
         // spacing, so a live tail of close values draws as the history before it. Bars likewise, as
         // rectangles in time: see barRects.)
-        const marks = style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null;
+        const marks = style === 'points' ? spacedMarks(...storedOnly(pen.data), start, end, held, g.plotWidth) : null;
         const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
         if (rects) {
             series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : [], ink));

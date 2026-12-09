@@ -33,6 +33,8 @@ describe('Chain View\'s scale', () => {
         expect(timeNear(s, mid, -1)).toBe(T0 + 2 * H);
         expect(timeNear(s, mid, 1)).toBe(T0 + 5 * H);
         expect(xNear(s, T0 + 3 * H)).toBe(s.segments[1].x0);
+        // (The end of a span in a cut: the capsule before's end, never the next one's start.)
+        expect(xNear(s, T0 + 3 * H, -1)).toBe(s.segments[0].x0 + 2 * H);
         expect(xNear(s, T0 - H)).toBe(T0);
     });
 

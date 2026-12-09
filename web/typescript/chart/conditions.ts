@@ -61,7 +61,8 @@ export function capsulesOf(d: PenData, rules: ConditionRules, until: number, liv
     const raw: Capsule[] = [];
     const states: Slice[] = [];
     for (let i = 0; i < n; i++) states.push(sliceState(d, i));
-    const endOf = (i: number) => (i + 1 < n ? d.t[i + 1] : Math.max(d.t[i], until));
+    // (Never past `until`: a row after it, a planned one of a binding too, is not yet.)
+    const endOf = (i: number) => Math.min(i + 1 < n ? d.t[i + 1] : Infinity, Math.max(d.t[i], until));
     const add = (a: number, b: number, rough: number) => {
         if (!(b > a)) return;
         const last = raw[raw.length - 1];
@@ -101,8 +102,7 @@ export function capsulesOf(d: PenData, rules: ConditionRules, until: number, liv
             joined.push({ ...c });
         }
     }
-    const end = n ? Math.max(d.t[n - 1], until) : until;
-    return joined.filter((c) => c.end - c.start >= rules.minMs).map((c) => (live && c.end >= end ? { ...c, open: true } : c));
+    return joined.filter((c) => c.end - c.start >= rules.minMs).map((c) => (live && c.end >= until ? { ...c, open: true } : c));
 }
 
 /**

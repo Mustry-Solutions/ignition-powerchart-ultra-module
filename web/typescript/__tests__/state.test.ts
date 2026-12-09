@@ -134,6 +134,13 @@ describe('chart state', () => {
         expect(st.pens[1].inputs).toEqual([{ pen: 'p1', name: 'A' }]);
     });
 
+    test('a calculation keeps more inputs than the editor adds: one saved before inputs had names may use them', () => {
+        const pens = Array.from({ length: 21 }, (_, i) => ({ id: `p${i + 1}`, path: `[x]T${i + 1}` }));
+        const inputs = pens.map((p, i) => ({ pen: p.id, name: `T${i + 1}` }));
+        const st = normalizeState({ pens: [...pens, { id: 'c1', kind: 'calc', expr: inputs.map((x) => `{${x.name}}`).join(' + '), inputs }] }, 1e12);
+        expect(st.pens[21].inputs).toHaveLength(21);
+    });
+
     test('a condition keeps its inputs, durations and a view of it; a view of no condition is dropped', () => {
         const st = normalizeState({ pens: [{ id: 'p1', path: '[default]Pump/Status' },
             { id: 'k1', kind: 'cond', expr: '{Status} = "Running"', inputs: [{ pen: 'p1', name: 'Status' }], minMs: 60_000, bridgeMs: -5 }],

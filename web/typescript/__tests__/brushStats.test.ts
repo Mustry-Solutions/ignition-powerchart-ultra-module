@@ -33,6 +33,13 @@ describe('spanStats', () => {
         expect(s.avg).toBe(15);
     });
 
+    test('a state after one of Chain View\'s cuts is no change', () => {
+        const d: PenData = raw([T0, T0 + 10 * M, T0 + 10 * M + 1, T0 + 12 * M, T0 + 22 * M], ['On', 'On', null, 'Off', 'Off'], [192, 192, GAP, 192, 192]);
+        const s = spanStats(d, T0, T0 + 22 * M, { linear: false, discrete: true, cuts: [{ x0: T0 + 10 * M, x1: T0 + 12 * M }] });
+        if (s.kind !== 'states') throw new Error(s.kind);
+        expect(s.changes).toBe(0);
+    });
+
     test('a linear line: the values at the edges read off the line, its time-weighted average and its extremes', () => {
         // 0 at 08:00 rising to 10 at 08:10, then 10 held to 08:20.
         const d = raw([T0, T0 + 10 * M, T0 + 20 * M], [0, 10, 10]);

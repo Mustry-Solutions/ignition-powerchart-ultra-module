@@ -157,6 +157,8 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
         const inside = t >= a;
         const q = quality(d, k);
         if (q === GAP) {
+            // (A state after one of Chain View's cuts is no change: the time between was cut out.)
+            if (cutIn(opts.cuts, t, t + 1) > 0) prev = undefined;
             if (inside || len > 0) gap = true;
             missing += len;
             continue;

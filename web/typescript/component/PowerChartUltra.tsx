@@ -9,8 +9,8 @@ import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../
 import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
 import { unitOf as exprUnit } from '../chart/expr';
 import { DEFAULT_PICK, viewable } from '../chart/conditions';
-import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
-import { scaleTicks, scaleTimeText, timeNear } from '../chart/timeScale';
+import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, movedZoom, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
+import { scaleTicks, scaleTimeText, timeNear, TimeScale } from '../chart/timeScale';
 import {
     compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     parseCompareTimes, shiftTo
@@ -535,6 +535,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState({ viewWindow: null });
         }
         const plan = this.viewPlan();
+        // (The same capsules laid out anew, a cut widening as an open one grows: the zoom and its
+        // Back keep the real times they showed.)
+        if (plan && this.laidOut && this.laidOut.axis === viewAxisKey(plan) && this.laidOut.scale !== plan.scale
+            && plan.scale.segments.some((g, k) => g.x0 !== this.laidOut!.scale.segments[k]?.x0)) {
+            const moved = movedZoom(this.state.viewWindow, this.zoomBack, this.laidOut.scale, plan.scale);
+            this.zoomBack = moved.back;
+            if (this.state.viewWindow) this.setState({ viewWindow: moved.window });
+        }
+        this.laidOut = plan ? { axis: viewAxisKey(plan), scale: plan.scale } : null;
         const windows = plan ? plan.windows.map((w) => `${w.key}:${w.range?.start}:${w.range?.end}:${w.width}`).join() : '';
         if (windows !== this.followedWindows) {
             this.followedWindows = windows;
@@ -1615,6 +1624,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** A view's zooms, for Back (chart/viewData.ts), and when the wheel last zoomed it. */
     private zoomBack: ZoomBack = NO_ZOOM_BACK;
+    /** The view's axis and scale as last laid out, to move a zoom along when its capsules are laid out anew. */
+    private laidOut: { axis: string; scale: TimeScale } | null = null;
     private wheelAt = 0;
 
     /** A view's axis zoomed or panned: the part of it shown, within it; a box or wheel zoom is one Back can take back. */
@@ -1629,6 +1640,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A notch that changes nothing starts no turn of the wheel: the next one is a zoom of its own.)
             const moved = was?.x0 !== next?.x0 || was?.x1 !== next?.x1;
             if (zoom === 'wheel' && moved) this.wheelAt = now;
+            // (A box zoom ends any turn of the wheel: the next notch is a zoom of its own.)
+            if (zoom === 'box') this.wheelAt = 0;
         }
         this.setState({ viewWindow: next });
     }

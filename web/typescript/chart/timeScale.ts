@@ -155,8 +155,11 @@ export function timeNear(scale: TimeScale, x: number, toward: -1 | 1 = 1): numbe
     return toward < 0 ? segs[after - 1].end : segs[after].start;
 }
 
-/** Where a real time is along x, or the nearest edge of what the scale shows (a brush that reaches into a cut). */
-export function xNear(scale: TimeScale, t: number): number | null {
+/**
+ * Where a real time is along x, or the nearest edge of what the scale shows (a brush that reaches
+ * into a cut): the next capsule's start, or toward -1 (the end of a span) the capsule before's end.
+ */
+export function xNear(scale: TimeScale, t: number, toward: -1 | 1 = 1): number | null {
     const x = scale.toX(t);
     if (x !== null || !scale.segments.length) return x;
     if (scale.kind === 'since') return null;
@@ -164,8 +167,9 @@ export function xNear(scale: TimeScale, t: number): number | null {
     if (t < segs[0].start) return segs[0].x0;
     const last = segs[segs.length - 1];
     if (t > last.end) return last.x0 + (last.end - last.start);
-    const next = segs.find((s) => s.start > t)!;
-    return next.x0;
+    const k = segs.findIndex((s) => s.start > t);
+    if (toward < 0 && k > 0) return segs[k - 1].x0 + (segs[k - 1].end - segs[k - 1].start);
+    return segs[k].x0;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');

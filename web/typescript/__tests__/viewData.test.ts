@@ -5,7 +5,7 @@ import { PenData } from '../chart/series';
 import { ChartView, MAX_CAPSULE_COLORS, PALETTE } from '../chart/state';
 import {
     brushTimes, capsuleColorRows, capsuleKey, chosenColor, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens,
-    viewBrushReal, viewPlan, viewTraces, withCapsuleColor, NO_ZOOM_BACK, popZoom, pushZoom, viewAxisKey
+    viewBrushReal, viewPlan, viewTraces, withCapsuleColor, movedZoom, NO_ZOOM_BACK, popZoom, pushZoom, viewAxisKey
 } from '../chart/viewData';
 import { CAPSULE_COLORS } from '../chart/compare';
 import { MAX_PICKED } from '../chart/conditions';
@@ -293,6 +293,18 @@ describe('Back in a view', () => {
         const p2 = popZoom(p1.back, axis)!;
         expect(p2.window).toEqual(w1);
         expect(popZoom(p2.back, axis)!.window).toBeNull();
+    });
+
+    test('a zoom and its Back keep their real times as the capsules are laid out anew', () => {
+        const from = plan.scale;
+        // (The same capsules, a wider cut: the second one further along x.)
+        const to = { ...from, toX: (t: number) => { const x = from.toX(t); return x === null ? null : t >= caps[1].start ? x + H : x; },
+            toTime: (x: number) => (x >= from.segments[1].x0 + H ? from.toTime(x - H) : from.toTime(x)),
+            segments: from.segments.map((g, k) => (k >= 1 ? { ...g, x0: g.x0 + H } : g)), max: from.max + H };
+        const w = { x0: from.segments[1].x0, x1: from.segments[1].x0 + 0.5 * H };
+        const moved = movedZoom(w, { axis, stack: [null, w] }, from, to);
+        expect(moved.window).toEqual({ x0: w.x0 + H, x1: w.x1 + H });
+        expect(moved.back.stack).toEqual([null, { x0: w.x0 + H, x1: w.x1 + H }]);
     });
 
     test('takes no zoom of another axis: another pick, or the capsules moved', () => {

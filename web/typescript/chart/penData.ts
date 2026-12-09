@@ -119,7 +119,10 @@ export function compareData(input: CompareInput): Record<string, CompareCurve[]>
         // (Only history moved forward by this comparison's shift, as for bars: while the history
         // for a new shift is read, the old one is not drawn an hour off.)
         const h = input.compare[cmp.key];
-        const read = h && h.shift === shift ? h.pens : {};
+        // (A capsule of a view laid out anew, a cut widening: its history moved along, not read again
+        // before it is drawn.)
+        const read = !h ? {} : h.shift === shift ? h.pens : cmp.source === 'capsule'
+            ? Object.fromEntries(Object.entries(h.pens).map(([id, d]) => [id, shiftForward(d, shift - h.shift)])) : {};
         const inputs: Record<string, PenResult> = {};
         for (const p of chart.pens) {
             const spec = facts.barsKey(p);
@@ -245,9 +248,7 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                     // when it was stored, which says nothing of when the period began. One true past
                     // the range's end ends there: the row after it is outside the range.)
                     .map((c) => (c.start < from || c.end > until
-                        ? { ...c, start: Math.max(c.start, from), end: Math.min(c.end, until), ...(c.start < from ? { before: true as const } : {}),
-                            // (Still true at now on a live chart, a planned row turning it false later: open.)
-                            ...(c.end > until && opts.live && !Number.isFinite(cut) ? { open: true as const } : {}) } : c));
+                        ? { ...c, start: Math.max(c.start, from), end: Math.min(c.end, until), ...(c.start < from ? { before: true as const } : {}) } : c));
                 const steps = capsuleSteps(capsules, data.t.length ? data.t[0] : until);
                 result[id] = { data: Number.isFinite(cut) ? { ...steps, heldUntil: cut } : steps, capsules };
                 made += steps.t.length;

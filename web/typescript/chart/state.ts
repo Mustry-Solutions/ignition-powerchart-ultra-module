@@ -508,11 +508,15 @@ export function inputNameOk(name: string): boolean {
     return n.length > 0 && n.length <= MAX_INPUT_NAME && !/[{}\n\r]/.test(n) && !n.startsWith('#');
 }
 
-/** A pen's inputs as kept: pen ids of a pen's form and names an input may have, each pen and name (in any letters) once, at most MAX_INPUTS. */
+/**
+ * A pen's inputs as kept: pen ids of a pen's form and names an input may have, each pen and name (in
+ * any letters) once, at most as many as a chart keeps pens (a calculation saved before inputs had
+ * names may use more than the editor adds, MAX_INPUTS).
+ */
 function inputsOf(raw: unknown): PenInput[] | undefined {
     if (!Array.isArray(raw)) return undefined;
     const out: PenInput[] = [];
-    for (const x of raw.slice(0, MAX_INPUTS)) {
+    for (const x of raw.slice(0, MAX_PENS_IN_STATE)) {
         if (!isObj(x) || typeof x.pen !== 'string' || typeof x.name !== 'string' || !inputNameOk(x.name)) continue;
         const name = x.name.trim();
         if (out.some((i) => i.pen === x.pen || i.name.toLowerCase() === name.toLowerCase())) continue;

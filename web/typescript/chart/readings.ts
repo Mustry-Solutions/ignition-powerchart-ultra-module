@@ -76,10 +76,18 @@ export function marks(list: Array<string | false | null | undefined>): string {
 }
 
 /** A sample's time beside a reading at `at`: the time, with the date when it is another day. */
-export function sampleWhen(sample: number, at: number, ctx: Pick<ReadingContext, 'tz' | 'chart'>): string {
+export function sampleWhen(sample0: number, at0: number, ctx: Pick<ReadingContext, 'tz' | 'chart' | 'timeOf'>): string {
+    // (In a view, its places along x as their real times.)
+    const sample = realTime(sample0, ctx);
+    const at = realTime(at0, ctx);
     const day = (x: number) => formatShort(x, ctx.tz, 'date').slice(0, -9);
     // (Another day in the short form every box says a time in: "Thu 26 Nov 21:46:36".)
     return day(sample) === day(at) ? formatShort(sample, ctx.tz, 'none') : formatBoxTime(sample, ctx.tz, ctx.chart.start, true);
+}
+
+/** A place along a view's x as its real time (`ctx.timeOf`); on a chart of time, the time itself. */
+export function realTime(x: number, ctx: Pick<ReadingContext, 'timeOf'>): number {
+    return ctx.timeOf ? ctx.timeOf(x) ?? x : x;
 }
 
 /** A reading from aggregated history (between two averages too), not from the live values after it. */
@@ -115,7 +123,7 @@ export function gapText(d: PenData, i: number, look: PenLook, tz: string): strin
 }
 
 /** "Bad quality since <time>": from the first bad point of the run the reading is in. */
-export function badText(d: PenData | undefined, s: Sample, at: number, word: string, ctx: Pick<ReadingContext, 'tz' | 'chart'>): string {
+export function badText(d: PenData | undefined, s: Sample, at: number, word: string, ctx: Pick<ReadingContext, 'tz' | 'chart' | 'timeOf'>): string {
     if (!d) return word;
     const bad = (k: number) => d.v[k] === null || (d.q ? d.q[k] === BAD : false);
     let [i] = windowOf(d.t, s.t, s.t + 1);
@@ -125,7 +133,7 @@ export function badText(d: PenData | undefined, s: Sample, at: number, word: str
 }
 
 /** A reading in a gap: "nothing stored since <the last value before it>". */
-export function storedGapText(d: PenData | undefined, s: Sample, at: number, ctx: Pick<ReadingContext, 'tz' | 'chart'>): string {
+export function storedGapText(d: PenData | undefined, s: Sample, at: number, ctx: Pick<ReadingContext, 'tz' | 'chart' | 'timeOf'>): string {
     if (!d) return 'nothing stored';
     const i = indexAtOrBefore(d.t, s.t);
     // (The last stored value before the gap point, which is held for a while after it.)
@@ -215,7 +223,7 @@ export function sampleNote(p: RenderPen, t: number, ctx: ReadingContext): string
     const bucket = agg ? spanWords(Math.round(typicalStep(p.data) / 1000) * 1000) : '';
     // (In a view, a place along x said as its real time; a row a view only draws, held in from before a
     // capsule or on to its end, is no value stored there.)
-    const real = (x: number) => (ctx.timeOf ? ctx.timeOf(x) ?? x : x);
+    const real = (x: number) => realTime(x, ctx);
     const at = (x: number) => formatLong(real(x), ctx.tz);
     const what = (x: number, many: boolean) => real(x) > ctx.lastReadEnd && (ctx.liveData ?? ctx.chart.live)
         ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
@@ -288,7 +296,7 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
     // (A sparse pen read from a stored point near the trace: that point's own time.)
     const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${sampleWhen(s.t, t, ctx)}`, estimated && 'interpolated',
         average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
-        stored !== null && !pending && `stored ${formatShort(stored, ctx.tz, 'none').slice(0, 5)}`,
+        stored !== null && !pending && `stored ${formatShort(realTime(stored, ctx), ctx.tz, 'none').slice(0, 5)}`,
         heldSince !== undefined && !pending && `held from ${sampleWhen(heldSince, t, ctx)}`]);
     const color = p.discrete && s && s.v !== null ? themedCss(stateColor(s.v, p.states, STATE_PALETTE, p.stateColors)) : p.color;
     return { s, text: valueText + quality, muted: s === null || s.v === null || held, held, note: pending ? '' : sampleNote(p, t, ctx), color };
@@ -324,7 +332,7 @@ export function compareSample(p: RenderPen, cv: CompareCurve, t: number): Sample
  * A comparison in a box's tooltip: as the legend says it, and the time of the value shown ("1 week
  * earlier, 20 Nov 18:15"); of bars, the earlier bar's period ("1 week earlier, 20 Nov 08:00 to 09:00").
  */
-export function compareTitle(cv: CompareCurve, t: number, ctx: Pick<ReadingContext, 'tz' | 'chart'>): string {
+export function compareTitle(cv: CompareCurve, t: number, ctx: Pick<ReadingContext, 'tz' | 'chart' | 'timeOf'>): string {
     const k = cv.data.ends && cv.shift !== undefined ? barIndexAt(cv.data, t) : -1;
     if (k >= 0) {
         const shift = cv.shift!;
