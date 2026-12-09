@@ -1,5 +1,5 @@
 import { barSpecOf, canonical, defaultState, MAX_NOTES, MAX_OPEN_NOTES, MAX_PENS_IN_STATE, MAX_TIME, noteLimitRefusal, notesRefusal, penLimit, validColor, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
-    tagPath, viewPen, withinPenLimit } from '../chart/state';
+    keptView, tagPath, viewPen, withinPenLimit } from '../chart/state';
 import { resolveRange } from '../chart/timeRange';
 import { adaptChart, adaptNotice } from '../chart/timeModel';
 import { decodeState, encodeState } from '../chart/urlState';
@@ -141,11 +141,20 @@ describe('chart state', () => {
         expect(st.pens[1]).toMatchObject({ kind: 'cond', inputs: [{ pen: 'p1', name: 'Status' }], minMs: 60_000 });
         expect(st.pens[1].bridgeMs).toBeUndefined();
         expect(st.view).toEqual({ mode: 'chain', cond: 'k1', pick: { last: 5 } });
-        expect(normalizeState({ pens: [{ id: 'p1', path: '[x]A' }], view: { mode: 'chain', cond: 'p1' } }, 1e12).view).toBeUndefined();        // (Capsule colours by start: a colour each, anything else left out.)
+        expect(normalizeState({ pens: [{ id: 'p1', path: '[x]A' }], view: { mode: 'chain', cond: 'p1' } }, 1e12).view).toBeUndefined();
+    });
+
+    test('capsule colours by start: a colour each, anything else left out; kept without a view, never without a condition', () => {
         const pens = [{ id: 'p1', path: '[default]Pump/Status' }, { id: 'k1', kind: 'cond', expr: '{Status} = 1', inputs: [{ pen: 'p1', name: 'Status' }] }];
-        const colors = { '1000': '#ff0000', '2000': 'not a colour!', '__proto__': '#00ff00', 'x': '#0000ff' };
-        expect(normalizeState({ pens, view: { mode: 'capsule', cond: 'k1', colors } }, 1e12).view!.colors).toEqual({ '1000': '#ff0000' });
-        expect(normalizeState({ pens, view: { mode: 'capsule', cond: 'k1', colors: { x: '#fff' } } }, 1e12).view!.colors).toBeUndefined();
+        const capsuleColors = { '1000': '#ff0000', '2000': 'not a colour!', '__proto__': '#00ff00', 'x': '#0000ff', '1.5': '#00ffff' };
+        const st = normalizeState({ pens, capsuleColors }, 1e12);
+        expect(st.capsuleColors).toEqual({ '1000': '#ff0000' });
+        expect(st.view).toBeUndefined();
+        expect(normalizeState({ pens, capsuleColors: { x: '#fff' } }, 1e12).capsuleColors).toBeUndefined();
+        expect(normalizeState({ pens: [pens[0]], capsuleColors }, 1e12).capsuleColors).toBeUndefined();
+        // (Its condition removed, its colours go.)
+        expect(keptView({ ...st, pens: st.pens.slice(0, 1) }).capsuleColors).toBeUndefined();
+        expect(keptView(st).capsuleColors).toEqual({ '1000': '#ff0000' });
     });
 });
 

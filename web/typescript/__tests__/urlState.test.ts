@@ -12,6 +12,15 @@ describe('URL state', () => {
         }
     });
 
+    test('capsule colours travel in the link, and mark the chart changed', () => {
+        const base = normalizeState({ pens: [{ id: 'p1', path: '[default]Pump/Status' },
+            { id: 'k1', kind: 'cond', expr: '{Status} = 1', inputs: [{ pen: 'p1', name: 'Status' }] }] }, NOW);
+        const coloured = { ...base, capsuleColors: { '1000': '#123456' } };
+        const back = decodeState(encodeState(coloured), NOW);
+        expect(back.ok && back.state.capsuleColors).toEqual({ '1000': '#123456' });
+        expect(sameChart(base, coloured)).toBe(false);
+    });
+
     test('one plot picked by hand travels in the link, and only while not stacked', () => {
         const one = { ...defaultState(NOW), onePlot: true as const };
         const back = decodeState(encodeState(one), NOW);

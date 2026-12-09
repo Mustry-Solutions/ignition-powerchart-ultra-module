@@ -63,10 +63,11 @@ export function compareDash(c: { index: number; source?: string }): number[] {
 
 /**
  * The colours Capsule Time draws the older capsules in by default, newest first (the newest is
- * drawn in the pen's own colour): far apart, readable on light and dark, blue left out as the
- * colour a first pen has.
+ * drawn in each pen's own colour): as many as it shows at most (MAX_PICKED, less the newest), far
+ * apart, readable on light and dark, and none of them a pen's default colour (state.PALETTE).
  */
-export const CAPSULE_COLORS = ['#eb6834', '#1baf7a', '#6250d6', '#eda100', '#e34948', '#0e9aa7', '#e87ba4', '#8a6d3b', '#008300', '#64748b'];
+export const CAPSULE_COLORS = ['#d9480f', '#0c8599', '#9c36b5', '#b08900', '#c2255c', '#2b8a3e', '#5c7cfa', '#8a6d3b',
+    '#e8590c', '#15aabf', '#cc5de8', '#74b816', '#f06595', '#364fc7', '#a61e4d', '#087f5b', '#862e9c', '#495057', '#ff922b'];
 
 /** An older capsule's colour in Capsule Time: the one chosen for it, else the default for its age (0 the newest older one). */
 export function capsuleColor(age: number, chosen?: string): string {

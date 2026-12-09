@@ -2,10 +2,13 @@ import { layoutAxes } from '../chart/axes';
 import { CONDITION_GAP, CONDITION_ROW, geometry, TOP } from '../chart/layout';
 import type { RenderPen } from '../chart/options';
 import { PenData } from '../chart/series';
-import { ChartView } from '../chart/state';
+import { ChartView, MAX_CAPSULE_COLORS, PALETTE } from '../chart/state';
 import {
-    brushTimes, capsuleKey, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens, viewPlan, viewTraces
+    brushTimes, capsuleColorRows, capsuleKey, chosenColor, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens,
+    viewPlan, viewTraces, withCapsuleColor
 } from '../chart/viewData';
+import { CAPSULE_COLORS } from '../chart/compare';
+import { MAX_PICKED } from '../chart/conditions';
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 11, 8, 8, 0);
@@ -88,6 +91,12 @@ describe('the pens as a view draws them', () => {
         const e = clipTo(hourly(T0, T0 + 3 * H), T0 + 0.5 * H, T0 + 2 * H);
         expect(e.t[e.t.length - 1]).toBe(T0 + 2 * H);
         expect(e.v[e.v.length - 1]).toBe(1);
+        // (Aggregated: its band held the same way.)
+        const agg: PenData = { mode: 'agg', t: [T0, T0 + H, T0 + 2 * H], v: [1, 2, 9], min: [0, 1, 8], max: [2, 3, 10] };
+        const f = clipTo(agg, T0, T0 + 2 * H);
+        expect([f.t, f.v, f.min, f.max]).toEqual([[T0, T0 + H, T0 + 2 * H], [1, 2, 2], [0, 1, 1], [2, 3, 3]]);
+        // (A part whose only row is at its end keeps it: no value before it to hold.)
+        expect(clipTo({ mode: 'raw', t: [T0 + H], v: [5] }, T0, T0 + H).v).toEqual([5]);
     });
 
     test('parts joined with a gap where one ends', () => {
@@ -142,22 +151,55 @@ describe('the pens as a view draws them', () => {
         expect(c.condition!.row).toBeUndefined();
     });
 
-    test('Capsule Time: each capsule a solid line in a colour of its own, the same on every pen; one chosen kept, the newest\'s too', () => {
+    test('Capsule Time: each older capsule a solid line in a colour of its own, the same on every pen and none a pen\'s; one chosen kept', () => {
         const sPlan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
         const older = sPlan.windows.map((w) => w.color);
         expect(new Set(older).size).toBe(older.length);
-        expect(older.every((c) => c && c !== '#2a78d6')).toBe(true);
+        expect(older.every((c) => c && !PALETTE.includes(c))).toBe(true);
+        // (As many as a view shows, none twice, none a pen's default.)
+        expect(new Set(CAPSULE_COLORS).size).toBe(MAX_PICKED - 1);
+        expect(CAPSULE_COLORS.some((c) => PALETTE.includes(c))).toBe(false);
         const curves = sPlan.windows.map((w) => ({ key: w.key, label: w.label, tag: w.tag, shift: w.shift, index: w.index, source: 'capsule' as const,
             data: clipTo(hourly(w.range!.start - w.shift, w.range!.end - w.shift), w.range!.start, w.range!.end, w.shift) }));
         const [a, b] = viewPens([pen({ data: main.p1.data, compare: curves }), pen({ id: 'p2', color: '#eb6834', data: main.p1.data, compare: curves })], sPlan, main);
-        expect(a.color).toBe('#2a78d6');
+        expect([a.color, b.color]).toEqual(['#2a78d6', '#eb6834']);
         expect(a.compare!.map((c) => c.color)).toEqual(b.compare!.map((c) => c.color));
-        const chosen = viewPlan({ ...since, colors: { [String(T0)]: '#123456', [String(T0 + 8 * H)]: '#abcdef' } }, caps, NOW, 1000, 'UTC')!;
+        const chosen = viewPlan(since, caps, NOW, 1000, 'UTC', null, { [String(T0)]: '#123456' })!;
         const [c] = viewPens([pen({ data: main.p1.data, compare: curves })], chosen, main);
-        expect(c.color).toBe('#abcdef');
+        expect(c.color).toBe('#2a78d6');
         expect(c.compare!.find((x) => x.key === capsuleKey(T0))!.color).toBe('#123456');
         // (Chain View: one line in the pen's colour.)
         expect(viewPlan(chain, caps, NOW, 1000, 'UTC')!.windows.every((w) => w.color === undefined)).toBe(true);
+    });
+
+    test('the Pens tab\'s colours: each older capsule\'s and whether chosen, the newest the pens\' own; none in Chain View', () => {
+        const plan = viewPlan(since, caps, NOW, 1000, 'UTC', null, { [String(T0)]: '#123456' })!;
+        const rows = capsuleColorRows(plan, { [String(T0)]: '#123456' });
+        expect(rows.get(T0)).toEqual({ color: '#123456', chosen: true });
+        expect(rows.get(T0 + 5 * H)).toEqual({ color: plan.windows[1].color, chosen: false });
+        expect(rows.get(T0 + 8 * H)).toEqual({ chosen: false, own: true });
+        expect(capsuleColorRows(viewPlan(chain, caps, NOW, 1000, 'UTC')!, undefined).size).toBe(0);
+    });
+
+    test('a chosen colour is found again while its start moves within what it is known to; set and reset by one key', () => {
+        const rough = { start: T0 + 600_000.5, end: T0 + 2 * H, rough: 900_000 };
+        expect(chosenColor({ [String(T0)]: '#123456' }, rough)).toBe('#123456');
+        expect(chosenColor({ [String(T0)]: '#123456' }, { start: T0 + 1000, end: T0 + H })).toBeUndefined();
+        // (Set under its start in whole ms, an older key of it replaced; null takes it away.)
+        const set = withCapsuleColor({ [String(T0)]: '#123456', '5': '#000000' }, rough, '#abcdef', [rough])!;
+        expect(set).toEqual({ '5': '#000000', [String(Math.round(rough.start))]: '#abcdef' });
+        expect(withCapsuleColor(set, rough, null, [rough])).toEqual({ '5': '#000000' });
+        expect(withCapsuleColor({ [String(T0)]: '#123456' }, caps[0], null, caps)).toBeUndefined();
+        // (Past what a chart keeps, only those of the capsules shown.)
+        const many: Record<string, string> = {};
+        for (let i = 0; i < MAX_CAPSULE_COLORS; i++) many[String(i)] = '#111111';
+        expect(Object.keys(withCapsuleColor(many, caps[1], '#222222', caps)!)).toEqual([String(T0 + 5 * H)]);
+    });
+
+    test('a plot width that changes moves no capsule along Chain View\'s x, so their reads stay', () => {
+        const a = viewPlan(chain, caps, NOW, 1000, 'UTC')!;
+        const b = viewPlan(chain, caps, NOW, 1371, 'UTC')!;
+        expect(b.windows.map((w) => [w.key, w.shift, w.range])).toEqual(a.windows.map((w) => [w.key, w.shift, w.range]));
     });
 });
 

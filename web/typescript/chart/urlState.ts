@@ -105,6 +105,7 @@ export function compact(state: ChartState): Record<string, unknown> {
     if (state.brushColumns?.length) out.brushColumns = state.brushColumns;
     if (state.notes.length) out.notes = state.notes;
     if (state.view) out.view = state.view;
+    if (state.capsuleColors) out.capsuleColors = state.capsuleColors;
     return out;
 }
 

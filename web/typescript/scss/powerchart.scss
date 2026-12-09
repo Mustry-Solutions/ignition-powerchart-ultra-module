@@ -1613,6 +1613,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         &::-webkit-color-swatch-wrapper { padding: 0; }
         &::-webkit-color-swatch { border: none; border-radius: 3px; }
         &::-moz-color-swatch { border: none; border-radius: 3px; } } }
+.pcu-capsules__own { display: inline-block; width: 18px; height: 18px; border: 1px solid var(--pcu-line); border-radius: 4px; }
 .pcu-capsules__reset { width: 18px; height: 18px; font-size: 12px; line-height: 1; }
 
 // (Beside View: the condition view that is on, and its ✕.)

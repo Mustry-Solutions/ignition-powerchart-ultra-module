@@ -86,8 +86,10 @@ export interface SidePanelProps {
     onView?(mode: ChartView['mode'], cond: string): void;
     /** The capsules a view shows: the last few, or those ticked. */
     onPick?(pick: CapsulePick): void;
-    /** Capsule Time: the colour each capsule shown is drawn in, by its start, and whether it was chosen. */
-    capsuleColors?: Map<number, { color: string; chosen: boolean }>;
+    /** Capsule Time: the colour each capsule shown is drawn in, by its start, whether it was chosen, or the pens' own (the newest). */
+    capsuleColors?: Map<number, { color?: string; chosen: boolean; own?: true }>;
+    /** The colours of the pens a view draws: the newest capsule's, in Capsule Time. */
+    penColors?: string[];
     /** Capsule Time: a colour chosen for a capsule (null: back to its default). */
     onCapsuleColor?(start: number, color: string | null): void;
     /** Opens a pen's settings. */
@@ -326,7 +328,18 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     private renderCapsuleColor(c: Capsule) {
         const p = this.props;
         const col = p.view?.mode === 'capsule' ? p.capsuleColors?.get(c.start) : undefined;
-        if (!col || !p.onCapsuleColor) return p.view?.mode === 'capsule' ? <span className="pcu-capsules__color" /> : null;
+        if (col?.own) {
+            // (The newest: each pen's own colour, which the pen's swatch above changes.)
+            const pens = (p.penColors ?? []).slice(0, 4);
+            const fill = pens.length > 1 ? `linear-gradient(90deg, ${pens.map((x, i) => `${x} ${(i * 100) / pens.length}% ${((i + 1) * 100) / pens.length}%`).join(', ')})` : pens[0];
+            return (
+                <span className="pcu-capsules__color">
+                    <span className="pcu-capsules__own" style={{ background: fill }} data-testid="pcu-capsule-own"
+                        title="The newest period is drawn in each pen's own colour: change it with the pen's swatch" />
+                </span>
+            );
+        }
+        if (!col?.color || !p.onCapsuleColor) return p.view?.mode === 'capsule' ? <span className="pcu-capsules__color" /> : null;
         const when = formatLong(c.start, p.tz);
         return (
             <span className="pcu-capsules__color">

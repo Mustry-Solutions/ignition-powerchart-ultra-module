@@ -1,4 +1,4 @@
-import { chainScale, CUT_PX, cutText, scaleTicks, scaleTimeText, sinceScale, timeNear, xNear } from '../chart/timeScale';
+import { chainScale, CUT_SHARE, cutText, scaleTicks, scaleTimeText, sinceScale, timeNear, xNear } from '../chart/timeScale';
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 11, 8, 8, 0);
@@ -12,12 +12,9 @@ describe('Chain View\'s scale', () => {
         expect(s.segments.map((g) => g.x0)).toEqual([T0, T0 + 2 * H + s.cuts[0].x1 - s.cuts[0].x0]);
         expect(s.cuts).toHaveLength(1);
         expect(s.cuts[0].ms).toBe(3 * H);
-        // (A narrow band across the plot: CUT_PX of 1000 px.)
-        const px = ((s.cuts[0].x1 - s.cuts[0].x0) / (s.max - s.min)) * 1000;
-        expect(px).toBeCloseTo(CUT_PX, 0);
-        // (Wider plots, the same few pixels.)
-        const wide = chainScale(caps, T0 + 10 * H, 2000);
-        expect(((wide.cuts[0].x1 - wide.cuts[0].x0) / (wide.max - wide.min)) * 2000).toBeCloseTo(CUT_PX, 0);
+        // (A narrow band: a small share of the capsules' own time, about 14 px across 1,400.)
+        expect(s.cuts[0].x1 - s.cuts[0].x0).toBe(Math.round(3 * H * CUT_SHARE));
+        expect(((s.cuts[0].x1 - s.cuts[0].x0) / (s.max - s.min)) * 1400).toBeLessThan(15);
         expect(cutText(s.cuts[0].ms)).toBe('3 h cut');
         expect(s.max).toBe(s.segments[1].x0 + H);
     });

@@ -35,11 +35,9 @@ export interface ChartView {
     cond: string;
     /** Which of its capsules are shown. */
     pick: CapsulePick;
-    /** Capsule Time: a colour chosen for a capsule, by its start (ms, as text); the others keep their default. */
-    colors?: Record<string, string>;
 }
 
-/** Most capsule colours a view keeps. */
+/** Most capsule colours a chart keeps. */
 export const MAX_CAPSULE_COLORS = 50;
 export type AxisSide = 'auto' | 'left' | 'right';
 export type LineMode = 'linear' | 'step';
@@ -190,6 +188,11 @@ export interface ChartState {
     notes: Note[];
     /** Chain View or Capsule Time of a condition on the chart; absent: the time as it runs. */
     view?: ChartView;
+    /**
+     * Capsule Time: a colour chosen for a condition's capsule, by its start (whole ms, as text); the
+     * others keep their default. Kept while the view is off, and only while the chart has a condition.
+     */
+    capsuleColors?: Record<string, string>;
 }
 
 /** The statistics the brush table can show, in its order (chart/brushStats.ts says them). */
@@ -359,10 +362,13 @@ export function withinPenLimit(state: ChartState, max: number): { state: ChartSt
     return { state: keptView({ ...state, pens: state.pens.slice(0, max) }), leftOut: state.pens.length - max };
 }
 
-/** The chart with its view of a condition only while that condition is one of its pens (else no view). */
+/** The chart with its view of a condition only while that condition is one of its pens (else no view), and capsule colours only with a condition. */
 export function keptView(state: ChartState): ChartState {
     const v = state.view;
-    return v && !state.pens.some((p) => p.id === v.cond && p.kind === 'cond') ? { ...state, view: undefined } : state;
+    let out = v && !state.pens.some((p) => p.id === v.cond && p.kind === 'cond') ? { ...state, view: undefined } : state;
+    // (Capsule colours only while there is a condition to colour.)
+    if (out.capsuleColors && !out.pens.some((p) => p.kind === 'cond')) out = { ...out, capsuleColors: undefined };
+    return out;
 }
 
 /** What a chart cut to the pen limit says: how many pens it had, and that the first are shown. */
@@ -568,9 +574,7 @@ export function inputNames(pens: Pick<PenState, 'kind' | 'path' | 'ref' | 'name'
 function viewOf(raw: unknown, pens: PenState[]): ChartView | undefined {
     if (!isObj(raw) || (raw.mode !== 'chain' && raw.mode !== 'capsule') || typeof raw.cond !== 'string') return undefined;
     const cond = pens.find((p) => p.id === raw.cond && p.kind === 'cond');
-    if (!cond) return undefined;
-    const colors = capsuleColorsOf(raw.colors);
-    return { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick), ...(colors ? { colors } : {}) };
+    return cond ? { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick) } : undefined;
 }
 
 /** Capsule colours as kept: a start in ms (as text) to a colour, at most MAX_CAPSULE_COLORS; else none. */
@@ -580,7 +584,7 @@ function capsuleColorsOf(raw: unknown): Record<string, string> | undefined {
     let n = 0;
     for (const [k, v] of Object.entries(raw)) {
         const c = validColor(v);
-        if (!c || !/^-?\d{1,16}$/.test(k) || n >= MAX_CAPSULE_COLORS) continue;
+        if (!c || !/^-?\d{1,16}$/.test(k) || Math.abs(Number(k)) >= MAX_TIME || n >= MAX_CAPSULE_COLORS) continue;
         out[String(Number(k))] = c;
         n++;
     }
@@ -745,6 +749,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         }
     }
     const view = viewOf(raw.view, pens);
+    const capsuleColors = pens.some((p) => p.kind === 'cond') ? capsuleColorsOf(raw.capsuleColors) : undefined;
     const compare: CompareOffset | null = raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null;
     const shifts = compareShiftsOf(raw.compareShifts, MAX_COMPARISONS - (compare ? 1 : 0));
     return {
@@ -770,7 +775,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         ...(brushesOf(raw.brushes).length ? { brushes: brushesOf(raw.brushes) } : {}),
         ...(statColumnsOf(raw.brushColumns) ? { brushColumns: statColumnsOf(raw.brushColumns)! } : {}),
         notes,
-        ...(view ? { view } : {})
+        ...(view ? { view } : {}),
+        ...(capsuleColors ? { capsuleColors } : {})
     };
 }
 

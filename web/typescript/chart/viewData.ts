@@ -10,7 +10,7 @@ import { Capsule, pickedCapsules } from './conditions';
 import { capsuleColor, CompareCurve, Comparison, shiftForward } from './compare';
 import type { AlarmEvent, RenderPen } from './options';
 import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
-import { Brush, ChartView, Note } from './state';
+import { Brush, ChartView, MAX_CAPSULE_COLORS, Note } from './state';
 import { capsuleStartLabel, chainScale, Segment, sinceScale, TimeScale, timeNear, xNear } from './timeScale';
 
 /** Narrowest and widest a capsule's read is sized for, px. */
@@ -41,10 +41,10 @@ export const capsuleKey = (start: number) => `cap:${start}`;
  * width, or the part of it a zoom shows. Null when the condition has no capsule to show.
  */
 export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth: number, tz: string,
-    shown?: ViewWindow | null): ViewPlan | null {
+    shown?: ViewWindow | null, colors?: Record<string, string>): ViewPlan | null {
     const caps = pickedCapsules(all, view.pick);
     if (!caps.length) return null;
-    const scale = view.mode === 'chain' ? chainScale(caps, now, plotWidth) : sinceScale(caps, now);
+    const scale = view.mode === 'chain' ? chainScale(caps, now) : sinceScale(caps, now);
     const span = shown ? Math.max(1, shown.x1 - shown.x0) : Math.max(1, scale.max - scale.min);
     const windows: Comparison[] = [];
     const n = scale.segments.length;
@@ -59,7 +59,7 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
         const age = view.mode === 'capsule' ? Math.max(0, n - 2 - k) : 0;
         windows.push({ key: capsuleKey(seg.start), shift: x0 - seg.start, label, tag: label, index: age, source: 'capsule',
             range: { start: x0, end: x0 + dur }, width,
-            ...(view.mode === 'capsule' ? { color: capsuleColor(age, view.colors?.[String(seg.start)]) } : {}) });
+            ...(view.mode === 'capsule' ? { color: capsuleColor(age, chosenColor(colors, caps[k])) } : {}) });
     });
     return { view, scale, caps, windows };
 }
@@ -73,6 +73,59 @@ export function headWindows(plan: ViewPlan): Comparison[] {
     const segs = plan.scale.segments;
     const newest = segs.length ? capsuleKey(segs[segs.length - 1].start) : null;
     return plan.windows.filter((w) => w.key !== newest).sort((a, b) => a.index - b.index);
+}
+
+/** The key a capsule's chosen colour is kept under: its start in whole ms. */
+const colorKey = (start: number) => String(Math.round(start));
+
+/**
+ * The colour chosen for a capsule, if any: kept by its start, found again while that start moves
+ * within what it is known to (`rough`, an edge read from an aggregated slice), as its pick is.
+ */
+export function chosenColor(colors: Record<string, string> | undefined, cap: Capsule): string | undefined {
+    if (!colors) return undefined;
+    const exact = colors[colorKey(cap.start)];
+    if (exact) return exact;
+    const near = (cap.rough ?? 0) + 1;
+    const k = Object.keys(colors).find((x) => Math.abs(Number(x) - cap.start) <= near);
+    return k === undefined ? undefined : colors[k];
+}
+
+/**
+ * What the Pens tab's list says of each capsule's colour in Capsule Time, by its start: an older
+ * one's colour and whether it was chosen; the newest drawn in each pen's own colour (`own`), which
+ * the pen's own swatch changes. None in Chain View, which draws each pen in its colour.
+ */
+export function capsuleColorRows(plan: ViewPlan, colors: Record<string, string> | undefined): Map<number, { color?: string; chosen: boolean; own?: true }> {
+    const out = new Map<number, { color?: string; chosen: boolean; own?: true }>();
+    if (plan.view.mode !== 'capsule') return out;
+    const n = plan.caps.length;
+    plan.caps.forEach((c, k) => {
+        if (k === n - 1) {
+            out.set(c.start, { chosen: false, own: true });
+            return;
+        }
+        const chosen = chosenColor(colors, c);
+        out.set(c.start, { color: plan.windows.find((w) => w.key === capsuleKey(c.start))?.color ?? capsuleColor(n - 2 - k, chosen), chosen: !!chosen });
+    });
+    return out;
+}
+
+/**
+ * The chart's capsule colours with one capsule's set (`color`) or back to its default (null), any
+ * other key it was kept under taken away; past MAX_CAPSULE_COLORS, only those of the capsules
+ * `shown`. Undefined when none is left.
+ */
+export function withCapsuleColor(colors: Record<string, string> | undefined, cap: Capsule, color: string | null,
+    shown: Capsule[]): Record<string, string> | undefined {
+    const near = (cap.rough ?? 0) + 1;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(colors ?? {})) if (Math.abs(Number(k) - cap.start) > near) out[k] = v;
+    if (color) out[colorKey(cap.start)] = color;
+    if (Object.keys(out).length > MAX_CAPSULE_COLORS) {
+        for (const k of Object.keys(out)) if (!shown.some((c) => Math.abs(Number(k) - c.start) <= (c.rough ?? 0) + 1)) delete out[k];
+    }
+    return Object.keys(out).length ? out : undefined;
 }
 
 /** A view window within the scale, at least a second wide; null for all of it. */
@@ -216,11 +269,9 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
             const d = ownPart(seg);
             const c = curves.get(capsuleKey(seg.start));
             const w = plan.windows.find((x) => x.key === capsuleKey(seg.start));
-            if (d && c) older.push({ ...c, index: age, data: d, color: w?.color ?? capsuleColor(age, view.colors?.[String(seg.start)]) });
+            if (d && c) older.push({ ...c, index: age, data: d, color: w?.color });
         }
-        // (The newest in the pen's own colour, unless one was chosen for it.)
-        const own = view.colors?.[String(newest.start)];
-        return { ...p, ...(own ? { color: own } : {}), data, compare: older.length ? older : undefined };
+        return { ...p, data, compare: older.length ? older : undefined };
     });
 }
 
