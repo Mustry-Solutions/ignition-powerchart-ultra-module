@@ -47,6 +47,10 @@ describe('the expression language (Ignition\'s, with trend functions)', () => {
         const pick = (ref: string) => (ref === 'Lab' ? lab : ref === 'None' ? none : a);
         expect(calculate('coalesce({Lab}, {Online})', pick).v[0]).toBe(a.v[0]);
         expect(calculate('coalesce({None}, {Online})', pick).v).toEqual(a.v);
+        // (isNull is sure of its answer: good where the value it tests is bad or a gap.)
+        const lab: PenData = { mode: 'raw', t: [0, 1000, 2000, 3000], v: [5, 0, null, 7], q: [192, BAD, GAP, 192] };
+        const n = calculate('isNull({Lab})', () => lab);
+        expect([n.v, n.q]).toEqual([[0, 1, 1, 0], [192, 192, 192, 192]]);
         // (Once it has a value, a gap of the fallback before the other starts is a gap.)
         const online: PenData = { mode: 'raw', t: [0, 500, 3000], v: [1, null, 3] };
         const late: PenData = { mode: 'raw', t: [2000], v: [9] };

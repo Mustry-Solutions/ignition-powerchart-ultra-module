@@ -155,6 +155,10 @@ describe('chart state', () => {
         expect(swap.pens[2].expr).toBe(`{${i1.name}} - {${i2.name}}`);
         expect([i1.pen, i2.pen]).toEqual(['p1', 'p2']);
         expect(i1.name).not.toBe(i2.name);
+        // (One pen spelt two ways: one input, both renamed.)
+        const both = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow' }, { id: 'c1', kind: 'calc', expr: '{p1} + {#p1}' }] }, 1e12);
+        expect(both.pens[1].inputs).toEqual([{ pen: 'p1', name: 'Flow' }]);
+        expect(both.pens[1].expr).toBe('{Flow} + {Flow}');
         const two = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow' }, { id: 'p2', path: '[x]B/Flow' },
             { id: 'c1', kind: 'calc', expr: '{Flow} * 2' }] }, 1e12);
         expect(two.pens[2].inputs).toBeUndefined();

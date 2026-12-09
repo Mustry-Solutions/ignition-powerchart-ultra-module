@@ -486,7 +486,7 @@ const MONOTONE: Record<string, (x: number) => number> = {
 function call(fn: string, args: Cell[], banded: boolean): Cell {
     const q = args.reduce((m, c) => Math.max(m, c.q), GOOD);
     const num = (c: Cell): number | null => (isNum(c.v) ? c.v : typeof c.v === 'string' && c.v.trim() !== '' && Number.isFinite(Number(c.v)) ? Number(c.v) : null);
-    const exact = (v: Scalar): Cell => (banded && isNum(v) ? { v, q, lo: v, hi: v } : { v, q });
+    const exact = (v: Scalar, sure = q): Cell => (banded && isNum(v) ? { v, q: sure, lo: v, hi: v } : { v, q: sure });
     switch (fn) {
         case 'if': {
             const c = args[0];
@@ -509,8 +509,9 @@ function call(fn: string, args: Cell[], banded: boolean): Cell {
             const first = args.find((c) => c.v !== null);
             return first ? { ...first } : { v: null, q };
         }
+        // (Whether a value is missing is known for sure: good, whatever the quality of what it tests.)
         case 'isnull':
-            return exact(args[0].v === null ? 1 : 0);
+            return exact(args[0].v === null ? 1 : 0, GOOD);
         case 'min':
         case 'max': {
             const xs = args.map(num);

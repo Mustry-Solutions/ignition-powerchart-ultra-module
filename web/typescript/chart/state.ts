@@ -752,19 +752,21 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                     const named = pens.filter((x) => x !== p && legacyName(x)?.toLowerCase() === ref.trim().toLowerCase());
                     if (named.length === 1) id = named[0].id;
                 }
-                if (ids.has(id) && !found.some((f) => f.id === id)) found.push({ ref, id });
+                if (ids.has(id) && !found.some((f) => f.ref === ref)) found.push({ ref, id });
             }
+            // (One pen spelt two ways, {p1} and {#p1}: one input, both references renamed to it.)
+            const pensOf = [...new Set(found.map((f) => f.id))];
             // (In one pass: a name given to one reference is never taken for another's.)
             const named = (names: string[]) => expr.replace(/\{([^{}]*)\}/g, (all, r: string) => {
-                const k = found.findIndex((f) => f.ref === r.trim());
-                return k >= 0 ? `{${names[k]}}` : all;
+                const f = found.find((x) => x.ref === r.trim());
+                return f ? `{${names[pensOf.indexOf(f.id)]}}` : all;
             });
-            let names = inputNames(found.map((f) => pens.find((x) => x.id === f.id)!));
+            let names = inputNames(pensOf.map((id) => pens.find((x) => x.id === id)!));
             // (Tag names longer than the ids they replace can take it past what an expression may hold:
             // short names then, which the editor can rename.)
-            if (named(names).length > MAX_EXPR) names = found.map((_, k) => `In${k + 1}`);
+            if (named(names).length > MAX_EXPR) names = pensOf.map((_, k) => `In${k + 1}`);
             expr = named(names);
-            found.forEach((f, k) => inputs.push({ pen: f.id, name: names[k] }));
+            pensOf.forEach((id, k) => inputs.push({ pen: id, name: names[k] }));
             if (inputs.length) {
                 p.inputs = inputs;
                 p.expr = expr;
