@@ -43,7 +43,7 @@ import {
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
 import { sameInAddress } from '../chart/urlState';
 import { ChartCanvas, DragTool, NoteFlag } from './ChartCanvas';
-import { BrushPen, brushGroups, heldSpan, snapBrush, withBrush } from '../chart/brushStats';
+import { BrushPen, brushGroups, heldSpan, shownColumns, snapBrush, StatKey, withBrush } from '../chart/brushStats';
 import { BrushReadout, BrushTable } from './BrushTable';
 import { noteFlags } from '../chart/flags';
 import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
@@ -210,6 +210,8 @@ interface State {
     brushPin?: number;
     /** On a phone with traces and brushes both, which the legend's place shows: the one added last. */
     phoneShows?: 'trace' | 'brush';
+    /** The brush table's height while its border is dragged (then kept per chart, brushTableHeight). */
+    brushDrag?: number;
     /** The component's own size and its plot area's (the legend's width and rows follow them). */
     rootSize: { w: number; h: number };
     areaSize: { w: number; h: number };
@@ -521,6 +523,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w || was.liveDelivery !== p.liveDelivery) {
             this.syncLive();
+        }
+        // (The brush table went while its border was dragged: no height is held for it.)
+        if (this.state.brushDrag !== undefined && !this.state.chart.brushes?.length) this.setState({ brushDrag: undefined });
+        // (An unsaved chart saved: its table keeps the height it had, unless the saved chart has one.)
+        const savedNow = this.state.saved?.id;
+        if (!prevState.saved && savedNow) {
+            const was = this.brushHeightKey(null);
+            const height = this.brushTableHeightAt(was);
+            const key = this.brushHeightKey(savedNow);
+            if (height !== null && this.brushTableHeightAt(key) === null) this.storeBrushHeight(key, height);
         }
         if (prevState.saved !== this.state.saved) {
             this.output.schedule();
@@ -1230,7 +1242,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             : 'It opens this page; another chart on this page keeps this chart\'s urlKey, so the link does not carry this chart.')
             : !s.saved ? 'It opens this chart as it is now, without saving it.'
             : sameInAddress(s.chart, s.saved.state) ? `It opens "${s.saved.title}" for whoever may open it.`
-                : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" with your x-traces and range brushes.`
+                : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" with your x-traces, range brushes and their columns.`
                 : `It opens "${s.saved.title}" with your unsaved changes on top.`;
         try {
             await navigator.clipboard.writeText(link);
@@ -1644,6 +1656,69 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ chart: rest, brushPin: undefined });
     };
 
+    /** The brush table's columns picked (empty: back to the view's). */
+    private onBrushColumns = (keys: StatKey[]) => {
+        const { brushColumns, ...rest } = this.state.chart;
+        void brushColumns;
+        this.setState({ chart: keys.length ? { ...rest, brushColumns: keys } : rest });
+    };
+
+    /**
+     * Where the brush table's height is kept for this chart, in this browser: by its saved chart,
+     * else by the view and the component's place in it (an unsaved chart there). Not in the
+     * address: a link opens the table at the recipient's height.
+     */
+    private brushHeightKey(savedId: string | null | undefined = this.state.saved?.id): string {
+        if (savedId) return `pcu.brushTable:chart:${savedId}`;
+        const store = this.props.store as { view?: { resourcePath?: string; mountPath?: string }; addressPath?: number[] } | undefined;
+        const place = `${store?.view?.resourcePath ?? ''}|${store?.view?.mountPath ?? ''}|${(store?.addressPath ?? []).join('.')}`;
+        return `pcu.brushTable:view:${place}|${this.props.props.urlKey}`;
+    }
+
+    /** The heights read from storage, by key (read once: render runs on every hover frame). */
+    private brushHeights = new Map<string, number | null>();
+
+    private brushTableHeight(): number | null {
+        return this.state.brushDrag ?? this.brushTableHeightAt(this.brushHeightKey());
+    }
+
+    private brushTableHeightAt(key: string): number | null {
+        if (!this.brushHeights.has(key)) {
+            let h: number | null = null;
+            try {
+                const v = Number(window.localStorage.getItem(key));
+                h = Number.isFinite(v) && v > 0 ? v : null;
+            } catch {
+                // (No storage, a private window: the table's own height.)
+            }
+            this.brushHeights.set(key, h);
+        }
+        return this.brushHeights.get(key) ?? null;
+    }
+
+    private storeBrushHeight(key: string, height: number | null) {
+        this.brushHeights.set(key, height);
+        try {
+            if (height === null) window.localStorage.removeItem(key);
+            else window.localStorage.setItem(key, String(height));
+        } catch {
+            // (No storage: the height holds while the page is open.)
+        }
+    }
+
+    /**
+     * The brush table's border dragged: `done` false while it moves (null: the drag was cancelled,
+     * nothing kept); true once it ends, kept for the chart (null: the table's own height again).
+     */
+    private onBrushHeight = (height: number | null, done: boolean) => {
+        if (!done) {
+            this.setState({ brushDrag: height ?? undefined });
+            return;
+        }
+        this.storeBrushHeight(this.brushHeightKey(), height);
+        this.setState({ brushDrag: undefined });
+    };
+
     /** Zooms to a brush with a tenth of its length on each side, so its edges show (and its data is read). */
     private onShowBrush = (index: number) => {
         const b = this.state.chart.brushes?.[index];
@@ -1667,7 +1742,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
-        return brushGroups({ brushes: chart.brushes ?? [], pens: list, held: heldSpan(this.state.loaded, chart, now), now, tz: this.tz, ref: chart.start });
+        return brushGroups({ brushes: chart.brushes ?? [], columns: shownColumns(chart.brushColumns, this.props.props.brushColumns), pens: list, held: heldSpan(this.state.loaded, chart, now), now, tz: this.tz, ref: chart.start });
     }
 
     private canNote(): boolean {
@@ -2440,8 +2515,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             {!takeover && toast}
                         </div>
                         {groups.length > 0 && !phone && (
-                            <BrushTable groups={groups} maxHeight={Math.max(96, Math.round((s.areaSize.h || s.size.h) * 0.4))}
-                                onRemove={this.onRemoveBrush} onClear={this.onClearBrushes} onShow={this.onShowBrush} />
+                            (() => {
+                                // (At most about a third of the component's height unless dragged, the rest
+                                // scrolling, as Ignition's Power Chart has it; dragged, the chart keeps 120 px.)
+                                // (The plot area holds the legend and a note strip too; the canvas keeps its 160 px.)
+                                const areaH = s.areaSize.h || s.size.h;
+                                const maxDrag = Math.max(64, areaH - 160 - this.legendH - (s.noteMode ? 40 : 0));
+                                const maxHeight = Math.max(64, Math.min(maxDrag, Math.round((s.rootSize.h || areaH) / 3)));
+                                const chosen = this.brushTableHeight();
+                                return <BrushTable groups={groups} columns={shownColumns(chart.brushColumns, p.brushColumns)}
+                                    onColumns={this.onBrushColumns} height={chosen === null ? null : Math.max(64, Math.min(maxDrag, chosen))}
+                                    maxHeight={maxHeight} minHeight={64} maxDrag={maxDrag} onHeight={this.onBrushHeight}
+                                    onRemove={this.onRemoveBrush} onClear={this.onClearBrushes} onShow={this.onShowBrush} />;
+                            })()
                         )}
                         {(() => {
                             // On a phone a pinned trace's values, or a range brush's statistics (the one added
@@ -2449,7 +2535,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             const readout = phone ? this.renderReadout(pens) : null;
                             if (phone && groups.length && (!readout || s.phoneShows !== 'trace')) {
                                 const index = Math.min(groups.length - 1, s.brushPin ?? groups.length - 1);
-                                return <BrushReadout groups={groups} index={index} onRemove={this.onRemoveBrush} onClear={this.onClearBrushes}
+                                return <BrushReadout groups={groups} columns={shownColumns(chart.brushColumns, p.brushColumns)} index={index} onRemove={this.onRemoveBrush} onClear={this.onClearBrushes}
                                     onShow={this.onShowBrush}
                                     height={this.legendH > 0 ? Math.max(140, this.legendH) : Math.round((s.areaSize.h || s.size.h) * 0.42)}
                                     onStep={(d) => this.setState({ brushPin: (index + d + groups.length) % groups.length })} />;

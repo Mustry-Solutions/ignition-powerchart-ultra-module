@@ -1,6 +1,6 @@
-import { BrushPen, brushGroups, brushHeld, heldPart, brushLength, brushWords, heldSpan, snapBrush, spanStats, statText, withBrush, aggregatedWords } from '../chart/brushStats';
+import { BrushPen, brushGroups, brushHeld, heldPart, ofValues, shownColumns, DEFAULT_STAT_COLUMNS, STAT_COLUMNS, brushLength, brushWords, heldSpan, snapBrush, spanStats, statText, withBrush, aggregatedWords } from '../chart/brushStats';
 import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
-import { normalizeState, MAX_BRUSHES } from '../chart/state';
+import { normalizeState, MAX_BRUSHES, statColumnsOf, STAT_KEYS } from '../chart/state';
 import { compact, sameInAddress } from '../chart/urlState';
 import { sameChart, defaultState } from '../chart/state';
 
@@ -214,12 +214,17 @@ describe('brushGroups', () => {
                 compare: [{ label: '1 day earlier', color: '#99c', data: raw([T0], [7]) }] })] });
         expect(groups.map((g) => [g.index, g.words, g.length])).toEqual([[0, 'Thu 26 Nov 08:00 to 08:10', '10 min'], [1, 'Thu 26 Nov 08:20 to 08:30', '10 min']]);
         const [row, cmp] = groups[0].rows;
-        expect(row.cells).toEqual({ min: '1.0', max: '3.0', avg: '2.0', delta: '+2.0', first: '1.0', last: '3.0' });
+        // (Of the values stored inside, 1 and 3: their median, sum, standard deviation and mean ± 3σ.)
+        expect(row.cells).toEqual({ min: '1.0', max: '3.0', avg: '2.0', delta: '+2.0', first: '1.0', last: '3.0',
+            median: '2.0', sum: '4.0', stddev: '1.4', lcl: '-2.2', ucl: '6.2' });
         expect(row.unit).toBe('m³/h');
         expect(row.flags).toEqual([]);
         expect(cmp).toMatchObject({ id: 'p1:0', name: '1 day earlier', compare: true });
         expect(cmp.cells.avg).toBe('7.0');
         expect(cmp.cells.delta).toBe('0.0');
+        // A comparison's row has the values' statistics too: one value, no spread, and why.
+        expect([cmp.cells.median, cmp.cells.sum, cmp.cells.stddev, cmp.cells.ucl]).toEqual(['7.0', '7.0', '', '']);
+        expect(cmp.tips?.stddev).toMatch(/One value/);
     });
 
     test('aggregated data says how it was made; a brush outside the data held has no rows', () => {
@@ -238,7 +243,8 @@ describe('brushGroups', () => {
             pen({ id: 'none', data: raw([], []) }),
             pen({ id: 'bad', data: raw([T0 - M], [null], [BAD]) }),
             pen({ id: 'err', error: 'No such tag.' })] });
-        expect(g.rows[0].cells).toMatchObject({ first: 'Stopped', last: 'Running', delta: '1 change', min: '', avg: '' });
+        expect(g.rows[0].cells).toMatchObject({ first: 'Stopped', last: 'Running', delta: '1 change', min: '', avg: '', median: '' });
+        expect(g.rows[0].tips?.median).toMatch(/First, Last and Delta/);
         expect(g.rows[1].message).toBe('Shown as bars per period: hover a bar for its value');
         expect(g.rows[2].message).toBe('No data in the brush');
         expect(g.rows[3].message).toBe('Bad quality in the whole brush');
@@ -318,4 +324,71 @@ describe('brushes at the edges of the data held', () => {
         expect(g.rows[0].cells.first).toBe('2.0');
         expect(g.rows[0].flags).toEqual([]);
     });
+});
+
+describe('the statistics of the values stored', () => {
+    test('median, sum, standard deviation of a sample, and the control limits at the mean ± 3σ', () => {
+        const s = ofValues([2, 4, 4, 4, 5, 5, 7, 9]);
+        expect(s.median).toBe(4.5);
+        expect(s.sum).toBe(40);
+        // Mean 5, squares 32 over 7.
+        expect(s.stddev).toBeCloseTo(Math.sqrt(32 / 7));
+        expect(s.ucl).toBeCloseTo(5 + 3 * Math.sqrt(32 / 7));
+        expect(s.lcl).toBeCloseTo(5 - 3 * Math.sqrt(32 / 7));
+        expect(ofValues([3, 1, 2]).median).toBe(2);
+        // One value: no spread, so no limits.
+        expect(ofValues([7])).toEqual({ median: 7, sum: 7, stddev: null, ucl: null, lcl: null });
+        expect(ofValues([])).toEqual({ median: null, sum: null, stddev: null, ucl: null, lcl: null });
+    });
+
+    test('only values stored inside the span count, bad ones and gaps left out', () => {
+        const d = raw([T0 - M, T0, T0 + M, T0 + 2 * M, T0 + 3 * M], [100, 1, 999, 3, null], [0, 0, BAD, 0, GAP]);
+        const s = spanStats(d, T0, T0 + 3 * M, step);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect([s.median, s.sum]).toEqual([2, 4]);
+    });
+
+    test('of aggregated data the sum is left out with why: a sum of averages is no sum of the values', () => {
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };
+        const [g] = brushGroups({ held: { start: T0 - 60 * M, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
+            brushes: [{ start: T0, end: T0 + 2 * M }], pens: [{ id: 'p1', name: 'Flow', color: '#000', unit: '', format: '#,##0.0',
+                discrete: false, line: 'linear', bars: false, calculated: false, fromAggregated: false, data: d }] });
+        expect(g.rows[0].cells.sum).toBe('');
+        expect(g.rows[0].tips?.sum).toMatch(/Zoom in/);
+        expect(g.rows[0].cells.median).toBe('2.0');
+        // (Slices' averages hide the spread within them: no standard deviation or limits from them,
+        // which would fall inside the band the min and max say.)
+        expect([g.rows[0].cells.stddev, g.rows[0].cells.lcl, g.rows[0].cells.ucl]).toEqual(['', '', '']);
+        expect(g.rows[0].tips?.ucl).toMatch(/spread/);
+    });
+});
+
+describe('the brush table\'s columns', () => {
+    test('a list names them in the table\'s order, each once, in any letters; none it knows: the next one down', () => {
+        expect(STAT_COLUMNS.map((c) => c.key)).toEqual([...STAT_KEYS]);
+        expect(statColumnsOf(['last', 'MIN', ' sum ', 'min', 'nonsense'])).toEqual(['min', 'sum', 'last']);
+        expect(statColumnsOf(['nonsense'])).toBeNull();
+        expect(statColumnsOf('min')).toBeNull();
+        expect(shownColumns(undefined, null)).toEqual(DEFAULT_STAT_COLUMNS);
+        expect(shownColumns(undefined, ['median'])).toEqual(['median']);
+        expect(shownColumns(['ucl', 'lcl'], ['median'])).toEqual(['ucl', 'lcl']);
+    });
+
+    test('a chart\'s pick goes with it in its link, never marking it Changed', () => {
+        const a = defaultState(T0);
+        const b = { ...a, brushColumns: ['median' as const] };
+        expect(sameChart(a, b)).toBe(true);
+        expect(sameInAddress(a, b)).toBe(false);
+        expect(compact(b).brushColumns).toEqual(['median']);
+        expect(normalizeState({ v: 1, pens: [], start: T0, end: T0 + M, brushColumns: ['sum', 'x', 'first'] }, T0).brushColumns).toEqual(['sum', 'first']);
+        expect(normalizeState({ v: 1, pens: [], start: T0, end: T0 + M, brushColumns: [] }, T0).brushColumns).toBeUndefined();
+    });
+});
+
+test('the values\' statistics are worked out only when a column shows them', () => {
+    const d = raw([T0, T0 + M, T0 + 2 * M], [1, 2, 3]);
+    const s = spanStats(d, T0, T0 + 2 * M, { ...linear, ofValues: false });
+    if (s.kind !== 'numeric') throw new Error('numeric');
+    expect([s.median, s.sum]).toEqual([null, null]);
+    expect(s.avg).toBeCloseTo(2);
 });

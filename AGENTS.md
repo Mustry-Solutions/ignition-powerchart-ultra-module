@@ -540,10 +540,15 @@ Perspective session.
     `brushesOf`, never part of `canonical`): a pen's statistics over a span from the data the chart
     holds, never read again for it (`spanStats`: min and max of the values held, an aggregated
     slice's own min and max, the line at the edges; the line's average weighted by time; the line's
-    value at each edge and their difference; bad quality, gaps and time before the data missing; a
+    value at each edge and their difference; the median, sum, standard deviation of a sample and
+    the control limits, mean ± 3σ, of the values stored in it, each once, `ofValues`, worked out
+    only when a column shows them; of aggregated slices the sum, standard deviation and limits left
+    empty with why; bad quality, gaps and time before the data missing; a
     step lane's or text pen's states at the edges and changes; kept per data and span), the time the
     data held reaches over (`heldSpan`, `brushHeld`), a drag's edges on whole steps (`snapBrush`),
-    and the table's groups and rows in the legend's words (`brushGroups`).
+    the table's groups and rows in the legend's words (`brushGroups`) and its columns
+    (`STAT_COLUMNS`; shown: the chart's `brushColumns`, else the view's prop, else
+    `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
   - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
@@ -614,7 +619,8 @@ Perspective session.
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
     chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
     `tickTime`, `pickerZone`), and when it reads its From and To props again, also after a change
-    of its zone alone (`followsProps`); `urlKeys.ts`, URL keys and the page path's owner.
+    of its zone alone (`followsProps`), the range brushes going with the pinned traces
+    (`shareBrushes`, `brushesKey`; a clean tile neither brings nor takes them, `SyncLink.tile`); `urlKeys.ts`, URL keys and the page path's owner.
 - `web/typescript/component/`: the React class component and its parts, one per line:
   - `Address.ts`: a plain class for the chart's place in the address bar (its claims on the
     path and its URL key, the state in the fragment, navigation, the link to copy, browser
@@ -640,8 +646,8 @@ Perspective session.
     saved chart the path or the `chartId` names; else for the chart that owns the path, the saved
     chart its route names, also while its `chartId` binding has not come yet, and for any other
     its `chartId` (`pageChartId`, `asked`).
-  - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
-    hover shared and taken, the clip of a shorter maximum range, the range prop followed and
+  - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces, range
+    brushes and hover shared and taken, the clip of a shorter maximum range, the range prop followed and
     written back, only to the Time Range whose id its value names (`source`), worked out in
     that Time Range's zone, or the chart's for words without one, a change of which moves it
     (`keyOf`); an expression taken from the group, or brought back by Back and
@@ -777,7 +783,11 @@ Perspective session.
     brushes' bands with their number and ×.
   - `BrushTable.tsx`: the range brushes' statistics under the chart (`BrushTable`: a group per
     brush with Zoom to and ×, a row per visible pen and comparison, Clear all) and a phone's in the
-    legend's place (`BrushReadout`: one brush at a time, the newest of it and a pinned trace shown).
+    legend's place (`BrushReadout`: one brush at a time, the newest of it and a pinned trace shown),
+    each in the columns shown; the table's **Columns** menu (kept in the chart's `brushColumns`)
+    and its border with the chart, dragged or moved with the arrow keys for another height, kept per
+    chart in the browser's storage (`PowerChartUltra` `brushHeightKey`: a saved chart by its id, an
+    unsaved one by its view and place in it, the height going with it when it is first saved).
   - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why).

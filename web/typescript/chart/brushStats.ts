@@ -1,6 +1,7 @@
 /**
  * Range brushes and what the table under the chart says of them: a pen's statistics over a span
- * (lowest, highest, time-weighted average, the values at its edges and the change between them),
+ * (lowest, highest, time-weighted average, the values at its edges and the change between them;
+ * the median, sum, standard deviation and control limits of the values stored in it),
  * worked out from the data the chart holds, raw or aggregated, never read again for it; whether
  * the data held reaches over a brush; a brush's edges as a drag puts them; its span in words.
  * Pure.
@@ -8,7 +9,9 @@
 import { Loaded } from './aggregation';
 import { formatBoxDate, formatValue, wallTime } from './format';
 import { BAD, GAP, GOOD, indexAtOrBefore, PenData, sampleAt, typicalStep, UNCERTAIN, Value } from './series';
-import { Brush, MAX_BRUSHES } from './state';
+import { Brush, MAX_BRUSHES, StatKey } from './state';
+
+export type { StatKey };
 import { shortSpan, spanWords } from './timeRange';
 
 /** A numeric pen's statistics over a span (see spanStats). */
@@ -24,6 +27,16 @@ export interface NumericStats {
     last: number | null;
     /** last minus first. */
     delta: number | null;
+    /**
+     * Of the good (and uncertain) values stored in the span, each counted once (of an aggregated
+     * pen, its slices' averages): their median, their sum, their standard deviation (of a sample,
+     * n - 1) and the control limits, their mean plus and minus three standard deviations.
+     */
+    median: number | null;
+    sum: number | null;
+    stddev: number | null;
+    ucl: number | null;
+    lcl: number | null;
 }
 
 /** A step lane's (or a text pen's) state at the span's edges, and how often it changed in it. */
@@ -54,6 +67,11 @@ export interface SpanOptions {
     discrete: boolean;
     /** Nothing is held past this time (now): a span reaching beyond it ends here. */
     until?: number;
+    /**
+     * The median, sum, standard deviation and control limits are wanted (a column shows them):
+     * only then are the values kept and sorted. Absent: wanted.
+     */
+    ofValues?: boolean;
 }
 
 const quality = (d: PenData, i: number) => (d.q ? d.q[i] : GOOD);
@@ -77,7 +95,7 @@ const cache = new WeakMap<PenData, Map<string, SpanStats>>();
  */
 export function spanStats(d: PenData, start: number, end: number, opts: SpanOptions): SpanStats {
     const until = Math.min(end, opts.until ?? Infinity);
-    const key = `${start}|${until}|${opts.linear}|${opts.discrete}`;
+    const key = `${start}|${until}|${opts.linear}|${opts.discrete}|${opts.ofValues !== false}`;
     let kept = cache.get(d);
     const hit = kept?.get(key);
     if (hit) return hit;
@@ -114,6 +132,7 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
     };
     let integral = 0;
     let goodTime = 0;
+    const values: number[] = [];
     let changes = 0;
     let prev: Value | undefined;
     if (span > 0 && (i0 < 0 || n === 0)) missing += Math.min(n ? d.t[0] : b, b) - a;
@@ -145,7 +164,10 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
             continue;
         }
         if (typeof v !== 'number') continue;
-        if (inside) see(v);
+        if (inside) {
+            see(v);
+            if (opts.ofValues !== false) values.push(v);
+        }
         // (An aggregated slice from its start to the next: its min and max count wherever it reaches
         // into the span, as the band under the line shows them there.)
         if (next > a && t < b) {
@@ -201,6 +223,7 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
     const f = num(first);
     const l = num(last);
     return {
+        ...ofValues(values),
         kind: 'numeric',
         min: min <= max ? min : null,
         max: min <= max ? max : null,
@@ -210,6 +233,22 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
         delta: f !== null && l !== null ? l - f : null,
         ...common
     };
+}
+
+/** The median, sum, standard deviation (of a sample) and control limits (mean ± 3σ) of values. */
+export function ofValues(values: number[]): Pick<NumericStats, 'median' | 'sum' | 'stddev' | 'ucl' | 'lcl'> {
+    const n = values.length;
+    if (!n) return { median: null, sum: null, stddev: null, ucl: null, lcl: null };
+    const sorted = [...values].sort((x, y) => x - y);
+    const median = n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+    let sum = 0;
+    for (const v of values) sum += v;
+    if (n < 2) return { median, sum, stddev: null, ucl: null, lcl: null };
+    const mean = sum / n;
+    let squares = 0;
+    for (const v of values) squares += (v - mean) * (v - mean);
+    const stddev = Math.sqrt(squares / (n - 1));
+    return { median, sum, stddev, ucl: mean + 3 * stddev, lcl: mean - 3 * stddev };
 }
 
 /** What the statistics of a pen are worked out from, for the note beside them. */
@@ -333,17 +372,28 @@ export interface BrushPen {
     error?: string;
 }
 
-/** The six statistics a row says, in the table's order. */
+/** The statistics a row can say, in the table's order; `name` in the column chooser. */
 export const STAT_COLUMNS = [
-    { key: 'min', label: 'Min', tip: 'The lowest value in the brush' },
-    { key: 'max', label: 'Max', tip: 'The highest value in the brush' },
-    { key: 'avg', label: 'Avg', tip: 'The average over the brush, weighted by time' },
-    { key: 'delta', label: 'Delta', tip: 'Last minus First (of a step lane: how often its state changed)' },
-    { key: 'first', label: 'First', tip: 'The value at the brush\'s start' },
-    { key: 'last', label: 'Last', tip: 'The value at the brush\'s end' }
-] as const;
+    { key: 'min', label: 'Min', name: 'Minimum', tip: 'The lowest value in the brush' },
+    { key: 'max', label: 'Max', name: 'Maximum', tip: 'The highest value in the brush' },
+    { key: 'avg', label: 'Avg', name: 'Average', tip: 'The average over the brush, weighted by time' },
+    { key: 'median', label: 'Median', name: 'Median', tip: 'The middle one of the values stored in the brush' },
+    { key: 'stddev', label: 'Std dev', name: 'Standard deviation', tip: 'The standard deviation of the values stored in the brush (of a sample)' },
+    { key: 'lcl', label: 'LCL', name: 'Lower control limit', tip: 'The mean of the values stored in the brush minus three standard deviations' },
+    { key: 'ucl', label: 'UCL', name: 'Upper control limit', tip: 'The mean of the values stored in the brush plus three standard deviations' },
+    { key: 'sum', label: 'Sum', name: 'Sum', tip: 'The total of the values stored in the brush' },
+    { key: 'delta', label: 'Delta', name: 'Delta', tip: 'Last minus First (of a step lane: how often its state changed)' },
+    { key: 'first', label: 'First', name: 'First', tip: 'The value at the brush\'s start' },
+    { key: 'last', label: 'Last', name: 'Last', tip: 'The value at the brush\'s end' }
+] as const satisfies ReadonlyArray<{ key: StatKey; label: string; name: string; tip: string }>;
 
-export type StatKey = typeof STAT_COLUMNS[number]['key'];
+/** The columns a table shows unless the view or the chart says otherwise. */
+export const DEFAULT_STAT_COLUMNS: StatKey[] = ['min', 'max', 'avg', 'delta', 'first', 'last'];
+
+/** The columns a table shows: the chart's pick, else the view's, else the defaults. */
+export function shownColumns(chart: StatKey[] | undefined, view: StatKey[] | null): StatKey[] {
+    return chart?.length ? chart : view ?? DEFAULT_STAT_COLUMNS;
+}
 
 /** A row of the brush table: a pen, or one of its comparisons under it. */
 export interface BrushRow {
@@ -356,6 +406,8 @@ export interface BrushRow {
     compare?: boolean;
     /** Each statistic as said, in the pen's format ('' when it has none). */
     cells: Record<StatKey, string>;
+    /** Why a cell is empty where the row has numbers (a sum of aggregated data). */
+    tips?: Partial<Record<StatKey, string>>;
     /** No statistics, and why ("Bars per period: hover a bar for its value"), said across the row. */
     message?: string;
     /** Worked out from aggregated data. */
@@ -381,6 +433,8 @@ export interface BrushGroup {
 
 export interface BrushTableInput {
     brushes: Brush[];
+    /** The columns shown (absent: all): the statistics of the values stored are worked out only for those. */
+    columns?: StatKey[];
     pens: BrushPen[];
     held: Brush;
     now: number;
@@ -389,15 +443,25 @@ export interface BrushTableInput {
     ref: number;
 }
 
-const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', delta: '', first: '', last: '' };
+const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', median: '', stddev: '', lcl: '', ucl: '', sum: '', delta: '', first: '', last: '' };
+
+/** What a cell left empty says, where the row has numbers. */
+const TIPS = {
+    sliced: 'Not from aggregated data, whose slices hide the spread within them: zoom in for the stored values',
+    sum: 'Not from aggregated data: a total of averages is no total of the values. Zoom in for the stored values',
+    one: 'One value stored in the brush: no spread',
+    states: 'A step lane has no arithmetic: its states at the edges and how often they changed are under First, Last and Delta'
+};
+
+const VALUE_KEYS: StatKey[] = ['median', 'sum', 'stddev', 'lcl', 'ucl'];
 
 function rowOf(id: string, name: string, color: string, d: PenData | undefined, pen: BrushPen, brush: Brush, now: number,
-    aggregated: boolean, compare: boolean): BrushRow {
+    aggregated: boolean, compare: boolean, ofValues = true): BrushRow {
     const reduced = !!d?.reduced;
     const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
     if (pen.bars) return { ...base, cells: EMPTY, message: 'Shown as bars per period: hover a bar for its value', aggregated: false };
     if (!d) return { ...base, cells: EMPTY, message: pen.error ?? 'Not read yet', aggregated: false };
-    const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now });
+    const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now, ofValues });
     if (s.span <= 0) return { ...base, cells: EMPTY, message: compare ? 'No earlier values here yet' : 'Not yet: the brush starts after now',
         aggregated: false };
     const flags: string[] = [];
@@ -412,15 +476,30 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
         if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? 'Bad quality' : 'No data in the brush', flags: [] };
         // (Changes reduced to two per slice of the chart's width: at least as many as counted.)
         const changes = s.changes === 1 ? '1 change' : `${s.changes} changes`;
+        const tips: Partial<Record<StatKey, string>> = {};
+        for (const k of ['min', 'max', 'avg', ...VALUE_KEYS] as StatKey[]) tips[k] = TIPS.states;
         return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last),
-            delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, flags };
+            delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, tips, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {
         return { ...base, cells: EMPTY, message: s.bad && !s.gap ? 'Bad quality in the whole brush' : s.gap && !s.bad ? 'Nothing stored in the brush'
             : 'No data in the brush', flags: [] };
     }
     const t = (v: number | null, signed = false) => statText(v, pen.format, '', signed);
-    return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, flags };
+    // (Of slices' averages, a sum is no sum of the values stored, and their spread hides the spread
+    // within each slice, so far too small a standard deviation and limits inside the band: said
+    // only of raw values. Their median is near the values' and says so with the row's ≈.)
+    const sliced = d.mode === 'agg' || (aggregated && !reduced);
+    const tips: Partial<Record<StatKey, string>> = {};
+    if (sliced) {
+        if (s.sum !== null) tips.sum = TIPS.sum;
+        if (s.median !== null) tips.stddev = tips.lcl = tips.ucl = TIPS.sliced;
+    } else if (s.median !== null && s.stddev === null) {
+        tips.stddev = tips.lcl = tips.ucl = TIPS.one;
+    }
+    return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), median: t(s.median),
+        stddev: sliced ? '' : t(s.stddev), lcl: sliced ? '' : t(s.lcl), ucl: sliced ? '' : t(s.ucl), sum: sliced ? '' : t(s.sum),
+        delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, ...(Object.keys(tips).length ? { tips } : {}), flags };
 }
 
 /**
@@ -431,6 +510,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
  */
 export function brushGroups(input: BrushTableInput): BrushGroup[] {
     const { brushes, pens, held, now, tz, ref } = input;
+    const ofValues = !input.columns || input.columns.some((k) => VALUE_KEYS.includes(k));
     const how = (d: PenData, pen: BrushPen) => (d.reduced ? 'changes reduced to two per slice of the chart\'s width'
         : pen.fromAggregated && d.mode !== 'agg' ? 'calculated from aggregated data' : aggregatedWords(d, pen.calculated));
     return brushes.map((brush, index) => {
@@ -442,12 +522,12 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
                 const d = pen.data;
                 const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
                 if (aggregated && d) agg.add(how(d, pen));
-                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false));
+                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false, ofValues));
                 (pen.compare ?? []).forEach((c, k) => {
                     const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                     if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
                     // (An earlier period's values are drawn up to now plus how far back it reads.)
-                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, part, now + (c.shift ?? 0), ca, true));
+                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, part, now + (c.shift ?? 0), ca, true, ofValues));
                 });
             }
         }

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { BrushGroup, BrushRow, STAT_COLUMNS } from '../chart/brushStats';
+import { BrushGroup, BrushRow, STAT_COLUMNS, StatKey } from '../chart/brushStats';
 
 /** What both views of the range brushes do. */
 export interface BrushActions {
@@ -25,11 +25,46 @@ function Approx({ row }: { row: BrushRow }) {
     return row.aggregated ? <span className="pcu-brushes__approx" title="From aggregated data: zoom in for raw values"><span aria-hidden="true">≈</span><span className="pcu-sr">, from aggregated data</span></span> : null;
 }
 
+/** The columns shown, in the table's order. */
+const columnsOf = (keys: StatKey[]) => STAT_COLUMNS.filter((c) => keys.includes(c.key));
+
+/** A cell, with why it is empty where the row has numbers. */
+function Cell({ row, k }: { row: BrushRow; k: StatKey }) {
+    const tip = row.tips?.[k];
+    return <td data-stat={k} title={tip}>{row.cells[k] || (tip ? <span className="pcu-brushes__none"><span aria-hidden="true">·</span>
+        <span className="pcu-sr">{tip}</span></span> : '')}</td>;
+}
+
 interface TableProps extends BrushActions {
     groups: BrushGroup[];
-    /** Its most height: the rest scrolls, the chart above keeps its room. */
+    /** The statistics shown, in the table's order. */
+    columns: StatKey[];
+    /** The user picked other columns (empty: back to the view's). */
+    onColumns(keys: StatKey[]): void;
+    /** The height the user dragged it to (null: as high as its rows, at most maxHeight). */
+    height: number | null;
+    /** Its most height unless dragged: the rest scrolls, the chart above keeps its room. */
     maxHeight: number;
+    /** How high it may be dragged, and how low. */
+    minHeight: number;
+    maxDrag: number;
+    /**
+     * Dragged to a height. done: the drag ended, keep it (null: back to as high as its rows); not
+     * done: the height while it moves (null: the drag was cancelled, nothing kept).
+     */
+    onHeight(height: number | null, done: boolean): void;
 }
+
+interface TableState {
+    /** The Columns menu, open: where it is (from the section's left, opening up or down) and its most height. */
+    menu: { left: number; up: boolean; max: number } | null;
+}
+
+/** A drag of the border shorter than this is a click: nothing changes. */
+const DRAG_PX = 3;
+
+/** Steps of the border from the keyboard, px. */
+const KEY_STEP = 24;
 
 /**
  * The range brushes' statistics under the chart: a group per brush (its number, span and length,
@@ -37,27 +72,215 @@ interface TableProps extends BrushActions {
  * per comparison, and a note under the group when numbers come from aggregated data. One header
  * of columns for all, kept in view while the groups scroll.
  */
-export class BrushTable extends React.Component<TableProps> {
+export class BrushTable extends React.Component<TableProps, TableState> {
+    state: TableState = { menu: null };
+    private root = React.createRef<HTMLElement>();
+    private menuButton = React.createRef<HTMLButtonElement>();
+    private menuList = React.createRef<HTMLDivElement>();
+    private border = React.createRef<HTMLDivElement>();
+    private drag: { y: number; h: number; id: number; to: number | null } | null = null;
+    private frame = 0;
+
+    componentDidMount(): void {
+        document.addEventListener('pointerdown', this.outside, true);
+        this.measured();
+    }
+
+    componentDidUpdate(): void {
+        this.measured();
+    }
+
+    componentWillUnmount(): void {
+        document.removeEventListener('pointerdown', this.outside, true);
+        cancelAnimationFrame(this.frame);
+        // (Gone while its border was dragged, say the last brush was cleared on another chart: no height held.)
+        if (this.drag) this.props.onHeight(null, false);
+    }
+
+    /** The border says the height the table has, its own or the one dragged to. */
+    private measured() {
+        const h = this.root.current?.getBoundingClientRect().height;
+        if (h !== undefined && this.border.current) this.border.current.setAttribute('aria-valuenow', String(Math.round(h)));
+    }
+
+    // ----- the Columns menu -----
+
+    private outside = (e: PointerEvent) => {
+        if (!this.state.menu) return;
+        const t = e.target as Node;
+        if (this.menuList.current?.contains(t) || this.menuButton.current?.contains(t)) return;
+        this.setState({ menu: null });
+    };
+
+    private onMenuKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.key === 'Escape') {
+            e.stopPropagation();
+            this.setState({ menu: null });
+            this.menuButton.current?.focus();
+            return;
+        }
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        const items = Array.from(this.menuList.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
+        if (!items.length) return;
+        e.preventDefault();
+        const i = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+        items[next].focus();
+    };
+
+    /** The focus left the menu (Tab, a click elsewhere): it closes. */
+    private onMenuBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+        const to = e.relatedTarget as Node | null;
+        if (to && (this.menuList.current?.contains(to) || this.menuButton.current?.contains(to))) return;
+        if (to) this.setState({ menu: null });
+    };
+
+    /**
+     * Opens the menu under its button's left edge, upward over the chart when there is more room
+     * there than below (within the component, which clips what reaches past it), as high as that room.
+     */
+    private toggleMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+        if (this.state.menu) {
+            this.setState({ menu: null });
+            return;
+        }
+        const byKeyboard = e.detail === 0;
+        const section = this.root.current;
+        const button = this.menuButton.current;
+        if (!section || !button) return;
+        const box = section.getBoundingClientRect();
+        const b = button.getBoundingClientRect();
+        const outer = (section.closest('.pcu') ?? document.documentElement).getBoundingClientRect();
+        const above = box.top - outer.top - 8;
+        const below = outer.bottom - b.bottom - 8;
+        const up = above >= below;
+        this.setState({ menu: { left: Math.max(0, b.left - box.left), up, max: Math.max(120, Math.round(up ? above : below)) } }, () => {
+            if (byKeyboard) this.menuList.current?.querySelector<HTMLButtonElement>('button')?.focus();
+        });
+    };
+
+    private toggleColumn(key: StatKey) {
+        const on = this.props.columns.includes(key);
+        // (One column at least: a table of names alone says nothing.)
+        if (on && this.props.columns.length === 1) return;
+        this.props.onColumns(on ? this.props.columns.filter((k) => k !== key) : STAT_COLUMNS.map((c) => c.key)
+            .filter((k) => k === key || this.props.columns.includes(k)));
+    }
+
+    // ----- the border between the chart and the table -----
+
+    private clamp(h: number) {
+        return Math.round(Math.max(this.props.minHeight, Math.min(this.props.maxDrag, h)));
+    }
+
+    private onBorderDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.button !== 0 || !this.root.current) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        this.drag = { y: e.clientY, h: this.root.current.getBoundingClientRect().height, id: e.pointerId, to: null };
+    };
+
+    private onBorderMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        const d = this.drag;
+        if (!d || d.id !== e.pointerId) return;
+        if (d.to === null && Math.abs(e.clientY - d.y) < DRAG_PX) return;
+        d.to = this.clamp(d.h + d.y - e.clientY);
+        // (One height a frame: every move would draw the whole chart again.)
+        if (!this.frame) {
+            this.frame = requestAnimationFrame(() => {
+                this.frame = 0;
+                if (this.drag?.to != null) this.props.onHeight(this.drag.to, false);
+            });
+        }
+    };
+
+    private onBorderUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        const d = this.drag;
+        if (!d || d.id !== e.pointerId) return;
+        this.drag = null;
+        cancelAnimationFrame(this.frame);
+        this.frame = 0;
+        // (Cancelled, the capture lost, or a click that did not move: nothing kept.)
+        if (e.type !== 'pointerup' || d.to === null) {
+            this.props.onHeight(null, false);
+            return;
+        }
+        this.props.onHeight(this.clamp(d.h + d.y - e.clientY), true);
+    };
+
+    private onBorderKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.key === 'Enter' || e.key === 'Delete' || e.key === 'Backspace') {
+            // (The table's own height again, as a double click gives it.)
+            e.preventDefault();
+            this.props.onHeight(null, true);
+            return;
+        }
+        const now = this.root.current?.getBoundingClientRect().height ?? this.props.maxHeight;
+        const to = e.key === 'ArrowUp' ? now + KEY_STEP : e.key === 'ArrowDown' ? now - KEY_STEP
+            : e.key === 'Home' ? this.props.maxDrag : e.key === 'End' ? this.props.minHeight : undefined;
+        if (to === undefined) return;
+        e.preventDefault();
+        this.props.onHeight(this.clamp(to), true);
+    };
+
     render() {
-        const { groups, maxHeight } = this.props;
+        const { groups, maxHeight, height } = this.props;
+        const columns = columnsOf(this.props.columns);
         return (
-            <section className="pcu-brushes" data-testid="pcu-brush-table" aria-label="Range brush statistics" style={{ maxHeight }}>
+            <section ref={this.root} className="pcu-brushes" data-testid="pcu-brush-table" aria-label="Range brush statistics"
+                style={height !== null ? { height } : { maxHeight }}>
+                {/* (The border with the chart: drag it, or the arrow keys, for another height; a double click or Enter gives the table its own again.) */}
+                <div ref={this.border} className="pcu-brushes__border" role="separator" aria-orientation="horizontal" tabIndex={0}
+                    aria-label="Height of the range statistics: arrow keys to change it, Enter for the table's own"
+                    aria-valuemin={this.props.minHeight} aria-valuemax={this.props.maxDrag} data-testid="pcu-brush-resize"
+                    title="Drag for another height; double click for the table's own"
+                    onPointerDown={this.onBorderDown} onPointerMove={this.onBorderMove} onPointerUp={this.onBorderUp}
+                    onPointerCancel={this.onBorderUp} onLostPointerCapture={this.onBorderUp} onKeyDown={this.onBorderKey}
+                    onDoubleClick={() => this.props.onHeight(null, true)} />
+                {this.state.menu && (
+                    <div ref={this.menuList} className="pcu-menu__list pcu-brushes__menu" role="menu" aria-label="Columns" data-testid="pcu-brush-columns-menu"
+                        style={this.state.menu.up ? { left: this.state.menu.left, bottom: '100%', top: 'auto', maxHeight: this.state.menu.max }
+                            : { left: this.state.menu.left, top: 30, bottom: 'auto', maxHeight: this.state.menu.max }}
+                        onKeyDown={this.onMenuKey} onBlur={this.onMenuBlur}>
+                        <div className="pcu-menu__head">Columns</div>
+                        {STAT_COLUMNS.map((c) => {
+                            const on = this.props.columns.includes(c.key);
+                            return (
+                                <button key={c.key} type="button" role="menuitemcheckbox" aria-checked={on} data-testid="pcu-brush-column" data-stat={c.key}
+                                    disabled={on && this.props.columns.length === 1} title={c.tip} onClick={() => this.toggleColumn(c.key)}>
+                                    <span className="pcu-menu__check" aria-hidden="true">{on ? '✓' : ''}</span>{c.name}
+                                    {c.label !== c.name && <span className="pcu-brushes__abbr">{c.label}</span>}
+                                </button>
+                            );
+                        })}
+                        <div className="pcu-menu__sep" role="separator" />
+                        <button type="button" role="menuitem" data-testid="pcu-brush-columns-reset" onClick={() => this.props.onColumns([])}>
+                            <span className="pcu-menu__check" aria-hidden="true" />The view's columns</button>
+                    </div>
+                )}
                 <div className="pcu-brushes__scroll">
                     <table className="pcu-brushes__table">
                         <thead>
                             <tr>
                                 <th scope="col" className="pcu-brushes__pen">
                                     <span className="pcu-brushes__title">Range statistics</span>
+                                    <button type="button" ref={this.menuButton} className="pcu-brushes__clear" data-testid="pcu-brush-columns"
+                                        aria-haspopup="menu" aria-expanded={!!this.state.menu} title="Which statistics the table shows"
+                                        onClick={this.toggleMenu} onKeyDown={(e) => {
+                                            if (!this.state.menu) return;
+                                            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') this.onMenuKey(e as unknown as React.KeyboardEvent<HTMLDivElement>);
+                                            else if (e.key === 'Escape') { e.stopPropagation(); this.setState({ menu: null }); }
+                                        }}>Columns<span aria-hidden="true" className="pcu-caret">▾</span></button>
                                     <button type="button" className="pcu-brushes__clear" data-testid="pcu-brush-clear"
                                         title="Remove every range brush" onClick={this.props.onClear}>Clear all</button>
                                 </th>
-                                {STAT_COLUMNS.map((c) => <th key={c.key} scope="col" title={c.tip}>{c.label}</th>)}
+                                {columns.map((c) => <th key={c.key} scope="col" title={c.tip} data-stat={c.key}>{c.label}</th>)}
                             </tr>
                         </thead>
                         {groups.map((g) => (
                             <tbody key={`${g.brush.start}-${g.brush.end}`} data-testid="pcu-brush-group" data-index={g.index + 1}>
                                 <tr className="pcu-brushes__group">
-                                    <th colSpan={STAT_COLUMNS.length + 1} scope="rowgroup">
+                                    <th colSpan={columns.length + 1} scope="rowgroup">
                                         <span className="pcu-brushes__head">
                                             <span className="pcu-brush__num"><span className="pcu-sr">Range brush </span>{g.index + 1}</span>
                                             <span className="pcu-brushes__span" data-testid="pcu-brush-span">{g.words}</span>
@@ -72,12 +295,12 @@ export class BrushTable extends React.Component<TableProps> {
                                     </th>
                                 </tr>
                                 {g.outside ? (
-                                    <tr><td colSpan={STAT_COLUMNS.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-outside">
+                                    <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-outside">
                                         {OUTSIDE} <button type="button" className="pcu-brushes__link" aria-label={`Show range brush ${g.index + 1}`}
                                             onClick={() => this.props.onShow(g.index)}>Show it</button>
                                     </td></tr>
                                 ) : g.part && (
-                                    <tr><td colSpan={STAT_COLUMNS.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-partial">
+                                    <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-partial">
                                         {partWords(g.part)}</td></tr>
                                 )}
                                 {!g.outside && g.rows.map((r) => (
@@ -93,12 +316,12 @@ export class BrushTable extends React.Component<TableProps> {
                                             <Flags row={r} />
                                         </th>
                                         {r.message
-                                            ? <td colSpan={STAT_COLUMNS.length} className="pcu-brushes__message">{r.message}</td>
-                                            : STAT_COLUMNS.map((c) => <td key={c.key} data-stat={c.key}>{r.cells[c.key]}</td>)}
+                                            ? <td colSpan={columns.length} className="pcu-brushes__message">{r.message}</td>
+                                            : columns.map((c) => <Cell key={c.key} row={r} k={c.key} />)}
                                     </tr>
                                 ))}
                                 {!g.outside && g.aggregated && (
-                                    <tr className="pcu-brushes__note"><td colSpan={STAT_COLUMNS.length + 1} data-testid="pcu-brush-aggregated">
+                                    <tr className="pcu-brushes__note"><td colSpan={columns.length + 1} data-testid="pcu-brush-aggregated">
                                         ≈ {g.aggregated[0].toUpperCase()}{g.aggregated.slice(1)}: zoom in for raw values.</td></tr>
                                 )}
                             </tbody>
@@ -112,6 +335,8 @@ export class BrushTable extends React.Component<TableProps> {
 
 interface ReadoutProps extends BrushActions {
     groups: BrushGroup[];
+    /** The statistics shown, in the table's order. */
+    columns: StatKey[];
     /** The brush shown (an index into groups). */
     index: number;
     height: number;
@@ -120,8 +345,8 @@ interface ReadoutProps extends BrushActions {
 
 /**
  * A phone's view of the range brushes, in the legend's place as a pinned trace's readout is: one
- * brush at a time with ‹ and › between them, a row per pen with its six statistics in two lines
- * of three, and Zoom to and Remove all at its foot.
+ * brush at a time with ‹ and › between them, a row per pen with its statistics three to a line,
+ * and Zoom to and Remove all at its foot.
  */
 export class BrushReadout extends React.Component<ReadoutProps> {
     render() {
@@ -155,8 +380,8 @@ export class BrushReadout extends React.Component<ReadoutProps> {
                             <Flags row={r} />
                             {r.message ? <div className="pcu-brushout__message">{r.message}</div> : (
                                 <dl className="pcu-brushout__stats">
-                                    {STAT_COLUMNS.map((c) => (
-                                        <div key={c.key} data-stat={c.key}><dt>{c.label}</dt><dd>{r.cells[c.key] || '·'}</dd></div>
+                                    {columnsOf(this.props.columns).map((c) => (
+                                        <div key={c.key} data-stat={c.key} title={r.tips?.[c.key]}><dt>{c.label}</dt><dd>{r.cells[c.key] || '·'}</dd></div>
                                     ))}
                                 </dl>
                             )}

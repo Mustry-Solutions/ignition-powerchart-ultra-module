@@ -140,7 +140,27 @@ export interface ChartState {
      * change. Absent when there are none.
      */
     brushes?: Brush[];
+    /**
+     * The statistics the brush table shows, in the table's order, when the user picked them
+     * (absent: the view's `brushColumns`, else the defaults). Kept as the brushes are.
+     */
+    brushColumns?: StatKey[];
     notes: Note[];
+}
+
+/** The statistics the brush table can show, in its order (chart/brushStats.ts says them). */
+export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'delta', 'first', 'last'] as const;
+export type StatKey = typeof STAT_KEYS[number];
+
+/**
+ * The brush table's columns a list names (a chart's, or the view's prop), in the table's order,
+ * each once, names in any letters; null when it names none it knows: the next one down decides.
+ */
+export function statColumnsOf(raw: unknown): StatKey[] | null {
+    if (!Array.isArray(raw)) return null;
+    const asked = new Set(raw.filter((k): k is string => typeof k === 'string').map((k) => k.trim().toLowerCase()));
+    const keys = STAT_KEYS.filter((k) => asked.has(k));
+    return keys.length ? keys : null;
 }
 
 /** A range brush: a span of time marked on the chart, epoch ms, start before end. */
@@ -564,6 +584,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             ? raw.traces.filter((t): t is number => typeof t === 'number' && Math.abs(t) < MAX_TIME).slice(0, MAX_TRACES)
             : [],
         ...(brushesOf(raw.brushes).length ? { brushes: brushesOf(raw.brushes) } : {}),
+        ...(statColumnsOf(raw.brushColumns) ? { brushColumns: statColumnsOf(raw.brushColumns)! } : {}),
         notes
     };
 }
@@ -599,8 +620,10 @@ export function compareShiftsOf(raw: unknown, max: number): number[] {
  * moves with the clock, so only its span counts, not its start and end.
  */
 export function canonical(state: ChartState): string {
-    // (Pinned x-traces and range brushes are readings, not a change to the chart: they never mark it Changed.)
-    const { start, end, traces, brushes, ...rest } = state;
+    // (Pinned x-traces and range brushes, with the brush table's columns, are readings, not a change
+    // to the chart: they never mark it Changed.)
+    const { start, end, traces, brushes, brushColumns, ...rest } = state;
+    void brushColumns;
     void traces;
     void brushes;
     // (A range picked relative to now is its expressions; a live one otherwise its span.)

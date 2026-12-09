@@ -99,6 +99,7 @@ export function compact(state: ChartState): Record<string, unknown> {
     if (Object.keys(state.axes).length) out.axes = state.axes;
     if (state.traces.length) out.traces = state.traces;
     if (state.brushes?.length) out.brushes = state.brushes;
+    if (state.brushColumns?.length) out.brushColumns = state.brushColumns;
     if (state.notes.length) out.notes = state.notes;
     return out;
 }
@@ -110,7 +111,8 @@ export function compact(state: ChartState): Record<string, unknown> {
 export function sameInAddress(a: ChartState, b: ChartState): boolean {
     const traces = (s: ChartState) => [...s.traces].sort((x, y) => x - y).join(',');
     const brushes = (s: ChartState) => (s.brushes ?? []).map((x) => `${x.start}-${x.end}`).join(',');
-    return sameChart(a, b) && traces(a) === traces(b) && brushes(a) === brushes(b);
+    const columns = (s: ChartState) => (s.brushColumns ?? []).join(',');
+    return sameChart(a, b) && traces(a) === traces(b) && brushes(a) === brushes(b) && columns(a) === columns(b);
 }
 
 /**

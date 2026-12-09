@@ -7,8 +7,9 @@ const H = 3_600_000;
 const T0 = Date.UTC(2026, 10, 30, 12);
 
 /** A chart on a page as its sync link sees it, with what the link did to its state. */
-function chart(page: object, over: { group?: string; range?: { from?: string; to?: string; timeZone?: string; source?: string }; maxRange?: number; tz?: string } = {}) {
-    const props = { syncGroup: over.group ?? 'plant', range: over.range ?? {} };
+function chart(page: object, over: { group?: string; range?: { from?: string; to?: string; timeZone?: string; source?: string }; maxRange?: number; tz?: string;
+    display?: 'full' | 'clean' } = {}) {
+    const props = { syncGroup: over.group ?? 'plant', range: over.range ?? {}, display: over.display };
     const state: SyncState = { chart: defaultState(T0), history: emptyHistory(), hoverT: null, groupHoverT: null };
     const picks: string[] = [];
     let link: SyncLink;
@@ -96,6 +97,59 @@ describe('the sync group', () => {
         expect(c.state.chart.traces).toEqual([T0 - H]);
         b.link.leave();
         c.link.leave();
+    });
+
+    test('range brushes go to the group\'s other charts as traces do, and come with joining; Clear all clears them everywhere', () => {
+        const page = {};
+        const a = chart(page);
+        const b = chart(page);
+        a.link.join();
+        b.link.join();
+        const brush = { start: T0 - 2 * H, end: T0 - H };
+        a.state.chart = { ...a.state.chart, brushes: [brush] };
+        a.link.share();
+        expect(b.state.chart.brushes).toEqual([brush]);
+        // Taken from the group: not told back.
+        const before = a.state.chart;
+        b.link.share();
+        expect(a.state.chart).toBe(before);
+        const c = chart(page);
+        c.link.join();
+        expect(c.state.chart.brushes).toEqual([brush]);
+        const { brushes: _b, ...cleared } = c.state.chart;
+        void _b;
+        c.state.chart = cleared;
+        c.link.share();
+        expect(a.state.chart.brushes).toBeUndefined();
+        expect(b.state.chart.brushes).toBeUndefined();
+        [a, b, c].forEach((x) => x.link.leave());
+    });
+
+    test('a dashboard tile neither brings range brushes to the group nor takes them', () => {
+        const page = {};
+        const a = chart(page);
+        a.link.join();
+        const brush = { start: T0 - 2 * H, end: T0 - H };
+        a.state.chart = { ...a.state.chart, brushes: [brush] };
+        a.link.share();
+        // A tile showing a saved chart without brushes (or with others) changes nothing in the group.
+        const tile = chart(page, { display: 'clean' });
+        tile.state.chart = { ...tile.state.chart, brushes: [{ start: T0 - 5 * H, end: T0 - 4 * H }] };
+        tile.link.join();
+        tile.link.share();
+        expect(a.state.chart.brushes).toEqual([brush]);
+        expect(tile.state.chart.brushes).toEqual([{ start: T0 - 5 * H, end: T0 - 4 * H }]);
+        const { brushes: _b, ...none } = tile.state.chart;
+        void _b;
+        tile.state.chart = none;
+        tile.link.share();
+        expect(a.state.chart.brushes).toEqual([brush]);
+        // A brush drawn elsewhere is not put on it.
+        a.state.chart = { ...a.state.chart, brushes: [brush, { start: T0 - H, end: T0 }] };
+        a.link.share();
+        expect(tile.state.chart.brushes).toBeUndefined();
+        a.link.leave();
+        tile.link.leave();
     });
 
     test('a chart with a shorter maximum range shows the newest part of the group\'s range and stands for all of it', () => {

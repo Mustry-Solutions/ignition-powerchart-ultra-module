@@ -1,6 +1,7 @@
 /** The component's props, read from the property tree. */
 import { PropertyTree } from '@inductiveautomation/perspective-client';
 import { BoundRange, parseQuickRanges, QuickRange } from '../chart/timeRange';
+import { StatKey, statColumnsOf } from '../chart/state';
 
 /**
  * Whether the component is drawn in the Designer (design mode or preview). There it writes none
@@ -54,6 +55,8 @@ export interface PowerChartProps {
     display: 'full' | 'clean';
     cleanNavigation: boolean;
     liveDelivery: 'batched' | 'responsive';
+    /** The range brush table's columns for this view (null: the defaults); a chart's own pick comes first. */
+    brushColumns: StatKey[] | null;
     /** Clean display: the legend with the pen names under the plot (the values show on hover). */
     legend: boolean;
     /** A range to follow (a Time Range component's value): from and to (in its time zone), or start and end. */
@@ -153,6 +156,7 @@ function readAll(tree: PropertyTree): PowerChartProps {
         display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
         cleanNavigation: tree.readBoolean('cleanNavigation', false),
         liveDelivery: tree.readString('liveDelivery', 'batched') === 'responsive' ? 'responsive' : 'batched',
+        brushColumns: statColumnsOf(plain(tree.read('brushColumns', null))),
         legend: tree.readBoolean('legend', true),
         range: rangeOf(plain(tree.read('range', {}))),
         quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined))),

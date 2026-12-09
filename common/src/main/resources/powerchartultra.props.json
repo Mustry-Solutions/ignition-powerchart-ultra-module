@@ -251,6 +251,34 @@
             "description": "In clean display, let users drag to pan time and Alt or Option-scroll to zoom time. Ordinary scrolling still scrolls the page. Synchronized charts follow the new range.",
             "default": false
         },
+        "brushColumns": {
+            "type": "array",
+            "items": {
+                "type": "string",
+                "enum": [
+                    "min",
+                    "max",
+                    "avg",
+                    "median",
+                    "stddev",
+                    "lcl",
+                    "ucl",
+                    "sum",
+                    "delta",
+                    "first",
+                    "last"
+                ]
+            },
+            "description": "The statistics the range brush table shows by default in this view, in any order (the table keeps its own): min, max, avg, median, stddev, lcl, ucl, sum, delta, first, last. A user's pick in the table's Columns menu goes with their chart (its link and saved chart) and comes first. Empty, or no name it knows: min, max, avg, delta, first, last.",
+            "default": [
+                "min",
+                "max",
+                "avg",
+                "delta",
+                "first",
+                "last"
+            ]
+        },
         "liveDelivery": {
             "type": "string",
             "enum": [

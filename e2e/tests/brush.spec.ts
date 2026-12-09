@@ -29,6 +29,12 @@ async function dragAcross(page: Page, from: number, to: number, opts: { shift?: 
     if (opts.shift) await page.keyboard.up('Shift');
 }
 
+/** The chart state the address holds now. */
+async function inAddress(page: Page): Promise<Record<string, unknown>> {
+    const m = /pcu=1\.([A-Za-z0-9_-]+)/.exec(decodeURIComponent(new URL(page.url()).hash));
+    return m ? JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')) : {};
+}
+
 /** A statistic's text as a number ("1,234.5" reads 1234.5). */
 const num = (text: string) => Number(text.replace(/,/g, '').replace(/^\+/, ''));
 
@@ -65,7 +71,9 @@ test('the range brush is a third drag tool: a drag marks a span, the chart keeps
     expect(delta).toBeCloseTo(last - first, 0);
     // A step lane: its states at the edges and its changes, no arithmetic.
     const mode = page.getByTestId('pcu-brush-row').filter({ hasText: 'Line1/Mode' });
-    await expect(mode.locator('td[data-stat="avg"]')).toHaveText('');
+    // No number, a dot and the reason for it.
+    await expect(mode.locator('td[data-stat="avg"]')).toHaveAttribute('title', /step lane has no arithmetic/);
+    await expect(mode.locator('td[data-stat="avg"] [aria-hidden="true"]')).toHaveText('·');
     await expect(mode.locator('td[data-stat="delta"]')).toHaveText(/^\d+ changes?$/);
     // Kept in the address, never a change to the chart.
     await expect.poll(() => page.url()).toMatch(/#pcu=1\./);
@@ -177,6 +185,121 @@ test('from the keyboard: with the range brush, Enter marks its start and Enter a
     await page.keyboard.press('Shift+ArrowRight');
     await expect(page.getByTestId('pcu-brush-drawing')).toHaveCount(0);
     await expect(page.getByTestId('pcu-brush')).toHaveCount(1);
+});
+
+test('the Columns menu adds Median, Std dev, LCL, UCL and Sum and takes columns away; the pick travels in the link', async ({ page }) => {
+    await openChart(page, `/trends#pcu=${stateOf([FLOW])}`);
+    await page.getByTestId('pcu-tool-brush').click();
+    await dragAcross(page, 0.2, 0.7);
+    const table = page.getByTestId('pcu-brush-table');
+    await expect(table.locator('thead th[data-stat]')).toHaveText(['Min', 'Max', 'Avg', 'Delta', 'First', 'Last']);
+    await page.getByTestId('pcu-brush-columns').click();
+    const menu = page.getByTestId('pcu-brush-columns-menu');
+    await expect(menu).toBeVisible();
+    for (const k of ['median', 'stddev', 'lcl', 'ucl', 'sum']) {
+        const item = menu.locator(`[data-stat="${k}"]`);
+        await expect(item).toHaveAttribute('aria-checked', 'false');
+        await item.click();
+        await expect(item).toHaveAttribute('aria-checked', 'true');
+    }
+    await menu.locator('[data-stat="min"]').click();
+    // (The menu stays open while columns are picked; Escape closes it, back on its button.)
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('pcu-brush-columns')).toBeFocused();
+    await expect(table.locator('thead th[data-stat]')).toHaveText(['Max', 'Avg', 'Median', 'Std dev', 'LCL', 'UCL', 'Sum', 'Delta', 'First', 'Last']);
+    const flow = page.getByTestId('pcu-brush-row').filter({ hasText: 'Line1/Flow' });
+    const cell = async (k: string) => num(await flow.locator(`td[data-stat="${k}"]`).innerText());
+    await expect(flow.locator('td[data-stat="ucl"]')).toHaveText(/^-?[\d,.]+$/);
+    const [max, median, sd, lcl, ucl] = await Promise.all(['max', 'median', 'stddev', 'lcl', 'ucl'].map(cell));
+    expect(sd).toBeGreaterThan(0);
+    expect(lcl).toBeLessThan(median);
+    expect(median).toBeLessThanOrEqual(max);
+    expect(ucl).toBeGreaterThan(median);
+    // Mean ± 3σ: the limits are six standard deviations apart (as rounded to the pen's format).
+    expect(Math.abs(ucl - lcl - 6 * sd)).toBeLessThan(1);
+    // A reading, not a change; a link opens with the same columns.
+    await expect(page.getByTestId('pcu-changed')).toHaveCount(0);
+    // (The address follows the chart at most every 400 ms.)
+    await expect.poll(async () => (await inAddress(page)).brushColumns).toEqual(['max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'delta', 'first', 'last']);
+    const url = page.url();
+    await page.goto('about:blank');
+    await openChart(page, `/trends${new URL(url).hash}`);
+    await expect(page.getByTestId('pcu-brush-table').locator('thead th[data-stat]')).toHaveText(['Max', 'Avg', 'Median', 'Std dev', 'LCL', 'UCL', 'Sum', 'Delta', 'First', 'Last']);
+    // The view's columns again.
+    await page.getByTestId('pcu-brush-columns').click();
+    await page.getByTestId('pcu-brush-columns-reset').click();
+    await expect(page.getByTestId('pcu-brush-table').locator('thead th[data-stat]')).toHaveText(['Min', 'Max', 'Avg', 'Delta', 'First', 'Last']);
+});
+
+test('the table takes about a third of the chart\'s height and scrolls; its border drags to another height, kept for the chart', async ({ page }) => {
+    await openChart(page, `/trends#pcu=${stateOf([FLOW, LEVEL, MODE], { compareShifts: [86_400_000] })}`);
+    await page.getByTestId('pcu-tool-brush').click();
+    for (const [a, b] of [[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]]) await dragAcross(page, a, b);
+    const table = page.getByTestId('pcu-brush-table');
+    await expect(page.getByTestId('pcu-brush-group')).toHaveCount(4);
+    const root = (await page.getByTestId('pcu-root').boundingBox())!;
+    const before = (await table.boundingBox())!;
+    expect(before.height).toBeLessThanOrEqual(root.height / 3 + 2);
+    // Its rows go on below: the table scrolls.
+    expect(await table.locator('.pcu-brushes__scroll').evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+    const border = page.getByTestId('pcu-brush-resize');
+    const box = (await border.boundingBox())!;
+    // A click on the border, no drag: nothing changes.
+    await border.click();
+    expect(Math.round((await table.boundingBox())!.height)).toBe(Math.round(before.height));
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 120, { steps: 6 });
+    await page.mouse.up();
+    const dragged = (await table.boundingBox())!.height;
+    expect(dragged).toBeGreaterThan(before.height + 100);
+    // The chart keeps its room.
+    expect((await page.getByTestId('pcu-plot').boundingBox())!.height).toBeGreaterThan(60);
+    // From the keyboard too.
+    await border.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await table.boundingBox())!.height).toBeLessThan(dragged - 10);
+    const kept = (await table.boundingBox())!.height;
+    // Kept for this chart: a reload opens the table at that height.
+    // (The address follows the chart at most every 400 ms: once it holds all four brushes.)
+    await expect.poll(async () => ((await inAddress(page)).brushes as unknown[] | undefined)?.length).toBe(4);
+    await page.reload();
+    await expect(page.getByTestId('pcu-brush-group')).toHaveCount(4, { timeout: 30_000 });
+    await expect.poll(async () => Math.round((await page.getByTestId('pcu-brush-table').boundingBox())!.height)).toBe(Math.round(kept));
+    // Enter on the border, or a double click, gives the table its own height again.
+    await page.getByTestId('pcu-brush-resize').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await page.getByTestId('pcu-brush-table').boundingBox())!.height).toBeLessThanOrEqual(root.height / 3 + 2);
+    await page.getByTestId('pcu-brush-resize').focus();
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(async () => (await page.getByTestId('pcu-brush-table').boundingBox())!.height).toBeGreaterThan(root.height / 3 + 10);
+    await page.getByTestId('pcu-brush-resize').dblclick();
+    await expect.poll(async () => (await page.getByTestId('pcu-brush-table').boundingBox())!.height).toBeLessThanOrEqual(root.height / 3 + 2);
+});
+
+test('a brush drawn on one chart of a sync group shows on the others, each with its own table; Clear all clears it everywhere', async ({ page }) => {
+    await openChart(page, '/sync');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(5, { timeout: 60_000 });
+    const [line1, tank, , other] = [0, 1, 2, 3].map((i) => roots.nth(i));
+    for (const r of [line1, tank]) await expect(r.getByTestId('pcu-plot')).toBeVisible();
+    await line1.getByTestId('pcu-tool-brush').click();
+    const plot = (await line1.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * 0.3, plot.y + plot.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.4, { steps: 8 });
+    await page.mouse.up();
+    await expect(line1.getByTestId('pcu-brush')).toHaveCount(1);
+    await expect(tank.getByTestId('pcu-brush')).toHaveCount(1);
+    await expect(other.getByTestId('pcu-brush')).toHaveCount(0);
+    await expect(tank.getByTestId('pcu-brush-span')).toHaveText(await line1.getByTestId('pcu-brush-span').innerText());
+    // Each chart's table has its own pens.
+    await expect(tank.getByTestId('pcu-brush-row').first()).toBeVisible();
+    await tank.getByTestId('pcu-brush-clear').click();
+    await expect(tank.getByTestId('pcu-brush')).toHaveCount(0);
+    await expect(line1.getByTestId('pcu-brush')).toHaveCount(0);
+    await expect(line1.getByTestId('pcu-brush-table')).toHaveCount(0);
 });
 
 test.describe('on a phone', () => {

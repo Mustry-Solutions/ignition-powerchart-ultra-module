@@ -1,14 +1,14 @@
 /**
- * A chart's link to the other charts of its page: its sync group (the time, zoom history, x-traces
- * and the pointer's time, see chart/sync.ts) and a Time Range component it follows through its
+ * A chart's link to the other charts of its page: its sync group (the time, zoom history, x-traces,
+ * range brushes and the pointer's time, see chart/sync.ts) and a Time Range component it follows through its
  * range prop, whose value it writes back when its time changes otherwise. It keeps what it last
  * shared and took, so a change is told once and never echoed back, and the range a chart shows
  * cut to its own maximum range (the clip) beside the range it stands for. The chart gives it its
  * props and state (a host); no React, so it is tested on its own.
  */
-import { ChartState } from '../chart/state';
+import { Brush, ChartState } from '../chart/state';
 import {
-    Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey,
+    brushesKey, Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey,
     tracesKey
 } from '../chart/sync';
 import { adaptOnScreen, AdaptedChart, ChartLimits, RangeHistory } from '../chart/timeModel';
@@ -25,7 +25,8 @@ export interface SyncState {
 }
 
 export interface SyncHost {
-    props(): { syncGroup: string; range: BoundRange };
+    /** display "clean": a dashboard tile, which draws no range brushes, so neither brings nor takes them. */
+    props(): { syncGroup: string; range: BoundRange; display?: 'full' | 'clean' };
     /** The page the chart is on: groups and Time Range components are per page. */
     pageScope(): object;
     mounted(): boolean;
@@ -55,9 +56,11 @@ export class SyncLink {
     private sharedKey = '';
     private sharedHistory: RangeHistory | null = null;
     private sharedTraces = '';
+    private sharedBrushes = '';
     private member: SyncMember = {
         time: (t, history) => this.onGroupTime(t, history),
         traces: (traces) => this.onGroupTraces(traces),
+        brushes: (brushes) => this.onGroupBrushes(brushes),
         hover: (t) => {
             if (this.host.mounted() && t !== this.host.state().groupHoverT) this.host.update(() => ({ groupHoverT: t }));
         }
@@ -140,9 +143,12 @@ export class SyncLink {
         if (plan.traces === 'take') {
             // (Marked as shared at once: what this chart had pinned is not told to the group meanwhile.)
             this.sharedTraces = tracesKey(g.traces ?? []);
+            this.sharedBrushes = brushesKey(g.brushes ?? []);
             this.onGroupTraces(g.traces ?? []);
+            if (!this.tile()) this.onGroupBrushes(g.brushes ?? []);
         } else {
             this.sharedTraces = '\u0000';
+            this.sharedBrushes = '\u0000';
         }
         if (plan.time === 'take') {
             this.onGroupTime(g.time!, g.history);
@@ -163,7 +169,7 @@ export class SyncLink {
     }
 
     /**
-     * Tells the group when this chart's time, zoom history or traces changed (by the user, a
+     * Tells the group when this chart's time, zoom history, traces or brushes changed (by the user, a
      * link, a saved chart, a range prop), not when the clock moved a live range on.
      */
     share(what = { time: true, traces: true }): void {
@@ -181,6 +187,12 @@ export class SyncLink {
         if (what.traces && traces !== this.sharedTraces) {
             this.sharedTraces = traces;
             syncGroups.shareTraces(g.scope, g.name, this.member, chart.traces);
+        }
+        // (The brushes go with the traces.)
+        const brushes = brushesKey(chart.brushes);
+        if (what.traces && !this.tile() && brushes !== this.sharedBrushes) {
+            this.sharedBrushes = brushes;
+            syncGroups.shareBrushes(g.scope, g.name, this.member, chart.brushes ?? []);
         }
     }
 
@@ -211,6 +223,22 @@ export class SyncLink {
         this.host.update((s) => {
             this.sharedTraces = tracesKey(traces);
             return tracesKey(s.chart.traces) === this.sharedTraces ? null : { chart: { ...s.chart, traces: [...traces] } };
+        });
+    }
+
+    /** A dashboard tile: no range brushes of its own, none taken (a saved chart's it shows stay out of the group). */
+    private tile(): boolean {
+        return this.host.props().display === 'clean';
+    }
+
+    private onGroupBrushes(brushes: Brush[]) {
+        if (!this.host.mounted() || !this.host.ready() || this.tile()) return;
+        this.host.update((s) => {
+            this.sharedBrushes = brushesKey(brushes);
+            if (brushesKey(s.chart.brushes) === this.sharedBrushes) return null;
+            const { brushes: _gone, ...rest } = s.chart;
+            void _gone;
+            return { chart: brushes.length ? { ...rest, brushes: brushes.map((b) => ({ ...b })) } : rest };
         });
     }
 

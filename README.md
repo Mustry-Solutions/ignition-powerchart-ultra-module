@@ -93,22 +93,32 @@ activation, no fee per gateway.
   a time inside a box (a bar's period, a comparison's time) in one short form
   ("Fri 27 Nov 21:00").
 - **Range brush**: with the brush tool, a drag across the plot marks a span and the chart keeps
-  its range. A table under the chart gives every visible pen's **Min**, **Max**, **Avg**
-  (weighted by time), **Delta** (Last minus First), **First** and **Last** over the span, in the
+  its range. A table under the chart gives every visible pen's statistics over the span, in the
   legend's words with the pen's unit and number format, and a row under the pen for each
-  comparison. Up to six brushes, numbered in the order drawn, each a group in the table with
+  comparison: by default **Min**, **Max**, **Avg** (weighted by time), **Delta** (Last minus
+  First), **First** and **Last**; its **Columns** menu adds **Median**, **Std dev**, **LCL**,
+  **UCL** and **Sum** (of the values stored in the span: their median, standard deviation as of a
+  sample, mean minus and plus three standard deviations, and total) or takes any away. The pick
+  goes with the chart, in its link and saved chart; the view's `brushColumns` prop sets the
+  default. The table takes at most about a third of the component's height and scrolls beyond
+  that; drag the border between the chart and the table (or focus it and use the arrow keys)
+  for another height, kept for that chart in this browser, and double-click it (or press Enter
+  on it) to go back.
+  Up to six brushes, numbered in the order drawn, each a group in the table with
   **Zoom to** and ×, and **Clear all**; × on a brush's number on the chart removes it too. From
   the keyboard, with the brush picked, Enter on the plot marks a start and Enter again the end.
   The numbers come from the data the chart holds: of a pen read as aggregated slices, Min and Max
-  are the slices' own minimum and maximum and Avg weighs the slices' averages, and the table says
-  so ("≈ From averages of 1 minute with their min and max: zoom in for raw values"). Bad quality
+  are the slices' own minimum and maximum, Avg weighs the slices' averages and Median is the
+  slices' averages' median, and the table says so ("≈ From averages of 1 minute with their min
+  and max: zoom in for raw values"); Sum, Std dev, LCL and UCL are left empty there with why (a
+  total of averages is no total of the values, and averages hide the spread within each slice). Bad quality
   and gaps are left out of every number, and the row says for how long; uncertain values count
   and the row says so. A step lane gives its state at each edge and how often it changed, a pen
   shown as bars per period says to hover a bar. A brush keeps its times while you pan, zoom or go
   Live; one outside the data the chart holds says so, with **Show it**, and one only partly inside
   it gives the numbers of that part and says so. Brushes are a reading,
-  like pinned traces: they travel in the address, a link and a saved chart, and never mark it
-  Changed. A phone picks the brush in the **⋯** menu; a brush's statistics then take the
+  like pinned traces: they travel in the address, a link and a saved chart, never mark it
+  Changed, and show on every chart of a sync group. A phone picks the brush in the **⋯** menu; a brush's statistics then take the
   legend's place, one brush at a time with ‹ ›. A clean display has no brush.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding. Unset, a
@@ -174,7 +184,7 @@ activation, no fee per gateway.
 - **URL state**: the whole chart is in the link (after `#pcu=`), so an unsaved
   chart can be shared too.
 - **Synchronised charts**: charts with the same `syncGroup` share their time:
-  hover, x-traces, zoom, pan, Go to now and Live (see *Synchronised charts*).
+  hover, x-traces, range brushes, zoom, pan, Go to now and Live (see *Synchronised charts*).
 - **Export** to CSV or Excel: every stored point of the pens on screen over the
   visible range, one column per pen with its name and unit, real timestamps.
   The Excel file has a Chart sheet saying what was exported. The configuration's
@@ -717,6 +727,7 @@ times… or from Chart settings.
 | `hideTagsWithoutHistory` | `null` | Whether this chart's tag browser and search leave out tags that store no history. `true` or `false` overrides the configuration's *Hide tags without history* for this chart, either way, so a view of realtime tags can list them where the configuration hides them. Like the setting it changes only what is listed, not what the chart may read: the browse roots, excluded paths and allowed historians still decide, and a tag on the chart, in a saved chart or a link stays. Any other value (`null`, the default, also a view from before this prop, text such as `"true"`, or a number such as `0` or `1` from an integer binding) follows the configuration. The gateway reads the prop as it reads `configuration`: set it in the view or by a binding or script, as a write from the browser is ignored. A bidirectional binding lets such a write through (it writes the binding's source, which then sets the prop on the gateway), as for `configuration`. A change starts the tag tree again and searches the query typed again. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
 | `cleanNavigation` | `false` | In clean display, enable drag to pan and Alt/Option-scroll to zoom time. Plain scrolling still moves the page. |
+| `brushColumns` | `["min", "max", "avg", "delta", "first", "last"]` | The statistics the range brush table shows in this view (see *Range brush*): any of `min`, `max`, `avg`, `median`, `stddev`, `lcl`, `ucl`, `sum`, `delta`, `first`, `last`, in any order (the table keeps its own). A user's pick in the table's **Columns** menu goes with their chart, in its link and saved chart, and comes first. Empty, or no name it knows: the default. |
 | `liveDelivery` | `batched` | `responsive` sends live samples on changes, grouping bursts to at most ten batches per second. `batched` chooses an interval based on the time range and plot width. |
 | `theme` | `light` | `dark` for the dark theme. Every colour is a `--pcu-*` CSS variable that the component's `style` can set, in either theme (see *Themes and colours*). |
 | `legend` | `true` | In the clean display: show the legend under the plot. |
@@ -1128,6 +1139,9 @@ their time:
 - **Hover**: pointing at one chart shows the trace line and each pen's value at that time on
   every chart of the group that shows that time.
 - **Pinned x-traces**: a click pins a trace on every chart; removing it removes it everywhere.
+- **Range brushes**: a brush drawn on one chart shows on every chart, each with its own table
+  of its own pens; removing one, or Clear all, does so everywhere. A clean dashboard tile shows
+  no brushes and leaves the group's alone.
 - **The range**: a box zoom, wheel zoom, pan, a range picked in the time picker, the arrows
   and zoom out, Back, Reset, Go to now and Live in one chart move them all. The zoom history
   is shared, so Back on any chart undoes the last move of the group.
@@ -1141,7 +1155,7 @@ happens in the browser, so hovering costs the gateway
 nothing; charts on another page or in another tab are not synchronised.
 
 A chart that joins a group later (an embedded view that loads, a chart whose group is set)
-takes on the group's time and traces. The first chart of a group brings its own.
+takes on the group's time, traces and brushes. The first chart of a group brings its own.
 
 **With a Time Range component.** A chart whose `range` follows a Time Range moves its whole
 group whenever that range changes, also when it joins (it takes the traces pinned there). A zoom or pan in the group moves that
