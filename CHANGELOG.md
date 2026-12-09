@@ -5,7 +5,7 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
-## [1.3.0] - 2026-12-09
+## [1.3.0] - 2026-12-10
 
 Conditions with Chain View and Capsule Time, reworked calculated pens, and a range brush with
 statistics. The details are below the screenshots.
@@ -73,7 +73,8 @@ statistics. The details are below the screenshots.
   Both views are tucked away until a chart has a condition: on the condition's row in the Pens
   tab, and in the **View** menu (**Compare with > Capsule Time** and **Time > Chain View**). While
   one is on, a chip beside View says so, and its **✕** goes back. The view, its periods and their
-  colours go with the chart's link and saved chart.
+  colours go with the chart's link and saved chart. A period that was already true when the range starts is
+  left out of both views, since its start is not in the range.
 
 ### Changed
 
