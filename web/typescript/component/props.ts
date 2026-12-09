@@ -43,6 +43,13 @@ export interface PowerChartProps {
     compareTo: unknown;
     panel: { open: boolean; width: number };
     readOnly: boolean;
+    /**
+     * Whether the tag browser and search leave out tags that store no history, for this chart: true
+     * or false overrides the configuration either way (it changes only what is listed), any other
+     * value follows it. The gateway reads the prop itself and applies it; the browser only starts
+     * its tag tree and search again when it changes.
+     */
+    hideTagsWithoutHistory: boolean | null;
     /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
     display: 'full' | 'clean';
     cleanNavigation: boolean;
@@ -142,6 +149,7 @@ function readAll(tree: PropertyTree): PowerChartProps {
             width: typeof panel.width === 'number' && panel.width > 150 ? panel.width : 320
         },
         readOnly: tree.readBoolean('readOnly', false),
+        hideTagsWithoutHistory: listingChoice(tree.read('hideTagsWithoutHistory', null)),
         display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
         cleanNavigation: tree.readBoolean('cleanNavigation', false),
         liveDelivery: tree.readString('liveDelivery', 'batched') === 'responsive' ? 'responsive' : 'batched',
@@ -150,6 +158,11 @@ function readAll(tree: PropertyTree): PowerChartProps {
         quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined))),
         theme: readTheme(tree)
     };
+}
+
+/** The hideTagsWithoutHistory prop: true or false as set, anything else (null, unset, text) follows the configuration. */
+function listingChoice(x: unknown): boolean | null {
+    return typeof x === 'boolean' ? x : null;
 }
 
 /** A range prop as the chart can use it: from and to as text, start and end as finite numbers. */

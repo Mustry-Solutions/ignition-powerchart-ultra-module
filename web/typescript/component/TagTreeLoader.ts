@@ -2,9 +2,10 @@
  * The Tags tab's tag tree and search, apart from what draws them (TagTree.tsx): the roots, the
  * folders read and which are open, the query and what it found. The side panel keeps it while it
  * is open, so another tab and back finds the tree and search as they were. A switch of
- * configuration starts them again (`restart`), and nothing asked before it is shown. A folder's
- * answer never opens a folder the user closed while it was read, and a folder being read is not
- * read twice. No React, so its races are tested on their own.
+ * configuration starts them again (`restart`), and nothing asked before it is shown; a change of
+ * what is listed (the chart's hideTagsWithoutHistory) does too, but keeps the query and searches it
+ * again. A folder's answer never opens a folder the user closed while it was read, and a folder
+ * being read is not read twice. No React, so its races are tested on their own.
  */
 import type { TagNodeInfo } from '../chart/penFacts';
 
@@ -78,13 +79,18 @@ export class TagTreeLoader {
         this.loadRoots();
     }
 
-    /** The tree and search as on a first open: roots read again, nothing open, no query. */
-    restart(): void {
+    /**
+     * The tree and search as on a first open: roots read again, nothing open, no query. With
+     * `keepQuery` (the same tags, listed otherwise) the query typed stays and is searched again.
+     */
+    restart(keepQuery = false): void {
+        const query = keepQuery ? this.s.query : '';
         this.generation++;
         this.searchSeq++;
         this.stopTimer();
         this.set(fresh());
         this.loadRoots();
+        if (query) this.query(query);
     }
 
     /** The panel closed: nothing more is shown or asked. */

@@ -97,6 +97,31 @@ describe('the tag tree', () => {
         expect(h.tree.state.roots!.map((r) => r.path)).toEqual(['[new]', '[other]']);
     });
 
+    test('a start again keeping the query (the chart lists tags otherwise) searches it again; the answer before it never lands', async () => {
+        const h = harness();
+        h.tree.start();
+        h.tree.toggle('[default]Line1');
+        h.tree.query('flow');
+        jest.advanceTimersByTime(SEARCH_PAUSE_MS);
+        expect(h.searches).toHaveLength(1);
+        h.tree.restart(true);
+        expect(h.tree.state).toMatchObject({ folders: {}, roots: null, query: 'flow', results: null });
+        h.searches[0].resolve({ items: [tag('[default]Setpoint')], complete: true });
+        await settle();
+        expect(h.tree.state.results).toBeNull();
+        jest.advanceTimersByTime(SEARCH_PAUSE_MS);
+        expect(h.searches.map((x) => x.arg)).toEqual(['flow', 'flow']);
+        h.searches[1].resolve({ items: [tag('[default]Flow')], complete: true });
+        await settle();
+        expect(h.tree.state.results).toEqual({ items: [tag('[default]Flow')], complete: true });
+        // (No query typed: only the tree starts again.)
+        h.tree.query('');
+        h.tree.restart(true);
+        jest.advanceTimersByTime(SEARCH_PAUSE_MS);
+        expect(h.searches).toHaveLength(2);
+        expect(h.tree.state.query).toBe('');
+    });
+
     test('closed with the panel: nothing more is shown', async () => {
         const h = harness();
         h.tree.start();

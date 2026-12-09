@@ -19,7 +19,9 @@ configuration allows. Tags outside those roots are never shown and cannot be rea
 Each tag shows a data type icon, its name, its tooltip (friendly name) in grey, and its unit. A tag
 that stores no history is marked **live**: on the chart it shows its live values while the chart is
 open, and nothing before. The gateway configuration can leave such tags out of the tree and the
-search (**Hide Tags Without History**).
+search (**Hide Tags Without History**), and a view can decide that for its own chart, either way, with
+the chart's `hideTagsWithoutHistory` prop (see
+[Realtime and historised tags](/integrate/views-and-pages/#realtime-and-historised-tags)).
 
 - **Tick** a tag to put it on the chart; untick it to take it off. The tick shows which tags are
   already on the chart.

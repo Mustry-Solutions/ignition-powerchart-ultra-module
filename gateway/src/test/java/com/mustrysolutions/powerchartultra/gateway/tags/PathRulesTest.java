@@ -2,6 +2,7 @@ package com.mustrysolutions.powerchartultra.gateway.tags;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -150,5 +151,24 @@ class PathRulesTest {
         // a provider's resource name may hold "%".)
         assertTrue(PathRules.parse("[default]Plant_1/Flow-A (l:s) \u00e9t\u00e9").isPresent());
         assertTrue(PathRules.parse("[my_provider%]Plant/Flow").isPresent());
+    }
+
+    @Test
+    void aChartsOwnChoiceOfListingTagsWithoutHistoryChangesThatAloneEitherWay() {
+        PathRules hiding = new PathRules(List.of("[default]Plant"), List.of("Core"), List.of("[default]Plant/Spare"), true);
+        // (Not set: the configuration's, the same rules.)
+        assertSame(hiding, hiding.hidingTagsWithoutHistory(null));
+        assertSame(hiding, hiding.hidingTagsWithoutHistory(true));
+        PathRules showing = hiding.hidingTagsWithoutHistory(false);
+        assertFalse(showing.hidesTagsWithoutHistory());
+        assertTrue(showing.hidingTagsWithoutHistory(true).hidesTagsWithoutHistory());
+        // Every other rule stays the configuration's: roots, exclusions and historians.
+        assertEquals(hiding.roots(), showing.roots());
+        assertTrue(showing.restrictsRoots());
+        assertTrue(showing.allowedTag("[default]Plant/Flow").isPresent());
+        assertFalse(showing.allowedTag("[default]Other/Flow").isPresent());
+        assertFalse(showing.allowedTag("[default]Plant/Spare/Flow").isPresent());
+        assertEquals(List.of("Core"), showing.historians());
+        assertFalse(showing.allowsHistorian("Other"));
     }
 }

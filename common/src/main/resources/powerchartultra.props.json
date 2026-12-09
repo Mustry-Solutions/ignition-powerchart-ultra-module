@@ -229,6 +229,14 @@
             "description": "Hide the chart actions (save, share, ...) and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration.",
             "default": false
         },
+        "hideTagsWithoutHistory": {
+            "type": [
+                "boolean",
+                "null"
+            ],
+            "description": "Whether this chart's tag browser and search leave out tags that store no history. true or false overrides its configuration's Hide Tags Without History for this chart, either way: one view can list realtime tags while another lists only tags with history. Any other value (null) follows the configuration. Read by the gateway, as configuration is: a write from the browser is ignored. Only what is listed changes: a tag already on the chart, in a saved chart or a link stays.",
+            "default": null
+        },
         "display": {
             "type": "string",
             "enum": [

@@ -25,6 +25,25 @@ test('clean navigation and responsive delivery are opt-in props', () => {
     });
 });
 
+test('hideTagsWithoutHistory is true or false as set, anything else follows the configuration', () => {
+    // (A view from before the prop, and a new component's null: the configuration's.)
+    const t = tree({});
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBeNull();
+    t.values.hideTagsWithoutHistory = null;
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBeNull();
+    t.values.hideTagsWithoutHistory = 'true';
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBeNull();
+    t.values.hideTagsWithoutHistory = 1;
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBeNull();
+    t.values.hideTagsWithoutHistory = true;
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBe(true);
+    t.values.hideTagsWithoutHistory = false;
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBe(false);
+    // A clean display keeps it as set (it has no tag browser).
+    t.values.display = 'clean';
+    expect(readProps(t.tree).hideTagsWithoutHistory).toBe(false);
+});
+
 describe('props read again on every change', () => {
     test('bound pens, annotations and comparisons keep their copy while their content is the same', () => {
         const rows = Array.from({ length: 1000 }, (_, i) => ({ t: i * 1000, v: i }));

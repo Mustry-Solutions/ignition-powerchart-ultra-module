@@ -17,7 +17,7 @@ VIEWS = 'com.inductiveautomation.perspective/views/'
 PAGES = 'com.inductiveautomation.perspective/page-config/config.json'
 
 # Views for the e2e suite only (see sample/tools/gen_views.py), left out of the release.
-E2E_ONLY = ['Late', 'LongText', 'Limited', 'OwnRange', 'Pair', 'Pinned', 'Switch', 'Themed']
+E2E_ONLY = ['Late', 'Limited', 'Listing', 'LongText', 'OwnRange', 'Pair', 'Pinned', 'Switch', 'Themed']
 
 
 def files(root):

@@ -93,17 +93,29 @@ public final class TagRequests {
         }
     }
 
-    /** A folder's children, or the roots for no path; answered by {@code deadline}. */
-    public JsonObject browse(Rules rules, String path, long deadline) throws Exception {
+    /**
+     * The rules now, with the chart's own choice of whether browse and search leave out tags that
+     * store no history ({@link PathRules#hidingTagsWithoutHistory}; null: the configuration's).
+     */
+    private static PathRules listed(Rules rules, Boolean hideTagsWithoutHistory) throws Exception {
+        return rules.now().hidingTagsWithoutHistory(hideTagsWithoutHistory);
+    }
+
+    /**
+     * A folder's children, or the roots for no path; answered by {@code deadline}. With
+     * {@code hideTagsWithoutHistory} not null, tags that store no history are left out or listed as it
+     * says, whatever the configuration says.
+     */
+    public JsonObject browse(Rules rules, String path, Boolean hideTagsWithoutHistory, long deadline) throws Exception {
         JsonObject out = new JsonObject();
         if (path == null || path.isBlank()) {
             // (Nothing to wait for: the roots of the rules now.)
-            out.add("items", TagBrowser.toJson(browser(rules.now(), rules.clearance()).roots()));
+            out.add("items", TagBrowser.toJson(browser(listed(rules, hideTagsWithoutHistory), rules.clearance()).roots()));
         } else {
             TagAccess.Clearance c = rules.clearance();
-            TagBrowser.Listing l = browser(rules.now(), c).children(path);
+            TagBrowser.Listing l = browser(listed(rules, hideTagsWithoutHistory), c).children(path);
             List<TagBrowser.Node> readable = stillReadable(l.items(), c, deadline);
-            PathRules now = rules.now();
+            PathRules now = listed(rules, hideTagsWithoutHistory);
             sameClearance(rules, c);
             TagRef folder = PathRules.parse(path).orElseThrow();
             if (!now.allowsBrowse(folder) || !now.allowsProvider(folder.provider())) {
@@ -131,23 +143,25 @@ public final class TagRequests {
     /**
      * Tags matching the query (see {@link TagBrowser#search}), until the deadline
      * ({@link TagBrowser#SEARCH_TIMEOUT_MS} after it starts); one a newer search replaced stops
-     * with {@link TagBrowser.Replaced}. Answered by {@code deadline}, the request's.
+     * with {@link TagBrowser.Replaced}. Answered by {@code deadline}, the request's. Tags without
+     * history left out or listed as {@link #browse} does.
      */
-    public JsonObject search(Rules rules, String query, long number, long deadline) throws Exception {
+    public JsonObject search(Rules rules, String query, Boolean hideTagsWithoutHistory, long number, long deadline)
+            throws Exception {
         if (query.length() > 200) {
             throw new Errors.Invalid("Search text is too long.");
         }
         TagBrowser.Found found;
         TagAccess.Clearance c = rules.clearance();
         try {
-            found = browser(rules.now(), c).find(query, () -> searchReplaced(number),
+            found = browser(listed(rules, hideTagsWithoutHistory), c).find(query, () -> searchReplaced(number),
                 System.currentTimeMillis() + TagBrowser.SEARCH_TIMEOUT_MS);
         } finally {
             // (A search reads many tags once: what it read is not kept past its time.)
             infos.pruneExpired();
         }
         List<TagBrowser.Node> readable = stillReadable(found.hits(), c, deadline);
-        PathRules now = rules.now();
+        PathRules now = listed(rules, hideTagsWithoutHistory);
         sameClearance(rules, c);
         return new TagBrowser.Found(readable, found.complete(), found.timedOut()).shownBy(now).toJson();
     }

@@ -375,7 +375,9 @@ Perspective session.
   - `tags/`:
     - `PathRules`: path rules (no `*`, `?` or `%` in a folder or tag name, `BAD_PART`), and whether
       the tag browser and search leave out tags without history (`hidesTagsWithoutHistory`, what
-      they list only; `TagInfoReader.History.listedBy`).
+      they list only; `TagInfoReader.History.listedBy`), the configuration's unless the chart's
+      `hideTagsWithoutHistory` prop says otherwise, either way (`hidingTagsWithoutHistory`, which
+      `TagRequests.browse` and `search` apply to the rules each time they ask for them).
     - `TagRequests`: browse, search with its deadline and tag info with the limits merge (a tag's
       historian there read from the tag now, `TagInfoReader.histories`, never the cache; the final
       permission pass of what browse and search collected, `stillReadable`).
@@ -435,8 +437,10 @@ Perspective session.
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
-      chart's readers, the `init` answer) and routes each request to the classes above; a request
-      before its `onStartup` has made them is answered "not started yet".
+      `hideTagsWithoutHistory` prop in `ListingChoice`, the chart's readers, the `init` answer) and
+      routes each request to the classes above; a request before its `onStartup` has made them is
+      answered "not started yet". It follows both props for changes made on the gateway only, never
+      a browser's write.
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
       then (`Once`); a write recorded as made (`Reply.committed`) is answered by its
@@ -749,7 +753,8 @@ Perspective session.
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens and Charts
     tabs (a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
-    is open, whichever tab shows.
+    is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
+    itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
   - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
     (what a search that found nothing says, `SearchNone`).
   - `TagTreeLoader.ts`: a plain class for what they hold (roots, folders read and open, the query

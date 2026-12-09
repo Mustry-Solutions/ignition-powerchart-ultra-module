@@ -20,6 +20,8 @@ class DefaultPropsTest {
             assertEquals("now", first.get("to").getAsString());
         }
         assertEquals("default", ComponentDefaults.props("/powerchartultra.props.json").get("configuration").getAsString());
+        // (Written out as null, so the Designer shows it: the chart follows its configuration until it is set.)
+        assertTrue(ComponentDefaults.props("/powerchartultra.props.json").get("hideTagsWithoutHistory").isJsonNull());
         assertTrue(ComponentDefaults.props("/powerchartultra.timerange.props.json").has("from"));
     }
 }

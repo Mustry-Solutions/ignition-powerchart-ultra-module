@@ -2300,6 +2300,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
                             onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false))}
+                            hideTagsWithoutHistory={p.hideTagsWithoutHistory}
                             browse={(path) => this.request<TagListing>('browse', path ? { path } : {})}
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') void this.savedCharts.load(); }}

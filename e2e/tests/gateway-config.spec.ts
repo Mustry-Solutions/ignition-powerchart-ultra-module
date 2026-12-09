@@ -1,6 +1,6 @@
 import { execFileSync } from 'child_process';
 import { Locator, Page } from '@playwright/test';
-import { expect, gatewayLogin, openChart, openTab, test } from './helpers';
+import { api, expect, gatewayLogin, openChart, openTab, test } from './helpers';
 import { encodeStateForTest } from './state';
 
 // Services > PowerChart Ultra: the platform's resource grid, create wizard, edit drawer and
@@ -32,19 +32,6 @@ async function menu(page: Page, name: string, item: string): Promise<void> {
 
 /** The newest toast (the platform keeps earlier ones on screen for a while). */
 const toast = (page: Page): Locator => page.locator('[role=alert]').last();
-
-/** A call to the platform's resource API with the session's CSRF token. */
-async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
-    return page.evaluate(async ({ method, path, body }) => {
-        const session = await fetch('/data/app/session').then((r) => r.json());
-        const r = await fetch(path, {
-            method,
-            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
-            body: body === undefined ? undefined : JSON.stringify(body)
-        });
-        return { status: r.status, json: await r.json().catch(() => null) };
-    }, { method, path, body });
-}
 
 test('gateway page: the platform list with status, descriptions kept on upgrade, and a row menu over the table', async ({ page }) => {
     await gatewayLogin(page);

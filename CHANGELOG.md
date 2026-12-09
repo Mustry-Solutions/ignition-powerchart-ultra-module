@@ -5,6 +5,19 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-09
+
+### Added
+
+- **Hide tags without history per chart.** The component's `hideTagsWithoutHistory` prop sets
+  for one chart whether its tag browser and search leave out tags that store no history, so one
+  view can list realtime tags while another lists only tags with history. `true` or `false`
+  overrides the configuration's Hide Tags Without History either way; any other value, such as
+  `null` (the default, and what a view from before has), follows it. Only what is listed changes:
+  the browse roots, excluded paths and allowed historians still decide what a chart may show and
+  read. The gateway reads the prop as it reads `configuration`, so a write from the browser is
+  ignored.
+
 ## [1.2.1] - 2026-12-09
 
 ### Added
