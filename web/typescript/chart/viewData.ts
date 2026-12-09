@@ -6,7 +6,7 @@
  * alarms, traces and brushes are then laid on the scale (timeScale.ts), so the canvas, the axis and
  * the x-trace work in x as they work in time. Pure.
  */
-import { Capsule, pickedCapsules, viewable } from './conditions';
+import { Capsule, movedStart, pickedCapsules, viewable } from './conditions';
 import { capsuleColor, CompareCurve, Comparison, shiftForward } from './compare';
 import type { AlarmEvent, RenderPen } from './options';
 import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
@@ -85,12 +85,12 @@ const colorKey = (start: number) => String(Math.round(start));
  * Whether a colour kept under `key` is the capsule `cap`'s, one of `among` (every capsule a view may
  * pick, oldest first): kept by its start, found again while that start moves within what it is
  * known to (`rough`, an edge read from an aggregated slice), and once a finer read moves it
- * further, any key after the capsule before it ended and before its own end.
+ * further, by `movedStart`.
  */
 function keyOf(among: Capsule[], cap: Capsule, key: number): boolean {
     if (Math.abs(key - cap.start) <= (cap.rough ?? 0) + 1) return true;
     const k = among.findIndex((c) => c.start === cap.start);
-    return k > 0 && key > among[k - 1].end && key < cap.end;
+    return k > 0 && movedStart(key, among[k - 1].end, cap);
 }
 
 /** The colour chosen for the capsule `cap`, one of `among`, if any. */

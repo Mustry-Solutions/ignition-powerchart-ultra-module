@@ -270,10 +270,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const p = this.props;
         if (!p.onView) return null;
         const on = (mode: ChartView['mode']) => p.view?.mode === mode && p.view.cond === r.pen.id;
-        const none = !r.condition?.count;
+        const none = !r.condition?.viewable;
+        const why = r.condition?.count ? 'Its period began before this range: a view lays out periods from their start' : 'No period of it in this range';
         const btn = (mode: ChartView['mode'], glyph: string, label: string, title: string) => (
             <button type="button" className={`pcu-btn pcu-btn--small pcu-condview${on(mode) ? ' pcu-btn--on' : ''}`} aria-pressed={on(mode)}
-                data-testid={`pcu-cond-${mode}`} disabled={none && !on(mode)} title={none ? 'No period of it in this range' : title}
+                data-testid={`pcu-cond-${mode}`} disabled={none && !on(mode)} title={none ? why : title}
                 onClick={() => p.onView!(mode, r.pen.id)}><span aria-hidden="true">{glyph}</span> {label}</button>
         );
         return (
@@ -305,7 +306,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     </label>
                     <span className="pcu-muted pcu-small">of {plural(caps.length, 'period')}{caps.length > MAX_PICKED ? `, at most ${MAX_PICKED}` : ''}</span>
                 </div>
-                {caps.length === 0 ? <p className="pcu-muted pcu-small">No period of the condition in this range.</p> : (
+                {caps.length === 0 ? <p className="pcu-muted pcu-small">No period of the condition starts in this range.</p> : (
                     <ul className="pcu-capsules__list">
                         {caps.slice().reverse().map((c) => (
                             <li key={c.start} className="pcu-capsules__row">

@@ -205,6 +205,8 @@ describe('the pens as a view draws them', () => {
         const b = { start: T0 + 3 * H, end: T0 + 4 * H };
         const c = { start: T0 + 5 * H, end: T0 + 6 * H };
         expect(chosenColor({ [String(b.start)]: '#123456' }, [before, fine, b, c], c)).toBeUndefined();
+        // (A capsule that is gone hands its colour to neither neighbour.)
+        expect(chosenColor({ [String(b.start)]: '#123456' }, [before, fine, c], c)).toBeUndefined();
         // (Set under its start in whole ms, an older key of it replaced; null takes it away.)
         const set = withCapsuleColor({ [String(T0)]: '#123456', '5': '#000000' }, [rough], rough, '#abcdef', [rough])!;
         expect(set).toEqual({ '5': '#000000', [String(Math.round(rough.start))]: '#abcdef' });

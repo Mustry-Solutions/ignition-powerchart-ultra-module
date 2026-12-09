@@ -44,7 +44,9 @@ export interface PenRow {
         /** The last one, still filling, beyond the plot: its value and where ("102,138.9, above the plot"). */
         beyond?: string };
     /** A condition: its periods in the range, whether the last is still open, and whether it is shown. */
-    condition?: { count: number; open: boolean; shown: boolean };
+    condition?: { count: number; open: boolean; shown: boolean;
+        /** Of them, those a view can show: not true since before the range (`conditions.viewable`). */
+        viewable: number };
     /** The plot the pen is drawn in (1 = top); 0 for a step lane, a condition or a hidden pen. */
     plot: number;
     /** Units on that plot, for its heading. */
@@ -161,10 +163,10 @@ export function penRows(input: PenRowInput): PenRow[] {
 }
 
 /** A condition's row: its periods that touch the range, and whether the last of them is still open. */
-export function conditionSummary(caps: ReadonlyArray<{ start: number; end: number; open?: boolean }>, start: number, end: number,
+export function conditionSummary(caps: ReadonlyArray<{ start: number; end: number; open?: boolean; before?: true }>, start: number, end: number,
     shown: boolean): NonNullable<PenRow['condition']> {
     const inRange = caps.filter((c) => c.end > start && c.start < end);
-    return { count: inRange.length, open: !!inRange[inRange.length - 1]?.open, shown };
+    return { count: inRange.length, open: !!inRange[inRange.length - 1]?.open, shown, viewable: inRange.filter((c) => !c.before).length };
 }
 
 /** Where a pen's bars are summed up: the range on screen, now, its axis and how its values are said. */

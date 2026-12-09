@@ -163,9 +163,18 @@ export function pickOf(raw: unknown): CapsulePick {
 export function pickedCapsules(caps: Capsule[], pick: CapsulePick): Capsule[] {
     if ('last' in pick) return caps.slice(-Math.max(1, Math.min(MAX_PICKED, pick.last)));
     // (A tick is kept by the start it was given, found again within the capsule, within what its edge
-    // is known to (`rough`), or once a finer read moved its start, after the capsule before it ended.)
-    return caps.filter((c, i) => pick.starts.some((t) => (t >= c.start - (c.rough ?? 0) || (i > 0 && t > caps[i - 1].end))
-        && t <= c.end + (c.rough ?? 0))).slice(-MAX_PICKED);
+    // is known to (`rough`), or once a finer read moved its start, `movedStart`.)
+    return caps.filter((c, i) => pick.starts.some((t) => (t >= c.start - (c.rough ?? 0) && t <= c.end + (c.rough ?? 0))
+        || (i > 0 && movedStart(t, caps[i - 1].end, c)))).slice(-MAX_PICKED);
+}
+
+/**
+ * Whether a start kept for a capsule (a tick, a chosen colour) is the capsule `cap`'s after a finer
+ * read moved its start: in it, or nearer its start than the end of the capsule before it (`prevEnd`),
+ * so a capsule that is gone between them hands its start to neither.
+ */
+export function movedStart(key: number, prevEnd: number, cap: Capsule): boolean {
+    return key < cap.end && key > (prevEnd + cap.start) / 2;
 }
 
 /** The pick with one capsule ticked or unticked: from then on the ticked ones, at most MAX_PICKED. */

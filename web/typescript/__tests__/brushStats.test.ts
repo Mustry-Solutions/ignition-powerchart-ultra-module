@@ -256,6 +256,13 @@ describe('brushGroups', () => {
         expect(out.rows).toEqual([]);
     });
 
+    test('in a view, a brush it does not show is said by its own times, hidden, without rows', () => {
+        const own = { start: T0 - 30 * M, end: T0 - 20 * M };
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0 - 2, end: T0 - 1 }], pens: [pen({ data: raw([T0], [1]) })],
+            real: () => ({ brush: own, ms: 10 * M, hidden: true }) });
+        expect([g.words, g.length, g.hidden, g.outside, g.rows]).toEqual(['Thu 26 Nov 07:30 to 07:40', '10 min', true, true, []]);
+    });
+
     test('a step lane says its states and changes; bars and pens without data say why across the row', () => {
         const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }], pens: [
             pen({ id: 'run', discrete: true, line: 'step', states: { 0: 'Stopped', 1: 'Running' }, data: raw([T0, T0 + 5 * M], [0, 1]) }),

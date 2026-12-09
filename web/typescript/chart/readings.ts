@@ -42,6 +42,8 @@ export interface ReadingContext {
     perPx: number;
     /** A view of a condition's capsules: the real time of a place along its x (absent: x is time). */
     timeOf?: (x: number) => number | null;
+    /** Whether live values come in, when the chart drawn says otherwise (a view's, whose x is no time). */
+    liveData?: boolean;
     /** A history read for the range is on its way and the data at hand does not cover it. */
     pending: boolean;
     pen(id: string): ReadingPen | undefined;
@@ -211,14 +213,18 @@ export function sampleNote(p: RenderPen, t: number, ctx: ReadingContext): string
     const agg = p.data.mode === 'agg';
     // (An aggregated point is the average of a span, said with the span's length.)
     const bucket = agg ? spanWords(Math.round(typicalStep(p.data) / 1000) * 1000) : '';
-    const what = (x: number, many: boolean) => x > ctx.lastReadEnd && ctx.chart.live
-        ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
-        : agg ? (many ? `averages of ${bucket} spans` : `the average of the ${bucket} up to`) : (many ? 'stored values' : 'a stored value');
     // (In a view, a place along x said as its real time; a row a view only draws, held in from before a
     // capsule or on to its end, is no value stored there.)
-    const at = (x: number) => formatLong(ctx.timeOf ? ctx.timeOf(x) ?? x : x, ctx.tz);
-    const drawnOnly = p.data.drawnOnly;
-    if (drawnOnly && (drawnOnly.includes(r.s.t) || (r.s.between && r.s.between.some((x) => drawnOnly.includes(x))))) {
+    const real = (x: number) => (ctx.timeOf ? ctx.timeOf(x) ?? x : x);
+    const at = (x: number) => formatLong(real(x), ctx.tz);
+    const what = (x: number, many: boolean) => real(x) > ctx.lastReadEnd && (ctx.liveData ?? ctx.chart.live)
+        ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
+        : agg ? (many ? `averages of ${bucket} spans` : `the average of the ${bucket} up to`) : (many ? 'stored values' : 'a stored value');
+    const drawn = (x: number) => !!p.data!.drawnOnly?.includes(x);
+    if (r.s.interpolated && r.s.between && drawn(r.s.between[0]) && !drawn(r.s.between[1])) {
+        return `Read off the line from the value before the capsule to ${what(r.s.between[1], false)} at ${at(r.s.between[1])}`;
+    }
+    if (r.s.interpolated && r.s.between ? drawn(r.s.between[1]) : drawn(r.s.t)) {
         return 'The value before, held through the capsule';
     }
     if (r.s.interpolated && r.s.between && what(r.s.between[0], true) !== what(r.s.between[1], true)) {

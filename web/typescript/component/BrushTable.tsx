@@ -10,6 +10,7 @@ export interface BrushActions {
 }
 
 const OUTSIDE = 'Outside the data the chart holds now: show it to work it out.';
+const HIDDEN = 'Not in this view: it lies outside the periods shown.';
 
 /** A brush only part of which the data held reaches over: its numbers are of that part. */
 const partWords = (part: string) => `Of ${part} only, the part the chart holds now: zoom to the brush for all of it.`;
@@ -285,16 +286,18 @@ export class BrushTable extends React.Component<TableProps, TableState> {
                                             <span className="pcu-brush__num"><span className="pcu-sr">Range brush </span>{g.index + 1}</span>
                                             <span className="pcu-brushes__span" data-testid="pcu-brush-span">{g.words}</span>
                                             <span className="pcu-brushes__length">{g.length}</span>
-                                            <button type="button" className="pcu-brushes__act" data-testid="pcu-brush-show"
+                                            {!g.hidden && <button type="button" className="pcu-brushes__act" data-testid="pcu-brush-show"
                                                 aria-label={`Zoom to range brush ${g.index + 1}`}
-                                                title="Zoom the chart to this brush" onClick={() => this.props.onShow(g.index)}>Zoom to</button>
+                                                title="Zoom the chart to this brush" onClick={() => this.props.onShow(g.index)}>Zoom to</button>}
                                             <button type="button" className="pcu-brushes__act pcu-brushes__x" data-testid="pcu-brush-close"
                                                 aria-label={`Remove range brush ${g.index + 1}`} title="Remove this brush"
                                                 onClick={() => this.props.onRemove(g.index)}>×</button>
                                         </span>
                                     </th>
                                 </tr>
-                                {g.outside ? (
+                                {g.hidden ? (
+                                    <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-hidden">{HIDDEN}</td></tr>
+                                ) : g.outside ? (
                                     <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-outside">
                                         {OUTSIDE} <button type="button" className="pcu-brushes__link" aria-label={`Show range brush ${g.index + 1}`}
                                             onClick={() => this.props.onShow(g.index)}>Show it</button>
@@ -367,7 +370,7 @@ export class BrushReadout extends React.Component<ReadoutProps> {
                     </span>
                 </div>
                 <div className="pcu-readout__rows">
-                    {g.outside && <div className="pcu-brushout__message" data-testid="pcu-brush-outside">{OUTSIDE}</div>}
+                    {g.outside && <div className="pcu-brushout__message" data-testid={g.hidden ? 'pcu-brush-hidden' : 'pcu-brush-outside'}>{g.hidden ? HIDDEN : OUTSIDE}</div>}
                     {g.part && <div className="pcu-brushout__message" data-testid="pcu-brush-partial">{partWords(g.part)}</div>}
                     {!g.outside && g.rows.map((r) => (
                         <div key={r.id} className={`pcu-brushout__row${r.compare ? ' pcu-brushout__row--compare' : ''}`} data-testid="pcu-brush-row" data-pen={r.id}>
@@ -391,7 +394,7 @@ export class BrushReadout extends React.Component<ReadoutProps> {
                         ≈ {g.aggregated[0].toUpperCase()}{g.aggregated.slice(1)}: zoom in for raw values.</div>}
                     <div className="pcu-brushout__actions">
                         <span className="pcu-brushout__length">{g.length}</span>
-                        <button type="button" className="pcu-btn" data-testid="pcu-brush-show" onClick={() => this.props.onShow(g.index)}>Zoom to this brush</button>
+                        {!g.hidden && <button type="button" className="pcu-btn" data-testid="pcu-brush-show" onClick={() => this.props.onShow(g.index)}>Zoom to this brush</button>}
                         <button type="button" className="pcu-btn" data-testid="pcu-brush-clear" onClick={this.props.onClear}>
                             {count > 1 ? `Remove all ${count}` : 'Remove it'}</button>
                     </div>

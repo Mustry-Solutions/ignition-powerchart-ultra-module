@@ -2474,7 +2474,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A view's x is no clock time: its lines end where their values are known, live ones too.)
             now: plan ? Number.MAX_SAFE_INTEGER : Date.now(),
             readAsOf: plan ? undefined : this.state.loaded?.asOf,
-            ...(plan ? { timeOf: (x: number) => plan.scale.toTime(x) } : {}),
+            ...(plan ? { timeOf: (x: number) => plan.scale.toTime(x), liveData: this.state.chart.live } : {}),
             lastReadEnd: this.loader.lastReadEnd,
             perPx: (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w),
             pending: this.pendingRead(),

@@ -189,6 +189,10 @@ describe('the data a chart draws per pen', () => {
         // (One true at now on a live chart, a planned row turning it false later: open.)
         expect(evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 25, from: 0, live: true }).k1.capsules)
             .toEqual([{ start: 20, end: 25, open: true }]);
+        // (An input known only to a cut: the period ends there, not open, whatever row follows.)
+        const lag = { ...status, heldUntil: 25 };
+        expect(evaluateCalcs(pens, { p1: { data: lag } }, facts(), { until: 50, from: 0, live: true }).k1.capsules)
+            .toEqual([{ start: 20, end: 25 }]);
         // (One true past the range's end ends there.)
         expect(evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 25, from: 0 }).k1.capsules).toEqual([{ start: 20, end: 25 }]);
     });

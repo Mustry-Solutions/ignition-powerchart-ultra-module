@@ -58,6 +58,9 @@ describe('the capsules a view shows', () => {
         const finer = caps.map((c) => (c.start === 500 ? { ...c, start: 512 } : c));
         expect(pickedCapsules(finer, { starts: [500] }).map((c) => c.start)).toEqual([512]);
         expect(pickedCapsules(finer, { starts: [440] }).map((c) => c.start)).toEqual([400]);
+        // (A ticked capsule that is gone hands its tick to neither neighbour.)
+        const gone = caps.filter((c) => c.start !== 500);
+        expect(pickedCapsules(gone, { starts: [500] })).toEqual([]);
     });
 
     test('a tick from the last few keeps them and adds or takes one', () => {

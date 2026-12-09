@@ -104,7 +104,7 @@ const cache = new WeakMap<PenData, Map<string, SpanStats>>();
  */
 export function spanStats(d: PenData, start: number, end: number, opts: SpanOptions): SpanStats {
     const until = Math.min(end, opts.until ?? Infinity);
-    const key = `${start}|${until}|${opts.linear}|${opts.discrete}|${opts.ofValues !== false}|${(opts.cuts ?? []).map((c) => c.x0).join()}`;
+    const key = `${start}|${until}|${opts.linear}|${opts.discrete}|${opts.ofValues !== false}|${(opts.cuts ?? []).map((c) => `${c.x0}:${c.x1}`).join()}`;
     let kept = cache.get(d);
     const hit = kept?.get(key);
     if (hit) return hit;
@@ -436,6 +436,8 @@ export interface BrushGroup {
     length: string;
     /** The data held does not reach over it: no rows until the chart shows it. */
     outside: boolean;
+    /** A view of a condition does not show it (it lies between the capsules shown): no rows. */
+    hidden?: true;
     /** Only this part of it is held: the rows are of this part ("Thu 26 Nov 10:20 to 10:45"). */
     part?: string;
     rows: BrushRow[];
@@ -554,7 +556,7 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         }
         const whole = !!part && part.start === brush.start && part.end === brush.end;
         const rp = part && input.real ? input.real(part, index) : null;
-        return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !part, rows,
+        return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !part, rows, ...(r?.hidden ? { hidden: true as const } : {}),
             ...(part && !whole ? { part: brushWords(rp?.brush ?? part, tz, ref) } : {}), aggregated: [...agg].join('; ') };
     });
 }
