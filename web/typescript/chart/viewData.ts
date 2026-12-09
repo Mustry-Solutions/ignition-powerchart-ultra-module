@@ -59,7 +59,7 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
         const age = view.mode === 'capsule' ? Math.max(0, n - 2 - k) : 0;
         windows.push({ key: capsuleKey(seg.start), shift: x0 - seg.start, label, tag: label, index: age, source: 'capsule',
             range: { start: x0, end: x0 + dur }, width,
-            ...(view.mode === 'capsule' ? { color: capsuleColor(age, chosenColor(colors, caps[k])) } : {}) });
+            ...(view.mode === 'capsule' ? { color: capsuleColor(age, chosenColor(colors, caps, k)) } : {}) });
     });
     return { view, scale, caps, windows };
 }
@@ -79,16 +79,23 @@ export function headWindows(plan: ViewPlan): Comparison[] {
 const colorKey = (start: number) => String(Math.round(start));
 
 /**
- * The colour chosen for a capsule, if any: kept by its start, found again while that start moves
- * within what it is known to (`rough`, an edge read from an aggregated slice), as its pick is.
+ * Whether a colour kept under `key` is the capsule `caps[k]`'s: kept by its start, found again while
+ * that start moves within what it is known to (`rough`, an edge read from an aggregated slice), and
+ * once a finer read moves it further, any key after the capsule before it ended and before its own end.
  */
-export function chosenColor(colors: Record<string, string> | undefined, cap: Capsule): string | undefined {
+function keyOf(caps: Capsule[], k: number, key: number): boolean {
+    const c = caps[k];
+    if (Math.abs(key - c.start) <= (c.rough ?? 0) + 1) return true;
+    return k > 0 && key > caps[k - 1].end && key < c.end;
+}
+
+/** The colour chosen for the capsule `caps[k]`, if any. */
+export function chosenColor(colors: Record<string, string> | undefined, caps: Capsule[], k: number): string | undefined {
     if (!colors) return undefined;
-    const exact = colors[colorKey(cap.start)];
+    const exact = colors[colorKey(caps[k].start)];
     if (exact) return exact;
-    const near = (cap.rough ?? 0) + 1;
-    const k = Object.keys(colors).find((x) => Math.abs(Number(x) - cap.start) <= near);
-    return k === undefined ? undefined : colors[k];
+    const hit = Object.keys(colors).find((x) => keyOf(caps, k, Number(x)));
+    return hit === undefined ? undefined : colors[hit];
 }
 
 /**
@@ -105,25 +112,23 @@ export function capsuleColorRows(plan: ViewPlan, colors: Record<string, string> 
             out.set(c.start, { chosen: false, own: true });
             return;
         }
-        const chosen = chosenColor(colors, c);
+        const chosen = chosenColor(colors, plan.caps, k);
         out.set(c.start, { color: plan.windows.find((w) => w.key === capsuleKey(c.start))?.color ?? capsuleColor(n - 2 - k, chosen), chosen: !!chosen });
     });
     return out;
 }
 
 /**
- * The chart's capsule colours with one capsule's set (`color`) or back to its default (null), any
- * other key it was kept under taken away; past MAX_CAPSULE_COLORS, only those of the capsules
- * `shown`. Undefined when none is left.
+ * The chart's capsule colours with the capsule `caps[k]`'s set (`color`) or back to its default
+ * (null), any other key it was kept under taken away; past MAX_CAPSULE_COLORS, only those of the
+ * capsules `caps` (those shown). Undefined when none is left.
  */
-export function withCapsuleColor(colors: Record<string, string> | undefined, cap: Capsule, color: string | null,
-    shown: Capsule[]): Record<string, string> | undefined {
-    const near = (cap.rough ?? 0) + 1;
+export function withCapsuleColor(colors: Record<string, string> | undefined, caps: Capsule[], k: number, color: string | null): Record<string, string> | undefined {
     const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(colors ?? {})) if (Math.abs(Number(k) - cap.start) > near) out[k] = v;
-    if (color) out[colorKey(cap.start)] = color;
+    for (const [key, v] of Object.entries(colors ?? {})) if (!keyOf(caps, k, Number(key))) out[key] = v;
+    if (color) out[colorKey(caps[k].start)] = color;
     if (Object.keys(out).length > MAX_CAPSULE_COLORS) {
-        for (const k of Object.keys(out)) if (!shown.some((c) => Math.abs(Number(k) - c.start) <= (c.rough ?? 0) + 1)) delete out[k];
+        for (const key of Object.keys(out)) if (!caps.some((_, j) => keyOf(caps, j, Number(key)))) delete out[key];
     }
     return Object.keys(out).length ? out : undefined;
 }
@@ -198,8 +203,10 @@ export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
     void _h;
     if (!s.t.length) return rest;
     const t = s.t.slice();
-    if (t[0] < a) t[0] = a;
-    const out: PenData = { ...rest, t, ...(known < b ? { heldUntil: known } : {}) };
+    // (The value before held from `a`: drawn there, never a sample stored in the capsule.)
+    const heldIn = t[0] < a;
+    if (heldIn) t[0] = a;
+    const out: PenData = { ...rest, t, ...(known < b ? { heldUntil: known } : {}), ...(heldIn ? { drawnOnly: [a, ...(s.drawnOnly ?? [])] } : {}) };
     // (Held to the capsule's end, as the chart holds a value to the range's end, never past what is known.)
     const to = Math.min(b, known);
     const last = t.length - 1;
@@ -211,7 +218,7 @@ export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
             out.min = [...s.min, s.min[last]];
             out.max = [...s.max, s.max[last]];
         }
-        out.drawnOnly = [...(s.drawnOnly ?? []), to];
+        out.drawnOnly = [...(out.drawnOnly ?? []), to];
     }
     return out;
 }

@@ -526,7 +526,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // its capsules are read once they are known, and again for another part of its axis.)
         const v = chart.view;
         const pv = prevState.chart.view;
-        if (this.state.viewWindow && (!v || !pv || v.mode !== pv.mode || v.cond !== pv.cond || v.pick !== pv.pick
+        const otherView = !v || !pv || v.mode !== pv.mode || v.cond !== pv.cond || v.pick !== pv.pick;
+        // (Its zooms go with it: a view shown again starts without them.)
+        if (otherView && v !== pv) this.zoomBack = NO_ZOOM_BACK;
+        if (this.state.viewWindow && (otherView
             || (chart.live ? chart.end - chart.start !== prevState.chart.end - prevState.chart.start
                 : chart.start !== prevState.chart.start || chart.end !== prevState.chart.end))) {
             this.setState({ viewWindow: null });
@@ -1931,7 +1934,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
                 line: x.line, data: x.data, bars: !!x.data?.ends, calculated: !!row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
-                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
+                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
         // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)
         const plan = this.viewPlan();
@@ -2002,9 +2005,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onCapsuleColor = (start: number, color: string | null) => {
         const c = this.state.chart;
         const plan = this.viewPlan();
-        const cap = plan?.caps.find((x) => x.start === start);
-        if (!plan || !cap) return;
-        this.setState({ chart: { ...c, capsuleColors: withCapsuleColor(c.capsuleColors, cap, color, plan.caps) } });
+        const k = plan ? plan.caps.findIndex((x) => x.start === start) : -1;
+        if (!plan || k < 0) return;
+        this.setState({ chart: { ...c, capsuleColors: withCapsuleColor(c.capsuleColors, plan.caps, k, color) } });
     };
 
     private onRemoveTrace = (t: number) => {
@@ -2460,13 +2463,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** What the trace and the readout need to know beyond the pens to say their readings (chart/readings.ts). */
     private readingContext(): ReadingContext {
-        const chart = this.shownChart();
+        const plan = this.viewPlan();
+        const chart = this.shownChart(plan);
         const pens = new Map(chart.pens.map((p) => [p.id, p]));
         return {
             tz: this.tz,
             chart: { start: chart.start, end: chart.end, live: chart.live },
-            now: Date.now(),
-            readAsOf: this.state.loaded?.asOf,
+            // (A view's x is no clock time: its lines end where their values are known, live ones too.)
+            now: plan ? Number.MAX_SAFE_INTEGER : Date.now(),
+            readAsOf: plan ? undefined : this.state.loaded?.asOf,
             lastReadEnd: this.loader.lastReadEnd,
             perPx: (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w),
             pending: this.pendingRead(),

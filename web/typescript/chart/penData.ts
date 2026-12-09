@@ -242,8 +242,9 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                 const capsules = capsulesOf(data, { minMs: pen.minMs ?? 0, bridgeMs: pen.bridgeMs ?? 0 }, until, !!opts.live && !Number.isFinite(cut))
                     .filter((c) => c.end > from && c.start < until)
                     // (One true since before the range starts there: the value before it is held from
-                    // when it was stored, which says nothing of when the period began.)
-                    .map((c) => (c.start < from ? { ...c, start: from } : c));
+                    // when it was stored, which says nothing of when the period began. One true past
+                    // the range's end ends there: the row after it is outside the range.)
+                    .map((c) => (c.start < from || c.end > until ? { ...c, start: Math.max(c.start, from), end: Math.min(c.end, until) } : c));
                 const steps = capsuleSteps(capsules, data.t.length ? data.t[0] : until);
                 result[id] = { data: Number.isFinite(cut) ? { ...steps, heldUntil: cut } : steps, capsules };
                 made += steps.t.length;

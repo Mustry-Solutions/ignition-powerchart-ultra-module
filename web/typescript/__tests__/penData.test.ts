@@ -186,6 +186,8 @@ describe('the data a chart draws per pen', () => {
         const narrow = evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 50, from: 35, live: true });
         expect(narrow.k1.capsules).toEqual([{ start: 40, end: 50, open: true }]);
         expect(evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 35, from: 0 }).k1.capsules).toEqual([{ start: 20, end: 30 }]);
+        // (One true past the range's end ends there.)
+        expect(evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 25, from: 0 }).k1.capsules).toEqual([{ start: 20, end: 25 }]);
     });
 
     test('only the calculated pens asked for are worked out; each result is bounded before it is made', () => {
