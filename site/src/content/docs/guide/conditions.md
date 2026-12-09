@@ -25,8 +25,8 @@ still open and grows as values come. Exported, a condition is a column of 1 and 
 ## Chain View
 
 **⛓ Chain View** on the condition's row (or **View > Chain View: …**) shows only its periods, end
-to end. The time between two periods is cut out: a narrow grey band says how much ("2 h 27 min
-cut"). Each period's start is labelled with its date and time, and the ticks inside it are its own
+to end. The time between two periods is cut out: a narrow grey band, the same few pixels wide
+however long the cut, says how much ("2 h 27 min cut"). Each period's start is labelled with its date and time, and the ticks inside it are its own
 times.
 
 ![Chain View: the pump's runs end to end, each cut a grey band](../../../assets/chain-view.png)
@@ -38,10 +38,14 @@ axis (as does **View > Time > Continuous**).
 ## Capsule Time
 
 **⧉ Capsule Time** (or **View > Compare with > Capsule Time: …**) lays the periods over each other
-from their start, to compare them: the time axis counts from the start ("+1 h"). The newest is the
-pen's own line, the older ones fainter and dashed, and the legend's head lists them by their start.
+from their start, to compare them: the time axis counts from the start ("+1 h"). Each period is a
+solid line in a colour of its own, the same on every pen: the newest in the pen's own colour, the
+older ones in distinct colours. The legend's head lists the older ones by their start.
 
-![Capsule Time: each run of the pump from its start, the newest strongest](../../../assets/capsule-time.png)
+![Capsule Time: each run of the pump from its start, each in its own colour](../../../assets/capsule-time.png)
+
+To change a period's colour, click its swatch in the Pens tab's list of periods; **↺** beside it
+gives back its default. The colours chosen go with the chart, in its link and its saved chart.
 
 Picking a period comparison (a day, a week, other times) ends Capsule Time; the regular comparisons
 are not drawn in either view.

@@ -84,6 +84,10 @@ describe('the pens as a view draws them', () => {
         expect(d.t[0]).toBe(T0 + 0.5 * H);
         expect(d.t[d.t.length - 1]).toBe(T0 + 2.5 * H);
         expect(d.v[d.v.length - 1]).toBe(2);
+        // (A value stored at its very end is the one after it: the one before is held to the end.)
+        const e = clipTo(hourly(T0, T0 + 3 * H), T0 + 0.5 * H, T0 + 2 * H);
+        expect(e.t[e.t.length - 1]).toBe(T0 + 2 * H);
+        expect(e.v[e.v.length - 1]).toBe(1);
     });
 
     test('parts joined with a gap where one ends', () => {
@@ -133,6 +137,27 @@ describe('the pens as a view draws them', () => {
         const [v, other] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'k2', condition: { capsules: caps } })], since, main);
         expect(v.condition!.capsules.every((x) => x.start === since.scale.min)).toBe(true);
         expect(other.condition!.capsules).toEqual([]);
+        // (No row for either: every capsule starts at the same place.)
+        expect([v.condition!.row, other.condition!.row]).toEqual([false, false]);
+        expect(c.condition!.row).toBeUndefined();
+    });
+
+    test('Capsule Time: each capsule a solid line in a colour of its own, the same on every pen; one chosen kept, the newest\'s too', () => {
+        const sPlan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
+        const older = sPlan.windows.map((w) => w.color);
+        expect(new Set(older).size).toBe(older.length);
+        expect(older.every((c) => c && c !== '#2a78d6')).toBe(true);
+        const curves = sPlan.windows.map((w) => ({ key: w.key, label: w.label, tag: w.tag, shift: w.shift, index: w.index, source: 'capsule' as const,
+            data: clipTo(hourly(w.range!.start - w.shift, w.range!.end - w.shift), w.range!.start, w.range!.end, w.shift) }));
+        const [a, b] = viewPens([pen({ data: main.p1.data, compare: curves }), pen({ id: 'p2', color: '#eb6834', data: main.p1.data, compare: curves })], sPlan, main);
+        expect(a.color).toBe('#2a78d6');
+        expect(a.compare!.map((c) => c.color)).toEqual(b.compare!.map((c) => c.color));
+        const chosen = viewPlan({ ...since, colors: { [String(T0)]: '#123456', [String(T0 + 8 * H)]: '#abcdef' } }, caps, NOW, 1000, 'UTC')!;
+        const [c] = viewPens([pen({ data: main.p1.data, compare: curves })], chosen, main);
+        expect(c.color).toBe('#abcdef');
+        expect(c.compare!.find((x) => x.key === capsuleKey(T0))!.color).toBe('#123456');
+        // (Chain View: one line in the pen's colour.)
+        expect(viewPlan(chain, caps, NOW, 1000, 'UTC')!.windows.every((w) => w.color === undefined)).toBe(true);
     });
 });
 

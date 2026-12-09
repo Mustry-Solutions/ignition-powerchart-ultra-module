@@ -141,7 +141,11 @@ describe('chart state', () => {
         expect(st.pens[1]).toMatchObject({ kind: 'cond', inputs: [{ pen: 'p1', name: 'Status' }], minMs: 60_000 });
         expect(st.pens[1].bridgeMs).toBeUndefined();
         expect(st.view).toEqual({ mode: 'chain', cond: 'k1', pick: { last: 5 } });
-        expect(normalizeState({ pens: [{ id: 'p1', path: '[x]A' }], view: { mode: 'chain', cond: 'p1' } }, 1e12).view).toBeUndefined();
+        expect(normalizeState({ pens: [{ id: 'p1', path: '[x]A' }], view: { mode: 'chain', cond: 'p1' } }, 1e12).view).toBeUndefined();        // (Capsule colours by start: a colour each, anything else left out.)
+        const pens = [{ id: 'p1', path: '[default]Pump/Status' }, { id: 'k1', kind: 'cond', expr: '{Status} = 1', inputs: [{ pen: 'p1', name: 'Status' }] }];
+        const colors = { '1000': '#ff0000', '2000': 'not a colour!', '__proto__': '#00ff00', 'x': '#0000ff' };
+        expect(normalizeState({ pens, view: { mode: 'capsule', cond: 'k1', colors } }, 1e12).view!.colors).toEqual({ '1000': '#ff0000' });
+        expect(normalizeState({ pens, view: { mode: 'capsule', cond: 'k1', colors: { x: '#fff' } } }, 1e12).view!.colors).toBeUndefined();
     });
 });
 

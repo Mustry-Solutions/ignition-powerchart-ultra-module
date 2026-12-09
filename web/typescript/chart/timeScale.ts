@@ -52,24 +52,26 @@ export const CONTINUOUS: TimeScale = {
     kind: 'time', min: -Infinity, max: Infinity, segments: [], cuts: [], toX: (t) => t, toTime: (x) => x
 };
 
-/** Each cut's share of the capsules' own time, and the most the cuts take together. */
-const CUT_SHARE = 0.035;
+/** How wide a cut is drawn across the whole chain, px (room for its label on its side), and the most the cuts take together. */
+export const CUT_PX = 14;
 const CUTS_MAX = 0.2;
 
 /**
  * The scale of Chain View: the capsules end to end from the first one's start (x is then a time
- * where the first capsule is, so x stays in the range of times), each cut a band of a fixed share of
- * the closed capsules' time (narrower when there are many; an open capsule growing moves none of
- * them), so a cut's width says nothing of its length: its label does. `now`: where an open capsule
- * ends for now.
+ * where the first capsule is, so x stays in the range of times), each cut a narrow band of CUT_PX
+ * across `plotWidth` with the whole chain shown (narrower when there are many; sized by the closed
+ * capsules' time, so an open capsule growing moves none of them), so a cut's width says nothing of
+ * its length: its label does. `now`: where an open capsule ends for now.
  */
-export function chainScale(caps: Capsule[], now: number): TimeScale {
+export function chainScale(caps: Capsule[], now: number, plotWidth = 1000): TimeScale {
     const segs: Segment[] = [];
     const cuts: Cut[] = [];
     const ends = caps.map((c) => (c.open ? Math.max(c.start + 1, c.end, now) : c.end));
     const closed = caps.reduce((s, c, i) => s + (c.open ? 0 : Math.max(1, ends[i] - c.start)), 0)
         || caps.reduce((s, c, i) => s + Math.max(1, ends[i] - c.start), 0);
-    const cutW = caps.length > 1 ? Math.max(1, Math.round(closed * Math.min(CUT_SHARE, CUTS_MAX / (caps.length - 1)))) : 0;
+    const n = caps.length - 1;
+    const share = n > 0 ? Math.min(CUT_PX / Math.max(1, plotWidth - n * CUT_PX), CUTS_MAX / n) : 0;
+    const cutW = n > 0 ? Math.max(1, Math.round(closed * share)) : 0;
     const origin = caps.length ? caps[0].start : 0;
     let x = origin;
     caps.forEach((c, i) => {

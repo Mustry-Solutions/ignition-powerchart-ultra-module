@@ -2,7 +2,6 @@ import * as React from 'react';
 import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } from '../chart/names';
 import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
-import { COMPARE_DASHES } from '../chart/compare';
 import { LegendPen, ReadoutRow } from '../chart/legend';
 import { themedCss } from '../chart/ink';
 
@@ -640,7 +639,7 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                             <div key={c.id} className="pcu-readout__row pcu-readout__row--compare" data-testid="pcu-readout-compare"
                                 data-id={c.id} title={c.title}>
                                 <Swatch pen={{ color: c.color, dash: 'solid', style: 'line' }}
-                                    compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
+                                    compareDash={c.dash} />
                                 <span className="pcu-readout__label pcu-readout__when">{c.when}</span>
                                 <span className={`pcu-readout__value${c.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
                                     {c.state && <i style={{ background: themedCss(c.state) }} />}

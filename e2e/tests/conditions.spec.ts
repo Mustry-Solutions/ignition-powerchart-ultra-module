@@ -52,6 +52,20 @@ test('a condition: its periods counted in the Pens tab, in the legend, and its t
     await expect(page.getByTestId('pcu-view-chip')).toContainText('Capsule Time');
     // The older capsules in the legend's head, as comparisons are.
     await expect(page.getByTestId('pcu-legend-compare').first()).toBeVisible();
+    // Each shown capsule has a colour of its own, which a swatch changes and ↺ gives back.
+    const colours = page.getByTestId('pcu-capsule-color');
+    await expect(colours.first()).toBeVisible();
+    const values = await colours.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    expect(new Set(values).size).toBe(values.length);
+    await colours.nth(1).evaluate((e) => {
+        const input = e as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '#123456');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(colours.nth(1)).toHaveValue('#123456');
+    await expect(page.getByTestId('pcu-capsule-color-reset')).toHaveCount(1);
+    await page.getByTestId('pcu-capsule-color-reset').click();
+    await expect(colours.nth(1)).toHaveValue(values[1]);
     // A comparison by the day ends it.
     await page.getByTestId('pcu-view').click();
     await page.getByTestId('pcu-compare-day').click();

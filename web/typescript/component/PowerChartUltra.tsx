@@ -9,7 +9,7 @@ import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../
 import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
 import { unitOf as exprUnit } from '../chart/expr';
 import { DEFAULT_PICK } from '../chart/conditions';
-import { brushTimes, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow } from '../chart/viewData';
+import { brushTimes, capsuleKey, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow } from '../chart/viewData';
 import { scaleTicks, scaleTimeText, timeNear } from '../chart/timeScale';
 import {
     compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
@@ -38,7 +38,8 @@ import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
     AxisScale, ChartState, HOUR, inputName, keptView, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
-    Note, penLimit, PenLimitSource, PenState, sameChart, viewPen
+    Note, penLimit, PenLimitSource, PenState, sameChart, viewPen,
+    MAX_CAPSULE_COLORS,
 } from '../chart/state';
 import {
     adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
@@ -1967,8 +1968,42 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onView = (mode: 'chain' | 'capsule' | null, cond?: string) => {
         const c = this.state.chart;
         const same = c.view && c.view.mode === mode && c.view.cond === cond;
-        const view = !mode || !cond || same ? undefined : { mode, cond, pick: c.view?.cond === cond ? c.view.pick : DEFAULT_PICK };
+        const kept = c.view?.cond === cond ? c.view : undefined;
+        const view = !mode || !cond || same ? undefined
+            : { mode, cond, pick: kept?.pick ?? DEFAULT_PICK, ...(kept?.colors ? { colors: kept.colors } : {}) };
         this.setState({ chart: { ...c, view }, viewWindow: null });
+    };
+
+    /** Capsule Time: the colour each capsule shown is drawn in (the newest: the first pen's own, unless one was chosen). */
+    private capsuleColors(): Map<number, { color: string; chosen: boolean }> | undefined {
+        const plan = this.viewPlan();
+        const view = this.state.chart.view;
+        if (!plan || !view || view.mode !== 'capsule') return undefined;
+        const out = new Map<number, { color: string; chosen: boolean }>();
+        const segs = plan.scale.segments;
+        const first = this.state.chart.pens.find((p) => p.kind !== 'cond' && p.visible);
+        segs.forEach((seg, k) => {
+            const chosen = view.colors?.[String(seg.start)];
+            const color = chosen ?? (k === segs.length - 1 ? first?.color : plan.windows.find((w) => w.key === capsuleKey(seg.start))?.color);
+            if (color) out.set(seg.start, { color, chosen: !!chosen });
+        });
+        return out;
+    }
+
+    /** Capsule Time: a colour chosen for one capsule, or (null) its default again. */
+    private onCapsuleColor = (start: number, color: string | null) => {
+        const c = this.state.chart;
+        if (!c.view) return;
+        const colors = { ...c.view.colors };
+        if (color) colors[String(start)] = color;
+        else delete colors[String(start)];
+        // (Past what a chart keeps, only those of the capsules shown now.)
+        if (Object.keys(colors).length > MAX_CAPSULE_COLORS) {
+            const shown = new Set(this.viewPlan()?.scale.segments.map((g) => String(g.start)) ?? []);
+            for (const k of Object.keys(colors)) if (!shown.has(k)) delete colors[k];
+        }
+        const kept = Object.keys(colors).length ? colors : undefined;
+        this.setState({ chart: { ...c, view: { ...c.view, colors: kept } } });
     };
 
     private onRemoveTrace = (t: number) => {
@@ -2664,6 +2699,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onAddDerived={(penKind) => this.setState({ dialog: { kind: 'calc', penKind, editId: null, gen: this.gens.shown } })}
                             view={real.view ?? null} viewCapsules={real.view ? this.penData()[real.view.cond]?.capsules ?? [] : undefined}
                             onView={this.onView} onPick={(pick) => real.view && this.setState({ chart: { ...real, view: { ...real.view, pick } } })}
+                            capsuleColors={this.capsuleColors()} onCapsuleColor={this.onCapsuleColor}
                             onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null}
                             // (Beside a calculation's editor the pens stay in view: a row dragged into its expression is an input.)
                             hidden={!!editor && !(s.dialog?.kind === 'calc' && box.placement === 'dock')}

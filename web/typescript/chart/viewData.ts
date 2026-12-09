@@ -7,7 +7,7 @@
  * the x-trace work in x as they work in time. Pure.
  */
 import { Capsule, pickedCapsules } from './conditions';
-import { CompareCurve, Comparison, shiftForward } from './compare';
+import { capsuleColor, CompareCurve, Comparison, shiftForward } from './compare';
 import type { AlarmEvent, RenderPen } from './options';
 import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
 import { Brush, ChartView, Note } from './state';
@@ -44,7 +44,7 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
     shown?: ViewWindow | null): ViewPlan | null {
     const caps = pickedCapsules(all, view.pick);
     if (!caps.length) return null;
-    const scale = view.mode === 'chain' ? chainScale(caps, now) : sinceScale(caps, now);
+    const scale = view.mode === 'chain' ? chainScale(caps, now, plotWidth) : sinceScale(caps, now);
     const span = shown ? Math.max(1, shown.x1 - shown.x0) : Math.max(1, scale.max - scale.min);
     const windows: Comparison[] = [];
     const n = scale.segments.length;
@@ -55,10 +55,11 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
         const width = Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, (plotWidth * dur) / span)));
         // (Its year only when it is not the year of the newest capsule's end.)
         const label = capsuleStartLabel(seg.start, tz, now || caps[caps.length - 1].end);
-        windows.push({ key: capsuleKey(seg.start), shift: x0 - seg.start, label, tag: label,
-            // (Capsule Time: by age, 0 the newest older one; the newest is the pen's own line.)
-            index: view.mode === 'capsule' ? Math.max(0, n - 2 - k) : 0, source: 'capsule',
-            range: { start: x0, end: x0 + dur }, width });
+        // (Capsule Time: by age, 0 the newest older one; the newest is the pen's own line.)
+        const age = view.mode === 'capsule' ? Math.max(0, n - 2 - k) : 0;
+        windows.push({ key: capsuleKey(seg.start), shift: x0 - seg.start, label, tag: label, index: age, source: 'capsule',
+            range: { start: x0, end: x0 + dur }, width,
+            ...(view.mode === 'capsule' ? { color: capsuleColor(age, view.colors?.[String(seg.start)]) } : {}) });
     });
     return { view, scale, caps, windows };
 }
@@ -91,8 +92,11 @@ export function clampWindow(scale: TimeScale, w: ViewWindow | null): ViewWindow 
 export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
     const moved = shift ? shiftForward(d, shift) : d;
     // (The row before is held from `a` only when no row is at `a` itself.)
-    const s = sliceData(moved, a, b, !moved.t.includes(a));
-    if (!s.t.length) return s;
+    const all = sliceData(moved, a, b, !moved.t.includes(a));
+    if (!all.t.length) return all;
+    // (A capsule ends where its condition turns false: a value stored at its very end is the one
+    // after it, so it is left out and the value before held to the end instead.)
+    const s = all.t.length > 1 && all.t[all.t.length - 1] >= b ? cutLast(all) : all;
     const t = s.t.slice();
     if (t[0] < a) t[0] = a;
     const out: PenData = { ...s, t };
@@ -107,6 +111,16 @@ export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
             out.max = [...s.max, s.max[last]];
         }
     }
+    return out;
+}
+
+/** Data without its last row. */
+function cutLast(d: PenData): PenData {
+    const k = d.t.length - 1;
+    const out: PenData = { ...d, t: d.t.slice(0, k), v: d.v.slice(0, k) };
+    if (d.q) out.q = d.q.slice(0, k);
+    if (d.min) out.min = d.min.slice(0, k);
+    if (d.max) out.max = d.max.slice(0, k);
     return out;
 }
 
@@ -161,14 +175,20 @@ const segEnd = (s: Segment) => s.x0 + (s.end - s.start);
  * The pens as a view draws them, from the pens as drawn on time (`pens`, whose comparison curves
  * are the capsules' reads) and the chart's own data (`main`, for a capsule still open). Chain View:
  * each pen one line over its capsules, broken at each cut, and no comparisons. Capsule Time: the
- * newest capsule as the pen's line, each older one a curve from the same start, newest first. A
+ * newest capsule as the pen's line, each older one a solid curve from the same start in its own
+ * colour (the capsule's, on every pen), newest first. A
  * condition keeps its lane, its capsules laid on the scale (in Capsule Time only the viewed one's,
  * each from the common start), and bars per period are not laid on a view.
  */
 export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string, PenResult>): RenderPen[] {
     const { scale, view } = plan;
     return pens.map((p) => {
-        if (p.condition) return { ...p, data: undefined, compare: undefined, condition: { capsules: capsulesOn(p.id === view.cond ? plan.caps : p.condition.capsules, plan, p.id === view.cond) } };
+        // (In Capsule Time no condition has a row: every capsule starts at the same place.)
+        if (p.condition) {
+            return { ...p, data: undefined, compare: undefined, condition: {
+                capsules: capsulesOn(p.id === view.cond ? plan.caps : p.condition.capsules, plan, p.id === view.cond),
+                ...(view.mode === 'capsule' ? { row: false as const } : {}) } };
+        }
         if (p.style === 'bar') return { ...p, data: undefined, compare: undefined };
         const curves = new Map((p.compare ?? []).filter((c) => c.source === 'capsule' && c.key).map((c) => [c.key!, c]));
         const live = main[p.id]?.data;
@@ -195,9 +215,12 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
             const seg = segs[k];
             const d = ownPart(seg);
             const c = curves.get(capsuleKey(seg.start));
-            if (d && c) older.push({ ...c, index: age, data: d });
+            const w = plan.windows.find((x) => x.key === capsuleKey(seg.start));
+            if (d && c) older.push({ ...c, index: age, data: d, color: w?.color ?? capsuleColor(age, view.colors?.[String(seg.start)]) });
         }
-        return { ...p, data, compare: older.length ? older : undefined };
+        // (The newest in the pen's own colour, unless one was chosen for it.)
+        const own = view.colors?.[String(newest.start)];
+        return { ...p, ...(own ? { color: own } : {}), data, compare: older.length ? older : undefined };
     });
 }
 

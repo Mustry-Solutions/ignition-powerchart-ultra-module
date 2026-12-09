@@ -56,17 +56,21 @@ export function shiftForward(d: PenData, shift: number): PenData {
 /** A comparison's line per position on the chart: dashes that stay apart when lines cross. */
 export const COMPARE_DASHES: number[][] = [[6, 4], [2, 3], [10, 3, 2, 3], [1, 2]];
 
-/** The dash of a Capsule Time curve: one for all, the older fainter (capsuleOpacity). */
-export const CAPSULE_DASH = [5, 3];
-
-/** A comparison's dash: its own by its place, or a capsule's. */
+/** A comparison's dash: its own by its place; none for a capsule (solid, told apart by its colour). */
 export function compareDash(c: { index: number; source?: string }): number[] {
-    return c.source === 'capsule' ? CAPSULE_DASH : COMPARE_DASHES[c.index % COMPARE_DASHES.length];
+    return c.source === 'capsule' ? [] : COMPARE_DASHES[c.index % COMPARE_DASHES.length];
 }
 
-/** How strong a Capsule Time curve is drawn: the newest older one strongest. */
-export function capsuleOpacity(index: number): number {
-    return Math.max(0.18, 0.62 - index * 0.12);
+/**
+ * The colours Capsule Time draws the older capsules in by default, newest first (the newest is
+ * drawn in the pen's own colour): far apart, readable on light and dark, blue left out as the
+ * colour a first pen has.
+ */
+export const CAPSULE_COLORS = ['#eb6834', '#1baf7a', '#6250d6', '#eda100', '#e34948', '#0e9aa7', '#e87ba4', '#8a6d3b', '#008300', '#64748b'];
+
+/** An older capsule's colour in Capsule Time: the one chosen for it, else the default for its age (0 the newest older one). */
+export function capsuleColor(age: number, chosen?: string): string {
+    return chosen ?? CAPSULE_COLORS[age % CAPSULE_COLORS.length];
 }
 
 /** How much lighter than the pen each comparison is drawn (mixed with white). */
@@ -94,6 +98,8 @@ export interface Comparison {
     range?: { start: number; end: number };
     /** The plot width its range is drawn across, px (with `range`). */
     width?: number;
+    /** A capsule's colour in Capsule Time (absent: the shade of the pen by its index). */
+    color?: string;
 }
 
 /** The comparison curve of one pen. */
@@ -107,6 +113,8 @@ export interface CompareCurve {
     /** How far back it reads, in ms, and where it comes from (as its Comparison). */
     shift?: number;
     source?: Comparison['source'];
+    /** A capsule's colour in Capsule Time. */
+    color?: string;
 }
 
 /**

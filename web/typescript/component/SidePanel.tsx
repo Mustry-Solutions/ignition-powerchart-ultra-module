@@ -86,6 +86,10 @@ export interface SidePanelProps {
     onView?(mode: ChartView['mode'], cond: string): void;
     /** The capsules a view shows: the last few, or those ticked. */
     onPick?(pick: CapsulePick): void;
+    /** Capsule Time: the colour each capsule shown is drawn in, by its start, and whether it was chosen. */
+    capsuleColors?: Map<number, { color: string; chosen: boolean }>;
+    /** Capsule Time: a colour chosen for a capsule (null: back to its default). */
+    onCapsuleColor?(start: number, color: string | null): void;
     /** Opens a pen's settings. */
     onPenEdit(id: string): void;
     /** The pen whose settings are open, marked in the list. */
@@ -302,7 +306,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {caps.length === 0 ? <p className="pcu-muted pcu-small">No period of the condition in this range.</p> : (
                     <ul className="pcu-capsules__list">
                         {caps.slice().reverse().map((c) => (
-                            <li key={c.start}>
+                            <li key={c.start} className="pcu-capsules__row">
+                                {this.renderCapsuleColor(c)}
                                 <label className="pcu-capsules__item" data-testid="pcu-capsule">
                                     <input type="checkbox" checked={picked.has(c.start)} onChange={() => p.onPick!(togglePick(caps, v.pick, c.start))}
                                         disabled={!picked.has(c.start) && picked.size >= MAX_PICKED} />
@@ -314,6 +319,22 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     </ul>
                 )}
             </div>
+        );
+    }
+
+    /** Capsule Time: a shown capsule's colour, which a click changes, and a way back to its default. */
+    private renderCapsuleColor(c: Capsule) {
+        const p = this.props;
+        const col = p.view?.mode === 'capsule' ? p.capsuleColors?.get(c.start) : undefined;
+        if (!col || !p.onCapsuleColor) return p.view?.mode === 'capsule' ? <span className="pcu-capsules__color" /> : null;
+        const when = formatLong(c.start, p.tz);
+        return (
+            <span className="pcu-capsules__color">
+                <input type="color" value={toHex(col.color)} aria-label={`Colour of the period from ${when}`} data-testid="pcu-capsule-color"
+                    title="Its colour in Capsule Time, on every pen" onChange={(e) => p.onCapsuleColor!(c.start, e.target.value)} />
+                {col.chosen && <button type="button" className="pcu-icon pcu-capsules__reset" aria-label={`Default colour for the period from ${when}`}
+                    title="Back to its default colour" data-testid="pcu-capsule-color-reset" onClick={() => p.onCapsuleColor!(c.start, null)}>↺</button>}
+            </span>
         );
     }
 

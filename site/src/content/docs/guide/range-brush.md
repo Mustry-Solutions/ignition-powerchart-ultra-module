@@ -8,6 +8,8 @@ the third drag tool beside **Box zoom** and **Pan** (two lines with a span betwe
 across the plot. The chart keeps its range; a band marks the span, and a table under the chart gives
 each pen's statistics over it.
 
+![Two range brushes over flow, tank level and mode, with each pen's statistics in the table under the chart](../../../assets/range-brush.png)
+
 | To | With a mouse | On a touch screen |
 |---|---|---|
 | Mark a span | Drag across the plot with the range brush | Pick **Range brush** in the **⋯** menu, then drag with one finger |

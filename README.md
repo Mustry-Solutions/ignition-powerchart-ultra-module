@@ -216,7 +216,7 @@ activation, no fee per gateway.
   left out and gaps shorter than a bridge joined.
 - **Chain View and Capsule Time**: a condition's capsules shown on their own. Chain View puts them
   end to end, each cut between them a grey band that says how long it is; Capsule Time lays them
-  over each other from their start, the newest strongest. Both from the condition's row in the
+  over each other from their start, each in a colour of its own (which you can change). Both from the condition's row in the
   Pens tab or the View menu, with the capsules to show (the last 3 to 20, or those ticked).
 - **Period comparison**: the same pens a day, week or year earlier, or from
   earlier starts you give (View > Compare with > Other times…, or the
@@ -1428,8 +1428,11 @@ the last 3, 5, 10 or 20, or tick those you want (at most 20).
   alarms and range brushes keep their real times; zoom and pan work along the chain. Each
   period is read on its own, sized to its share of the chain, so a zoom reads raw data sooner.
 - **Capsule Time**: the periods laid over each other from their start, along a time axis that
-  counts from it ("+1 h"). The newest is the pens' own line, the older ones fainter and dashed;
-  the legend's head lists them by their start, as it lists comparisons. Picking a period
+  counts from it ("+1 h"). Each period is a solid line in a colour of its own, the same on every
+  pen: the newest in the pen's own colour, the older ones in distinct colours. A swatch beside
+  each period in the Pens tab changes its colour (**↺** gives back its default), and the chosen
+  colours go with the chart. The condition's lane is left out, since every period starts at the
+  same place. The legend's head lists the older periods by their start, as it lists comparisons. Picking a period
   comparison (a day, a week, other times) ends it, and the regular comparisons are not drawn in
   either view.
 

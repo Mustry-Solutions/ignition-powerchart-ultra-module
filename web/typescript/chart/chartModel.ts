@@ -9,7 +9,7 @@ import { arrange, AutoStacked, Geometry, TILE_MIN_PLOT } from './layout';
 import { laneHead, LaneMeasure } from './legend';
 import { PenLabel } from './names';
 import { Ink } from './ink';
-import { AlarmEvent, buildOption, RenderPen } from './options';
+import { AlarmEvent, buildOption, drawsConditionRow, RenderPen } from './options';
 import { ChartState, Note } from './state';
 import type { Cut, ScaleTick } from './timeScale';
 
@@ -55,7 +55,7 @@ export function chartModel(input: ChartModelInput): ChartModel {
     const { chart, pens, now } = input;
     const end = chart.end;
     // (A condition has no axis: it is drawn in its own row at the top.)
-    const conditions = pens.filter((p) => p.condition && p.visible).length;
+    const conditions = pens.filter(drawsConditionRow).length;
     const axisPens = pens.filter((p) => !p.condition).map((p) => {
         const st = chart.pens.find((x) => x.id === p.id)!;
         return {

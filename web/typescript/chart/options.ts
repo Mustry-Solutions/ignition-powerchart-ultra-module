@@ -4,7 +4,7 @@
  * Built from plain data so it can be checked without a browser.
  */
 import { AxisLayout } from './axes';
-import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips, capsuleOpacity, compareDash } from './compare';
+import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
 import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
@@ -45,8 +45,16 @@ export interface RenderPen {
     laneHead?: { label: string; key: Array<{ text: string; color: string }>; more: number };
     /** The limits it shows (a numeric pen), with how they are drawn. */
     limits?: ResolvedLimits;
-    /** A condition: its periods, drawn in a lane at the top and as light shading over the plots. */
-    condition?: { capsules: Capsule[] };
+    /**
+     * A condition: its periods, drawn in a lane at the top and as light shading over the plots
+     * (`row` false: neither, as in Capsule Time, where every period starts at the same place).
+     */
+    condition?: { capsules: Capsule[]; row?: false };
+}
+
+/** Whether a pen is a condition drawn as a row at the top (and as shading over the plots). */
+export function drawsConditionRow(p: RenderPen): boolean {
+    return !!p.condition && p.visible && p.condition.row !== false;
 }
 
 /**
@@ -65,7 +73,8 @@ export function sameRenderPens(a: readonly RenderPen[], b: readonly RenderPen[])
         const q = b[i];
         if (p.id !== q.id || p.name !== q.name || p.unit !== q.unit || p.format !== q.format || p.color !== q.color
             || p.dash !== q.dash || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
-            || p.style !== q.style || p.data !== q.data || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules) return false;
+            || p.style !== q.style || p.data !== q.data || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules
+            || p.condition?.row !== q.condition?.row) return false;
         if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || json(p.limits) !== json(q.limits)
             || json(p.laneHead) !== json(q.laneHead)) return false;
     }
@@ -549,7 +558,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 series.push(compareBar(c));
                 continue;
             }
-            // Capsule Time: each older period in the pen's own colour, fainter and dashed the older it is.
+            // Capsule Time: each older period a solid line in its own colour (the capsule's, the same on every pen).
             const capsule = c.source === 'capsule';
             series.push({
                 // (The first keeps the id it always had.)
@@ -567,7 +576,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 animation: false,
                 silent: true,
                 // Each comparison its own dash and a lighter shade of the pen's colour.
-                lineStyle: capsule ? { color: pen.color, width: 1.4, type: compareDash(c), opacity: capsuleOpacity(c.index) }
+                lineStyle: capsule ? { color: c.color ?? pen.color, width: 1.5, type: 'solid', opacity: 1 }
                     : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
                 emphasis: EMPHASIS,
                 blur: BLUR,
@@ -578,7 +587,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
 
     // Notes and alarms on an empty series per plot and lane, so every plot shows them.
     const inRange = (a: number, b: number) => b >= start && a <= end;
-    const shownConditions = input.pens.filter((p) => p.condition && p.visible);
+    const shownConditions = input.pens.filter(drawsConditionRow);
     rects.forEach((_, i) => {
         const top = i === 0;
         const markLines: any[] = [];

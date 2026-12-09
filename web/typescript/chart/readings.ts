@@ -7,7 +7,7 @@
  */
 import { Axis, AxisLayout } from './axes';
 import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, barCut, barCutWords, barFlagsAt, barIndexAt, barPeriodWords, barTraceWord, capTraceY } from './bars';
-import { comparedAt, compareColor, CompareCurve, compareTraceTag, compareValueText } from './compare';
+import { comparedAt, compareColor, CompareCurve, compareDash, compareTraceTag, compareValueText } from './compare';
 import { STATE_PALETTE, stateColor } from './discrete';
 import { formatBoxTime, formatLong, formatShort, formatValue, shortDateParts } from './format';
 import { Geometry, xOf, yOf } from './layout';
@@ -456,7 +456,7 @@ export function traceView(t: number, pinned: boolean, pens: RenderPen[], layout:
                 add(axis.plot, { id: compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)),
                     height: lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H, lines,
                     name: `${tag} · ${name}`, short, value, title: `${compareTitle(cv, t, ctx)} · ${full}: ${value}${compareBarNote(cv, t)}`,
-                    color: compareColor(p.color, cv.index), muted: true, tag });
+                    color: cv.color ?? compareColor(p.color, cv.index), muted: true, tag });
             }
         }
     }
@@ -502,7 +502,7 @@ export interface ReadoutReading {
      * The earlier periods it is compared with, each on a row under it: the time its value is
      * from ("Fri 27 Nov 13:27") and the value, in its dash and shade (a step lane's with its state's colour).
      */
-    compare?: Array<{ id: string; index: number; when: string; value: string; noReading: boolean; title: string; color: string; state?: string }>;
+    compare?: Array<{ id: string; index: number; when: string; value: string; noReading: boolean; title: string; color: string; dash: number[]; state?: string }>;
 }
 
 /**
@@ -526,7 +526,7 @@ export function readoutReading(pen: RenderPen, t: number, ctx: ReadingContext, f
         const how = /\s*\(([^()]*)\)$/.exec(was);
         return [{ id: compareBoxId(pen.id, cv), index: cv.index, when: tag, value: how ? was.slice(0, how.index) : was,
             noReading: !c || c.v === null, title: `${compareTitle(cv, t, ctx)} · ${full}: ${was}${compareBarNote(cv, t)}`,
-            color: compareColor(pen.color, cv.index),
+            color: cv.color ?? compareColor(pen.color, cv.index), dash: compareDash(cv),
             ...(pen.discrete && c && c.v !== null ? { state: themedCss(stateColor(c.v, pen.states, STATE_PALETTE, pen.stateColors)) } : {}) }];
     });
     return { value, detail: r?.detail, noReading: !r || r.s === null || r.s.v === null,

@@ -35,7 +35,12 @@ export interface ChartView {
     cond: string;
     /** Which of its capsules are shown. */
     pick: CapsulePick;
+    /** Capsule Time: a colour chosen for a capsule, by its start (ms, as text); the others keep their default. */
+    colors?: Record<string, string>;
 }
+
+/** Most capsule colours a view keeps. */
+export const MAX_CAPSULE_COLORS = 50;
 export type AxisSide = 'auto' | 'left' | 'right';
 export type LineMode = 'linear' | 'step';
 /** How a numeric pen is drawn: a line (straight or in steps, see LineMode), an area, bars or points. */
@@ -563,7 +568,23 @@ export function inputNames(pens: Pick<PenState, 'kind' | 'path' | 'ref' | 'name'
 function viewOf(raw: unknown, pens: PenState[]): ChartView | undefined {
     if (!isObj(raw) || (raw.mode !== 'chain' && raw.mode !== 'capsule') || typeof raw.cond !== 'string') return undefined;
     const cond = pens.find((p) => p.id === raw.cond && p.kind === 'cond');
-    return cond ? { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick) } : undefined;
+    if (!cond) return undefined;
+    const colors = capsuleColorsOf(raw.colors);
+    return { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick), ...(colors ? { colors } : {}) };
+}
+
+/** Capsule colours as kept: a start in ms (as text) to a colour, at most MAX_CAPSULE_COLORS; else none. */
+function capsuleColorsOf(raw: unknown): Record<string, string> | undefined {
+    if (!isObj(raw)) return undefined;
+    const out: Record<string, string> = {};
+    let n = 0;
+    for (const [k, v] of Object.entries(raw)) {
+        const c = validColor(v);
+        if (!c || !/^-?\d{1,16}$/.test(k) || n >= MAX_CAPSULE_COLORS) continue;
+        out[String(Number(k))] = c;
+        n++;
+    }
+    return n ? out : undefined;
 }
 
 export function normalizeState(raw: unknown, now: number): ChartState {
