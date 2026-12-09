@@ -427,7 +427,7 @@ export function traceView(t: number, pinned: boolean, pens: RenderPen[], layout:
                 add(1000 + lane, { id: compareBoxId(p.id, cv), y: r.top + r.height / 2 + 1 + cv.index, height: 20,
                     // (In the state's colour, as its lane and the current box are.)
                     name: `${tag} · ${name}`, short, value: was, title: `${compareTitle(cv, t, ctx)} · ${full}: ${was}`,
-                    color: c && c.v !== null ? stateColor(c.v, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: true, tag });
+                    color: c && c.v !== null ? themedCss(stateColor(c.v, p.states, STATE_PALETTE, p.stateColors)) : p.color, muted: true, tag });
             });
             continue;
         }
@@ -527,7 +527,7 @@ export function readoutReading(pen: RenderPen, t: number, ctx: ReadingContext, f
         return [{ id: compareBoxId(pen.id, cv), index: cv.index, when: tag, value: how ? was.slice(0, how.index) : was,
             noReading: !c || c.v === null, title: `${compareTitle(cv, t, ctx)} · ${full}: ${was}${compareBarNote(cv, t)}`,
             color: compareColor(pen.color, cv.index),
-            ...(pen.discrete && c && c.v !== null ? { state: stateColor(c.v, pen.states, STATE_PALETTE, pen.stateColors) } : {}) }];
+            ...(pen.discrete && c && c.v !== null ? { state: themedCss(stateColor(c.v, pen.states, STATE_PALETTE, pen.stateColors)) } : {}) }];
     });
     return { value, detail: r?.detail, noReading: !r || r.s === null || r.s.v === null,
         state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title,

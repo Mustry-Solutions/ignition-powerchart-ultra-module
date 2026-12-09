@@ -3,7 +3,7 @@
  * line is beyond one. Pure.
  */
 import { alpha, EMPHASIS, group } from './draw';
-import { Ink, LIGHT_INK } from './ink';
+import { fadeOf, Ink, LIGHT_INK } from './ink';
 import {
     EXCURSION_STITCH, LIMIT_DASH, limitExcursionFill, limitExcursionHalo, limitFill, limitInk, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, Limit,
     formatLimit, LimitExcursion, ResolvedLimits
@@ -90,7 +90,7 @@ export function limitDrawing(pen: RenderPen, lim: ResolvedLimits, axis: { min: n
  */
 export function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: number; plot: number }, yi: number,
     start: number, ink: Ink = LIGHT_INK): Record<string, unknown>[] {
-    const fade = { style: { opacity: 0.18 } };
+    const fade = { style: { opacity: fadeOf(ink) } };
     const rich = { s: { fill: pen.color, fontSize: 10 }, p: { fill: ink.secondary, fontSize: 10 },
         n: { fill: ink.primary, fontSize: 10, fontWeight: 600 }, c: { fill: ink.secondary, fontSize: 10, fontStyle: 'italic' } };
     const fills = limitFill(ink);

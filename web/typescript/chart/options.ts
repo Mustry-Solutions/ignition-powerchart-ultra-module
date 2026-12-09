@@ -11,7 +11,7 @@ import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, Resol
 import { barOverflows } from './bars';
 import { barSeries, capSeries, compareBarSeries } from './barSeries';
 import { alpha, BLUR, EMPHASIS, group } from './draw';
-import { Ink, LIGHT_INK, themed } from './ink';
+import { fadeOf, Ink, LIGHT_INK, themed } from './ink';
 import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limitSeries';
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
@@ -200,6 +200,7 @@ function showSymbols(mode: MarkerMode, points: number, plotWidth: number): boole
 export function buildOption(input: RenderInput): Record<string, unknown> {
     const { geometry: g, layout, start, end, tz } = input;
     const ink = input.ink ?? LIGHT_INK;
+    const fade = fadeOf(ink);
     // (A narrow chart keeps at least three time labels: closer together, they still fit.)
     const step = chooseStep(end - start, g.plotWidth, g.plotWidth < 420 ? Math.max(44, Math.min(90, g.plotWidth / 5)) : 90);
     const tickTimes = ticks(start, end, step, tz);
@@ -392,14 +393,15 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                             shape: { x: x0, y, width: w, height: h, r: 2 },
                             style: { fill: bad ? alpha(ink.critical, 0.18) : fill, stroke: bad ? ink.critical : ink.surface,
                                 lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity },
-                            blur: { style: { opacity: 0.18 * opacity } }
+                            blur: { style: { opacity: fade * opacity } }
                         }];
                         const tx = x0 + 4;
                         if (h >= 10 && x1 - tx > text.length * 6.5 + 4) {
                             children.push({
                                 type: 'text',
                                 style: { text, x: tx, y: y + h / 2, verticalAlign: 'middle',
-                                    fill: fill === ink.stateOff || bad || opacity < 1 ? ink.primary : ink.onFill, fontSize: 11 }
+                                    fill: fill === ink.stateOff || bad || opacity < 1 ? ink.primary : ink.onFill, fontSize: 11 },
+                                blur: { style: { opacity: fade } }
                             });
                         }
                         return group(children);

@@ -5,7 +5,7 @@ import { capLabelInset, FLAG_HALF } from './bars';
 import { COMPARE_DASHES, compareColor, CompareCurve } from './compare';
 import { alpha, EMPHASIS, group } from './draw';
 import { formatValue } from './format';
-import { Ink, LIGHT_INK } from './ink';
+import { fadeOf, Ink, LIGHT_INK } from './ink';
 import { Limit, limitBreach, limitInk } from './limits';
 import type { RenderPen } from './options';
 
@@ -140,7 +140,7 @@ export function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<
                     style: { text, align: 'center', verticalAlign: up ? 'top' : 'bottom', fill: ink.primary,
                         font: '600 11px sans-serif', backgroundColor: alpha(ink.raised, 0.94), borderColor: pen.color,
                         borderWidth: 1, borderRadius: 3, padding: [2, 5] },
-                    blur: { style: { opacity: 0.18 } } });
+                    blur: { style: { opacity: fadeOf(ink) } } });
             }
             return group(children);
         }

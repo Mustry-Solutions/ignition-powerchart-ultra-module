@@ -229,6 +229,8 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
     private root = React.createRef<HTMLDivElement>();
     /** The panel's layer on the page itself, out of every container that would cut it off. */
     private layer = React.createRef<HTMLDivElement>();
+    /** The owner's classes and style when its colours were last carried onto the layer. */
+    private carried = '';
     private first = React.createRef<HTMLInputElement>();
 
     constructor(props: TimePickerProps) {
@@ -258,10 +260,17 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         if (prev.open && !this.state.open && (!document.activeElement || document.activeElement === document.body)) {
             this.root.current?.querySelector<HTMLElement>('[data-testid="pcu-range"]')?.focus();
         }
-        if (!prev.open && this.state.open) {
-            // (On the page itself, out of the component: in the component's colours.)
+        if (this.state.open) {
+            // (On the page itself, out of the component: in the component's colours, also when its
+            // theme or style changes while the panel is open.)
             const owner = this.root.current?.closest('.pcu');
-            if (owner && this.layer.current) carryColours(owner, this.layer.current);
+            const seen = owner ? `${owner.className}|${owner.getAttribute('style') ?? ''}` : '';
+            if (owner && this.layer.current && (!prev.open || seen !== this.carried)) {
+                carryColours(owner, this.layer.current);
+                this.carried = seen;
+            }
+        }
+        if (!prev.open && this.state.open) {
             this.place();
             window.addEventListener('resize', this.resize);
             window.addEventListener('scroll', this.place, true);

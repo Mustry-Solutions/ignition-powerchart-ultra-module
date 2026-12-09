@@ -2,8 +2,8 @@
  * The colours the chart's canvas is drawn with. They are the component's `--pcu-*` custom
  * properties (powerchart.scss), so a theme, a style or a style class that sets one colours the
  * chart as it colours the rest. The canvas cannot read a custom property itself: the component
- * reads each one as the browser resolves it (`readInk`) and hands them in. Pure but for `readInk`
- * and `carryColours`.
+ * reads each one as the browser resolves it (`readInk`, `InkFollower`) and hands them in. Pure but
+ * for those, `cssColor` and `carryColours`.
  */
 
 export interface Ink {
@@ -44,6 +44,35 @@ export const LIGHT_INK: Ink = {
     stateOff: '#c8c7c1', future: '#5b7fa6'
 };
 
+/** The dark theme's, as powerchart.scss sets them. */
+export const DARK_INK: Ink = {
+    primary: '#ececea', secondary: '#a6a59f', muted: '#76756f', grid: '#2e2e2b', surface: '#1a1a19', raised: '#232322',
+    onFill: '#ffffff', critical: '#c93c36', serious: '#f18a59', warning: '#fbb315', limitHi: '#e0a526', limitHihi: '#f07f4f',
+    stateOff: '#4a4945', future: '#7b9cc4'
+};
+
+/** Every custom property of the component's colours, as powerchart.scss declares them. */
+export const PCU_PROPERTIES = [
+    '--pcu-surface', '--pcu-surface-2', '--pcu-raised', '--pcu-line', '--pcu-grid', '--pcu-ink', '--pcu-ink-2', '--pcu-ink-3',
+    '--pcu-inverse', '--pcu-inverse-ink', '--pcu-inverse-accent', '--pcu-scrim',
+    '--pcu-accent', '--pcu-accent-hover', '--pcu-accent-soft', '--pcu-accent-line', '--pcu-accent-ink', '--pcu-accent-faint', '--pcu-on-fill',
+    '--pcu-critical', '--pcu-critical-hover', '--pcu-critical-soft', '--pcu-critical-line', '--pcu-critical-ink', '--pcu-serious',
+    '--pcu-warning', '--pcu-warning-soft', '--pcu-warning-line', '--pcu-warning-ink', '--pcu-good',
+    '--pcu-limit-hi', '--pcu-limit-hihi', '--pcu-state-off', '--pcu-future',
+    '--pcu-star', '--pcu-star-ink', '--pcu-tree-provider', '--pcu-tree-folder'
+];
+
+/**
+ * How much of a shape on the chart shows while another pen is pointed at or edited: 18% on a light
+ * plot, more on a dark one, where text and thin shapes at 18% all but vanish.
+ */
+export function fadeOf(ink: Ink): number {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(ink.surface);
+    if (!m) return 0.18;
+    const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x, 16) / 255);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.4 ? 0.36 : 0.18;
+}
+
 /** False, off and 0 in a step lane when no colour is set for it (discrete.stateColor). */
 export const FALSE_COLOR = '#c8c7c1';
 
@@ -72,26 +101,61 @@ export const INK_PROPERTIES: Record<keyof Ink, string> = {
 };
 
 /**
- * A colour as a browser's computed style says it (`rgb(r, g, b)`, `rgba(r, g, b, a)`), as `#rrggbb`
- * when it is opaque (what the chart's colour helpers take) and `rgba(...)` when not. Null for
- * anything else, and for a colour with nothing of it showing.
+ * A colour as a browser's computed style says it, as `#rrggbb` when it is opaque (what the chart's
+ * colour helpers take) and `rgba(...)` when not. `rgb()` and `rgba()` are read here; any other form
+ * a browser may give (`color(srgb ...)` for a `color-mix()`, `oklch(...)`) is painted on a pixel
+ * and read back. Null for what is no colour, and for a colour with nothing of it showing.
  */
 export function cssColor(text: string): string | null {
-    const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(text.trim());
-    if (!m) return /^#[0-9a-f]{6}$/i.test(text.trim()) ? text.trim().toLowerCase() : null;
-    const [r, g, b] = [m[1], m[2], m[3]].map((x) => Math.max(0, Math.min(255, Math.round(Number(x)))));
-    const a = m[4] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[4]) / (m[5] ? 100 : 1)));
+    const t = text.trim();
+    const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(t);
+    if (m) {
+        const a = m[4] === undefined ? 1 : Number(m[4]) / (m[5] ? 100 : 1);
+        return hexOrRgba([m[1], m[2], m[3]].map(Number), a);
+    }
+    if (/^#[0-9a-f]{6}$/i.test(t)) return t.toLowerCase();
+    if (!t || t === 'transparent') return null;
+    return painted(t);
+}
+
+function hexOrRgba(rgb: number[], alpha: number): string | null {
+    const [r, g, b] = rgb.map((x) => Math.max(0, Math.min(255, Math.round(x))));
+    const a = Math.max(0, Math.min(1, alpha));
     if (!(a > 0)) return null;
     if (a >= 1) return `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`;
     return `rgba(${r},${g},${b},${+a.toFixed(3)})`;
 }
 
+let pixel: CanvasRenderingContext2D | null | undefined;
+
+/** A colour in any form the browser knows, painted on one pixel and read back. */
+function painted(text: string): string | null {
+    if (pixel === undefined) {
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            pixel = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | null;
+        } catch {
+            pixel = null;
+        }
+    }
+    if (!pixel) return null;
+    // (A form it does not know leaves the fill as it was: nothing.)
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = 'rgba(0, 0, 0, 0)';
+    pixel.fillStyle = text;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+    return hexOrRgba([r, g, b], a / 255);
+}
+
 /**
  * The ink from each property's colour as the browser resolves it (`resolve`: a property's
- * computed colour, empty when it has none); a colour that cannot be read keeps the light theme's.
+ * computed colour, empty when it has none); a colour that cannot be read keeps the theme's
+ * (`base`).
  */
-export function inkOf(resolve: (property: string) => string): Ink {
-    const out = { ...LIGHT_INK };
+export function inkOf(resolve: (property: string) => string, base: Ink = LIGHT_INK): Ink {
+    const out = { ...base };
     for (const key of Object.keys(INK_PROPERTIES) as Array<keyof Ink>) {
         const c = cssColor(resolve(INK_PROPERTIES[key]) ?? '');
         if (c) out[key] = c;
@@ -113,7 +177,7 @@ export function readInk(el: HTMLElement): Ink {
     const keys = Object.keys(INK_PROPERTIES) as Array<keyof Ink>;
     const probes = keys.map((k) => {
         const probe = document.createElement('span');
-        // (Transparent when the property is not set: read as none, so the light theme's stays.)
+        // (Transparent when the property is not set: read as none, so the theme's own stays.)
         probe.style.color = `var(${INK_PROPERTIES[k]}, transparent)`;
         box.appendChild(probe);
         return probe;
@@ -121,7 +185,8 @@ export function readInk(el: HTMLElement): Ink {
     el.appendChild(box);
     try {
         const colors = new Map(keys.map((k, i) => [INK_PROPERTIES[k], getComputedStyle(probes[i]).color]));
-        return inkOf((p) => colors.get(p) ?? '');
+        const base = (el.closest('.pcu') ?? el).classList.contains('pcu--dark') ? DARK_INK : LIGHT_INK;
+        return inkOf((p) => colors.get(p) ?? '', base);
     } finally {
         box.remove();
     }
@@ -135,8 +200,73 @@ export function readInk(el: HTMLElement): Ink {
 export function carryColours(from: Element, to: HTMLElement): void {
     to.classList.toggle('pcu--dark', from.classList.contains('pcu--dark'));
     const style = getComputedStyle(from);
-    for (let i = 0; i < style.length; i++) {
-        const name = style[i];
-        if (name.startsWith('--pcu-')) to.style.setProperty(name, style.getPropertyValue(name));
+    for (const name of PCU_PROPERTIES) {
+        const value = style.getPropertyValue(name).trim();
+        if (value) to.style.setProperty(name, value);
+        else to.style.removeProperty(name);
     }
+}
+
+/**
+ * Keeps a chart's ink as its root's colours are: read again when the root's classes or style
+ * change (`check`, from each render; a cheap compare when nothing did), and when the page's
+ * stylesheets do: a `<style>` or `<link>` added, removed or edited in the head, and a stylesheet
+ * `<link>` once it has loaded (a theme switched in the session, a style class changed, the
+ * project's stylesheet), at most once a frame. `changed` hears only of an ink that differs.
+ */
+export class InkFollower {
+    ink: Ink = LIGHT_INK;
+    private seen = '';
+    private frame = 0;
+    private observer: MutationObserver | null = null;
+    private doc: Document | null = null;
+
+    constructor(private readonly root: () => HTMLElement | null, private readonly changed: (ink: Ink) => void,
+        private readonly read: (root: HTMLElement) => Ink = readInk) {}
+
+    start(doc: Document = document): void {
+        this.doc = doc;
+        if (typeof MutationObserver !== 'undefined') {
+            this.observer = new MutationObserver(this.soon);
+            this.observer.observe(doc.head, {
+                childList: true, subtree: true, characterData: true,
+                attributes: true, attributeFilter: ['href', 'media', 'disabled', 'rel']
+            });
+        }
+        // (A load does not bubble: heard on its way down.)
+        doc.addEventListener('load', this.onLoad, true);
+        this.check();
+    }
+
+    stop(): void {
+        this.observer?.disconnect();
+        this.observer = null;
+        this.doc?.removeEventListener('load', this.onLoad, true);
+        this.doc = null;
+        if (this.frame) window.cancelAnimationFrame(this.frame);
+        this.frame = 0;
+    }
+
+    /** The root's classes and style as they are now; the colours read again only when these changed, or `force`. */
+    check(force = false): void {
+        const root = this.root();
+        if (!root) return;
+        const seen = `${root.className}|${root.getAttribute('style') ?? ''}`;
+        if (seen === this.seen && !force) return;
+        this.seen = seen;
+        const ink = this.read(root);
+        if (sameInk(ink, this.ink)) return;
+        this.ink = ink;
+        this.changed(ink);
+    }
+
+    private readonly soon = (): void => {
+        if (this.frame) return;
+        this.frame = window.requestAnimationFrame(() => { this.frame = 0; this.check(true); });
+    };
+
+    private readonly onLoad = (e: Event): void => {
+        const t = e.target as Element | null;
+        if (t && t.nodeName === 'LINK' && /(^|\s)stylesheet(\s|$)/i.test((t as HTMLLinkElement).rel)) this.soon();
+    };
 }
