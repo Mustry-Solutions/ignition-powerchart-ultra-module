@@ -1,11 +1,11 @@
 /**
  * Sync groups: charts with the same syncGroup on one page share their time. A group shares
  * the range (with Live and a range kept relative to now) and its zoom history (so Back and
- * Reset do the same on every chart), the pinned x-traces and the time the pointer is at; each
+ * Reset do the same on every chart), the pinned x-traces, the range brushes and the time the pointer is at; each
  * chart keeps its own pens and axes. Everything stays in the browser:
  * the charts of a group are on one page of one session, so hovering needs no gateway.
  */
-import { ChartState } from './state';
+import { Brush, ChartState } from './state';
 import { KeptRange, keptRange, pickRange, RangeHistory } from './timeModel';
 import { RangeExpr, resolveRange } from './timeRange';
 
@@ -35,6 +35,11 @@ export function timeKey(t: SharedTime): string {
 /** The pinned traces as one word, to tell a change from the same list. */
 export function tracesKey(traces: number[]): string {
     return traces.join(',');
+}
+
+/** The range brushes as one word, likewise. */
+export function brushesKey(brushes: Brush[] | undefined): string {
+    return (brushes ?? []).map((b) => `${b.start}-${b.end}`).join(',');
 }
 
 /**
@@ -92,6 +97,7 @@ export interface SyncMember {
     /** The group's time, with the zoom history of the chart that changed it. */
     time(t: SharedTime, history: RangeHistory | null): void;
     traces(traces: number[]): void;
+    brushes(brushes: Brush[]): void;
     /** The time another chart is pointed at, or null when the pointer left it. */
     hover(t: number | null): void;
 }
@@ -101,6 +107,7 @@ interface Group {
     time: SharedTime | null;
     history: RangeHistory | null;
     traces: number[] | null;
+    brushes: Brush[] | null;
 }
 
 /** What a chart joining a group finds there: the time and traces its charts share, if any. */
@@ -108,6 +115,8 @@ export interface GroupSnapshot {
     time: SharedTime | null;
     history: RangeHistory | null;
     traces: number[] | null;
+    /** The range brushes they share (absent: none shared yet). */
+    brushes?: Brush[] | null;
     /** Charts already in the group. */
     others: number;
 }
@@ -128,7 +137,7 @@ export class SyncGroups {
         }
         let g = groups.get(name);
         if (!g && create) {
-            g = { members: new Set(), time: null, history: null, traces: null };
+            g = { members: new Set(), time: null, history: null, traces: null, brushes: null };
             groups.set(name, g);
         }
         return g;
@@ -138,7 +147,7 @@ export class SyncGroups {
         const g = this.group(scope, name, true)!;
         const others = [...g.members].filter((m) => m !== member).length;
         g.members.add(member);
-        return { time: g.time, history: g.history, traces: g.traces, others };
+        return { time: g.time, history: g.history, traces: g.traces, brushes: g.brushes, others };
     }
 
     leave(scope: object, name: string, member: SyncMember): void {
@@ -165,6 +174,13 @@ export class SyncGroups {
         this.others(g, from).forEach((m) => m.traces([...traces]));
     }
 
+    shareBrushes(scope: object, name: string, from: SyncMember, brushes: Brush[]): void {
+        const g = this.group(scope, name, false);
+        if (!g || !g.members.has(from)) return;
+        g.brushes = brushes.map((b) => ({ ...b }));
+        this.others(g, from).forEach((m) => m.brushes(brushes.map((b) => ({ ...b }))));
+    }
+
     shareHover(scope: object, name: string, from: SyncMember, t: number | null): void {
         const g = this.group(scope, name, false);
         if (!g || !g.members.has(from)) return;
@@ -181,9 +197,10 @@ export class SyncGroups {
 export const syncGroups = new SyncGroups();
 
 /**
- * What a chart joining a group does with the time and the pinned traces: take the group's, or
- * bring its own. A chart that follows a bound range (a Time Range component) brings its time,
- * since the range moves the group, but takes the traces pinned there; any other takes both.
+ * What a chart joining a group does with the time and the pinned traces (the range brushes go
+ * with the traces): take the group's, or bring its own. A chart that follows a bound range (a
+ * Time Range component) brings its time, since the range moves the group, but takes the traces
+ * pinned there; any other takes both.
  * The first chart of a group, or one whose others have shared nothing yet, brings both.
  */
 export function joinPlan(g: GroupSnapshot, followsRange: boolean): { time: 'take' | 'bring'; traces: 'take' | 'bring' } {

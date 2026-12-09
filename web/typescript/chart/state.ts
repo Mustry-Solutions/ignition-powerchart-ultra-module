@@ -3,11 +3,42 @@
  * encoded in the URL. Pure; no DOM.
  */
 
+import { CapsulePick, pickOf } from './conditions';
+import { MAX_EXPR, parse, references } from './expr';
 import { NOTE_COLOR } from './ink';
 import { limitsOf, PenLimits } from './limits';
 import { KEPT_ABSOLUTE, parseTime } from './timeRange';
 
-export type PenKind = 'tag' | 'bound' | 'calc';
+/** A tag, a bound pen, a calculated pen, or a condition (the periods where an expression is true). */
+export type PenKind = 'tag' | 'bound' | 'calc' | 'cond';
+
+/**
+ * A pen a calculated pen or a condition uses, and the name its expression calls it by: {Name}. The
+ * pen is any other pen on the chart, by its id.
+ */
+export interface PenInput {
+    pen: string;
+    name: string;
+}
+
+/** Most inputs one calculated pen or condition has. */
+export const MAX_INPUTS = 20;
+
+/** Most characters of an input's reference name. */
+export const MAX_INPUT_NAME = 100;
+
+/** What the chart shows of time: continuous (unset), or only a condition's capsules, chained or laid over each other. */
+export interface ChartView {
+    /** Chain View: the capsules end to end. Capsule Time: the capsules over each other from their start. */
+    mode: 'chain' | 'capsule';
+    /** The condition's pen id. */
+    cond: string;
+    /** Which of its capsules are shown. */
+    pick: CapsulePick;
+}
+
+/** Most capsule colours a chart keeps. */
+export const MAX_CAPSULE_COLORS = 50;
 export type AxisSide = 'auto' | 'left' | 'right';
 export type LineMode = 'linear' | 'step';
 /** How a numeric pen is drawn: a line (straight or in steps, see LineMode), an area, bars or points. */
@@ -62,8 +93,17 @@ export interface PenState {
     path?: string;
     /** Id of a bound pen in props.boundPens. */
     ref?: string;
-    /** Expression of a calculated pen, such as derivative({p1}). */
+    /**
+     * Expression of a calculated pen or a condition, in Ignition's expression language with its
+     * inputs by name, such as derivative({Level}, 3600) or {Status} = "Running".
+     */
     expr?: string;
+    /** The pens a calculated pen or a condition uses, each with the name its expression calls it by. */
+    inputs?: PenInput[];
+    /** A condition: periods shorter than this are left out (ms). */
+    minMs?: number;
+    /** A condition: periods apart by less than this are joined (ms). */
+    bridgeMs?: number;
     /** Overrides of what the tag or binding says. */
     name?: string;
     unit?: string;
@@ -134,7 +174,46 @@ export interface ChartState {
     axes: Record<string, AxisScale>;
     /** X-trace timestamps. */
     traces: number[];
+    /**
+     * Range brushes, in the order they were drawn: spans whose statistics the table under the
+     * chart shows. A reading, as the traces are: kept in the address and a saved chart, never a
+     * change. Absent when there are none.
+     */
+    brushes?: Brush[];
+    /**
+     * The statistics the brush table shows, in the table's order, when the user picked them
+     * (absent: the view's `brushColumns`, else the defaults). Kept as the brushes are.
+     */
+    brushColumns?: StatKey[];
     notes: Note[];
+    /** Chain View or Capsule Time of a condition on the chart; absent: the time as it runs. */
+    view?: ChartView;
+    /**
+     * Capsule Time: a colour chosen for a condition's capsule, by its start (whole ms, as text); the
+     * others keep their default. Kept while the view is off, and only while the chart has a condition.
+     */
+    capsuleColors?: Record<string, string>;
+}
+
+/** The statistics the brush table can show, in its order (chart/brushStats.ts says them). */
+export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'delta', 'first', 'last'] as const;
+export type StatKey = typeof STAT_KEYS[number];
+
+/**
+ * The brush table's columns a list names (a chart's, or the view's prop), in the table's order,
+ * each once, names in any letters; null when it names none it knows: the next one down decides.
+ */
+export function statColumnsOf(raw: unknown): StatKey[] | null {
+    if (!Array.isArray(raw)) return null;
+    const asked = new Set(raw.filter((k): k is string => typeof k === 'string').map((k) => k.trim().toLowerCase()));
+    const keys = STAT_KEYS.filter((k) => asked.has(k));
+    return keys.length ? keys : null;
+}
+
+/** A range brush: a span of time marked on the chart, epoch ms, start before end. */
+export interface Brush {
+    start: number;
+    end: number;
 }
 
 export const STATE_VERSION = 1;
@@ -200,8 +279,8 @@ export function newNoteId(notes: Note[], seed: number): string {
 export const PEN_ID = /^[a-z]{1,8}\d{1,30}$/;
 
 /**
- * A pen id with the prefix of its kind (p for tags, c for calculations) that no pen has, and
- * none a calculation still refers to: a removed pen's id is never given to another, so a
+ * A pen id with the prefix of its kind (p for tags, c for calculations, k for conditions) that no
+ * pen has, and none a calculation or condition still uses as an input: a removed pen's id is never given to another, so a
  * calculation that used it reports the missing input instead of quietly using a different tag.
  */
 export function newPenId(pens: PenState[], prefix = 'p'): string {
@@ -214,7 +293,7 @@ export function newPenId(pens: PenState[], prefix = 'p'): string {
     pens.forEach((p) => {
         take(p.id);
         used.add(p.id);
-        if (p.expr) for (const m of p.expr.matchAll(/\{\s*#?([a-z]+\d+)\s*\}/gi)) { take(m[1]); used.add(m[1]); }
+        p.inputs?.forEach((i) => { take(i.pen); used.add(i.pen); });
     });
     // (Numbers of more than nine digits, from a hand-made link, are not counted; the loop
     // still steps past any id in use.)
@@ -280,7 +359,16 @@ export type PenLimitSource = 'link' | 'view' | 'saved' | 'chart';
  */
 export function withinPenLimit(state: ChartState, max: number): { state: ChartState; leftOut: number } {
     if (state.pens.length <= max) return { state, leftOut: 0 };
-    return { state: { ...state, pens: state.pens.slice(0, max) }, leftOut: state.pens.length - max };
+    return { state: keptView({ ...state, pens: state.pens.slice(0, max) }), leftOut: state.pens.length - max };
+}
+
+/** The chart with its view of a condition only while that condition is one of its pens (else no view), and capsule colours only with a condition. */
+export function keptView(state: ChartState): ChartState {
+    const v = state.view;
+    let out = v && !state.pens.some((p) => p.id === v.cond && p.kind === 'cond') ? { ...state, view: undefined } : state;
+    // (Capsule colours only while there is a condition to colour.)
+    if (out.capsuleColors && !out.pens.some((p) => p.kind === 'cond')) out = { ...out, capsuleColors: undefined };
+    return out;
 }
 
 /** What a chart cut to the pen limit says: how many pens it had, and that the first are shown. */
@@ -344,6 +432,16 @@ export function noteLimitRefusal(state: ChartState): string | null {
 /** Most characters a note's text keeps, a chart's own and a binding's alike. */
 export const MAX_NOTE_TEXT = 1000;
 export const MAX_TRACES = 10;
+/** Most range brushes a chart keeps: one more drawn takes the place of the oldest. */
+export const MAX_BRUSHES = 6;
+
+/** The range brushes a chart keeps from a link or a stored state: spans a Date holds, at most MAX_BRUSHES. */
+export function brushesOf(raw: unknown): Brush[] {
+    if (!Array.isArray(raw)) return [];
+    const ok = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < MAX_TIME;
+    return raw.filter((b): b is Brush => isObj(b) && ok(b.start) && ok(b.end) && (b.start as number) < (b.end as number))
+        .map((b) => ({ start: b.start, end: b.end })).slice(0, MAX_BRUSHES);
+}
 
 /**
  * A tag path as the gateway reads it (PathRules.parse): trimmed, and its provider and each of its
@@ -393,6 +491,117 @@ export function viewPen(raw: unknown, pens: PenState[]): PenState | null {
     return pen;
 }
 
+/** Most milliseconds a condition's minimum or bridge may be: a year. */
+export const MAX_CONDITION_MS = 366 * DAY;
+
+/** A condition's minimum or bridge as kept: whole milliseconds from 0 to a year; else 0. */
+function duration(x: unknown): number {
+    return typeof x === 'number' && Number.isFinite(x) ? Math.max(0, Math.min(MAX_CONDITION_MS, Math.round(x))) : 0;
+}
+
+/**
+ * Whether a reference name is one an input may have: some text without braces or a line break, at
+ * most MAX_INPUT_NAME characters, not starting with #.
+ */
+export function inputNameOk(name: string): boolean {
+    const n = name.trim();
+    return n.length > 0 && n.length <= MAX_INPUT_NAME && !/[{}\n\r]/.test(n) && !n.startsWith('#');
+}
+
+/**
+ * A pen's inputs as kept: pen ids of a pen's form and names an input may have, each pen and name (in
+ * any letters) once, at most as many as a chart keeps pens (a calculation saved before inputs had
+ * names may use more than the editor adds, MAX_INPUTS).
+ */
+function inputsOf(raw: unknown): PenInput[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const out: PenInput[] = [];
+    for (const x of raw.slice(0, MAX_PENS_IN_STATE)) {
+        if (!isObj(x) || typeof x.pen !== 'string' || typeof x.name !== 'string' || !inputNameOk(x.name)) continue;
+        const name = x.name.trim();
+        if (out.some((i) => i.pen === x.pen || i.name.toLowerCase() === name.toLowerCase())) continue;
+        out.push({ pen: x.pen, name });
+    }
+    return out;
+}
+
+/**
+ * The name an input is called by in an expression: a tag's own name as written (the last part of
+ * its path, case kept: {PumpSpeed}); when another input has that name, with as many folders before
+ * it as tell them apart ({Pump2/Flow}). Any other pen by its name (`label`, or its reference). Never
+ * one of `taken` (in any letters).
+ */
+export function inputName(pen: Pick<PenState, 'kind' | 'path' | 'ref' | 'name' | 'id'>, taken: string[], label?: string, from = 1): string {
+    const used = new Set(taken.map((t) => t.toLowerCase()));
+    const free = (n: string) => inputNameOk(n) && !used.has(n.trim().toLowerCase());
+    const clean = cleanInputName;
+    if (pen.kind === 'tag' && pen.path) {
+        const parts = pathParts(pen.path);
+        for (let k = Math.min(from, parts.length); k <= parts.length; k++) {
+            const n = clean(parts.slice(-k).join('/'));
+            if (free(n)) return n;
+        }
+    }
+    const base = clean(pen.name || label || (pen.kind === 'bound' ? pen.ref ?? '' : '') || pen.id) || pen.id;
+    if (free(base)) return base;
+    for (let k = 2; k < 1000; k++) {
+        const n = `${base.slice(0, MAX_INPUT_NAME - 4)} ${k}`;
+        if (free(n)) return n;
+    }
+    return pen.id;
+}
+
+const cleanInputName = (n: string) => n.replace(/[{}\n\r]/g, ' ').replace(/^#+/, '').trim().slice(0, MAX_INPUT_NAME);
+const pathParts = (path: string) => path.replace(/^\[[^\]]*\]/, '').split('/').filter(Boolean);
+
+/**
+ * The names of several inputs named at once, as inputName names each: tags of the same name with as
+ * many folders as tell them apart, all of them alike ({Line1/Flow} and {Line2/Flow}, never {Flow}
+ * beside {Line2/Flow}).
+ */
+export function inputNames(pens: Pick<PenState, 'kind' | 'path' | 'ref' | 'name' | 'id'>[]): string[] {
+    const names: string[] = [];
+    const tags = pens.map((p) => (p.kind === 'tag' && p.path ? pathParts(p.path).map((x) => x.toLowerCase()) : null));
+    const tail = (parts: string[], k: number) => parts.slice(-k).join('/');
+    pens.forEach((pen, i) => {
+        const own = tags[i];
+        let from = 1;
+        if (own) {
+            while (from < own.length && tags.some((o, j) => j !== i && o && tail(o, from) === tail(own, from))) from++;
+        }
+        names.push(inputName(pen, names, undefined, from));
+    });
+    return names;
+}
+
+/** The name a calculation before 1.3 could call a pen by: its own, else its tag's. */
+function legacyName(p: PenState): string | undefined {
+    if (p.name) return p.name;
+    const parts = p.kind === 'tag' && p.path ? pathParts(p.path) : [];
+    return parts.length ? parts[parts.length - 1] : undefined;
+}
+
+/** A view as kept: Chain View or Capsule Time of a condition on the chart, with its pick; else none. */
+function viewOf(raw: unknown, pens: PenState[]): ChartView | undefined {
+    if (!isObj(raw) || (raw.mode !== 'chain' && raw.mode !== 'capsule') || typeof raw.cond !== 'string') return undefined;
+    const cond = pens.find((p) => p.id === raw.cond && p.kind === 'cond');
+    return cond ? { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick) } : undefined;
+}
+
+/** Capsule colours as kept: a start in ms (as text) to a colour, at most MAX_CAPSULE_COLORS; else none. */
+function capsuleColorsOf(raw: unknown): Record<string, string> | undefined {
+    if (!isObj(raw)) return undefined;
+    const out: Record<string, string> = {};
+    let n = 0;
+    for (const [k, v] of Object.entries(raw)) {
+        const c = validColor(v);
+        if (!c || !/^-?\d{1,16}$/.test(k) || Math.abs(Number(k)) >= MAX_TIME || n >= MAX_CAPSULE_COLORS) continue;
+        out[String(Number(k))] = c;
+        n++;
+    }
+    return n ? out : undefined;
+}
+
 export function normalizeState(raw: unknown, now: number): ChartState {
     const base = defaultState(now);
     if (!isObj(raw)) {
@@ -409,11 +618,11 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         if (!isObj(p)) {
             continue;
         }
-        const kind: PenKind = p.kind === 'bound' || p.kind === 'calc' ? p.kind : 'tag';
+        const kind: PenKind = p.kind === 'bound' || p.kind === 'calc' || p.kind === 'cond' ? p.kind : 'tag';
         const given = typeof p.id === 'string' ? p.id : '';
         let id = given;
         if (!PEN_ID.test(id) || seen.has(id)) {
-            id = newPenId([...pens, ...[...kept].map((k) => ({ id: k }) as PenState)], kind === 'calc' ? 'c' : 'p');
+            id = newPenId([...pens, ...[...kept].map((k) => ({ id: k }) as PenState)], kind === 'calc' ? 'c' : kind === 'cond' ? 'k' : 'p');
             kept.add(id);
             if (given && !PEN_ID.test(given) && !renamed.has(given)) renamed.set(given, id);
         }
@@ -437,9 +646,18 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 continue;
             }
         } else {
-            pen.expr = str(p.expr, 2000);
+            pen.expr = str(p.expr, MAX_EXPR);
             if (!pen.expr) {
                 continue;
+            }
+            const inputs = inputsOf(p.inputs);
+            if (inputs) pen.inputs = inputs;
+            if (kind === 'cond') {
+                // (None is left out, as a link and the editor leave it.)
+                const min = duration(p.minMs);
+                const bridge = duration(p.bridgeMs);
+                if (min) pen.minMs = min;
+                if (bridge) pen.bridgeMs = bridge;
             }
         }
         penTexts(pen, p);
@@ -506,19 +724,57 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             }
         }
     }
-    // A calculation saved with a bare id ({p1}) keeps meaning that pen: it is stored as an
-    // id reference ({#p1}), so removing that pen is reported instead of matching a pen named
-    // like the id.
+    // Inputs by the ids pens have here (a pen given a new id above keeps its place as an input); a
+    // calculation stored before inputs were named, whose expression named its pens by id ({#p1},
+    // {p1}), gets its inputs from those, each named as the pen it is.
     const ids = new Set(pens.map((p) => p.id));
     for (const p of pens) {
-        if (p.kind === 'calc' && p.expr) {
-            p.expr = p.expr.replace(/\{\s*(#?)([A-Za-z0-9_-]+)\s*\}/g, (all, _hash: string, r: string) => {
-                const to = renamed.get(r);
-                if (to !== undefined && ids.has(to)) return `{#${to}}`;
-                return ids.has(r) ? `{#${r}}` : all;
+        if (p.kind !== 'calc' && p.kind !== 'cond') continue;
+        if (p.inputs) {
+            // (An input names a pen only by an id of newPenId's form: no "__proto__" keys a record.)
+            p.inputs = p.inputs.map((i) => ({ ...i, pen: renamed.get(i.pen) ?? i.pen })).filter((i) => PEN_ID.test(i.pen));
+        } else if (p.expr) {
+            const inputs: PenInput[] = [];
+            let expr = p.expr;
+            let refs: string[] = [];
+            try {
+                refs = references(parse(p.expr));
+            } catch {
+                refs = [];
+            }
+            const found: { ref: string; id: string }[] = [];
+            for (const ref of refs) {
+                const bare = ref.startsWith('#') ? ref.slice(1) : ref;
+                let id = renamed.get(bare) ?? bare;
+                // (As charts before 1.3 read them: by id first, else ({#…} excepted) by the name one pen
+                // alone has, its own name or its tag's.)
+                if (!ids.has(id) && !ref.startsWith('#')) {
+                    const named = pens.filter((x) => x !== p && legacyName(x)?.toLowerCase() === ref.trim().toLowerCase());
+                    if (named.length === 1) id = named[0].id;
+                }
+                if (ids.has(id) && !found.some((f) => f.ref === ref)) found.push({ ref, id });
+            }
+            // (One pen spelt two ways, {p1} and {#p1}: one input, both references renamed to it.)
+            const pensOf = [...new Set(found.map((f) => f.id))];
+            // (In one pass: a name given to one reference is never taken for another's.)
+            const named = (names: string[]) => expr.replace(/\{([^{}]*)\}/g, (all, r: string) => {
+                const f = found.find((x) => x.ref === r.trim());
+                return f ? `{${names[pensOf.indexOf(f.id)]}}` : all;
             });
+            let names = inputNames(pensOf.map((id) => pens.find((x) => x.id === id)!));
+            // (Tag names longer than the ids they replace can take it past what an expression may hold:
+            // short names then, which the editor can rename.)
+            if (named(names).length > MAX_EXPR) names = pensOf.map((_, k) => `In${k + 1}`);
+            expr = named(names);
+            pensOf.forEach((id, k) => inputs.push({ pen: id, name: names[k] }));
+            if (inputs.length) {
+                p.inputs = inputs;
+                p.expr = expr;
+            }
         }
     }
+    const view = viewOf(raw.view, pens);
+    const capsuleColors = pens.some((p) => p.kind === 'cond') ? capsuleColorsOf(raw.capsuleColors) : undefined;
     const compare: CompareOffset | null = raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null;
     const shifts = compareShiftsOf(raw.compareShifts, MAX_COMPARISONS - (compare ? 1 : 0));
     return {
@@ -541,7 +797,11 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         traces: Array.isArray(raw.traces)
             ? raw.traces.filter((t): t is number => typeof t === 'number' && Math.abs(t) < MAX_TIME).slice(0, MAX_TRACES)
             : [],
-        notes
+        ...(brushesOf(raw.brushes).length ? { brushes: brushesOf(raw.brushes) } : {}),
+        ...(statColumnsOf(raw.brushColumns) ? { brushColumns: statColumnsOf(raw.brushColumns)! } : {}),
+        notes,
+        ...(view ? { view } : {}),
+        ...(capsuleColors ? { capsuleColors } : {})
     };
 }
 
@@ -576,9 +836,12 @@ export function compareShiftsOf(raw: unknown, max: number): number[] {
  * moves with the clock, so only its span counts, not its start and end.
  */
 export function canonical(state: ChartState): string {
-    // (Pinned x-traces are a reading, not a change to the chart: they never mark it Changed.)
-    const { start, end, traces, ...rest } = state;
+    // (Pinned x-traces and range brushes, with the brush table's columns, are readings, not a change
+    // to the chart: they never mark it Changed.)
+    const { start, end, traces, brushes, brushColumns, ...rest } = state;
+    void brushColumns;
     void traces;
+    void brushes;
     // (A range picked relative to now is its expressions; a live one otherwise its span.)
     const time = state.expr ? {} : state.live ? { span: Math.round((end - start) / 1000) } : { start, end };
     return stableStringify({ ...rest, ...time });

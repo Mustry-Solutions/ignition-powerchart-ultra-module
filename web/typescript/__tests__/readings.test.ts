@@ -43,6 +43,22 @@ describe('a reading: its value', () => {
         expect(r.note).toMatch(/^Read off the line between stored values at /);
     });
 
+    test('in a view: stored times as real times, a value held through a capsule as held, live values as live', () => {
+        // (x a day later than real time; the row at T0 - 30 min held on to the capsule's end at T0 - 10 min.)
+        const D = 24 * H;
+        const d: PenData = { ...raw([T0 - 40 * MIN, T0 - 30 * MIN, T0 - 10 * MIN], [10, 20, 20]), drawnOnly: [T0 - 10 * MIN] };
+        const step = pen(d, { line: 'step' });
+        const c = ctx({ timeOf: (x) => x - D, now: Number.MAX_SAFE_INTEGER, readAsOf: undefined });
+        expect(sampleNote(step, T0 - 30 * MIN, c)).toBe('A stored value at Thu 26 Nov 2026 11:30:00');
+        expect(sampleNote(step, T0 - 10 * MIN, c)).toBe('The value before, held through the capsule');
+        // (Linear, from the row held in at the capsule's start to its first stored value.)
+        const held: PenData = { ...raw([T0 - 40 * MIN, T0 - 20 * MIN], [10, 20]), drawnOnly: [T0 - 40 * MIN] };
+        expect(sampleNote(pen(held), T0 - 30 * MIN, c)).toBe('Read off the line from the value before the capsule to a stored value at Thu 26 Nov 2026 11:40:00');
+        // (A live view: values after the last read came live, by their real time.)
+        const live = ctx({ timeOf: (x) => x - D, now: Number.MAX_SAFE_INTEGER, readAsOf: undefined, lastReadEnd: T0 - D - 35 * MIN, liveData: true });
+        expect(sampleNote(step, T0 - 30 * MIN, live)).toBe('A live value at Thu 26 Nov 2026 11:30:00');
+    });
+
     test('far between sparse rows it is an estimate; near a row, that row with its time', () => {
         const p = pen(raw([T0 - 50 * MIN, T0 - 10 * MIN], [10, 20]), { id: 'lab' });
         const c = ctx({}, { lab: { bound: true, unit: 'm³/h' } });
@@ -185,7 +201,7 @@ describe('a reading: comparisons', () => {
 
 describe('one reading for the x-trace and the phone readout', () => {
     const g: Geometry = { width: 1100, height: 400, plotLeft: 60, plotWidth: 1000, plots: [{ left: 60, top: 26, width: 1000, height: 200 }],
-        lanes: [{ left: 60, top: 260, width: 1000, height: 24 }], axes: [], timeAxis: { left: 60, top: 300, width: 1000, height: 56 } };
+        lanes: [{ left: 60, top: 260, width: 1000, height: 24 }], axes: [], conditions: [], timeAxis: { left: 60, top: 300, width: 1000, height: 56 } };
     const layout: AxisLayout = { axes: [{ key: 'm³/h', unit: 'm³/h', side: 'left', slot: 0, plot: 0, penIds: ['p1'], min: 0, max: 100, manual: false }],
         plots: 1, lanes: ['mode'] };
     const flow = pen(raw([T0 - 40 * MIN, T0 - 30 * MIN], [10, 20]),

@@ -5,7 +5,7 @@
  * out what they show and hands it in, with what a click does.
  */
 import * as React from 'react';
-import { COMPARE_DASHES, compareInkCss, Comparison } from '../chart/compare';
+import { compareDash, compareInkCss, Comparison } from '../chart/compare';
 import { formatShort } from '../chart/format';
 import { AlarmEvent, alarmCss } from '../chart/options';
 import { Swatch } from './Legend';
@@ -22,9 +22,14 @@ export interface CompareFocus {
     tap(index: number): void;
 }
 
+/** How a comparison is drawn, in a tooltip's words. */
+function drawnAs(c: Comparison): string {
+    return c.source === 'capsule' ? 'drawn from the same start in this colour' : 'drawn in a lighter shade on the same axes, in this dash';
+}
+
 function CompareSwatch(props: { c: Comparison }) {
-    return <Swatch pen={{ color: compareInkCss(props.c.index), dash: 'solid', style: 'line' }}
-        compareDash={COMPARE_DASHES[props.c.index % COMPARE_DASHES.length]} />;
+    return <Swatch pen={{ color: props.c.color ?? compareInkCss(props.c.index), dash: 'solid', style: 'line' }}
+        compareDash={compareDash(props.c)} />;
 }
 
 /**
@@ -45,7 +50,7 @@ export function CompareList(props: { comparisons: Comparison[]; what(c: Comparis
             {comparisons.map((c) => (
                 <button key={c.key} type="button" className={`pcu-cmplist__row${focus.on === c.index ? ' pcu-cmplist__row--on' : ''}`}
                     data-testid="pcu-compare-list-row" data-key={c.key} aria-pressed={focus.pinned === c.index}
-                    title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash.`}
+                    title={`${what(c)}, ${drawnAs(c)}.`}
                     onPointerEnter={(e) => { if (e.pointerType === 'mouse') focus.point(c.index); }}
                     onPointerLeave={(e) => { if (e.pointerType === 'mouse') focus.point(null); }}
                     onClick={() => focus.tap(c.index)}>
@@ -129,7 +134,7 @@ export function LegendHead(p: LegendHeadProps) {
             {comparisons.slice(0, shown).map((c) => (
                 <span key={c.key} className={`pcu-legend__compare${focus.on === c.index ? ' pcu-legend__compare--on' : ''}`} data-testid="pcu-legend-compare"
                     data-key={c.key} role="button" tabIndex={0} aria-pressed={focus.pinned === c.index}
-                    title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash. Point at it or tap it to bring it forward.`}
+                    title={`${what(c)}, ${drawnAs(c)}. Point at it or tap it to bring it forward.`}
                     onPointerEnter={(e) => { if (e.pointerType === 'mouse') focus.point(c.index); }}
                     onPointerLeave={(e) => { if (e.pointerType === 'mouse') focus.point(null); }}
                     // (Moved to with the keyboard only: a click focuses it too, and is a tap.)

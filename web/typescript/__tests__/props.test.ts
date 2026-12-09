@@ -78,3 +78,12 @@ describe('props read again on every change', () => {
         expect(plainProp(key, 'y', { a: 2 })).toEqual({ a: 2 });
     });
 });
+
+test('brushColumns names the brush table\'s columns for the view; none it knows is the default', () => {
+    const t = tree({});
+    expect(readProps(t.tree).brushColumns).toBeNull();
+    t.values.brushColumns = ['ucl', 'Median', 'lcl', 'what'];
+    expect(readProps(t.tree).brushColumns).toEqual(['median', 'lcl', 'ucl']);
+    t.values.brushColumns = 'median';
+    expect(readProps(t.tree).brushColumns).toBeNull();
+});

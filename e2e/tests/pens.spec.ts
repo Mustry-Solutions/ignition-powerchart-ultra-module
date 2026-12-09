@@ -1,33 +1,61 @@
 import { execFileSync } from 'child_process';
 import { editConfiguration, exclusive, expect, gatewayLogin, needsTimescale, openChart, openTab, preset, signIn, test, unique } from './helpers';
 
-test('calculated pen: derivative of a tag pen', async ({ page }) => {
+test('calculated pen: from the Pens tab, an input by its reference name, a rename it follows, the result live', async ({ page }) => {
     await openChart(page);
-    await openTab(page, 'tags');
-    await page.getByTestId('pcu-add-calc').click();
-    // Inputs named as in the legend, each with its whole path; a worked example of the calculation picked.
-    const calc = page.getByTestId('pcu-calc-dialog');
-    await expect(calc.getByText('Input A', { exact: true })).toBeVisible();
-    await expect(calc.getByTestId('pcu-calc-a-src')).toHaveText('[default]PowerChartDemo/Line1/Flow');
-    await expect(calc.getByTestId('pcu-calc-b-src')).toHaveText('[default]PowerChartDemo/Line1/Pressure');
-    await page.getByTestId('pcu-calc-preset-0').click();
-    await expect(page.getByTestId('pcu-calc-expr')).toHaveValue('derivative({p1})');
-    await expect(calc.getByTestId('pcu-calc-example')).toHaveText(/^How fast Line1\/Flow changes each second: rising from 100 m³\/h/);
-    // (One input: no Input B.)
-    await expect(calc.getByTestId('pcu-calc-b')).toHaveCount(0);
-    await page.getByTestId('pcu-dialog-ok').click();
-    await expect(page.getByTestId('pcu-legend')).toContainText('Derivative of Line1/Flow');
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Derivative' })).toContainText(/points?/);
+    await page.getByTestId('pcu-add-menu').click();
+    await page.getByTestId('pcu-add-calc').click();
+    const editor = page.getByTestId('pcu-derived-editor');
+    // A start takes the chart's first pen as its input, named by the end of its path.
+    await editor.getByTestId('pcu-derived-start-0').click();
+    await expect(editor.getByTestId('pcu-derived-input')).toHaveCount(1);
+    await expect(editor.getByTestId('pcu-derived-ref')).toHaveValue('Flow');
+    await expect(editor.getByTestId('pcu-derived-expr')).toHaveValue('derivative({Flow}, 3600)');
+    await expect(editor.getByTestId('pcu-derived-result')).toContainText(/\d+ points?/);
+    // Renamed, the expression follows.
+    await editor.getByTestId('pcu-derived-ref').fill('Q');
+    await expect(editor.getByTestId('pcu-derived-expr')).toHaveValue('derivative({Q}, 3600)');
+    // Named, it can be added.
+    await expect(page.getByTestId('pcu-dialog-ok')).toBeDisabled();
+    await editor.getByTestId('pcu-derived-name').fill('Flow rate');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-legend')).toContainText('Flow rate');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Flow rate' })).toContainText(/points?/);
 });
 
-test('calculated pen: a bad expression is refused with the reason', async ({ page }) => {
+test('calculated pen: an input not there is refused with the reason', async ({ page }) => {
     await openChart(page);
-    await openTab(page, 'tags');
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-add-menu').click();
     await page.getByTestId('pcu-add-calc').click();
-    await page.getByTestId('pcu-calc-expr').fill('{p1} + {nope}');
-    await expect(page.getByRole('alert')).toContainText('No pen {nope}');
+    const editor = page.getByTestId('pcu-derived-editor');
+    await editor.getByTestId('pcu-derived-name').fill('Bad');
+    await editor.getByTestId('pcu-derived-expr').fill('{nope} + 1');
+    await expect(editor.getByTestId('pcu-derived-result')).toContainText('No input is called {nope}');
     await expect(page.getByTestId('pcu-dialog-ok')).toBeDisabled();
+});
+
+test('a pen with a calculation on it cannot be that calculation\'s input: no cycle', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-add-menu').click();
+    await page.getByTestId('pcu-add-calc').click();
+    let editor = page.getByTestId('pcu-derived-editor');
+    await editor.getByTestId('pcu-derived-start-2').click();
+    await editor.getByTestId('pcu-derived-name').fill('Flow doubled');
+    await editor.getByTestId('pcu-derived-expr').fill('{Flow} * 2');
+    await page.getByTestId('pcu-dialog-ok').click();
+    // The first pen's own calculation offers the new pen as no input.
+    await page.getByTestId('pcu-add-menu').click();
+    await page.getByTestId('pcu-add-calc').click();
+    editor = page.getByTestId('pcu-derived-editor');
+    await expect(editor.getByTestId('pcu-derived-add').locator('option', { hasText: 'Flow doubled' })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Flow doubled' }).getByTestId('pcu-pen-edit').click();
+    await page.getByTestId('pcu-pen-editor-expression').click();
+    editor = page.getByTestId('pcu-derived-editor');
+    await expect(editor.getByTestId('pcu-derived-add').locator('option', { hasText: 'Flow doubled' })).toHaveCount(0);
 });
 
 test('bound pen from the database with its unit', async ({ page }) => {

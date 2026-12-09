@@ -5,7 +5,8 @@ import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponen
 import { CanvasRenderer } from 'echarts/renderers';
 import { emphasisedCompare, isCompareBox, isCompareSeries } from '../chart/compare';
 import { clusterFlags, FLAG_GAP, flagX, NoteFlag } from '../chart/flags';
-import { Geometry, hit, timeAt } from '../chart/layout';
+import { Geometry, hit, timeAt, xOf } from '../chart/layout';
+import { Brush } from '../chart/state';
 
 export type { NoteFlag };
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
@@ -37,15 +38,24 @@ export interface CanvasHandlers {
     onAxisReset(key: string): void;
     onBack(): void;
     onRemoveTrace(t: number): void;
+    /** A range brush drawn from `start` to `end` (the brush tool's drag, or Enter twice from the keyboard). */
+    onBrush(start: number, end: number): void;
+    /** The brush at this place in the chart's list taken away. */
+    onRemoveBrush(index: number): void;
 }
+
+/** What a drag across the plot does: zoom to a box, move in time, or mark a range brush. */
+export type DragTool = 'zoom' | 'pan' | 'brush';
 
 interface Props extends CanvasHandlers {
     option: Record<string, unknown> | null;
     geometry: Geometry | null;
     start: number;
     end: number;
-    panMode: boolean;
+    tool: DragTool;
     traces: TraceView[];
+    /** The range brushes, numbered from 1 in this order. */
+    brushes?: Brush[];
     hover: TraceView | null;
     /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
     locked?: boolean;
@@ -67,12 +77,17 @@ interface Props extends CanvasHandlers {
 
 type Drag =
     | { kind: 'box'; x0: number; x1: number; pointer: number }
+    | { kind: 'brush'; x0: number; x1: number; pointer: number }
     | { kind: 'pan'; lastX: number; pointer: number; started: boolean; middle?: boolean }
     | { kind: 'axis'; key: string; y0: number; at: number; move: boolean; height: number; pointer: number }
     | { kind: 'pinch'; dist: number; mid: number };
 
 interface State {
     box: { x0: number; x1: number } | null;
+    /** The box drawn is a range brush on its way, not a zoom. */
+    brushing: boolean;
+    /** The keyboard's brush on its way: where Enter marked its start. */
+    keyBrush: number | null;
     /** The flag cluster whose list of notes is open. */
     /** The notes of the open note list: it stays with them as Live moves the groups. */
     flagList: string[] | null;
@@ -107,7 +122,7 @@ const UNDER_LABELS = 35;
 const flagGap = () => (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 40 : FLAG_GAP);
 
 export class ChartCanvas extends React.Component<Props, State> {
-    state: State = { box: null, flagList: null, belowInView: false };
+    state: State = { box: null, brushing: false, keyBrush: null, flagList: null, belowInView: false };
 
     /** Whether the readouts below the chart are scrolled into view (the chip pointing there then goes). */
     private onCanvasScroll = () => {
@@ -339,7 +354,7 @@ export class ChartCanvas extends React.Component<Props, State> {
             }
             const [a, b] = [...this.pointers.values()];
             this.drag = { kind: 'pinch', dist: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2 };
-            this.setState({ box: null });
+            this.setState({ box: null, brushing: false });
             return;
         }
         const axis = this.axisAt(p.x, p.y);
@@ -353,8 +368,11 @@ export class ChartCanvas extends React.Component<Props, State> {
             return;
         }
         if (!this.inPlots(p.x, p.y)) return;
-        const pan = this.props.cleanNavigation || e.shiftKey || this.props.panMode || e.pointerType === 'touch';
-        this.drag = pan ? { kind: 'pan', lastX: p.x, pointer: e.pointerId, started: false } : { kind: 'box', x0: p.x, x1: p.x, pointer: e.pointerId };
+        // (A finger pans, unless the range brush is the tool: then it marks a brush, as the mouse does.)
+        const brush = this.props.tool === 'brush' && !this.props.cleanNavigation && !e.shiftKey;
+        const pan = !brush && (this.props.cleanNavigation || e.shiftKey || this.props.tool === 'pan' || e.pointerType === 'touch');
+        this.drag = pan ? { kind: 'pan', lastX: p.x, pointer: e.pointerId, started: false }
+            : { kind: brush ? 'brush' : 'box', x0: p.x, x1: p.x, pointer: e.pointerId };
     };
 
     private msPerPx(): number {
@@ -384,10 +402,10 @@ export class ChartCanvas extends React.Component<Props, State> {
                 this.props.onWheelZoom(d.dist / dist, (d.mid - g.plotLeft) / g.plotWidth);
                 d.dist = dist;
             }
-        } else if (d.kind === 'box') {
+        } else if (d.kind === 'box' || d.kind === 'brush') {
             const g = this.props.geometry!;
             d.x1 = Math.max(g.plotLeft, Math.min(g.plotLeft + g.plotWidth, p.x));
-            if (Math.abs(d.x1 - d.x0) >= CLICK_PX) this.setState({ box: { x0: d.x0, x1: d.x1 } });
+            if (Math.abs(d.x1 - d.x0) >= CLICK_PX) this.setState({ box: { x0: d.x0, x1: d.x1 }, brushing: d.kind === 'brush' });
         } else if (d.kind === 'pan') {
             const dx = p.x - d.lastX;
             if (d.started || Math.abs(p.x - this.downAt.x) >= CLICK_PX) {
@@ -411,12 +429,14 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (!d) return;
         const moved = Math.abs(p.x - this.downAt.x) >= CLICK_PX || Math.abs(p.y - this.downAt.y) >= CLICK_PX;
         const g = this.props.geometry;
-        if (d.kind === 'box') {
-            this.setState({ box: null });
+        if (d.kind === 'box' || d.kind === 'brush') {
+            this.setState({ box: null, brushing: false });
+            if (e.type === 'pointercancel') return;
             if (moved && g && Math.abs(d.x1 - d.x0) >= CLICK_PX) {
                 const a = timeAt(g, Math.min(d.x0, d.x1), this.props.start, this.props.end);
                 const b = timeAt(g, Math.max(d.x0, d.x1), this.props.start, this.props.end);
-                this.props.onBoxZoom(a, b);
+                if (d.kind === 'brush') this.props.onBrush(a, b);
+                else this.props.onBoxZoom(a, b);
             } else if (!moved && g) {
                 this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey,
                     hit([...g.plots, ...g.lanes], p.x, p.y));
@@ -507,6 +527,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     };
 
     private onPlotBlur = () => {
+        if (this.state.keyBrush !== null) this.setState({ keyBrush: null });
         if (this.keyT === null) return;
         this.keyT = null;
         this.props.onHover(null);
@@ -535,6 +556,19 @@ export class ChartCanvas extends React.Component<Props, State> {
             e.preventDefault();
             this.keyT = e.key === 'Home' ? start : end;
             this.props.onHover(this.keyT);
+        } else if (e.key === 'Enter' && this.keyT !== null && this.props.tool === 'brush' && !this.props.locked && !this.props.cleanNavigation) {
+            // With the range brush: Enter marks its start, Enter again its end.
+            e.preventDefault();
+            const at = this.keyT;
+            const from = this.state.keyBrush;
+            if (from === null) this.setState({ keyBrush: at });
+            else {
+                this.setState({ keyBrush: null });
+                if (Math.abs(at - from) >= 1) this.props.onBrush(Math.min(from, at), Math.max(from, at));
+            }
+        } else if (e.key === 'Escape' && this.state.keyBrush !== null) {
+            e.preventDefault();
+            this.setState({ keyBrush: null });
         } else if (e.key === 'Enter' && this.keyT !== null) {
             e.preventDefault();
             // (Once per time: Enter again on a pinned time adds no second trace.)
@@ -580,7 +614,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     };
 
     private cursor(): string {
-        return this.props.panMode || this.props.cleanNavigation ? 'grab' : 'crosshair';
+        return this.props.tool === 'pan' || this.props.cleanNavigation ? 'grab' : this.props.tool === 'brush' ? 'col-resize' : 'crosshair';
     }
 
     private inLegendOrder(boxes: TraceView['boxes']): TraceView['boxes'] {
@@ -744,6 +778,54 @@ export class ChartCanvas extends React.Component<Props, State> {
             bottom, below: all.some((tr, i) => tr.pinned && !!places[i].below) };
     }
 
+    /**
+     * The range brushes: a band over the plots and lanes for each, cut at the plot's edges (one
+     * wholly outside the range is not drawn: the table under the chart still lists it), with its
+     * number and × at its foot. The keyboard's brush on its way is drawn from its start to the reading.
+     */
+    private renderBrushes(): React.ReactNode {
+        const g = this.props.geometry;
+        if (!g) return null;
+        const { start, end } = this.props;
+        const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
+        const height = g.timeAxis.top - top;
+        const left = g.plotLeft;
+        const right = g.plotLeft + g.plotWidth;
+        const band = (a: number, b: number) => {
+            const x0 = Math.max(left, xOf(g, a, start, end));
+            const x1 = Math.min(right, xOf(g, b, start, end));
+            return x1 > x0 ? { x0, x1 } : null;
+        };
+        // (Its number at the foot of the last plot: on a step lane it would hide the states, at the top the note flags.)
+        const last = g.plots[g.plots.length - 1];
+        const tagTop = Math.max(0, (last ? last.top + last.height : g.timeAxis.top) - top - 22);
+        const nodes = (this.props.brushes ?? []).map((br, i) => {
+            const at = band(br.start, br.end);
+            if (!at) return null;
+            const n = i + 1;
+            return (
+                <div key={`b${br.start}-${br.end}`} className="pcu-brush" data-testid="pcu-brush" data-index={n}
+                    style={{ left: at.x0, width: Math.max(1, at.x1 - at.x0), top, height }}>
+                    <span className="pcu-brush__tag" style={{ top: tagTop }}>
+                        <span className="pcu-brush__num">{n}</span>
+                        <button type="button" className="pcu-brush__close" aria-label={`Remove range brush ${n}`} data-testid="pcu-brush-remove"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => { e.stopPropagation(); this.props.onRemoveBrush(i); }}>×</button>
+                    </span>
+                </div>
+            );
+        });
+        const kb = this.state.keyBrush;
+        const keyAt = kb !== null && this.keyT !== null ? band(Math.min(kb, this.keyT), Math.max(kb, this.keyT)) : null;
+        return (
+            <>
+                {nodes}
+                {keyAt && <div className="pcu-brush pcu-brush--drawing" data-testid="pcu-brush-drawing"
+                    style={{ left: keyAt.x0, width: Math.max(1, keyAt.x1 - keyAt.x0), top, height }} />}
+            </>
+        );
+    }
+
     render() {
         const box = this.state.box;
         const g = this.props.geometry;
@@ -788,6 +870,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     tabIndex={0} role="application" aria-roledescription="trend chart"
                     aria-label={this.props.cleanNavigation ? 'Trend chart: Alt with Left or Right pans time, Plus and Minus zoom, Backspace restores the previous range, Left and Right move the reading'
                         : this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
+                        : this.props.tool === 'brush' ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter marks the start of a range brush there and Enter again its end, Escape cancels it'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
                     data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
@@ -853,8 +936,10 @@ export class ChartCanvas extends React.Component<Props, State> {
                         );
                         });
                     })()}
+                    {this.renderBrushes()}
                     {box && g && (
-                        <div className="pcu-box" style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
+                        <div className={this.state.brushing ? 'pcu-brush pcu-brush--drawing' : 'pcu-box'} data-testid={this.state.brushing ? 'pcu-brush-drawing' : undefined}
+                            style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
                             top: g.plots[0]?.top ?? g.lanes[0]?.top ?? 0, height: g.timeAxis.top - (g.plots[0]?.top ?? g.lanes[0]?.top ?? 0) }} />
                     )}
                     {traces.nodes}

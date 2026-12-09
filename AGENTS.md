@@ -75,32 +75,40 @@ created and migrated automatically with Ignition's `DBTableSchema` on any
 database Ignition supports, with the prefix in front of each table name.
 A change applies without a gateway restart.
 
-### v1 features (all in scope)
+### Features
 
 - Tag browser with search, friendly names and an "already on the chart" mark.
 - Pens with engineering units, number format and colour; per-unit axes, left
   and right; auto-range on visible pens only; drag an axis to scale it.
 - Stack and unstack pens into separate plots in one click.
 - Raw as-stored data for many pens, automatic aggregation sized to the chart
-  width, min/max band.
+  width, min/max band; bars per period.
 - One time model: span presets, absolute range, span lock, "Go to now", live
   toggle. No separate realtime and historical modes.
 - Readable time axis: full date and time labels, logical tick boundaries,
   24-hour clock, the chart's time zone.
-- Zoom and pan (box zoom, wheel, axis drag) with history and reset.
+- Zoom and pan (box zoom, wheel, axis drag) with history and reset; the drag
+  tools (box zoom, pan, range brush) as one segmented control.
 - X-trace with values in each pen's units and format; traces stay at their
   timestamp while panning; no overlapping boxes.
+- Range brush: per-pen statistics over a span, in columns the user picks.
 - Boolean and discrete pens as step lanes, with text values for enums and
   strings.
 - Data point markers, gaps and bad quality shown clearly.
 - Saved charts, URL state and sharing as above.
 - CSV and xlsx export with pen names and real timestamps (raw, full range).
 - Loading and "no data" states.
-- Calculated pens (expressions over other pens: derivative, delta, offset,
-  scale, sum).
-- Period comparison (the same pens shifted by a day, week or year).
+- Calculated pens and conditions, added from the Pens tab: Ignition's
+  expression language over named inputs, with trend functions (`derivative`,
+  `delta`, `previous`, `movingAvg`); a condition's periods (capsules) as a lane
+  above the plots with shading, a minimum duration and bridged gaps.
+- Chain View (a condition's capsules end to end, the cuts between them marked)
+  and Capsule Time (its capsules over each other from their start).
+- Period comparison (the same pens shifted by a day, week or year, or from
+  earlier starts).
 - Alarm and annotation overlays.
 - Chart folders for saved charts.
+- Synchronised charts and the Time Range component.
 - Mobile-friendly layout.
 - Runtime restrictions from the configuration: no typing of arbitrary tag
   paths outside the allowed providers and root.
@@ -478,7 +486,8 @@ Perspective session.
     to `MAX_STATE_KEY` characters, the longest text a chart keeps, at most `MAX_STATE_COLORS` per
     pen; `MAX_AXIS_SCALES` manual scales).
   - `urlState.ts`: URL state (the state the address and a copied link keep, by one rule,
-    `keptState`, pinned x-traces counted though they never mark a chart Changed, `sameInAddress`;
+    `keptState`, pinned x-traces and range brushes counted though they never mark a chart Changed,
+    `sameInAddress`;
     an entry with a saved chart's id beside it, or an unsaved chart's marked `new`, `encodeEntry`,
     `decodeEntry`).
   - `timeModel.ts`: the time model, with a fixed range's final read after its end
@@ -513,8 +522,46 @@ Perspective session.
     taken in their order, `columnsOf`, a row that is not a list unreadable; a quality as text read
     as its code or boolean) and a
     binding's annotations (`parseAnnotations`).
-  - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
-    and `calc.penReads`, its split into history and bar reads).
+  - `expr.ts`: the expression language of calculated pens and conditions (Ignition's operators
+    and logic and math functions, `FUNCTIONS`, with trend functions of our own: `derivative`,
+    `delta`, `previous`, `movingAvg`), its inputs named in braces; over aggregated data each
+    slice's lowest and highest value carried through as a band (interval arithmetic); a reference
+    renamed in the text (`renameReference`) and the unit a result has (`exprUnit`); the functions
+    of charts saved before it (`offset`, `scale`, `sum`, `avg`) read as their operators
+    (`EARLIER`).
+  - `calc.ts`: which pens are calculated pens and conditions (`derived`), their inputs
+    (`inputIds`), a cycle refused (`wouldCycle`), and the pens a chart needs
+    (`calc.penDependencies`, for exports, and `calc.penReads`, its split into history and bar
+    reads; a hidden input still read).
+  - `conditions.ts`: a condition's result as periods (capsules: a minimum duration and bridged
+    gaps; over aggregated data a slice wholly true, wholly false, or holding an edge; the last one
+    open on a live chart, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
+    at most `MAX_PICKED`, 20, `pickedCapsules`).
+  - `timeScale.ts`: the x of a view of a condition's capsules: Chain View's (`chainScale`, the
+    capsules end to end from the first one's start, each cut a small share of the closed capsules'
+    time, `CUT_SHARE`, so the plot's width moves none and an open one growing moves them only as the
+    capsules' time doubles) and Capsule Time's (`sinceScale`, from the newest one's
+    start), a time to x and back (`toX`, `toTime`, near a cut the edge asked for, `timeNear`,
+    `xNear`), its ticks with each capsule's start in full (`scaleTicks`) and the x-trace's time
+    (`scaleTimeText`).
+  - `viewData.ts`: what a view reads and draws (`viewPlan`: of the capsules it may show, none true
+    since before the range, `conditions.viewable`, each closed capsule read as a
+    comparison of its own, `source: 'capsule'`, with its range along x and its own width; the open
+    one the chart's own live data moved onto x), its zoom (`clampWindow`) and Back through its
+    zooms on the same axis (`pushZoom`, `popZoom`, `viewAxisKey`), a capsule's part of a pen
+    (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
+    past what the pen is known to, that row and one held in from before `drawnOnly` so statistics
+    leave them out), the pens as
+    drawn (`viewPens`: Chain View one line through the capsules, broken in each cut; Capsule Time the
+    newest as the line in each pen's own colour and the older ones as solid curves by age, each capsule
+    in its colour on every pen, `compare.capsuleColor`: one chosen in the chart's `capsuleColors` by
+    its start, found again within its `rough` or after the capsule before it, `chosenColor`, else `CAPSULE_COLORS`, none a pen's; no
+    condition row, `row: false`), the Pens tab's capsule colours (`capsuleColorRows`,
+    `withCapsuleColor`), the legend head's capsules
+    (`headWindows`), and notes, alarms, traces and brushes laid on the scale and back
+    (`viewNotes`, `viewAlarms`, `viewTraces`, `viewBrushes`, `brushTimes`, a brush's real times
+    and length for the brush table, `viewBrushReal`, whose statistics leave Chain View's cuts out,
+    `brushStats.SpanOptions.cuts`).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
     digits below 1, `autoFormat`), the instant a day starts in a zone
     by Java's rule, as the gateway's `Periods` has it (`startOfDay`), a typed time to the
@@ -526,7 +573,9 @@ Perspective session.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
     they are drawn.
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
-    earlier bars' quality flags moved with them, `shiftForward`).
+    earlier bars' quality flags moved with them, `shiftForward`); a capsule's read is a comparison
+    with a `range` along x and a `width` of its own (`source: 'capsule'`), on streams `compare0` to
+    `compare19` (`HistoryRequests.stream`; bars only on `compare0` to `compare3`).
   - `timeAxis.ts`: the time axis.
   - `axes.ts`: axes and plot layouts; each manual scale under its plot and unit (`axisKey`; the
     unit alone, as charts kept it before, read where a plot has none of its own, `Axis.scaleKey`),
@@ -535,6 +584,19 @@ Perspective session.
     numbered again (`placePen`, `newPlotRefusal`).
   - `traceLayout.ts`: trace layout (the hover trace short of room between pinned lines reaching
     past them, clear of their values, `placeTraces`).
+  - `brushStats.ts`: range brushes (`state.ts` `Brush`, at most `MAX_BRUSHES`, kept from a link by
+    `brushesOf`, never part of `canonical`): a pen's statistics over a span from the data the chart
+    holds, never read again for it (`spanStats`: min and max of the values held, an aggregated
+    slice's own min and max, the line at the edges; the line's average weighted by time; the line's
+    value at each edge and their difference; the median, sum, standard deviation of a sample and
+    the control limits, mean ± 3σ, of the values stored in it, each once, `ofValues`, worked out
+    only when a column shows them; of aggregated slices the sum, standard deviation and limits left
+    empty with why; bad quality, gaps and time before the data missing; a
+    step lane's or text pen's states at the edges and changes; kept per data and span), the time the
+    data held reaches over (`heldSpan`, `brushHeld`), a drag's edges on whole steps (`snapBrush`),
+    the table's groups and rows in the legend's words (`brushGroups`) and its columns
+    (`STAT_COLUMNS`; shown: the chart's `brushColumns`, else the view's prop, else
+    `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
   - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
@@ -595,7 +657,8 @@ Perspective session.
     another chart is on screen (the editors and dialogs belong to it, so one opened while a saved
     chart is on its way is the chart's still on screen).
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
-  - `layout.ts`: the pixel geometry of plots, lanes and axes.
+  - `layout.ts`: the pixel geometry of plots, lanes and axes, and a condition's row above the
+    plots (`CONDITION_ROW`, `Geometry.conditions`).
   - `marks.ts`: bars and points at one spacing.
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
@@ -605,7 +668,8 @@ Perspective session.
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
     chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
     `tickTime`, `pickerZone`), and when it reads its From and To props again, also after a change
-    of its zone alone (`followsProps`); `urlKeys.ts`, URL keys and the page path's owner.
+    of its zone alone (`followsProps`), the range brushes going with the pinned traces
+    (`shareBrushes`, `brushesKey`; a clean tile neither brings nor takes them, `SyncLink.tile`); `urlKeys.ts`, URL keys and the page path's owner.
 - `web/typescript/component/`: the React class component and its parts, one per line:
   - `Address.ts`: a plain class for the chart's place in the address bar (its claims on the
     path and its URL key, the state in the fragment, navigation, the link to copy, browser
@@ -631,8 +695,8 @@ Perspective session.
     saved chart the path or the `chartId` names; else for the chart that owns the path, the saved
     chart its route names, also while its `chartId` binding has not come yet, and for any other
     its `chartId` (`pageChartId`, `asked`).
-  - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
-    hover shared and taken, the clip of a shorter maximum range, the range prop followed and
+  - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces, range
+    brushes and hover shared and taken, the clip of a shorter maximum range, the range prop followed and
     written back, only to the Time Range whose id its value names (`source`), worked out in
     that Time Range's zone, or the chart's for words without one, a change of which moves it
     (`keyOf`); an expression taken from the group, or brought back by Back and
@@ -658,7 +722,8 @@ Perspective session.
     while the read still applies, the same pens, range, width and plan, else the whole range,
     `retry`; the component's 5 s clock of a range ending after now reads through `clockRead`,
     nothing while a failed read waits and never a range and pens the gateway refused).
-  - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history, on the
+  - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history (a view's
+    capsules too, each read over its own range along x less its shift), on the
     same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,
     whether or not that read succeeds, `readAll`; read again when the chart's range leaves what it
     covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or
@@ -740,19 +805,26 @@ Perspective session.
     transition of `Address`'s `Navigation` (`go`), and the chart generations (`gens`): a chart
     put on screen at once moves both on (`newGeneration`), a saved chart opening asks first and
     moves `shown` on only once it comes (`shownChanged`), which closes the editors of the chart
-    before (a calculated pen's draft too) and refuses their submits.
+    before (a calculated pen's draft too) and refuses their submits; a view of a condition
+    (`viewPlan`, `shownChart`: the chart as drawn, its range the part of the view's x shown,
+    `viewWindow`), with the chart's own state (`real`) kept for the toolbar, the address and saving,
+    and every pointer callback's x turned back into real time.
   - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
     comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
     in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every
     prop a component holds with the view (8.3.6, `exportPropertyTreeForSave`).
   - `gateway.ts`: the browser end of the gateway delegate (requests, `series` and `live` events,
     the browser's deadline).
-  - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the box zoom and pan tools (one
-    button each, the one in use pressed), the time picker and the Plots, View, Export and chart menus.
+  - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the box zoom, pan and range brush
+    tools (one button each, the one in use pressed; on a phone the brush in the chart menu), the time
+    picker and the Plots, View, Export and chart menus; with a condition on the chart, View lists
+    Capsule Time under Compare with and Chain View under Time, and a chip beside it says the view on
+    (`ViewChoice`, `renderViewChip`).
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
-  - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens and Charts
-    tabs (a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
+  - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
+    **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
+    one is on, its capsules to pick) and Charts tabs (a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
   - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
@@ -762,8 +834,21 @@ Perspective session.
     when its answer comes, one being read is not read twice, and nothing asked before a start
     again (`restart`) or after the panel closed is shown.
   - `ChartCanvas.tsx`: the ECharts canvas and its pointer work (box zoom, pan, wheel, axis
-    drag, traces, hover; a middle-button drag pans whichever tool is in use).
-  - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
+    drag, traces, hover; a middle-button drag pans whichever tool is in use; with the range brush a
+    drag, a finger's too, or Enter twice from the keyboard marks a brush, `DragTool`), and the
+    brushes' bands with their number and ×.
+  - `BrushTable.tsx`: the range brushes' statistics under the chart (`BrushTable`: a group per
+    brush with Zoom to and ×, a row per visible pen and comparison, Clear all) and a phone's in the
+    legend's place (`BrushReadout`: one brush at a time, the newest of it and a pinned trace shown),
+    each in the columns shown; the table's **Columns** menu (kept in the chart's `brushColumns`)
+    and its border with the chart, dragged or moved with the arrow keys for another height, kept per
+    chart in the browser's storage (`PowerChartUltra` `brushHeightKey`: a saved chart by its id, an
+    unsaved one by its view and place in it, the height going with it when it is first saved).
+  - `Dialogs.tsx`: the modal dialogs (save, confirm, note, comparison).
+  - `DerivedEditor.tsx`: the editor sheet of a calculated pen or a condition (its inputs with
+    their reference names, dragged or clicked into the expression and renamed there, a pen that
+    would make a cycle refused; Start from, the Functions reference, the result over the chart's
+    data now, and a condition's minimum and bridge).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why).
   - `LimitsEditor.tsx`: a pen's limits section in it.

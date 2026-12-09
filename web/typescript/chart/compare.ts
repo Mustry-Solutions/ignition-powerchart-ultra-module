@@ -56,6 +56,24 @@ export function shiftForward(d: PenData, shift: number): PenData {
 /** A comparison's line per position on the chart: dashes that stay apart when lines cross. */
 export const COMPARE_DASHES: number[][] = [[6, 4], [2, 3], [10, 3, 2, 3], [1, 2]];
 
+/** A comparison's dash: its own by its place; none for a capsule (solid, told apart by its colour). */
+export function compareDash(c: { index: number; source?: string }): number[] {
+    return c.source === 'capsule' ? [] : COMPARE_DASHES[c.index % COMPARE_DASHES.length];
+}
+
+/**
+ * The colours Capsule Time draws the older capsules in by default, newest first (the newest is
+ * drawn in each pen's own colour): as many as it shows at most (MAX_PICKED, less the newest), far
+ * apart, readable on light and dark, and none of them a pen's default colour (state.PALETTE).
+ */
+export const CAPSULE_COLORS = ['#d9480f', '#0c8599', '#9c36b5', '#b08900', '#c2255c', '#2b8a3e', '#5c7cfa', '#8a6d3b',
+    '#e8590c', '#15aabf', '#cc5de8', '#74b816', '#f06595', '#364fc7', '#a61e4d', '#087f5b', '#862e9c', '#495057', '#ff922b'];
+
+/** An older capsule's colour in Capsule Time: the one chosen for it, else the default for its age (0 the newest older one). */
+export function capsuleColor(age: number, chosen?: string): string {
+    return chosen ?? CAPSULE_COLORS[age % CAPSULE_COLORS.length];
+}
+
 /** How much lighter than the pen each comparison is drawn (mixed with white). */
 // (Far enough apart to tell comparisons by their shade too, not only by their dash.)
 const COMPARE_LIGHTEN = [0.18, 0.4, 0.56, 0.68];
@@ -70,13 +88,25 @@ export interface Comparison {
     label: string;
     /** Where there is little room (an x-trace box short of it): "1 week earlier", "20 Nov 08:00". */
     tag: string;
-    /** Its place on the chart (0 to 3): its dash and shade. */
+    /** Its place on the chart (0 to 3; a capsule's from 0 for the newest older one): its dash and shade. */
     index: number;
-    source: 'preset' | 'custom' | 'binding';
+    /** A day, week or year back, a time typed, one the view binds, or a period of a condition (Chain View, Capsule Time). */
+    source: 'preset' | 'custom' | 'binding' | 'capsule';
+    /**
+     * Where along the chart's x it lands, when not the chart's range: a condition's period, read on
+     * its own (its own time is this range less the shift) and at its own width.
+     */
+    range?: { start: number; end: number };
+    /** The plot width its range is drawn across, px (with `range`). */
+    width?: number;
+    /** A capsule's colour in Capsule Time (absent: the shade of the pen by its index). */
+    color?: string;
 }
 
 /** The comparison curve of one pen. */
 export interface CompareCurve {
+    /** Its comparison's key (a condition's period: "cap:" and its start). */
+    key?: string;
     index: number;
     label: string;
     tag: string;
@@ -84,6 +114,8 @@ export interface CompareCurve {
     /** How far back it reads, in ms, and where it comes from (as its Comparison). */
     shift?: number;
     source?: Comparison['source'];
+    /** A capsule's colour in Capsule Time. */
+    color?: string;
 }
 
 /**
@@ -270,7 +302,8 @@ export function emphasisedCompare(emphasis: string | null | undefined): number |
 
 /** A chart series that draws this comparison (a curve, a lane's strip or bars, of any pen). */
 export function isCompareSeries(id: string, index: number): boolean {
-    const m = /^(?:lane|bar)?cmp(\d*):/.exec(id);
+    // (A capsule's curve in Capsule Time too: "cap0:p1".)
+    const m = /^(?:(?:lane|bar)?cmp|cap)(\d*):/.exec(id);
     return !!m && (m[1] ? Number(m[1]) : 0) === index;
 }
 

@@ -10,7 +10,7 @@ const MAX = 366 * 24 * HOUR;
 function member(): SyncMember & { got: { time: unknown[]; traces: number[][]; hover: Array<number | null> } } {
     const got = { time: [] as unknown[], traces: [] as number[][], hover: [] as Array<number | null> };
     // (Each time told with the history that came with it.)
-    return { got, time: (t, h) => got.time.push(h ? [t, h] : t), traces: (t) => got.traces.push(t), hover: (t) => got.hover.push(t) };
+    return { got, time: (t, h) => got.time.push(h ? [t, h] : t), traces: (t) => got.traces.push(t), brushes: () => undefined, hover: (t) => got.hover.push(t) };
 }
 
 describe('the time a sync group shares', () => {
@@ -230,11 +230,13 @@ describe('sync groups', () => {
         const groups = new SyncGroups();
         const page = {};
         const [a, b] = [member(), member()];
-        expect(groups.join(page, 'plant', a)).toEqual({ time: null, history: null, traces: null, others: 0 });
+        expect(groups.join(page, 'plant', a)).toEqual({ time: null, history: null, traces: null, brushes: null, others: 0 });
         const history = pushHistory(emptyHistory(), { start: 0, end: 5, live: false });
         groups.shareTime(page, 'plant', a, { start: 1, end: 2, live: false }, history);
         groups.shareTraces(page, 'plant', a, [1.5]);
-        expect(groups.join(page, 'plant', b)).toEqual({ time: { start: 1, end: 2, live: false }, history, traces: [1.5], others: 1 });
+        groups.shareBrushes(page, 'plant', a, [{ start: 1.2, end: 1.4 }]);
+        expect(groups.join(page, 'plant', b)).toEqual({ time: { start: 1, end: 2, live: false }, history, traces: [1.5],
+            brushes: [{ start: 1.2, end: 1.4 }], others: 1 });
     });
 
     it('keep pages apart, and end with their last chart', () => {

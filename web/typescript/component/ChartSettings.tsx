@@ -4,9 +4,9 @@ import { EditorBox } from '../chart/editor';
 import { plotChoice } from '../chart/layout';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS } from '../chart/state';
 import { EditorSheet, SheetSection } from './Sheet';
-import { PlotLayout } from './Toolbar';
+import { PlotLayout, VIEW_LABEL, ViewChoice } from './Toolbar';
 
-export interface ChartSettingsProps {
+export interface ChartSettingsProps extends ViewChoice {
     box: EditorBox;
     plots: PlotLayout;
     /** Why the chart shows a plot per unit although one plot was asked for. */
@@ -68,6 +68,8 @@ export class ChartSettings extends React.Component<ChartSettingsProps> {
             </label>
         );
         const full = !p.compare && p.compareCount >= MAX_COMPARISONS;
+        const conds = p.onView ? p.conditions ?? [] : [];
+        const v = p.view ?? null;
         return (
             <EditorSheet title="Chart settings" box={p.box} onClose={p.onClose} testId="pcu-settings"
                 returnFocus={(opener) => opener ?? document.querySelector<HTMLElement>('[data-testid=pcu-view]')}
@@ -86,14 +88,24 @@ export class ChartSettings extends React.Component<ChartSettingsProps> {
                 </SheetSection>
                 <SheetSection title="Compare with">
                     <div className="pcu-choices" role="radiogroup" aria-label="Compare with">
-                        {radio<string>('pcu-set-compare', 'none', p.compareCount === 0, () => p.onCompare(null), 'No comparison',
+                        {radio<string>('pcu-set-compare', 'none', p.compareCount === 0 && v?.mode !== 'capsule', () => { p.onCompare(null); if (v?.mode === 'capsule') p.onView!(null); }, 'No comparison',
                             { testId: 'pcu-settings-compare-none' })}
-                        {(['day', 'week', 'year'] as CompareOffset[]).map((c) => radio('pcu-set-compare', c, p.compare === c, () => p.onCompare(c),
+                        {(['day', 'week', 'year'] as CompareOffset[]).map((c) => radio('pcu-set-compare', c, p.compare === c && !v, () => p.onCompare(c),
                             COMPARE_LABEL[c], { testId: `pcu-settings-compare-${c}`, disabled: full }))}
+                        {conds.map((c) => radio('pcu-set-compare', `capsule:${c.id}`, v?.mode === 'capsule' && v.cond === c.id, () => p.onView!('capsule', c.id),
+                            `${VIEW_LABEL.capsule}: ${c.name}`, { help: 'Each capsule over the others, from its start', testId: 'pcu-settings-capsule' }))}
                     </div>
                     <button type="button" className="pcu-btn pcu-sheet__more" data-testid="pcu-settings-other" onClick={p.onOtherTimes}>
                         Other times…{p.otherCount > 0 && <span className="pcu-menu__count">{p.otherCount}</span>}</button>
                 </SheetSection>
+                {conds.length > 0 && <SheetSection title="Time">
+                    <div className="pcu-choices" role="radiogroup" aria-label="Time">
+                        {radio<string>('pcu-set-time', 'continuous', !v || v.mode !== 'chain', () => v?.mode === 'chain' && p.onView!(null), 'Continuous',
+                            { testId: 'pcu-settings-continuous' })}
+                        {conds.map((c) => radio('pcu-set-time', `chain:${c.id}`, v?.mode === 'chain' && v.cond === c.id, () => p.onView!('chain', c.id),
+                            `${VIEW_LABEL.chain}: ${c.name}`, { help: 'The capsules end to end, the time between them cut out', testId: 'pcu-settings-chain' }))}
+                    </div>
+                </SheetSection>}
                 <SheetSection title="Data points">
                     <div className="pcu-choices" role="radiogroup" aria-label="Data point markers">
                         {MARKERS.map((m) => radio('pcu-set-markers', m.value, p.markers === m.value, p.onMarkers, m.label,

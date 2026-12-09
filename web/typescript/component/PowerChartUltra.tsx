@@ -6,12 +6,16 @@ import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actio
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, newPlotRefusal, placePen, withAxisScale, zoomAxis } from '../chart/axes';
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
-import { parse, penDependencies, penReads, references } from '../chart/calc';
+import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
+import { unitOf as exprUnit } from '../chart/expr';
+import { DEFAULT_PICK, viewable } from '../chart/conditions';
+import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, movedZoom, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
+import { scaleTicks, scaleTimeText, timeNear, TimeScale } from '../chart/timeScale';
 import {
-    compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
+    compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     parseCompareTimes, shiftTo
 } from '../chart/compare';
-import { browserTimeZone, formatInput, formatLong, validTimeZone } from '../chart/format';
+import { browserTimeZone, formatInput, formatLong, formatNumber, validTimeZone } from '../chart/format';
 import { Geometry, xOf } from '../chart/layout';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
@@ -22,7 +26,7 @@ import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
 import { chartModel } from '../chart/chartModel';
 import { InkFollower } from '../chart/ink';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
-import { CompareBars, CompareHistory, evaluateCalcs, PenDataCache } from '../chart/penData';
+import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
@@ -33,8 +37,8 @@ import { DialogState, SavedChartDialogs, SavedDialog } from './SavedChartDialogs
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    AxisScale, ChartState, HOUR, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
-    Note, penLimit, PenLimitSource, PenState, sameChart, viewPen
+    AxisScale, ChartState, HOUR, inputName, keptView, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
+    Note, penLimit, PenLimitSource, PenState, sameChart, viewPen,
 } from '../chart/state';
 import {
     adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
@@ -42,13 +46,16 @@ import {
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
 import { sameInAddress } from '../chart/urlState';
-import { ChartCanvas, NoteFlag } from './ChartCanvas';
+import { ChartCanvas, DragTool, NoteFlag } from './ChartCanvas';
+import { BrushPen, brushGroups, heldSpan, shownColumns, snapBrush, StatKey, withBrush } from '../chart/brushStats';
+import { BrushReadout, BrushTable } from './BrushTable';
 import { noteFlags } from '../chart/flags';
 import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, Readout } from './Legend';
 import { alarmPen, compareErrors, headComparisons, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
-import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog } from './Dialogs';
+import { CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog } from './Dialogs';
+import { DerivedDraft, DerivedEditor, DraftCheck } from './DerivedEditor';
 import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
 import { ChartOutput } from './ChartOutput';
 import { download, ExportCancelled, exportChart, ExportTooLarge, NothingStored } from './exporter';
@@ -90,7 +97,7 @@ type Editor = (
     | { kind: 'pen'; id: string }
     | { kind: 'settings' }
     // (Opened from another editor: closing it goes back there.)
-    | { kind: 'calc'; editId: string | null; back?: Editor }
+    | { kind: 'calc'; penKind: 'calc' | 'cond'; editId: string | null; back?: Editor }
     | { kind: 'compare'; back?: Editor }
     // (The chart generation it was opened on: closed once another chart is on screen, see newGeneration.)
 ) & ChartScoped;
@@ -164,7 +171,8 @@ interface State {
     size: { w: number; h: number };
     panelOpen: boolean;
     tab: Tab;
-    panMode: boolean;
+    /** What a drag across the plot does: box zoom, pan or the range brush. */
+    dragTool: DragTool;
     noteMode: boolean;
     dialog: Dialog | null;
     dialogBusy: boolean;
@@ -203,6 +211,14 @@ interface State {
     cmpPinned: number | null;
     /** On a phone, the pinned trace the readout shows (else the newest). */
     readoutPin?: number;
+    /** On a phone, the range brush its readout shows (else the newest). */
+    brushPin?: number;
+    /** Chain View or Capsule Time: the part of its axis shown (zoomed or panned on it); null: all of it. */
+    viewWindow: ViewWindow | null;
+    /** On a phone with traces and brushes both, which the legend's place shows: the one added last. */
+    phoneShows?: 'trace' | 'brush';
+    /** The brush table's height while its border is dragged (then kept per chart, brushTableHeight). */
+    brushDrag?: number;
     /** The component's own size and its plot area's (the legend's width and rows follow them). */
     rootSize: { w: number; h: number };
     areaSize: { w: number; h: number };
@@ -216,6 +232,8 @@ const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmi
 const DEFAULT_MAX_RANGE = 366 * 24 * HOUR;
 /** The scope of sync groups and URL keys for a chart that cannot say which page it is on. */
 const NO_PAGE = {};
+/** No periods yet (one object, so the drawn pens compare the same). */
+const NO_CAPSULES: never[] = [];
 
 /**
  * PowerChart Ultra. The chart state (pens, range, view options) is the component's own
@@ -243,8 +261,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.state = {
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
             notice: null, toast: null, data: {}, barData: {}, compare: {}, compareBars: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
-            alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
-            panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
+            alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, viewWindow: null, size: { w: 800, h: 400 },
+            panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', dragTool: 'zoom', noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {}, exporting: null,
             hnotes: [], notesError: null, notesTruncated: false, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }, shareRoles: null
@@ -391,7 +409,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const key = [chart.pens, bound, this.state.tagInfo];
         if (key.every((k, i) => k === this.labelCache.key[i])) return this.labelCache.value;
         const value = labelModel(chart.pens.map((p) => ({ id: p.id, kind: p.kind, path: p.path, name: p.name, expr: p.expr, ref: p.ref,
-            boundName: p.kind === 'bound' ? bound.find((b) => b.id === p.ref)?.name : undefined })), (ref) => this.facts().resolve(chart.pens, ref)?.id);
+            boundName: p.kind === 'bound' ? bound.find((b) => b.id === p.ref)?.name : undefined })));
         this.labelCache = { key, value };
         return value;
     }
@@ -430,6 +448,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.bars.dispose();
         this.overlays.dispose();
     }
+
+    /** The capsule reads of the view last asked for (componentDidUpdate). */
+    private followedWindows = '';
 
     /** The props before an update that switched configuration, for the update the switch makes (componentDidUpdate). */
     private propsBefore: PowerChartProps | null = null;
@@ -480,6 +501,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (pd && pd.kind === 'pen' && this.state.phase === 'ready' && !(qd && qd.kind === 'pen' && qd.id === pd.id)) {
             this.refreshTagInfo(this.state.chart);
         }
+        // (The editor of a calculated pen or a condition reads hidden pens too while it is open, see alsoRead.)
+        if ((pd?.kind === 'calc') !== (qd?.kind === 'calc') && this.state.phase === 'ready' && prevState.chart === this.state.chart) {
+            this.scheduleQuery(false);
+        }
         if (was.urlKey !== p.urlKey || was.urlState !== p.urlState || was.chartUrl !== p.chartUrl
             || was.display !== p.display || was.readOnly !== p.readOnly) this.address.claim();
         this.sync.follow();
@@ -496,6 +521,42 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // Earlier values of a comparison that was removed are not shown under another one's label.
             this.setState((st) => ({ compare: Object.fromEntries(Object.entries(st.compare).filter(([k]) => keys.has(k))),
                 compareBars: Object.fromEntries(Object.entries(st.compareBars).filter(([k]) => keys.has(k))) }));
+        }
+        // (A view of a condition: its zoom goes with another view, other capsules or another range;
+        // its capsules are read once they are known, and again for another part of its axis.)
+        const v = chart.view;
+        const pv = prevState.chart.view;
+        const otherView = !v || !pv || v.mode !== pv.mode || v.cond !== pv.cond || v.pick !== pv.pick;
+        // (Its zooms go with it: a view shown again starts without them.)
+        if (otherView && v !== pv) this.zoomBack = NO_ZOOM_BACK;
+        // (A live range moving with the clock, "Today so far" growing too, keeps it: it follows its real
+        // times below. Another range picked does not.)
+        const ex = chart.expr;
+        const pex = prevState.chart.expr;
+        const otherRange = chart.live && prevState.chart.live
+            ? ex?.from !== pex?.from || ex?.to !== pex?.to || (!ex && chart.end - chart.start !== prevState.chart.end - prevState.chart.start)
+            : chart.start !== prevState.chart.start || chart.end !== prevState.chart.end;
+        // (Another range: its zooms go too, though the same capsules may be on it.)
+        if (otherRange && !otherView) this.zoomBack = NO_ZOOM_BACK;
+        if (this.state.viewWindow && (otherView || otherRange)) {
+            this.setState({ viewWindow: null });
+        }
+        const plan = this.viewPlan();
+        // (The same view laid out anew, a cut widening as an open capsule grows or a capsule coming or
+        // leaving on a live chart: the zoom and its Back keep the real times they showed.)
+        const laid = this.laidOut;
+        if (plan && laid && laid.view === JSON.stringify(plan.view) && laid.scale !== plan.scale
+            && (plan.scale.segments.length !== laid.scale.segments.length
+                || plan.scale.segments.some((g, k) => g.x0 !== laid.scale.segments[k].x0 || g.start !== laid.scale.segments[k].start))) {
+            const moved = movedZoom(this.state.viewWindow, this.zoomBack, laid.scale, plan.scale);
+            this.zoomBack = moved.back.axis === laid.axis ? { axis: viewAxisKey(plan), stack: moved.back.stack } : moved.back;
+            if (this.state.viewWindow) this.setState({ viewWindow: moved.window });
+        }
+        this.laidOut = plan ? { view: JSON.stringify(plan.view), axis: viewAxisKey(plan), scale: plan.scale } : null;
+        const windows = plan ? plan.windows.map((w) => `${w.key}:${w.range?.start}:${w.range?.end}:${w.width}`).join() : '';
+        if (windows !== this.followedWindows) {
+            this.followedWindows = windows;
+            if (plan) this.loader.followComparisons();
         }
         if (prevState.chart.alarms !== chart.alarms) {
             // The overlay reads alarms only: no history read for it.
@@ -514,6 +575,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w || was.liveDelivery !== p.liveDelivery) {
             this.syncLive();
+        }
+        // (The brush table went while its border was dragged: no height is held for it.)
+        if (this.state.brushDrag !== undefined && !this.state.chart.brushes?.length) this.setState({ brushDrag: undefined });
+        // (An unsaved chart saved: its table keeps the height it had, unless the saved chart has one.)
+        const savedNow = this.state.saved?.id;
+        if (!prevState.saved && savedNow) {
+            const was = this.brushHeightKey(null);
+            const height = this.brushTableHeightAt(was);
+            const key = this.brushHeightKey(savedNow);
+            if (height !== null && this.brushTableHeightAt(key) === null) this.storeBrushHeight(key, height);
         }
         if (prevState.saved !== this.state.saved) {
             this.output.schedule();
@@ -869,6 +940,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The chart's comparisons: its preset, the times typed, those the view binds (at most four). */
     private comparisons(chart = this.state.chart): Comparison[] {
+        // (Chain View and Capsule Time read each period of their condition as a comparison of its own, and no other.)
+        const plan = this.viewPlan();
+        return plan ? plan.windows : this.ownComparisons(chart);
+    }
+
+    /** The comparisons the chart is set to, whether or not a view of a condition shows them now. */
+    private ownComparisons(chart = this.state.chart): Comparison[] {
         const key = [chart.start, chart.compare, chart.compareShifts, this.state.bindingShifts, this.tz];
         if (key.every((k, i) => k === this.comparisonCache.key[i])) return this.comparisonCache.value;
         const value = comparisonsOf(chart, this.tz, this.state.bindingShifts);
@@ -901,6 +979,42 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const s = this.state;
         return this.dataCache.compareData({ chart: s.chart, facts: this.facts(), comparisons: this.comparisons(), compare: s.compare,
             compareBars: s.compareBars });
+    }
+
+    private planCache: { key: unknown[]; value: ViewPlan | null } = { key: [], value: null };
+
+    /** Chain View or Capsule Time of a condition, as planned now (chart/viewData.ts); null when neither is on, or its condition has no period. */
+    private viewPlan(): ViewPlan | null {
+        const s = this.state;
+        const view = s.chart.view;
+        if (!view) return null;
+        const caps = this.penData()[view.cond]?.capsules;
+        const colors = s.chart.capsuleColors;
+        const key = [view, caps, Math.round(this.plotWidth()), this.tz, s.viewWindow, colors];
+        if (key.every((k, i) => k === this.planCache.key[i])) return this.planCache.value;
+        // (An open period ends where its data does: the scale moves as live values come, not with the clock.)
+        const first = caps?.length ? viewPlan(view, caps, 0, this.plotWidth(), this.tz, null, colors) : null;
+        const value = first && s.viewWindow ? viewPlan(view, caps!, 0, this.plotWidth(), this.tz, clampWindow(first.scale, s.viewWindow), colors) : first;
+        this.planCache = { key, value };
+        return value;
+    }
+
+    private shownCache: { key: unknown[]; value: ChartState } = { key: [], value: null as unknown as ChartState };
+
+    /**
+     * The chart as drawn: the chart itself, or in a view the part of the view's axis shown, with its
+     * pinned traces and brushes laid on it (every time on it is along x).
+     */
+    private shownChart(plan = this.viewPlan()): ChartState {
+        const c = this.state.chart;
+        if (!plan) return c;
+        const key = [c, plan, this.state.viewWindow];
+        if (key.every((k, i) => k === this.shownCache.key[i])) return this.shownCache.value;
+        const w = clampWindow(plan.scale, this.state.viewWindow) ?? { x0: plan.scale.min, x1: plan.scale.max };
+        const value: ChartState = { ...c, start: w.x0, end: w.x1, live: false, expr: undefined, traces: viewTraces(c.traces, plan.scale),
+            brushes: viewBrushes(c.brushes, plan.scale) };
+        this.shownCache = { key, value };
+        return value;
     }
 
     /** The end a range-bound pen should cover now (ChartOutput.coverWanted). */
@@ -951,9 +1065,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private penSource(p: PenState): string {
         if (p.kind === 'tag') return p.path ?? '';
         if (p.kind === 'bound') return `Bound: ${p.ref}`;
-        // Pens in the expression by their labels, as in the legend: not by their ids or a tag's tooltip.
-        const chart = this.state.chart;
-        return `Calculated: ${exprLabel(p.expr ?? '', p.id, this.penLabels().labels, (ref) => this.facts().resolve(chart.pens, ref)?.id)}`;
+        // (Its inputs by the names its expression calls them.)
+        return `${p.kind === 'cond' ? 'Condition' : 'Calculated'}: ${exprLabel(p.expr ?? '')}`;
     }
 
     // ----- tag info, history, live -----
@@ -998,7 +1111,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Every pen whose data is needed (penDependencies: the one rule for reads and exports). */
     private neededPens(chart: ChartState): Set<string> {
-        return penDependencies(chart.pens, (ref) => this.facts().resolve(chart.pens, ref));
+        return penDependencies(chart.pens, this.alsoRead(chart));
+    }
+
+    /**
+     * Pens read whether they are visible or not: the condition a Chain View or Capsule Time shows,
+     * and while the editor of a calculated pen or a condition is open every pen, so its result
+     * shows over hidden inputs too (and over the hidden pen it edits).
+     */
+    private alsoRead(chart: ChartState): string[] {
+        if (this.state.dialog?.kind === 'calc') return chart.pens.map((p) => p.id);
+        return chart.view ? [chart.view.cond] : [];
     }
 
     /**
@@ -1006,7 +1129,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * as bars per period, bars for those that are (penReads).
      */
     private readPens(chart: ChartState): { history: PenState[]; bars: PenState[] } {
-        const r = penReads(chart.pens, (ref) => this.facts().resolve(chart.pens, ref), (p) => this.facts().barsKey(p) !== null);
+        const r = penReads(chart.pens, (p) => this.facts().barsKey(p) !== null, this.alsoRead(chart));
         const tags = chart.pens.filter((p) => p.kind === 'tag' && !!p.path);
         return { history: tags.filter((p) => r.history.has(p.id)), bars: tags.filter((p) => r.bars.has(p.id)) };
     }
@@ -1185,7 +1308,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         writable: () => this.mounted && !this.isDesigner(),
         now: () => {
             const { chart, saved } = this.state;
-            return { start: chart.start, end: chart.end, live: chart.live, shifts: this.comparisons().map((c) => c.shift),
+            // (A view's capsules are within the chart's range: bindings read no earlier for them.)
+            return { start: chart.start, end: chart.end, live: chart.live, shifts: this.viewPlan() ? [] : this.comparisons().map((c) => c.shift),
                 chartId: saved?.id ?? '', title: saved?.title ?? '', changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0 };
         },
         write: (out) => this.props.store.props.write('output', out),
@@ -1211,7 +1335,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private updatePens(fn: (pens: PenState[]) => PenState[]) {
         const pens = fn(this.state.chart.pens);
-        const next = { ...this.state.chart, pens };
+        // (A view of a condition removed ends with it.)
+        const next = keptView({ ...this.state.chart, pens });
         this.setChart(next, { history: false });
         this.refreshTagInfo(next);
     }
@@ -1223,7 +1348,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             : 'It opens this page; another chart on this page keeps this chart\'s urlKey, so the link does not carry this chart.')
             : !s.saved ? 'It opens this chart as it is now, without saving it.'
             : sameInAddress(s.chart, s.saved.state) ? `It opens "${s.saved.title}" for whoever may open it.`
-                : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" with your x-traces pinned.`
+                : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" with your x-traces, range brushes and their columns.`
                 : `It opens "${s.saved.title}" with your unsaved changes on top.`;
         try {
             await navigator.clipboard.writeText(link);
@@ -1310,14 +1435,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     }
 
-    /** The ids of the pens a calculated pen reads. */
+    /** The ids of the pens a calculated pen or a condition reads. */
     private calcInputs(pen: PenState): string[] {
-        if (!pen.expr) return [];
-        try {
-            return references(parse(pen.expr)).map((ref) => this.facts().resolve(this.state.chart.pens, ref)?.id).filter((x): x is string => !!x);
-        } catch {
-            return [];
-        }
+        return inputIds(pen);
     }
 
     /** A list that opens takes the focus once, so Escape and Tab work from there (a stable ref: not on every render). */
@@ -1359,44 +1479,89 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     };
 
-    private validateExpr = (expr: string): string | null => {
+    /** A calculated pen or condition as drafted in its editor, as a pen of the chart. */
+    private draftPen(kind: 'calc' | 'cond', editId: string | null, v: DerivedDraft): PenState {
+        const pens = this.state.chart.pens;
+        const was = editId ? pens.find((p) => p.id === editId) : undefined;
+        return { ...(was ?? { color: nextColor(pens), visible: true, axis: 'auto', line: kind === 'cond' ? 'step' : 'linear' }),
+            id: was?.id ?? newPenId(pens, kind === 'cond' ? 'k' : 'c'), kind, expr: v.expr, name: v.name.trim() || undefined,
+            unit: kind === 'calc' ? v.unit.trim() || undefined : undefined, inputs: v.inputs,
+            ...(kind === 'cond' ? { minMs: v.minMs || undefined, bridgeMs: v.bridgeMs || undefined } : {}) } as PenState;
+    }
+
+    /** What a draft gives over the chart's data now, for its editor: a reading, or why it cannot be worked out. */
+    private checkDraft(kind: 'calc' | 'cond', editId: string | null, v: DerivedDraft): DraftCheck {
+        const chart = this.state.chart;
+        // (Without an input it would hold for all time: a condition true from 1970 to 9999 is no period.)
+        if (kind === 'cond' && !/\{[^{}]+\}/.test(v.expr)) return { ok: false, error: 'A condition needs at least one input in its expression, such as {Status} = "Running".' };
+        const pen = this.draftPen(kind, editId, v);
+        const pens = [...chart.pens.filter((p) => p.id !== pen.id), pen];
+        const data = this.penData();
+        let r: PenResult | undefined;
         try {
-            const refs = references(parse(expr));
-            const pens = this.state.chart.pens;
-            for (const r of refs) {
-                if (!this.facts().resolve(pens, r)) {
-                    const many = pens.filter((p) => this.facts().name(p).toLowerCase() === r.toLowerCase());
-                    return many.length > 1 ? `{${r}} names more than one pen: use its id, such as {${many[0].id}}.`
-                        : `No pen {${r}} on this chart.`;
-                }
-            }
-            if (!refs.length) return 'The expression needs at least one pen.';
-            return null;
+            // (Over the range on screen, as the chart holds it: a constant from its start to its end, and
+            // only the periods of a condition that touch it.)
+            r = evaluateCalcs(pens, data, this.facts(), { only: new Set([pen.id]), from: chart.start, span: { start: chart.start, end: chart.end },
+                ...heldTo(chart, Date.now()), maxValues: 2_000_000 })[pen.id];
         } catch (e) {
-            return errorText(e);
+            return { ok: false, error: errorText(e) };
+        }
+        if (!r) return { ok: false, error: 'It cannot be worked out.' };
+        if (r.error) return { ok: false, error: r.error.message };
+        const d = r.data;
+        if (!d) return { ok: false, error: 'No data yet.' };
+        const rough = v.inputs.some((i) => data[i.pen]?.data?.mode === 'agg') ? 'from aggregated data, zoom in for raw' : undefined;
+        if (kind === 'cond') {
+            const caps = r.capsules ?? [];
+            const inside = caps.reduce((n, c) => n + (Math.min(c.end, chart.end) - Math.max(c.start, chart.start)), 0);
+            const share = chart.end > chart.start ? Math.round((100 * Math.max(0, inside)) / (chart.end - chart.start)) : 0;
+            return { ok: true, note: rough, text: caps.length
+                ? `${caps.length} ${caps.length === 1 ? 'period' : 'periods'} in this range, true ${share}% of the time${caps.some((c) => c.open) ? ', the last still open' : ''}`
+                : 'Never true in this range.' };
+        }
+        // (The points in the range on screen: data held from a wider read may reach past it.)
+        let last = -1;
+        let count = 0;
+        for (let i = d.t.length - 1; i >= 0; i--) {
+            if (d.t[i] < chart.start || d.t[i] > chart.end) continue;
+            count++;
+            if (last < 0 && d.q?.[i] !== 3 && d.v[i] !== null) last = i;
+        }
+        if (last < 0) return { ok: true, note: rough, text: 'No value in this range.' };
+        const value = d.v[last];
+        const shown = typeof value === 'number' ? formatNumber(value, pen.format) : String(value);
+        return { ok: true, note: rough, text: `${shown}${pen.unit ? ` ${pen.unit}` : ''} at ${formatLong(d.t[last], this.tz)}, ${count} ${count === 1 ? 'point' : 'points'}` };
+    }
+
+    /** The unit a draft's expression gives from its inputs' units. */
+    private draftUnit = (v: DerivedDraft): string => {
+        try {
+            const chart = this.state.chart;
+            return exprUnit(v.expr, (name) => {
+                const inp = v.inputs.find((i) => i.name.toLowerCase() === name.toLowerCase());
+                const p = inp && chart.pens.find((x) => x.id === inp.pen);
+                return p ? this.facts().unit(p) : undefined;
+            });
+        } catch {
+            return '';
         }
     };
 
-    private submitCalc = (v: CalcValues) => {
+    private submitDerived = (v: DerivedDraft) => {
         const d = this.state.dialog;
         // (Refused when opened on another chart than the one on screen: its draft names that chart's pens.)
         if (!d || d.kind !== 'calc' || !editorOn(d, this.gens.shown)) return;
-        // Names are kept as the ids of the pens they name today, so renaming or removing a pen
-        // later never redirects the calculation to another one.
-        const expr = this.exprWithIds(v.expr, this.state.chart.pens);
+        const pen = this.draftPen(d.penKind, d.editId, v);
         if (d.editId) {
-            this.changePen(d.editId, { expr, name: v.name, unit: v.unit || undefined });
+            this.updatePens((pens) => pens.map((p) => (p.id === d.editId ? pen : p)));
         } else {
             if (this.atPenLimit()) return;
-            // The number format of the first pen it is made of (a delta of 0.0 m³/h reads the same way).
-            const first = /\{#?([A-Za-z0-9_-]+)\}/.exec(expr)?.[1];
-            const src = first ? this.state.chart.pens.find((p) => p.id === first) : undefined;
-            // (Not for a rate: a derivative is far smaller than its pen and needs its own decimals.)
-            const format = src && !this.facts().discrete(src) && !/derivative\(/.test(expr) ? this.facts().format(src) || undefined : undefined;
-            this.updatePens((pens) => [...pens, {
-                id: newPenId(pens, 'c'), kind: 'calc', expr, name: v.name, unit: v.unit || undefined, format,
-                color: nextColor(pens), visible: true, axis: 'auto', line: 'linear'
-            }]);
+            // The number format of its first input (a delta of 0.0 m³/h reads the same way), not for a
+            // rate: a derivative is far smaller than its pen and needs its own decimals.
+            const src = this.state.chart.pens.find((p) => p.id === v.inputs[0]?.pen);
+            const format = d.penKind === 'calc' && src && !this.facts().discrete(src) && !/derivative\s*\(/i.test(v.expr)
+                ? this.facts().format(src) || undefined : undefined;
+            this.updatePens((pens) => [...pens, { ...pen, id: newPenId(pens, d.penKind === 'cond' ? 'k' : 'c'), color: nextColor(pens), format }]);
         }
         // Back to the pen's settings it was opened from; a new pen shows in the Pens tab.
         if (d.back) this.setState({ dialog: d.back });
@@ -1469,8 +1634,39 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (t !== this.state.hoverT) this.setState({ hoverT: t });
         // (The pointer on the plot points at no pen in the legend any more; a comparison tapped stays.)
         if (t !== null && this.state.pointPen !== null) this.setState({ pointPen: null });
-        this.sync.hover(t);
+        // (In a view the group is shown the real time there, if any.)
+        const plan = this.viewPlan();
+        this.sync.hover(plan && t !== null ? plan.scale.toTime(t) : t);
     };
+
+    /** A view's zooms, for Back (chart/viewData.ts), and when the wheel last zoomed it. */
+    private zoomBack: ZoomBack = NO_ZOOM_BACK;
+    /** The view's axis and scale as last laid out, to move a zoom along when its capsules are laid out anew. */
+    private laidOut: { view: string; axis: string; scale: TimeScale } | null = null;
+    private wheelAt = 0;
+
+    /** A view's axis zoomed or panned: the part of it shown, within it; a box or wheel zoom is one Back can take back. */
+    private setViewWindow(x0: number, x1: number, zoom: 'box' | 'wheel' | null = null) {
+        const plan = this.viewPlan();
+        if (!plan) return;
+        const next = clampWindow(plan.scale, { x0, x1 });
+        if (zoom) {
+            const now = Date.now();
+            const was = this.state.viewWindow;
+            this.zoomBack = pushZoom(this.zoomBack, viewAxisKey(plan), was, next, zoom === 'wheel' && now - this.wheelAt < 600);
+            // (A notch that changes nothing starts no turn of the wheel: the next one is a zoom of its own.)
+            const moved = was?.x0 !== next?.x0 || was?.x1 !== next?.x1;
+            if (zoom === 'wheel' && moved) this.wheelAt = now;
+            // (A box zoom ends any turn of the wheel: the next notch is a zoom of its own.)
+            if (zoom === 'box') this.wheelAt = 0;
+        }
+        this.setState({ viewWindow: next });
+    }
+
+    /** Whether Back has a zoom of the view on screen to go back from. */
+    private viewCanBack(plan: ViewPlan): boolean {
+        return !!popZoom(this.zoomBack, viewAxisKey(plan));
+    }
 
     // ----- time model handlers -----
 
@@ -1492,6 +1688,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onLiveToggle = (live: boolean) => this.setChart(setLive(this.state.chart, live, this.now()));
 
     private onBack = () => {
+        const plan = this.viewPlan();
+        if (plan) {
+            // (In a view, its own zooms: never the chart's range underneath.)
+            const p = popZoom(this.zoomBack, viewAxisKey(plan));
+            if (!p) return;
+            this.zoomBack = p.back;
+            this.setState({ viewWindow: p.window });
+            return;
+        }
         const p = popHistory(this.state.history);
         if (!p) return;
         // (As it is now, with its expression and zone; within this chart's maximum range, the group
@@ -1506,6 +1711,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private onReset = () => {
+        // (A view zoomed or panned: all of its axis again.)
+        if (this.viewPlan() && this.state.viewWindow) {
+            this.zoomBack = NO_ZOOM_BACK;
+            this.setState({ viewWindow: null });
+            return;
+        }
         const clean = this.cleanNavigation();
         const home = (clean ? this.state.history.origin : null) ?? this.state.history.home ?? this.state.saved?.state ?? null;
         const chart = this.state.chart;
@@ -1520,9 +1731,23 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ chart: { ...next, axes: {} }, history: emptyHistory(this.state.history.home) });
     };
 
-    private onBoxZoom = (a: number, b: number) => this.setChart(setRange(this.state.chart, a, b, this.now(), this.maxRange));
+    private onBoxZoom = (a: number, b: number) => {
+        if (this.viewPlan()) {
+            this.setViewWindow(Math.min(a, b), Math.max(a, b), 'box');
+            return;
+        }
+        this.setChart(setRange(this.state.chart, a, b, this.now(), this.maxRange));
+    };
 
     private onPan = (deltaMs: number, done: boolean) => {
+        if (this.viewPlan()) {
+            // (A view pans along its own axis, within it.)
+            if (deltaMs !== 0) {
+                const c = this.shownChart();
+                this.setViewWindow(c.start + deltaMs, c.end + deltaMs);
+            }
+            return;
+        }
         if (done && deltaMs !== 0 && !this.panStart) {
             this.setChart(pan(this.state.chart, deltaMs, this.now()), { rememberOrigin: this.cleanNavigation() });
             return;
@@ -1550,6 +1775,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private lockHintAt = 0;
 
     private onWheelZoom = (factor: number, anchor: number) => {
+        if (this.viewPlan()) {
+            // (The anchor is the pointer's share of the plot's width, 0 to 1.)
+            const v = this.shownChart();
+            const at = v.start + anchor * (v.end - v.start);
+            this.setViewWindow(at - (at - v.start) * factor, at + (v.end - at) * factor, 'wheel');
+            return;
+        }
         const c = this.state.chart;
         if (c.spanLock) {
             // Locked: the wheel keeps the span, and says why it does nothing.
@@ -1595,7 +1827,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private onClickTime = (at: number, add: boolean, rect = -1) => {
-        const t = Math.round(at);
+        // (In a view, the real time there: in a cut, the start of the period after it.)
+        const plan = this.viewPlan();
+        const real = plan ? timeNear(plan.scale, at, 1) : at;
+        if (real === null) return;
+        const t = Math.round(real);
         if (this.state.noteMode) {
             // The note goes on a tag pen of the plot (or lane) clicked in, when it has one.
             const layout = this.optionCache.layout;
@@ -1610,8 +1846,139 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const c = this.state.chart;
         const traces = add || this.state.multiPin ? [...c.traces, t].slice(-10) : [t];
-        this.setState({ chart: { ...c, traces } });
+        this.setState({ chart: { ...c, traces }, phoneShows: 'trace' });
     };
+
+    /** A range brush drawn: its edges on whole steps of the axis (snapBrush), the newest last. */
+    private onBrush = (a: number, b: number) => {
+        const c = this.state.chart;
+        const g = this.optionCache.geometry;
+        const plan = this.viewPlan();
+        if (plan) {
+            // (In a view, kept in real time: an edge in a cut moves to the period on the brush's side.)
+            const real = brushTimes(plan.scale, a, b);
+            if (!real) return;
+            const brushes = withBrush(c.brushes, real);
+            this.setState({ chart: { ...c, brushes }, phoneShows: 'brush', brushPin: brushes.length - 1 });
+            return;
+        }
+        const perPx = g ? (c.end - c.start) / Math.max(1, g.plotWidth) : 0;
+        const brushes = withBrush(c.brushes, snapBrush(a, b, perPx, { start: c.start, end: c.live ? Math.max(c.end, Date.now()) : c.end }));
+        this.setState({ chart: { ...c, brushes }, phoneShows: 'brush', brushPin: brushes.length - 1 });
+    };
+
+    private onRemoveBrush = (index: number) => {
+        const c = this.state.chart;
+        const brushes = (c.brushes ?? []).filter((_, i) => i !== index);
+        const { brushes: _gone, ...rest } = c;
+        void _gone;
+        this.setState((st) => ({ chart: brushes.length ? { ...c, brushes } : rest,
+            brushPin: st.brushPin !== undefined && st.brushPin >= index ? Math.max(0, st.brushPin - 1) : st.brushPin }));
+    };
+
+    private onClearBrushes = () => {
+        const { brushes, ...rest } = this.state.chart;
+        void brushes;
+        this.setState({ chart: rest, brushPin: undefined });
+    };
+
+    /** The brush table's columns picked (empty: back to the view's). */
+    private onBrushColumns = (keys: StatKey[]) => {
+        const { brushColumns, ...rest } = this.state.chart;
+        void brushColumns;
+        this.setState({ chart: keys.length ? { ...rest, brushColumns: keys } : rest });
+    };
+
+    /**
+     * Where the brush table's height is kept for this chart, in this browser: by its saved chart,
+     * else by the view and the component's place in it (an unsaved chart there). Not in the
+     * address: a link opens the table at the recipient's height.
+     */
+    private brushHeightKey(savedId: string | null | undefined = this.state.saved?.id): string {
+        if (savedId) return `pcu.brushTable:chart:${savedId}`;
+        const store = this.props.store as { view?: { resourcePath?: string; mountPath?: string }; addressPath?: number[] } | undefined;
+        const place = `${store?.view?.resourcePath ?? ''}|${store?.view?.mountPath ?? ''}|${(store?.addressPath ?? []).join('.')}`;
+        return `pcu.brushTable:view:${place}|${this.props.props.urlKey}`;
+    }
+
+    /** The heights read from storage, by key (read once: render runs on every hover frame). */
+    private brushHeights = new Map<string, number | null>();
+
+    private brushTableHeight(): number | null {
+        return this.state.brushDrag ?? this.brushTableHeightAt(this.brushHeightKey());
+    }
+
+    private brushTableHeightAt(key: string): number | null {
+        if (!this.brushHeights.has(key)) {
+            let h: number | null = null;
+            try {
+                const v = Number(window.localStorage.getItem(key));
+                h = Number.isFinite(v) && v > 0 ? v : null;
+            } catch {
+                // (No storage, a private window: the table's own height.)
+            }
+            this.brushHeights.set(key, h);
+        }
+        return this.brushHeights.get(key) ?? null;
+    }
+
+    private storeBrushHeight(key: string, height: number | null) {
+        this.brushHeights.set(key, height);
+        try {
+            if (height === null) window.localStorage.removeItem(key);
+            else window.localStorage.setItem(key, String(height));
+        } catch {
+            // (No storage: the height holds while the page is open.)
+        }
+    }
+
+    /**
+     * The brush table's border dragged: `done` false while it moves (null: the drag was cancelled,
+     * nothing kept); true once it ends, kept for the chart (null: the table's own height again).
+     */
+    private onBrushHeight = (height: number | null, done: boolean) => {
+        if (!done) {
+            this.setState({ brushDrag: height ?? undefined });
+            return;
+        }
+        this.storeBrushHeight(this.brushHeightKey(), height);
+        this.setState({ brushDrag: undefined });
+    };
+
+    /** Zooms to a brush with a tenth of its length on each side, so its edges show (and its data is read). */
+    private onShowBrush = (index: number) => {
+        // (In a view, the brush as it is laid on the view's axis.)
+        const plan = this.viewPlan();
+        const b = this.shownChart(plan).brushes?.[index];
+        // (One the view does not show has no place on its axis to zoom to.)
+        if (!b || b.end <= b.start || (plan && b.end <= plan.scale.min)) return;
+        const m = Math.max(1000, (b.end - b.start) / 10);
+        this.onBoxZoom(b.start - m, b.end + m);
+    };
+
+    /**
+     * The brush table's groups: the visible pens in the legend's order and words, from the data the
+     * chart holds (penRows says which are aggregated and how), with their comparisons.
+     */
+    private brushGroups(pens: RenderPen[], rows: PenRow[]) {
+        const plan = this.viewPlan();
+        const chart = this.shownChart(plan);
+        // (To the second: a brush reaching beyond now is worked out again once a second, not on every
+        // hover frame. A view's x is no clock time: its lines end where their values are known.)
+        const now = plan ? plan.scale.max : Math.floor(Date.now() / 1000) * 1000;
+        const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
+            const row = rows.find((r) => r.pen.id === x.id);
+            return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
+                line: x.line, data: x.data, bars: !!x.data?.ends, calculated: !!row?.calculated,
+                fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
+                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
+        });
+        // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)
+        const real = plan ? (b: { start: number; end: number }, index: number) => viewBrushReal(plan, b, this.state.chart.brushes?.[index]) : undefined;
+        const held = plan ? { start: plan.scale.min, end: plan.scale.max } : heldSpan(this.state.loaded, chart, now);
+        return brushGroups({ brushes: chart.brushes ?? [], columns: shownColumns(chart.brushColumns, this.props.props.brushColumns), pens: list, held, now,
+            tz: this.tz, ref: plan ? this.state.chart.end : chart.start, real, ...(plan ? { cuts: plan.scale.cuts } : {}) });
+    }
 
     private canNote(): boolean {
         return !!this.state.user.canNote && !this.props.props.readOnly;
@@ -1658,8 +2025,34 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ chart: { ...c, pens: placed.pens, axes: placed.axes, stacked: true, plotMode: 'custom', onePlot: undefined } });
     };
 
+    /** Turns Chain View or Capsule Time of a condition on, or off when it is the one on. */
+    private onView = (mode: 'chain' | 'capsule' | null, cond?: string) => {
+        const c = this.state.chart;
+        const same = c.view && c.view.mode === mode && c.view.cond === cond;
+        const view = !mode || !cond || same ? undefined : { mode, cond, pick: c.view?.cond === cond ? c.view.pick : DEFAULT_PICK };
+        this.setState({ chart: { ...c, view }, viewWindow: null });
+    };
+
+    /** The conditions the View menu and the chart settings offer a view of: those with a period starting in the range, and the one on. */
+    private viewConditions(chart: ChartState): Array<{ id: string; name: string }> {
+        const data = this.penData();
+        return chart.pens.filter((x) => x.kind === 'cond' && (chart.view?.cond === x.id || viewable(data[x.id]?.capsules ?? []).length > 0))
+            .map((x) => ({ id: x.id, name: fullLabel(this.labelOf(x.id)) }));
+    }
+
+    /** Capsule Time: a colour chosen for one capsule, or (null) its default again. */
+    private onCapsuleColor = (start: number, color: string | null) => {
+        const c = this.state.chart;
+        const plan = this.viewPlan();
+        const cap = plan?.caps.find((x) => x.start === start);
+        if (!plan || !cap) return;
+        this.setState({ chart: { ...c, capsuleColors: withCapsuleColor(c.capsuleColors, plan.among, cap, color, plan.caps) } });
+    };
+
     private onRemoveTrace = (t: number) => {
-        this.setState({ chart: { ...this.state.chart, traces: this.state.chart.traces.filter((x) => x !== t) } });
+        // (In a view, the trace drawn at x.)
+        const plan = this.viewPlan();
+        this.setState({ chart: { ...this.state.chart, traces: this.state.chart.traces.filter((x) => (plan ? plan.scale.toX(x) : x) !== t) } });
     };
 
     // ----- saved charts -----
@@ -1828,14 +2221,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- export -----
 
-    /** An expression with its pen names replaced by the pens' ids, so it keeps its inputs. */
-    private exprWithIds(expr: string, pens: PenState[]): string {
-        return expr.replace(/\{\s*([^{}]+?)\s*\}/g, (all, ref: string) => {
-            const p = this.facts().resolve(pens, ref);
-            return p ? `{#${p.id}}` : all;
-        });
-    }
-
     private onExport = async (kind: 'csv' | 'xlsx') => {
         const chart = this.state.chart;
         const title = this.state.saved?.title ?? '';
@@ -1864,7 +2249,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // (Columns named by the tag's whole path, or the name set on the chart.)
                 column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: facts.unit(p),
                     source: this.penSource(p) }),
-                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, facts, opts),
+                // (Over the range in the file, as the chart works them out: a condition held to its end
+                // or now, a constant across it.)
+                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, facts, { from: chart.start,
+                    span: { start: chart.start, end: chart.live ? now : Math.min(chart.end, now) }, ...heldTo(chart, now), ...opts }),
                 range,
                 info: { title, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
@@ -1917,25 +2305,52 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             compare: this.compareData()[p.id],
             states: this.facts().states(p),
             stateColors: this.facts().stateColors(p),
-            limits: this.penLimits(p) ?? undefined
+            limits: this.penLimits(p) ?? undefined,
+            ...(p.kind === 'cond' ? { condition: { capsules: data[p.id]?.capsules ?? NO_CAPSULES } } : {})
         }));
     }
 
+    /** Each pen's data as a view draws it, kept while what it is made from is the same (sameRenderPens compares data by identity). */
+    private viewPenCache = new Map<string, { key: unknown[]; pen: Pick<RenderPen, 'data' | 'compare' | 'condition'> }>();
+
+    /** The pens as drawn: on time, or laid on a view's axis (chart/viewData.ts). */
+    private drawnPens(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {
+        const pens = this.renderPens(data);
+        if (!plan) {
+            this.viewPenCache.clear();
+            return pens;
+        }
+        return pens.map((p) => {
+            const key = [p.data, p.compare, p.condition, p.style, plan, data[p.id]];
+            const kept = this.viewPenCache.get(p.id);
+            if (kept && key.every((k, i) => k === kept.key[i])) return { ...p, ...kept.pen };
+            const [drawn] = viewPens([p], plan, data);
+            const pen = { data: drawn.data, compare: drawn.compare, condition: drawn.condition };
+            this.viewPenCache.set(p.id, { key, pen });
+            return { ...p, ...pen };
+        });
+    }
+
     /** Option, axis layout and geometry (chart/chartModel.ts), made again only when what they show changed. */
-    private chartModel(pens: RenderPen[], data: Record<string, PenResult>) {
-        const chart = this.state.chart;
-        const notes = this.shownNotes().drawn;
+    private chartModel(pens: RenderPen[], data: Record<string, PenResult>, plan: ViewPlan | null = null) {
+        const chart = this.shownChart(plan);
+        const drawn = this.shownNotes().drawn;
         // (The pens as drawn are part of the key, by content: their limits, read again from a tag, and
         // their data, bars per period too, change without any other input changing.)
-        const key = [chart, data, this.compareData(), this.state.size.w, this.state.size.h, this.state.alarms, notes,
-            this.state.tagInfo, this.props.props.boundPens, this.tz, this.state.loaded, this.props.props.display, this.inkFollower.ink];
+        const key = [chart, data, this.compareData(), this.state.size.w, this.state.size.h, this.state.alarms, drawn,
+            this.state.tagInfo, this.props.props.boundPens, this.tz, this.state.loaded, this.props.props.display, this.inkFollower.ink, plan];
         if (key.every((k, i) => k === this.optionCache.key[i]) && sameRenderPens(pens, this.optionCache.pens)) {
             return this.optionCache;
         }
+        // (A view: its notes and alarms laid on its axis, its own ticks and cuts.)
+        const notes = plan ? viewNotes(drawn, plan.scale) : drawn;
+        const alarms = plan ? viewAlarms(this.state.alarms, plan.scale, Date.now()) : this.state.alarms;
+        const width = Math.max(40, this.plotWidth());
+        const scale = plan ? { ticks: scaleTicks(plan.scale, chart.start, chart.end, width, this.tz, Date.now()), cuts: plan.scale.cuts } : undefined;
         const model = chartModel({
             chart, pens, width: this.state.size.w, height: this.state.size.h, tile: this.props.props.display === 'clean', notes,
-            alarms: this.state.alarms, readAt: this.state.loaded?.asOf, tz: this.tz, now: Date.now(), label: (id) => this.labelOf(id),
-            measure: this.measureLane, ink: this.inkFollower.ink
+            alarms, readAt: this.state.loaded?.asOf, tz: this.tz, now: Date.now(), label: (id) => this.labelOf(id),
+            measure: this.measureLane, ink: this.inkFollower.ink, ...(scale ? { scale } : {})
         });
         this.optionCache = { key, pens, ...model };
         return this.optionCache;
@@ -1962,8 +2377,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Flags for the notes on screen, at the top of the plot of each note's pen (chart/flags.ts). */
     private noteFlags(g: Geometry | null, layout: AxisLayout | null): NoteFlag[] {
         if (!g || !layout) return [];
-        const c = this.state.chart;
-        return noteFlags({ notes: this.shownNotes().drawn, chart: c, geometry: g, layout, tz: this.tz,
+        const plan = this.viewPlan();
+        const c = this.shownChart(plan);
+        const drawn = this.shownNotes().drawn;
+        const real = plan ? new Map(drawn.map((n) => [n.id, n])) : null;
+        return noteFlags({ notes: plan ? viewNotes(drawn, plan.scale) : drawn, chart: c, geometry: g, layout, tz: this.tz,
+            ...(real ? { real: (id: string) => real.get(id) } : {}),
             label: (pen) => this.shortLabel(pen), editable: (id) => this.canNote() && this.changeableNote(id) !== undefined,
             source: (id) => this.noteSource(id) });
     }
@@ -2052,7 +2471,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const s = this.state;
         const chart = s.chart;
         const visible = pens.some((x) => x.visible);
-        const what = (c: Comparison) => `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
+        const what = (c: Comparison) => c.source === 'capsule' && c.range ? `The capsule from ${formatLong(c.range.start - c.shift, this.tz)}, from its start`
+            : `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
         // As many comparisons as the head has room for beside the shared folders (and the alarm
         // count); the rest in "+N", whose tooltip names them. The head never runs off the legend.
         const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
@@ -2088,13 +2508,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** What the trace and the readout need to know beyond the pens to say their readings (chart/readings.ts). */
     private readingContext(): ReadingContext {
-        const chart = this.state.chart;
+        const plan = this.viewPlan();
+        const chart = this.shownChart(plan);
         const pens = new Map(chart.pens.map((p) => [p.id, p]));
         return {
             tz: this.tz,
             chart: { start: chart.start, end: chart.end, live: chart.live },
-            now: Date.now(),
-            readAsOf: this.state.loaded?.asOf,
+            // (A view's x is no clock time: its lines end where their values are known, live ones too.)
+            now: plan ? Number.MAX_SAFE_INTEGER : Date.now(),
+            readAsOf: plan ? undefined : this.state.loaded?.asOf,
+            ...(plan ? { timeOf: (x: number) => plan.scale.toTime(x), liveData: this.state.chart.live } : {}),
             lastReadEnd: this.loader.lastReadEnd,
             perPx: (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w),
             pending: this.pendingRead(),
@@ -2107,13 +2530,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The x-trace at a time, its boxes named as the legend names the pens. */
     private traceAt(t: number, pinned: boolean, pens: RenderPen[], layout: AxisLayout, g: Geometry): TraceView {
-        return traceView(t, pinned, pens, layout, g, this.readingContext(), {
+        const view = traceView(t, pinned, pens, layout, g, this.readingContext(), {
             label: (id) => {
                 const label = this.labelOf(id);
                 return { name: fitLabel(label, 170, this.measureTrace).text, short: shortestLabel(label), full: label.full };
             },
             phone: this.isPhone()
         });
+        // (In a view, the time there in real time, the cut it is in, or the time since each start.)
+        const plan = this.viewPlan();
+        if (!plan) return view;
+        const header = scaleTimeText(plan.scale, t, this.tz);
+        return { ...view, header, short: header };
     }
 
     /** The legend's height as last drawn: a phone's readout takes the same, so the plot does not jump. */
@@ -2124,17 +2552,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * with its label and its reading at the trace's time.
      */
     private renderReadout(pens: RenderPen[]) {
-        const chart = this.state.chart;
-        const at = readoutTrace(chart.traces, chart.start, chart.end, this.state.readoutPin);
+        // (In a view the traces and the pens' data are along its x, the part of it shown: as the desktop's.)
+        const plan = this.viewPlan();
+        const chart = this.shownChart(plan);
+        // (The pin is kept in real time, so a view laid out anew keeps it on the same trace.)
+        const pin = this.state.readoutPin;
+        const at = readoutTrace(chart.traces, chart.start, chart.end, plan && pin !== undefined ? plan.scale.toX(pin) ?? undefined : pin);
+        const keep = (x: number | undefined) => (plan && x !== undefined ? plan.scale.toTime(x) ?? undefined : x);
         if (!at) return null;
         const rows = readoutRows(this.legendPens(pens, this.penData(), false), pens, at.t, this.readingContext());
         return (
             // (The same words for the time as the x-trace's badge on a desktop: "Fri 27 Nov 2026 18:14:43".)
-            <Readout time={formatLong(at.t, this.tz)}
+            <Readout time={plan ? scaleTimeText(plan.scale, at.t, this.tz) : formatLong(at.t, this.tz)}
                 index={at.index} count={at.count} rows={rows} width={this.state.areaSize.w || this.state.size.w}
                 // (Its rows scroll within: the legend's room, at least the time and two rows.)
                 height={this.legendH > 0 ? Math.max(100, this.legendH) : Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
-                onPrev={() => this.setState({ readoutPin: at.step(-1) })} onNext={() => this.setState({ readoutPin: at.step(1) })}
+                onPrev={() => this.setState({ readoutPin: keep(at.step(-1)) })} onNext={() => this.setState({ readoutPin: keep(at.step(1)) })}
                 onClose={() => this.onRemoveTrace(at.t)} />
         );
     }
@@ -2150,13 +2583,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 </div>
             );
         }
-        const chart = s.chart;
+        const real = s.chart;
         const data = this.penData();
-        const pens = this.renderPens(data);
-        const model = this.chartModel(pens, data);
+        const plan = this.viewPlan();
+        // (The chart as drawn: in a view, the part of its axis shown, every time on it along x.)
+        const chart = this.shownChart(plan);
+        const pens = this.drawnPens(data, plan);
+        const model = this.chartModel(pens, data, plan);
         const g = model.geometry;
         const layout = model.layout;
-        const changed = s.saved ? !sameChart(chart, s.saved.state) : chart.pens.length > 0;
+        const changed = s.saved ? !sameChart(real, s.saved.state) : real.pens.length > 0;
         const actions = chartActions(s.user, s.saved ? { id: s.saved.id, canEdit: s.saved.canEdit, canShare: s.saved.canShare } : null,
             changed, p.readOnly);
         if (!s.config?.savesCharts) {
@@ -2167,12 +2603,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const traces = g && layout ? chart.traces.map((t) => this.traceAt(t, true, pens, layout, g)) : [];
         // (No hover readout right on a pinned trace: it would only repeat its boxes.)
         // The pointer on this chart, or on another chart of its sync group at a time this one shows.
-        const hoverT = s.hoverT ?? (s.groupHoverT !== null && s.groupHoverT >= chart.start && s.groupHoverT <= chart.end ? s.groupHoverT : null);
+        // (Another chart's pointer is a real time: in a view, where it falls on the view's axis, if it is shown.)
+        const groupT = s.groupHoverT !== null && plan ? plan.scale.toX(s.groupHoverT) : s.groupHoverT;
+        const hoverT = s.hoverT ?? (groupT !== null && groupT >= chart.start && groupT <= chart.end ? groupT : null);
         const onPinned = g !== null && hoverT !== null && chart.traces.some((t) =>
             Math.abs(xOf(g, t, chart.start, chart.end) - xOf(g, hoverT, chart.start, chart.end)) < 4);
         const hover = g && layout && hoverT !== null && !onPinned ? this.traceAt(hoverT, false, pens, layout, g) : null;
         const visible = pens.filter((x) => x.visible);
         const comparisons = this.comparisons();
+        const own = this.ownComparisons(real);
         // A value held from before the range counts: the line runs across the chart.
         const anyData = visible.some((x) => (x.data && hasDataIn(x.data, chart.start, chart.end))
             || (x.compare ?? []).some((c) => c.data.t.length > 0));
@@ -2184,8 +2623,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const onBound = new Set(chart.pens.filter((x) => x.kind === 'bound').map((x) => x.ref ?? ''));
         const penRows = this.penRows(data, layout);
         const shown = this.shownNotes();
-        const rowsOfNotes = noteRows({ chart, historian: shown.historian, own: shown.own, bound: shown.bound,
-            penOf: (n) => notePen(n, chart.pens), label: (pen) => this.shortLabel(pen) });
+        const rowsOfNotes = noteRows({ chart: real, historian: shown.historian, own: shown.own, bound: shown.bound,
+            penOf: (n) => notePen(n, real.pens), label: (pen) => this.shortLabel(pen) });
         const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.rows.t.length, skipped: b.skipped }));
         // (Read only, a chart that can never be saved is named by its pens.)
         const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : 'Unsaved chart');
@@ -2194,14 +2633,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const narrow = s.panelOpen && (s.rootSize.w ? s.rootSize.w - p.panel.width < 520 : s.size.w < 520);
         const clean = p.display === 'clean';
         const phone = this.isPhone();
+        const toolbarNarrow = (s.rootSize.w || s.size.w) < 640;
         const labels = this.penLabels();
+        // (Range brushes: their table under the chart, a phone's in the legend's place. None on a clean display.)
+        const groups = !clean && chart.brushes?.length ? this.brushGroups(pens, penRows) : [];
         // (A range prop bound to a Time Range component: the tile follows it, which says the range.)
         const followsRange = Object.keys(p.range ?? {}).length > 0;
         const box = editorBox(s.rootSize.w || s.size.w, p.panel.width);
-        const editor = clean ? null : this.renderEditor(box, penRows, layout?.plots ?? 1, comparisons);
+        const editor = clean ? null : this.renderEditor(box, penRows, layout?.plots ?? 1);
         const editingPen = s.dialog?.kind === 'pen' && editor ? s.dialog.id : null;
         // (Shown cut to the configuration's maximum range: the label says the range shown, and why.)
-        const limited = this.sync.limited(chart);
+        const limited = this.sync.limited(real);
         const takeover = !!editor && box.placement === 'takeover';
         const toast = s.toast && (
             <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}${takeover ? ' pcu-toast--bottom' : ''}`} role="status"
@@ -2211,9 +2653,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             </div>
         );
         return (
-            <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
-                data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
-                data-span={chart.end - chart.start} data-sync-group={p.syncGroup || undefined}
+            <div {...emit} data-testid="pcu-root" data-live={real.live ? 'true' : 'false'} data-chart-id={p.chartId}
+                data-display={p.display} data-start={formatInput(real.start, this.tz)} data-end={formatInput(real.end, this.tz)}
+                data-span={real.end - real.start} data-sync-group={p.syncGroup || undefined}
+                data-view={plan ? plan.view.mode : undefined} data-capsules={plan ? plan.caps.length : undefined}
                 data-url={this.address.urlOn() ? 'own' : this.address.urlShared() ? 'shared' : 'off'} data-hover={hover ? 'true' : 'false'}
                 // (A comparison pointed at goes when the mouse is anywhere else, also when its key's
                 // pointer-leave was missed; one tapped stays.)
@@ -2237,30 +2680,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     starred={!!s.saved?.starred} stars={s.saved?.stars ?? null} canStar={!!s.user.canStar}
                     starStatus={s.saved ? s.starStatus[s.saved.id] : undefined}
                     onStar={() => { if (s.saved) this.savedCharts.star(s.saved.id, !s.saved.starred, 'title'); }}
-                    start={chart.start} end={chart.end} live={chart.live} expr={limited ? undefined : chart.expr} limited={limited}
-                    spanLock={chart.spanLock} quickRanges={p.quickRanges}
-                    plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} plotCount={layout?.plots ?? 1}
+                    start={real.start} end={real.end} live={real.live} expr={limited ? undefined : real.expr} limited={limited}
+                    spanLock={real.spanLock} quickRanges={p.quickRanges}
+                    plots={real.stacked ? (real.plotMode ?? 'unit') : 'single'} plotCount={layout?.plots ?? 1}
                     autoStacked={this.optionCache?.autoStacked}
-                    compare={chart.compare} compareChip={compareChip(comparisons)} compareCount={comparisons.length}
-                    otherCount={comparisons.filter((c) => c.source !== 'preset').length}
+                    compare={real.compare} compareChip={compareChip(own)} compareCount={own.length}
+                    otherCount={own.filter((c) => c.source !== 'preset').length}
+                    conditions={this.viewConditions(real)}
+                    view={real.view ? { mode: real.view.mode, cond: real.view.cond } : null} onView={this.onView}
                     onOtherTimes={() => this.setState({ dialog: { kind: 'compare', gen: this.gens.shown }, dialogError: null })}
                     onSettings={() => this.setState({ dialog: { kind: 'settings', gen: this.gens.shown }, dialogError: null })}
-                    onNoCompare={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
-                    markers={chart.markers} band={chart.band} alarms={chart.alarms} notes={s.showNotes}
-                    alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
-                    canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}
+                    onNoCompare={() => this.setState({ chart: { ...real, compare: null, compareShifts: undefined, view: real.view?.mode === 'capsule' ? undefined : real.view }, viewWindow: null })}
+                    markers={real.markers} band={real.band} alarms={real.alarms} notes={s.showNotes}
+                    alarmsAvailable={!!s.config?.alarms} dragTool={s.dragTool} noteMode={s.noteMode}
+                    canNote={this.canNote()} noteHint={this.noteHint()} canBack={this.viewPlan() ? this.viewCanBack(this.viewPlan()!) : s.history.stack.length > 0}
                     tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
-                    exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640} medium={(s.rootSize.w || s.size.w) < 1000}
+                    exporting={!!s.exporting} narrow={toolbarNarrow} medium={(s.rootSize.w || s.size.w) < 1000}
                     tight={(s.rootSize.w || s.size.w) < 760}
                     onRange={this.onRange} onShift={this.onShift} onZoomOut={this.onZoomOut} onLive={this.onLiveToggle}
-                    onSpanLock={(on) => this.setState({ chart: { ...chart, spanLock: on } })}
-                    onBack={this.onBack} onReset={this.onReset} onPanMode={(on) => this.setState({ panMode: on })}
+                    onSpanLock={(on) => this.setState({ chart: { ...real, spanLock: on } })}
+                    onBack={this.onBack} onReset={this.onReset} onDragTool={(tool) => this.setState({ dragTool: tool })}
                     onPlots={this.onPlots}
-                    onCompare={(c) => this.setState({ chart: { ...chart, compare: c } })}
-                    onMarkers={(m: MarkerMode) => this.setState({ chart: { ...chart, markers: m } })}
-                    onBand={(on) => this.setState({ chart: { ...chart, band: on } })}
-                    onAlarms={(on) => this.setState({ chart: { ...chart, alarms: on } })}
+                    onCompare={(c) => this.setState({ chart: { ...real, compare: c, view: undefined }, viewWindow: null })}
+                    onMarkers={(m: MarkerMode) => this.setState({ chart: { ...real, markers: m } })}
+                    onBand={(on) => this.setState({ chart: { ...real, band: on } })}
+                    onAlarms={(on) => this.setState({ chart: { ...real, alarms: on } })}
                     multiPin={s.multiPin} onMultiPin={(on) => this.setState({ multiPin: on })}
                     onNotes={(on) => this.setState({ showNotes: on }, () => this.overlays.notesAgain())}
                     onNoteMode={(on) => this.setState({ noteMode: on })}
@@ -2306,14 +2751,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') void this.savedCharts.load(); }}
                             onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
                             signedIn={s.user.authenticated}
-                            onRevealTag={(path) => this.revealPen(chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
-                            onRevealBound={(id) => this.revealPen(chart.pens.find((x) => x.kind === 'bound' && x.ref === id))}
-                            onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null, gen: this.gens.shown } })}
-                            onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null} hidden={!!editor}
+                            onRevealTag={(path) => this.revealPen(real.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
+                            onRevealBound={(id) => this.revealPen(real.pens.find((x) => x.kind === 'bound' && x.ref === id))}
+                            onAddDerived={(penKind) => this.setState({ dialog: { kind: 'calc', penKind, editId: null, gen: this.gens.shown } })}
+                            view={real.view ?? null} viewCapsules={real.view ? viewable(this.penData()[real.view.cond]?.capsules ?? []) : undefined}
+                            onView={this.onView} onPick={(pick) => real.view && this.setState({ chart: { ...real, view: { ...real.view, pick } } })}
+                            capsuleColors={this.viewPlan() ? capsuleColorRows(this.viewPlan()!, real.capsuleColors) : undefined} onCapsuleColor={this.onCapsuleColor}
+                            penColors={real.pens.filter((x) => x.kind !== 'cond' && x.visible).map((x) => x.color)}
+                            onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null}
+                            // (Beside a calculation's editor the pens stay in view: a row dragged into its expression is an input.)
+                            hidden={!!editor && !(s.dialog?.kind === 'calc' && box.placement === 'dock')}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
                             onPenPlot={this.onPenPlot}
                             onNoteOpen={this.openNoteById}
-                            onNoteRemove={(id) => this.setState({ chart: { ...chart, notes: chart.notes.filter((n) => n.id !== id) } })}
+                            onNoteRemove={(id) => this.setState({ chart: { ...real, notes: real.notes.filter((n) => n.id !== id) } })}
                             onOpenChart={(id) => { this.openChart(id, true); if (narrow) this.setState({ panelOpen: false }); }}
                             onRefreshCharts={() => void this.savedCharts.load()} onClose={() => this.setState({ panelOpen: false })} />
                     )}
@@ -2322,6 +2773,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         {s.noteMode && <div className="pcu-notebar" data-testid="pcu-note-hint" role="status">
                             <span>Tap or click the chart where the note goes.</span>
                             <button type="button" className="pcu-btn" data-testid="pcu-note-cancel" onClick={() => this.setState({ noteMode: false })}>Cancel</button></div>}
+                        {/* (A phone's toolbar has no drag tools: while the range brush is picked, a strip says so and ends it.) */}
+                        {!clean && !s.noteMode && s.dragTool === 'brush' && toolbarNarrow && <div className="pcu-notebar" data-testid="pcu-brush-hint" role="status">
+                            <span>Drag across the chart to measure a range.</span>
+                            <button type="button" className="pcu-btn" data-testid="pcu-brush-done" onClick={() => this.setState({ dragTool: 'zoom' })}>Done</button></div>}
                         <div ref={this.setWrap} className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}${s.dropping ? ' pcu-canvas-wrap--drop' : ''}`}
                             onDragOver={(e) => {
                                 if (clean || p.readOnly || !e.dataTransfer.types.includes('application/x-pcu-tag')) return;
@@ -2331,7 +2786,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             }}
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
-                            <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
+                            <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} tool={s.dragTool}
+                                brushes={clean ? undefined : chart.brushes} onBrush={this.onBrush} onRemoveBrush={this.onRemoveBrush}
                                 traces={traces} hover={hover} locked={clean && !p.cleanNavigation} cleanNavigation={clean && p.cleanNavigation} live={chart.live} phone={phone} emphasis={this.emphasis(comparisons) ?? editingPen}
                                 penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
@@ -2346,14 +2802,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 onHover={this.onHover} onClickTime={this.onClickTime} onBoxZoom={this.onBoxZoom}
                                 onPan={this.onPan} onWheelZoom={this.onWheelZoom} onAxisDrag={this.onAxisDrag} onAxisZoom={this.onAxisZoom}
                                 onAxisReset={this.onAxisReset} onBack={this.onBack} onRemoveTrace={this.onRemoveTrace} />
-                            {clean && chart.pens.length > 0 && (!followsRange || (p.cleanNavigation && s.history.origin)) && (
+                            {clean && real.pens.length > 0 && (!followsRange || (p.cleanNavigation && s.history.origin)) && (
                                 <div className="pcu-tile-range">
                                     {p.cleanNavigation && s.history.origin && (
                                         <button type="button" className="pcu-btn pcu-tile-reset" data-testid="pcu-clean-reset"
                                             title="Restore the time range before exploring this chart" onClick={this.onReset}>Reset range</button>
                                     )}
                                     {!followsRange && <span className="pcu-range-tag" data-testid="pcu-range-tag">
-                                        {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), limited ? undefined : chart.expr, p.quickRanges,
+                                        {rangeLabel(real.start, real.end, real.live, this.tz, Date.now(), limited ? undefined : real.expr, p.quickRanges,
                                             this.sync.exprZone())}
                                         {limited ? ', limited by configuration' : ''}
                                     </span>}
@@ -2374,9 +2830,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             {/* (At the top of the plots: never over the time axis, the trace's time or the legend.) */}
                             {!takeover && toast}
                         </div>
+                        {groups.length > 0 && !phone && (
+                            (() => {
+                                // (At most about a third of the component's height unless dragged, the rest
+                                // scrolling, as Ignition's Power Chart has it; dragged, the chart keeps 120 px.)
+                                // (The plot area holds the legend and a note strip too; the canvas keeps its 160 px.)
+                                const areaH = s.areaSize.h || s.size.h;
+                                const maxDrag = Math.max(64, areaH - 160 - this.legendH - (s.noteMode ? 40 : 0));
+                                const maxHeight = Math.max(64, Math.min(maxDrag, Math.round((s.rootSize.h || areaH) / 3)));
+                                const chosen = this.brushTableHeight();
+                                return <BrushTable groups={groups} columns={shownColumns(chart.brushColumns, p.brushColumns)}
+                                    onColumns={this.onBrushColumns} height={chosen === null ? null : Math.max(64, Math.min(maxDrag, chosen))}
+                                    maxHeight={maxHeight} minHeight={64} maxDrag={maxDrag} onHeight={this.onBrushHeight}
+                                    onRemove={this.onRemoveBrush} onClear={this.onClearBrushes} onShow={this.onShowBrush} />;
+                            })()
+                        )}
                         {(() => {
-                            // On a phone a pinned trace's values take the legend's place.
+                            // On a phone a pinned trace's values, or a range brush's statistics (the one added
+                            // last), take the legend's place.
                             const readout = phone ? this.renderReadout(pens) : null;
+                            if (phone && groups.length && (!readout || s.phoneShows !== 'trace')) {
+                                const index = Math.min(groups.length - 1, s.brushPin ?? groups.length - 1);
+                                return <BrushReadout groups={groups} columns={shownColumns(chart.brushColumns, p.brushColumns)} index={index} onRemove={this.onRemoveBrush} onClear={this.onClearBrushes}
+                                    onShow={this.onShowBrush}
+                                    height={this.legendH > 0 ? Math.max(140, this.legendH) : Math.round((s.areaSize.h || s.size.h) * 0.42)}
+                                    onStep={(d) => this.setState({ brushPin: (index + d + groups.length) % groups.length })} />;
+                            }
                             if (readout) return readout;
                             const error = clean && s.notice?.kind === 'error' ? s.notice.text : null;
                             // (A tile without its legend still says why its chart is not there: deleted, no access.)
@@ -2387,7 +2866,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             }
                             const mode: LegendMode = clean ? 'clean' : phone ? 'phone' : 'full';
                             const legendPens = this.legendPens(pens, data, clean);
-                            const head = this.legendHead(pens, comparisons, clean);
+                            const head = this.legendHead(pens, plan ? headWindows(plan) : comparisons, clean);
                             // (A tile of only step lanes has no legend: each lane's header names it.)
                             if (!legendPens.length && !head && !error && !(mode !== 'clean' && labels.prefix)) return null;
                             const areaW = s.areaSize.w || s.size.w;
@@ -2427,10 +2906,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = this.state.chart;
         const r = shiftTo(t, chart.start, this.tz);
         if (!r.ok) return r.error;
-        const list = this.comparisons();
+        const list = this.ownComparisons();
         if (list.some((c) => Math.abs(c.shift - r.shift) < MIN_COMPARE_SHIFT)) return 'The chart is compared with that period already.';
         if (list.length >= MAX_COMPARISONS) return `At most ${MAX_COMPARISONS} comparisons at once: remove one first.`;
-        this.setState({ chart: { ...chart, compareShifts: [...(chart.compareShifts ?? []), r.shift].sort((a, b) => a - b) } });
+        this.setState({ chart: { ...chart, view: undefined, compareShifts: [...(chart.compareShifts ?? []), r.shift].sort((a, b) => a - b) }, viewWindow: null });
         return null;
     };
 
@@ -2445,12 +2924,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     /** The open editor: a pen's settings, chart settings, a calculated pen or comparisons. */
-    private renderEditor(box: ReturnType<typeof editorBox>, rows: PenRow[], plotCount: number, comparisons: Comparison[]): React.ReactElement | null {
+    private renderEditor(box: ReturnType<typeof editorBox>, rows: PenRow[], plotCount: number): React.ReactElement | null {
         const s = this.state;
         const d = s.dialog;
         if (!isEditor(d) || s.phase !== 'ready' || !editorOn(d, this.gens.shown)) return null;
         const chart = s.chart;
         const close = this.closeEditor;
+        const own = this.ownComparisons(chart);
         // (What it does lands only on the chart it was opened on.)
         const live = () => this.state.dialog === d && editorOn(d, this.gens.shown);
         if (d.kind === 'pen') {
@@ -2468,37 +2948,52 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 onChange={(patch) => live() && this.changePen(d.id, patch)} onPlot={(plot) => live() && this.onPenPlot(d.id, plot)}
                 onMove={(dir) => live() && this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
                 onRemove={() => { if (!live()) return; this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}
-                onEditExpression={() => live() && this.setState({ dialog: { kind: 'calc', editId: d.id, back: d, gen: d.gen } })} />;
+                onEditExpression={() => live() && this.setState({ dialog: { kind: 'calc', penKind: pen.kind === 'cond' ? 'cond' : 'calc', editId: d.id, back: d, gen: d.gen } })} />;
         }
         if (d.kind === 'settings') {
             return <ChartSettings box={box} plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} autoStacked={this.optionCache?.autoStacked}
                 markers={chart.markers} band={chart.band} notes={s.showNotes} alarms={chart.alarms} alarmsAvailable={!!s.config?.alarms}
-                multiPin={s.multiPin} compare={chart.compare} compareCount={comparisons.length}
-                otherCount={comparisons.filter((c) => c.source !== 'preset').length}
+                multiPin={s.multiPin} compare={chart.compare} compareCount={own.length}
+                otherCount={own.filter((c) => c.source !== 'preset').length}
+                conditions={this.viewConditions(chart)}
+                view={chart.view ? { mode: chart.view.mode, cond: chart.view.cond } : null} onView={this.onView}
                 onPlots={this.onPlots}
                 onMarkers={(m) => this.setState({ chart: { ...this.state.chart, markers: m } })}
                 onBand={(on) => this.setState({ chart: { ...this.state.chart, band: on } })}
                 onAlarms={(on) => this.setState({ chart: { ...this.state.chart, alarms: on } })}
                 onNotes={(on) => this.setState({ showNotes: on }, () => this.overlays.notesAgain())}
                 onMultiPin={(on) => this.setState({ multiPin: on })}
-                onCompare={(c) => this.setState({ chart: c ? { ...this.state.chart, compare: c }
+                onCompare={(c) => this.setState({ chart: c ? { ...this.state.chart, compare: c, view: undefined }
                     : { ...this.state.chart, compare: null, compareShifts: undefined } })}
                 onOtherTimes={() => this.setState({ dialog: { kind: 'compare', back: d, gen: d.gen } })} onClose={close} />;
         }
         if (d.kind === 'compare') {
-            return <CompareDialog start={chart.start} end={chart.end} live={chart.live} tz={this.tz} comparisons={comparisons} box={box}
+            return <CompareDialog start={chart.start} end={chart.end} live={chart.live} tz={this.tz} comparisons={own} box={box}
                 backLabel={d.back ? 'Settings' : undefined}
                 onAdd={this.addComparison} onRemove={this.removeComparison} onClear={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
                 onClose={close} />;
         }
         // (Named as in the legend, with the path the name stands for.)
-        const pens = chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: fullLabel(this.labelOf(p.id)), unit: this.facts().unit(p),
-            discrete: this.facts().discrete(p), source: p.kind === 'calc' ? undefined : this.penSource(p) }));
-        const edit = d.editId ? chart.pens.find((p) => p.id === d.editId) : undefined;
-        return <CalcDialog pens={pens} editing={!!edit} validate={this.validateExpr} onSubmit={this.submitCalc} onClose={close} box={box}
-            backLabel={d.back ? 'Pen' : undefined}
+        const editId = d.editId;
+        const self = editId ?? '\u0000new';
+        const pens = chart.pens.filter((p) => p.id !== editId).map((p) => ({ id: p.id, name: fullLabel(this.labelOf(p.id)), color: p.color,
+            unit: this.facts().unit(p) || undefined, kind: p.kind, visible: p.visible,
+            source: derived(p) ? `${p.kind === 'cond' ? 'Condition' : 'Calculated'}: ${exprLabel(p.expr ?? '')}` : this.penSource(p),
+            cycles: !!editId && wouldCycle(chart.pens, self, p.id) }));
+        const edit = editId ? chart.pens.find((p) => p.id === editId) : undefined;
+        const penKind = d.penKind;
+        return <DerivedEditor kind={penKind} pens={pens} editing={!!edit} box={box} backLabel={d.back ? 'Pen' : undefined}
+            nameFor={(id, taken) => {
+                const p = chart.pens.find((x) => x.id === id);
+                return p ? inputName(p, taken, fullLabel(this.labelOf(p.id))) : id;
+            }}
+            check={(v) => this.checkDraft(penKind, editId, v)} dataKey={this.penData()} unitOf={this.draftUnit}
+            onToggleVisible={(id) => { if (!live()) return; const p = this.state.chart.pens.find((x) => x.id === id); if (p) this.changePen(id, { visible: !p.visible }); }}
+            onSubmit={this.submitDerived} onClose={close}
             // (A new key for another pen or another chart: the editor starts from that pen's expression.)
-            key={`${d.gen}:${d.editId ?? 'new'}`} initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '' }} />;
+            key={`${d.gen}:${penKind}:${editId ?? 'new'}`}
+            initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '', inputs: edit?.inputs ?? [],
+                minMs: edit?.minMs ?? 0, bridgeMs: edit?.bridgeMs ?? 0 }} />;
     }
 
     private renderDialog() {

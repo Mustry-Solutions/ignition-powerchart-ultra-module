@@ -5,6 +5,84 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-10
+
+Conditions with Chain View and Capsule Time, reworked calculated pens, and a range brush with
+statistics. The details are below the screenshots.
+
+**Range brush**
+
+![Two range brushes with each pen's statistics under the chart](https://raw.githubusercontent.com/Mustry-Solutions/ignition-powerchart-ultra-module/v1.3.0/site/src/assets/range-brush.png)
+
+**Calculated pen editor**
+
+![The calculated pen editor: inputs with their names, the expression and its result](https://raw.githubusercontent.com/Mustry-Solutions/ignition-powerchart-ultra-module/v1.3.0/site/src/assets/calculated-pen.png)
+
+**Condition**
+
+![A condition's periods as a lane above the plots](https://raw.githubusercontent.com/Mustry-Solutions/ignition-powerchart-ultra-module/v1.3.0/site/src/assets/condition.png)
+
+**Chain View**
+
+![Chain View: the pump's runs end to end](https://raw.githubusercontent.com/Mustry-Solutions/ignition-powerchart-ultra-module/v1.3.0/site/src/assets/chain-view.png)
+
+**Capsule Time**
+
+![Capsule Time: each run of the pump from its start, in its own colour](https://raw.githubusercontent.com/Mustry-Solutions/ignition-powerchart-ultra-module/v1.3.0/site/src/assets/capsule-time.png)
+
+### Added
+
+- **Range brush.** A third drag tool beside Box zoom and Pan marks a span on the chart, and a
+  table under it gives each pen's statistics there: Min, Max, Avg, Delta, First and Last by
+  default, and Median, Std dev, LCL, UCL and Sum from the table's **Columns** menu (the new
+  `brushColumns` prop sets a view's default). Up to 6 brushes, each with **Zoom to**; the chart
+  keeps its range. The numbers come from the data the chart holds, never an extra gateway read:
+  on aggregated data the spread-based columns stay empty and say why, so zoom in for the stored
+  values. Step lanes and text pens give their state at each edge and the number of changes. The
+  table takes at most about a third of the height, scrolls beyond it and drags to another height.
+  Brushes go with the chart's link and saved chart, and are shared over a sync group.
+
+- **Calculated pens, reworked.** A calculated pen is added from the Pens tab's **+ Add…**
+  (no longer from the Tags tab) over any number of pens on the chart, or none for a constant
+  such as a set point line. Expressions use Ignition's expression language (`+ - * / % ^`,
+  comparisons, `&&`, `||`, `if`, `abs`, `min`, `max`, `round`, `sqrt`, `pow`, `log`,
+  `coalesce` and more), with trend functions of their own: `derivative`, `delta`, `previous`
+  and `movingAvg`. Each input has a name the expression calls it by (`{PumpSpeed}`, the tag's
+  own name with its case), which you can rename (the expression follows); drag an input, or a pen
+  from the pen list, into the expression to insert it. The editor lists every function with an
+  example and shows the result on the chart's data as you type. A pen used only as an input can
+  be hidden and is still read. Over aggregated data each slice's lowest and highest value are
+  carried through as a band, said as "from aggregated data, zoom in for raw".
+
+- **Conditions.** **+ Add… > Condition** makes an expression that is true or false, such as
+  `{PumpStatus} = "Running"` or `{Flow} > 80`. Its periods (capsules) are a thin lane above the
+  plots with a light shade over them; periods shorter than a minimum are left out and gaps shorter
+  than a bridge joined. A period still open on a live chart grows as values come. Exported, a
+  condition is a column of 1 and 0.
+
+- **Chain View.** A condition's periods only, end to end: the time between them is cut out, and a
+  narrow grey band says how much ("1 h 30 min cut"). Each period's start is labelled with its date
+  and time. The x-trace, notes, alarms and range brushes keep their real times, and zoom and pan
+  work along the chain.
+
+- **Capsule Time.** A condition's periods laid over each other from their start, on an axis that
+  counts from it ("+1 h"), to compare runs. Each period is a solid line in a colour of its own,
+  the same on every pen; a swatch beside each period in the Pens tab changes it. Show the last 3,
+  5, 10 or 20 periods, or tick the ones you want.
+
+  Both views are tucked away until a chart has a condition: on the condition's row in the Pens
+  tab, and in the **View** menu (**Compare with > Capsule Time** and **Time > Chain View**). While
+  one is on, a chip beside View says so, and its **✕** goes back. The view, its periods and their
+  colours go with the chart's link and saved chart. A period that was already true when the range starts is
+  left out of both views, since its start is not in the range.
+
+### Changed
+
+- **The drag tools are one control.** Box zoom, Pan and Range brush form one segmented control
+  in the toolbar, the tool in use filled; on a phone they are a choice in the **⋯** menu.
+- **Calculated pens saved before** keep working: their old references and functions are read
+  as before.
+
 ## [1.2.2] - 2026-12-09
 
 ### Added

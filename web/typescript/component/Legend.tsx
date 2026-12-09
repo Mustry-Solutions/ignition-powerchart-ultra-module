@@ -2,7 +2,6 @@ import * as React from 'react';
 import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } from '../chart/names';
 import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
-import { COMPARE_DASHES } from '../chart/compare';
 import { LegendPen, ReadoutRow } from '../chart/legend';
 import { themedCss } from '../chart/ink';
 
@@ -97,6 +96,15 @@ export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' 
             <>
                 {colors.map((x, i) => <rect key={i} x={i * w} y="1" width={w} height="8" {...paint('fill', x)} />)}
                 <rect x="0" y="1" width="20" height="8" rx="1.5" fill="none" {...paint('stroke', 'color-mix(in srgb, var(--pcu-ink) 8%, transparent)')} />
+            </>
+        );
+    } else if (pen.style === 'condition') {
+        // (A condition's lane: its capsules on a thin line.)
+        inner = (
+            <>
+                <line x1="0" y1="5" x2="20" y2="5" {...paint('stroke', c)} strokeWidth="1" opacity=".45" />
+                <rect x="1" y="2" width="7" height="6" rx="1.5" {...paint('fill', c)} />
+                <rect x="11" y="2" width="8" height="6" rx="1.5" {...paint('fill', c)} />
             </>
         );
     } else if (pen.style === 'area') {
@@ -631,7 +639,7 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                             <div key={c.id} className="pcu-readout__row pcu-readout__row--compare" data-testid="pcu-readout-compare"
                                 data-id={c.id} title={c.title}>
                                 <Swatch pen={{ color: c.color, dash: 'solid', style: 'line' }}
-                                    compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
+                                    compareDash={c.dash} />
                                 <span className="pcu-readout__label pcu-readout__when">{c.when}</span>
                                 <span className={`pcu-readout__value${c.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
                                     {c.state && <i style={{ background: themedCss(c.state) }} />}

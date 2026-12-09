@@ -209,6 +209,9 @@ describe('a comparison pointed at in the legend', () => {
     test('brings forward its curves and lane strips of every pen, and only those', () => {
         expect(isCompareSeries('cmp:p1', 0)).toBe(true);
         expect(isCompareSeries('cmp:p2', 0)).toBe(true);
+        // (A capsule's curve in Capsule Time.)
+        expect(isCompareSeries('cap1:p1', 1)).toBe(true);
+        expect(isCompareSeries('cap1:p1', 0)).toBe(false);
         expect(isCompareSeries('lanecmp:p3', 0)).toBe(true);
         expect(isCompareSeries('cmp1:p1', 0)).toBe(false);
         expect(isCompareSeries('cmp1:p1', 1)).toBe(true);

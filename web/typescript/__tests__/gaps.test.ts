@@ -1,7 +1,7 @@
 import { appendLive, badPeriods, GAP, GOOD, hasDataIn, markGaps, PenData, readSeries, sampleAt, withLiveTail } from '../chart/series';
 import { linePoints } from '../chart/options';
 import { segments } from '../chart/discrete';
-import { calculate } from '../chart/calc';
+import { calculate } from '../chart/expr';
 import { parseBoundPens, parseDuration } from '../chart/boundPens';
 import { compareValueText } from '../chart/compare';
 

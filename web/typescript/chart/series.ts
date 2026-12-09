@@ -4,6 +4,7 @@
  * start, nothing in between is touched. Pure.
  */
 
+import type { Capsule } from './conditions';
 import { crc32 } from './zip';
 
 export type Value = number | string | null;
@@ -42,6 +43,11 @@ export interface PenData {
      * answered for later time yet): the line ends here instead of running on.
      */
     heldUntil?: number;
+    /**
+     * Times of rows that only hold the value before them on to there (a capsule's end in a view of
+     * a condition): drawn, but no stored value, so statistics leave them out.
+     */
+    drawnOnly?: number[];
     /**
      * The last value the historian held when this data was read (from the gateway): live
      * values after it are not in the history yet.
@@ -170,6 +176,8 @@ export interface LiveFold {
 export interface PenResult {
     data?: PenData;
     error?: { code: string; message: string };
+    /** A condition: its periods (its data is then 1 inside, 0 outside). */
+    capsules?: Capsule[];
 }
 
 export function emptyData(): PenData {

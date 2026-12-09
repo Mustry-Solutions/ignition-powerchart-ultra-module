@@ -118,10 +118,10 @@ const README_PAGES = [
 		description: 'Trend data that is not in a historian: the exact format of a bound pen, with a script transform and a named query.',
 	},
 	{
-		heading: 'Calculated pens',
+		heading: 'Calculated pens and conditions',
 		slug: 'reference/calculated-pens',
-		title: 'Calculated pen expressions',
-		description: 'The expressions a calculated pen takes.',
+		title: 'Calculated pens and conditions',
+		description: 'The expressions calculated pens and conditions take, conditions, Chain View and Capsule Time.',
 	},
 	{
 		heading: 'URL state',

@@ -1,5 +1,6 @@
 /**
- * Loads each comparison's earlier history (the same tag pens, shifted by a day, a week, ...) beside
+ * Loads each comparison's earlier history (the same tag pens, shifted by a day, a week, ...; or one
+ * period of a condition, for Chain View and Capsule Time, on its own range and width) beside
  * the chart's own history, which is HistoryLoader's: its reads, what each read covers, and the read
  * again of pens that did not come through. HistoryLoader decides when the chart reads; this class
  * decides, for each comparison, whether what it covers still fits the chart. They share one
@@ -89,9 +90,16 @@ export class CompareLoader {
         this.forget(0);
     }
 
-    /** What a comparison was read for: the pens, the comparison, its shift and the zone. */
+    /** What a comparison was read for: the pens, the comparison, its shift and range, and the zone. */
     private keyOf(key: string, cmp: Comparison): string {
-        return JSON.stringify([key, cmp.key, cmp.shift, this.host.view().tz]);
+        // (Not its width: a zoom reads again only when what it holds is too coarse, compareTooCoarse.)
+        return JSON.stringify([key, cmp.key, cmp.shift, cmp.range ?? null, this.host.view().tz]);
+    }
+
+    /** Where a comparison lands on the chart and how wide it is drawn: its own range, else the chart's. */
+    private placeOf(cmp: Comparison, end: number): { start: number; end: number; width: number } {
+        const v = this.host.view();
+        return cmp.range ? { start: cmp.range.start, end: cmp.range.end, width: cmp.width ?? v.width } : { start: v.chart.start, end, width: v.width };
     }
 
     /** Every comparison's earlier history, each its own read (and stream on the gateway). */
@@ -108,15 +116,16 @@ export class CompareLoader {
      * pens owed once their wait is over.
      */
     follow(end: number): void {
-        const { chart, width, comparisons } = this.host.view();
+        const { chart, comparisons } = this.host.view();
         const key = this.host.pensKey();
         // (Past its cover by at most a minute: a comparison read without look-ahead, at the
         // configured range limit, is not left behind for long.)
         const slack = chart.live ? Math.min((chart.end - chart.start) / 50, 60_000) : 1;
         comparisons.forEach((cmp, slot) => {
             const readKey = this.keyOf(key, cmp);
-            const fits = (c: CompareCover | null | undefined) => !!c && c.readKey === readKey && chart.start >= c.start - 1
-                && end <= c.end + slack && !compareTooCoarse(c, chart.start, end, width);
+            const at = this.placeOf(cmp, end);
+            const fits = (c: CompareCover | null | undefined) => !!c && c.readKey === readKey && at.start >= c.start - 1
+                && at.end <= c.end + slack && !compareTooCoarse(c, at.start, at.end, at.width);
             const s = this.slots[slot];
             // A read on its way for the range: nothing more. Another range: read anew.
             if (s?.reading) {
@@ -163,6 +172,11 @@ export class CompareLoader {
         let cover: CompareCover;
         if (again) {
             cover = again;
+        } else if (cmp.range) {
+            // A condition's period: its own range, read whole at its own width (raw when that fits).
+            const plan = planFor(cmp.width ?? width, all.length);
+            cover = { readKey: this.keyOf(this.host.pensKey(), cmp), start: cmp.range.start, end: Math.min(cmp.range.end, Date.now() + cmp.shift),
+                aggregated: false, width: cmp.width ?? width, rawLimit: plan.rawLimit, buckets: plan.buckets };
         } else {
             const now = Date.now();
             // (A range that ends later than now, such as Today: the earlier period is read to its own
@@ -226,7 +240,9 @@ export class CompareLoader {
             // A zoom while it was read, now that it turned out aggregated, wants finer data.
             const v2 = this.host.view();
             const next = v2.comparisons[slot];
-            if (next && compareTooCoarse(s.cover, v2.chart.start, v2.chart.live ? Date.now() : Math.min(v2.chart.end, Date.now()), v2.width)) {
+            const at = next && this.placeOf(next, v2.chart.live ? Date.now() : Math.min(v2.chart.end, Date.now()));
+            // (A capsule's read too: a zoom in a view of a condition sizes it anew.)
+            if (next && at && next.key === cmp.key && compareTooCoarse(s.cover, at.start, at.end, at.width)) {
                 this.read(next, slot);
             }
         } catch (e) {

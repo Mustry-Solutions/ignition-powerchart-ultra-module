@@ -68,6 +68,24 @@ def running(t):
 	return mode(t) != "Cleaning"
 
 
+# The line 2 pump's status by the half hour of the day (UTC, as the tag's expression reads the
+# gateway's clock): runs of 1.5 to 6 hours and stops of half an hour to 2.5 hours, for conditions,
+# Chain View and Capsule Time.
+PUMP_SLOTS = "RRRRRS" "RRRRRRRRRSS" "RRRS" "RRRRRRRRRRRRSSS" "RRRRRRRSSSSS"
+
+
+def pump_status(t):
+	return "Running" if PUMP_SLOTS[int(t / 1800000) % 48] == "R" else "Stopped"
+
+
+def _pump_tag():
+	slot = "getHour24(now(5000))*2 + if(getMinute(now(5000)) >= 30, 1, 0)"
+	return {"name": "PumpStatus", "tagType": "AtomicTag", "valueSource": "expr", "dataType": "String",
+		"historyEnabled": True, "historyProvider": "Core", "historicalDeadbandStyle": "Discrete", "historicalDeadband": 0.0,
+		"expression": "if(substring('%s', %s, %s + 1) = 'R', 'Running', 'Stopped')" % (PUMP_SLOTS, slot, slot),
+		"tooltip": "Line 2 pump P-201 status"}
+
+
 def _expr_flow(line):
 	base = 120.0 if line == 1 else 85.0
 	return ("%s + 18*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/24) + %d)"
@@ -181,18 +199,24 @@ def _backfill(end):
 		_store(path, values, stamps, qualities)
 	# Discrete tags: one point per change.
 	for path, fn in (("Line1/Mode", mode), ("Line1/PumpRunning", running)):
-		values, qualities, stamps = [], [], []
-		last = None
-		t = start
-		while t < end:
-			v = fn(t)
-			if v != last:
-				values.append(v)
-				qualities.append(good)
-				stamps.append(system.date.fromMillis(t))
-				last = v
-			t += step
-		_store(path, values, stamps, qualities)
+		_store_changes(path, fn, start, end)
+
+
+def _store_changes(path, fn, start, end):
+	"""The history of a discrete tag from start to end: a point per change, looked at each minute."""
+	good = QualityCode.Good.getCode()
+	values, qualities, stamps = [], [], []
+	last = None
+	t = start
+	while t < end:
+		v = fn(t)
+		if v != last:
+			values.append(v)
+			qualities.append(good)
+			stamps.append(system.date.fromMillis(t))
+			last = v
+		t += 60000
+	_store(path, values, stamps, qualities)
 
 
 def setup():
@@ -229,6 +253,7 @@ TS_MODULE = "com.mustrysolutions.timescaledb"
 NOTES_DONE = "[default]_PowerChartDemoNotes"
 TS_DONE = "[default]_PowerChartDemoTimescale"
 LIMITS_DONE = "[default]_PowerChartDemoLimits"
+PUMP_DONE = "[default]_PowerChartDemoPump"
 SECURE_DONE = "[default]_PowerChartDemoSecure"
 # Read permissions: the Operator role only (alice), as Ignition's tag editor stores them.
 OPERATORS_ONLY = {"type": "AnyOf", "securityLevels": [{"name": "Authenticated", "children": [
@@ -373,6 +398,11 @@ def setupExtras():
 			_mark(SECURE_DONE)
 			_secure(now)
 			LOG.info("PowerChart demo restricted tag ready")
+		if not _done(PUMP_DONE):
+			_mark(PUMP_DONE)
+			system.tag.configure("%s/Line2" % ROOT, [_pump_tag()], "m")
+			_store_changes("Line2/PumpStatus", pump_status, now - DAYS * 86400000, now)
+			LOG.info("PowerChart demo pump status ready")
 		if not _done(NOTES_DONE):
 			_mark(NOTES_DONE)
 			_notes(ROOT, now)

@@ -39,10 +39,11 @@ When the view binds pens to the chart (see [Bound pens](/integrate/bound-pens/) 
 they are listed under **Bound pens** in the Tags tab, with a chain icon. Tick one to show it. A
 bound pen the view marks as visible is on the chart when it opens.
 
-## Calculated pens
+## Calculated pens and conditions
 
-**+ Calculated pen** at the bottom of the Tags tab adds a pen computed from others. See
-[Calculated pens](/guide/calculated-pens/).
+**+ Add…** at the foot of the Pens tab adds a pen worked out from others, or a condition: when
+something is true, as periods. See [Calculated pens](/guide/calculated-pens/) and
+[Conditions, Chain View and Capsule Time](/guide/conditions/).
 
 ## How many pens
 

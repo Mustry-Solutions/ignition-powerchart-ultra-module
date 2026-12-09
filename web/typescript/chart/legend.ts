@@ -20,7 +20,7 @@ import { hasDataIn, PenResult } from './series';
 import { ChartState, PenState } from './state';
 
 /** How a pen is drawn, for its swatch. */
-export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
+export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane' | 'condition';
 
 /** One pen in the legend: what names it and how it looks, never a value. */
 export interface LegendPen {
@@ -58,7 +58,7 @@ export interface LegendInput {
     pens: RenderPen[];
     chart: Pick<ChartState, 'pens' | 'start' | 'end'>;
     data: Record<string, PenResult>;
-    /** A clean display: its legend leaves step lanes out (their header says them). */
+    /** A clean display: its legend leaves step lanes (their header says them) and hidden pens out. */
     clean: boolean;
     /** The plots and axes as last drawn: the phone's Pens sheet groups by them. */
     layout: Pick<AxisLayout, 'axes' | 'plots'> | null;
@@ -77,16 +77,16 @@ export interface LegendInput {
     source(pen: PenState): string;
 }
 
-/** The legend's pens: lines first, step lanes last (a hidden pen keeps its place). */
+/** The legend's pens: conditions, lines, then step lanes (a hidden pen keeps its place, but for a clean display). */
 export function legendPens(input: LegendInput): LegendPen[] {
     const { pens, chart, data, clean, layout } = input;
-    const ordered = [...pens.filter((x) => !x.discrete), ...pens.filter((x) => x.discrete)];
+    const ordered = [...pens.filter((x) => x.condition), ...pens.filter((x) => !x.discrete && !x.condition), ...pens.filter((x) => x.discrete)];
     // The phone's Pens sheet heads its pens as the Pens tab does: by plot, step lanes, hidden.
     const plots = plotGroups(layout);
     const groupOf = (pen: RenderPen) => penGroup({ discrete: pen.discrete, plot: pen.visible ? plots.plotOf.get(pen.id) ?? 0 : 0,
-        plotUnits: unitsOf(plots, pen.id) });
+        plotUnits: unitsOf(plots, pen.id), condition: pen.condition ? { shown: pen.visible } : undefined });
     const grouped = showGroups(layout?.plots ?? 1, new Set(ordered.map((x) => groupOf(x).key)).size);
-    return ordered.filter((x) => !(clean && x.discrete)).map((pen) => {
+    return ordered.filter((x) => !(clean && (x.discrete || !x.visible))).map((pen) => {
         const st = chart.pens.find((x) => x.id === pen.id)!;
         const r = data[pen.id];
         const d = r?.data;
@@ -104,7 +104,8 @@ export function legendPens(input: LegendInput): LegendPen[] {
                     : st.name ? `${st.name}\n${input.source(st)}` : `Calculated: ${label.text}`;
         const tip = [source,
             friendly && friendly !== label.text ? `Tag tooltip: ${friendly}` : '',
-            pen.unit && !pen.discrete ? `Unit: ${pen.unit}` : '',
+            pen.unit && !pen.discrete && !pen.condition ? `Unit: ${pen.unit}` : '',
+            pen.condition ? `${pen.condition.capsules.length} capsule${pen.condition.capsules.length === 1 ? '' : 's'} in this range` : '',
             bars ? `One bar per ${periodWords(bars)}: ${barValueChoice(bars.value)} of its values` : '',
             bars && d?.qualityMixed ? BARS_QUALITY_MIXED : '',
             bars && d?.incomplete ? BARS_INCOMPLETE : '',
@@ -113,8 +114,8 @@ export function legendPens(input: LegendInput): LegendPen[] {
             d?.truncated ? 'More data than the chart reads at once: zoom in for every point' : ''].filter(Boolean).join('\n');
         const group = grouped ? groupOf(pen) : null;
         return {
-            id: pen.id, label, color: pen.color, dash: pen.dash, style: pen.discrete ? 'lane' as const : pen.style ?? 'line',
-            laneColors, unit: pen.discrete ? '' : pen.unit, visible: pen.visible, error, noData, flash: input.flashPen === pen.id, tip,
+            id: pen.id, label, color: pen.color, dash: pen.dash, style: pen.condition ? 'condition' as const : pen.discrete ? 'lane' as const : pen.style ?? 'line',
+            laneColors, unit: pen.discrete || pen.condition ? '' : pen.unit, visible: pen.visible, error, noData, flash: input.flashPen === pen.id, tip,
             qualifier: bars ? { long: barQualifier(bars), short: barQualifier(bars, true) } : undefined,
             ...(group ? { group: group.title, groupUnits: group.units, groupOrder: group.order } : {})
         };

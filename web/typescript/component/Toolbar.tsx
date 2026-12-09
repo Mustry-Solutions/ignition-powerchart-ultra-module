@@ -4,14 +4,28 @@ import { COMPARE_LABEL } from '../chart/compare';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS, PlotMode } from '../chart/state';
 import { QuickRange, RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
+import type { DragTool } from './ChartCanvas';
 import { starClass, starFailure, starIcon } from './Star';
 import { starAction, starsText, StarStatus } from '../chart/favourites';
 import { plotChoice } from '../chart/layout';
 
+/** A view of a condition's capsules: Chain View (end to end) or Capsule Time (over each other). */
+export type ViewMode = 'chain' | 'capsule';
+export const VIEW_LABEL: Record<ViewMode, string> = { chain: 'Chain View', capsule: 'Capsule Time' };
+export const VIEW_GLYPH: Record<ViewMode, string> = { chain: '⛓', capsule: '⧉' };
+
+/** The chart's conditions and the view of one that is on, as the View menu and the chart settings offer them. */
+export interface ViewChoice {
+    conditions?: Array<{ id: string; name: string }>;
+    view?: { mode: ViewMode; cond: string } | null;
+    /** Turns a view on, or off with null. */
+    onView?(mode: ViewMode | null, cond?: string): void;
+}
+
 /** How the chart's pens share plots, as the Plots menu offers it. */
 export type PlotLayout = 'single' | PlotMode;
 
-export interface ToolbarProps {
+export interface ToolbarProps extends ViewChoice {
     title: string;
     saved: boolean;
     changed: boolean;
@@ -54,7 +68,8 @@ export interface ToolbarProps {
     alarms: boolean;
     alarmsAvailable: boolean;
     notes: boolean;
-    panMode: boolean;
+    /** What a drag across the plot does. */
+    dragTool: DragTool;
     noteMode: boolean;
     canNote: boolean;
     noteHint: string;
@@ -87,7 +102,7 @@ export interface ToolbarProps {
     onSpanLock(on: boolean): void;
     onBack(): void;
     onReset(): void;
-    onPanMode(on: boolean): void;
+    onDragTool(tool: DragTool): void;
     onPlots(layout: PlotLayout): void;
     onCompare(c: CompareOffset | null): void;
     /** Opens the dialog of comparisons from other times. */
@@ -144,6 +159,8 @@ const ICON: Record<string, React.ReactElement> = {
     zoom: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1" fill="none" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.4 1.6" /></svg>,
     view: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.3" /></svg>,
     export: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2v8M4.8 7L8 10.2 11.2 7M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>,
+    // (A span between two edges: the stretch of time it measures, marked off at both ends.)
+    brush: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="3.5" y="4.5" width="9" height="7" fill="currentColor" opacity="0.22" /><path d="M2 2v12M14 2v12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /><path d="M4.6 8h6.8M4.6 8l1.6-1.6M4.6 8l1.6 1.6M11.4 8l-1.6-1.6M11.4 8l-1.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>,
     pan: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 1.8v12.4M1.8 8h12.4M8 1.8L6.2 3.6M8 1.8l1.8 1.8M8 14.2l-1.8-1.8M8 14.2l1.8-1.8M1.8 8l1.8-1.8M1.8 8l1.8 1.8M14.2 8l-1.8-1.8M14.2 8l-1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
 };
 
@@ -227,6 +244,27 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         );
     }
 
+    /** One segment of the drag tool control: a radio, filled while it is the tool in use; arrows move between them. */
+    private segment(icon: React.ReactElement, tool: DragTool, label: string, title: string) {
+        const p = this.props;
+        const on = p.dragTool === tool;
+        const order: DragTool[] = ['zoom', 'pan', 'brush'];
+        return (
+            <button type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} aria-label={label} title={title}
+                className={`pcu-toolseg__item${on ? ' pcu-toolseg__item--on' : ''}`} data-testid={`pcu-tool-${tool}`}
+                onClick={() => p.onDragTool(tool)}
+                onKeyDown={(e) => {
+                    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+                    if (!step) return;
+                    e.preventDefault();
+                    const next = order[(order.indexOf(tool) + step + order.length) % order.length];
+                    p.onDragTool(next);
+                    const group = e.currentTarget.parentElement;
+                    requestAnimationFrame(() => group?.querySelector<HTMLElement>(`[data-testid="pcu-tool-${next}"]`)?.focus());
+                }}>{icon}</button>
+        );
+    }
+
     private item(label: React.ReactNode, onClick: () => void, opts: { checked?: boolean; disabled?: boolean; testId?: string;
         title?: string; role?: string; danger?: boolean } = {}) {
         return (
@@ -257,6 +295,14 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             this.item('Export Excel', () => p.onExport('xlsx'), { disabled: p.exporting, testId: 'pcu-export-xlsx' })
         ].filter(Boolean) : [];
         const zoomItems = p.narrow ? [
+            // (No drag tools on a phone's toolbar: what a finger's drag does is picked here, one of two, as the
+            // segments of a wider toolbar pick one of three. A finger pans with box zoom picked too.)
+            <div key="drag" className="pcu-menu__head" id="pcu-drag-head">A drag on the chart</div>,
+            <div key="dragitems" role="group" aria-labelledby="pcu-drag-head">
+                {this.item('Pans in time', () => p.onDragTool('pan'), { checked: p.dragTool !== 'brush', testId: 'pcu-tool-pan' })}
+                {this.item('Measures a range (brush)', () => p.onDragTool('brush'), { checked: p.dragTool === 'brush', testId: 'pcu-tool-brush',
+                    title: 'Drag across the chart to see each pen\'s statistics over that time' })}
+            </div>,
             this.item('Back to the previous range', p.onBack, { disabled: !p.canBack, testId: 'pcu-back' }),
             this.item('Zoom out', p.onZoomOut, { disabled: p.spanLock, testId: 'pcu-zoom-out' }),
             this.item('Reset the zoom', p.onReset, { testId: 'pcu-reset' })
@@ -347,20 +393,39 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         );
     }
 
+    /** The view on now, beside View with a ✕ that turns it off. */
+    private renderViewChip() {
+        const p = this.props;
+        const v = p.view;
+        const cond = v && p.conditions?.find((c) => c.id === v.cond);
+        if (!v || !cond || !p.onView) return null;
+        const label = `${VIEW_LABEL[v.mode]}: ${cond.name}`;
+        return (
+            <span className="pcu-viewchip" data-testid="pcu-view-chip" title={label}>
+                <span aria-hidden="true" className="pcu-viewchip__glyph">{VIEW_GLYPH[v.mode]}</span>
+                <span className="pcu-viewchip__text">{p.narrow ? cond.name : label}</span>
+                <button type="button" className="pcu-viewchip__off" data-testid="pcu-view-off" aria-label={`Turn ${VIEW_LABEL[v.mode]} off`}
+                    title={`Back to the continuous time axis`} onClick={() => p.onView!(null)}>✕</button>
+            </span>
+        );
+    }
+
     private renderView() {
         const p = this.props;
+        const conds = p.onView ? p.conditions ?? [] : [];
+        const v = p.view ?? null;
         return (
             <div className="pcu-menu">
                 {/* (Narrow, the eye says "View" too: an eye alone was a riddle, and a phone shows no tooltip.) */}
                 {this.button(p.narrow ? <>{ICON.view}<span className="pcu-btn__text pcu-btn__text--keep">View</span></>
-                    : <>View{p.compareChip && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
+                    : <>View{p.compareChip && !v && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
                     { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', ariaLabel: 'View',
                         title: 'View: comparisons, data points, min/max band, notes, alarms and chart settings' })}
                 {this.state.menu === 'view' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
                         <div className="pcu-menu__head">Compare with</div>
-                        {this.item('No comparison', p.onNoCompare, { checked: p.compareCount === 0, testId: 'pcu-compare-none',
+                        {this.item('No comparison', p.onNoCompare, { checked: p.compareCount === 0 && v?.mode !== 'capsule', testId: 'pcu-compare-none',
                             title: p.otherCount && p.compareCount > 0 ? 'Takes off the presets and the times typed' : undefined })}
                         {(['day', 'week', 'year'] as CompareOffset[]).map((c) => {
                             // (A fifth comparison does not fit: the preset takes the place of one only if there is one.)
@@ -371,6 +436,18 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {this.item(<>Other times…{p.otherCount > 0 && <span className="pcu-menu__count">{p.otherCount}</span>}</>, p.onOtherTimes,
                             { testId: 'pcu-compare-other',
                                 title: 'Compare with periods from earlier starts you give, such as the start of a batch' })}
+                        {/* (A condition's capsules over each other: a comparison of its own periods, so it is listed here.) */}
+                        {conds.map((c) => this.item(`${VIEW_LABEL.capsule}: ${c.name}`, () => p.onView!('capsule', c.id),
+                            { checked: v?.mode === 'capsule' && v.cond === c.id, testId: 'pcu-view-capsule',
+                                title: 'Each capsule of the condition over the others, from its start' }))}
+                        {conds.length > 0 && <>
+                            <div className="pcu-menu__head">Time</div>
+                            {this.item('Continuous', () => v?.mode === 'chain' && p.onView!(null), { checked: v?.mode !== 'chain', testId: 'pcu-view-continuous',
+                                title: 'The time axis as it runs' })}
+                            {conds.map((c) => this.item(`${VIEW_LABEL.chain}: ${c.name}`, () => p.onView!('chain', c.id),
+                                { checked: v?.mode === 'chain' && v.cond === c.id, testId: 'pcu-view-chain',
+                                    title: 'Only the condition\'s capsules, end to end, the time between them cut out' }))}
+                        </>}
                         <div className="pcu-menu__head">Data points</div>
                         {(['auto', 'on', 'off'] as MarkerMode[]).map((m) => this.item(
                             m === 'auto' ? 'Markers when sparse' : m === 'on' ? 'Always markers' : 'No markers', () => p.onMarkers(m),
@@ -422,6 +499,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                     title: p.noteMode ? 'Click the chart where the note goes (Esc cancels)'
                         : `${p.tight ? 'Note: a' : 'A'}${p.canNote ? 'dd a note on a pen, stored in its historian' : `dd a note to this chart (${p.noteHint.toLowerCase()} in the historian)`}` })}
                 {this.renderView()}
+                {this.renderViewChip()}
                 {!p.narrow && this.renderExport()}
             </div>
         );
@@ -459,13 +537,12 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {this.button(ICON.reset, p.onReset, { title: 'Back to the first range and automatic axes', ariaLabel: 'Reset the zoom',
                             testId: 'pcu-reset', icon: true })}
                     </div>}
-                    {/* What a drag on the plot does: one button per tool, the one in use pressed. */}
-                    {!p.narrow && <div className="pcu-group pcu-group--tight" role="group" aria-label="Drag tool">
-                        {this.button(ICON.zoom, () => p.onPanMode(false), { active: !p.panMode, icon: true, ariaLabel: 'Box zoom',
-                            title: 'Box zoom: drag across the plot to zoom in (Shift-drag or a middle-button drag pans)', testId: 'pcu-tool-zoom' })}
-                        {this.button(ICON.pan, () => p.onPanMode(true), { active: p.panMode, icon: true, ariaLabel: 'Pan',
-                            title: 'Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag pans with either tool)',
-                            testId: 'pcu-tool-pan' })}
+                    {/* What a drag on the plot does: one control of three segments, the one in use filled. */}
+                    {!p.narrow && <div className="pcu-toolseg" role="radiogroup" aria-label="What a drag on the plot does">
+                        {this.segment(ICON.zoom, 'zoom', 'Box zoom', 'Box zoom: drag across the plot to zoom in (Shift-drag or a middle-button drag pans)')}
+                        {this.segment(ICON.pan, 'pan', 'Pan', 'Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag pans with any tool)')}
+                        {this.segment(ICON.brush, 'brush', 'Range brush',
+                            'Range brush: drag across the plot to mark a span; a table under the chart gives each pen\'s Min, Max, Avg, Delta, First and Last there (Shift-drag pans)')}
                     </div>}
                     <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} exprTz={p.exprTz} maxRange={p.maxRange} spanLock={p.spanLock} limited={p.limited}
                         compact={p.narrow} ranges={p.quickRanges} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}

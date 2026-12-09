@@ -28,6 +28,8 @@ export interface Geometry {
     plotWidth: number;
     plots: Rect[];
     lanes: Rect[];
+    /** One thin row per condition shown, at the top, above the plots. */
+    conditions: Rect[];
     axes: AxisBox[];
     /** The strip below the last plot or lane with the time labels. */
     timeAxis: Rect;
@@ -49,12 +51,16 @@ export const SIDE_PAD = 10;
 export const MIN_PLOT = 60;
 /** Smallest analog plot on a dashboard tile, which does not scroll: its plots fit its height. */
 export const TILE_MIN_PLOT = 24;
+/** A condition's row at the top of the chart, and the room between and under the rows. */
+export const CONDITION_ROW = 12;
+export const CONDITION_GAP = 3;
 
 /**
  * minPlot: the smallest analog plot. A dashboard tile, which does not scroll, passes a smaller one
  * than MIN_PLOT so its plots fit its height and the time axis keeps the row with the date.
  */
-export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0, minPlot = MIN_PLOT): Geometry {
+export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0, minPlot = MIN_PLOT,
+    conditionRows = 0): Geometry {
     const leftCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'left').map((a) => a.slot + 1));
     const rightCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'right').map((a) => a.slot + 1));
     const left = SIDE_PAD + Math.max(leftCount * AXIS_WIDTH, laneLabelWidth, layout.axes.length ? 0 : 8);
@@ -66,12 +72,15 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
     const laneH = analog || !layout.lanes.length ? LANE_HEIGHT
         : Math.max(LANE_HEIGHT, Math.min(MAX_LANE, Math.floor((height - TOP - BOTTOM) / layout.lanes.length) - LANE_GAP - LANE_LABEL));
     const lanesHeight = layout.lanes.length * (laneH + LANE_GAP + LANE_LABEL);
-    const avail = Math.max(0, height - TOP - BOTTOM - lanesHeight - Math.max(0, analog - 1) * PLOT_GAP
+    // (Conditions: a thin row each at the top, the plots below them.)
+    const condH = conditionRows ? conditionRows * (CONDITION_ROW + CONDITION_GAP) + CONDITION_GAP : 0;
+    const top = TOP + condH;
+    const avail = Math.max(0, height - top - BOTTOM - lanesHeight - Math.max(0, analog - 1) * PLOT_GAP
         - (analog && layout.lanes.length ? PLOT_GAP / 2 : 0));
     const plotHeight = analog ? Math.max(minPlot, Math.floor(avail / analog)) : 0;
     const plots: Rect[] = [];
     // Lanes only: the block of lanes in the middle of the height, not stuck at the top.
-    let y = analog || !layout.lanes.length ? TOP : TOP + Math.max(0, Math.floor((height - TOP - BOTTOM - lanesHeight) / 2));
+    let y = analog || !layout.lanes.length ? top : top + Math.max(0, Math.floor((height - top - BOTTOM - lanesHeight) / 2));
     for (let i = 0; i < analog; i++) {
         plots.push({ left, top: y, width: plotWidth, height: plotHeight });
         y += plotHeight + PLOT_GAP;
@@ -84,6 +93,10 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
     for (let i = 0; i < layout.lanes.length; i++) {
         lanes.push({ left, top: y + LANE_LABEL + LANE_GAP / 2, width: plotWidth, height: laneH });
         y += laneH + LANE_GAP + LANE_LABEL;
+    }
+    const conditions: Rect[] = [];
+    for (let i = 0; i < conditionRows; i++) {
+        conditions.push({ left, top: TOP + CONDITION_GAP + i * (CONDITION_ROW + CONDITION_GAP), width: plotWidth, height: CONDITION_ROW });
     }
     const axes: AxisBox[] = layout.axes.map((axis) => {
         const plot = plots[axis.plot] ?? plots[0];
@@ -102,6 +115,7 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
         plotWidth,
         plots,
         lanes,
+        conditions,
         axes,
         timeAxis: { left, top: y, width: plotWidth, height: Math.max(0, full - y) }
     };
@@ -136,17 +150,17 @@ export type AutoStacked = 'narrow' | 'many';
  */
 export function arrange(pens: AxisPen[], start: number, end: number, stacked: boolean,
     manual: Record<string, AxisScale>, width: number, height: number,
-    mode: PlotMode = 'unit', keepOne = false, minPlot = MIN_PLOT): { layout: AxisLayout; geometry: Geometry; autoStacked?: AutoStacked } {
+    mode: PlotMode = 'unit', keepOne = false, minPlot = MIN_PLOT, conditionRows = 0): { layout: AxisLayout; geometry: Geometry; autoStacked?: AutoStacked } {
     let layout = layoutAxes(pens, start, end, stacked, manual, mode);
     const laneLabel = layout.lanes.length ? 8 : 0;
-    let g = geometry(width, height, layout, laneLabel, minPlot);
+    let g = geometry(width, height, layout, laneLabel, minPlot, conditionRows);
     if (!stacked && layout.axes.length > 1) {
         // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
         const narrow = g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2);
         const reason: AutoStacked | undefined = narrow ? 'narrow' : layout.axes.length > 3 && !keepOne ? 'many' : undefined;
         if (reason) {
             layout = layoutAxes(pens, start, end, true, manual);
-            g = geometry(width, height, layout, laneLabel, minPlot);
+            g = geometry(width, height, layout, laneLabel, minPlot, conditionRows);
             return { layout, geometry: g, autoStacked: reason };
         }
     }

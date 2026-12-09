@@ -180,6 +180,25 @@
             "type": "ia.navigation.link",
             "version": 0,
             "meta": {
+              "name": "pump"
+            },
+            "props": {
+              "text": "Pump",
+              "url": "/pump",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px",
+                "color": "#a9cbf7"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
               "name": "sync"
             },
             "props": {

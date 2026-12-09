@@ -1,5 +1,5 @@
 import { barSpecOf, canonical, defaultState, MAX_NOTES, MAX_OPEN_NOTES, MAX_PENS_IN_STATE, MAX_TIME, noteLimitRefusal, notesRefusal, penLimit, validColor, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
-    tagPath, viewPen, withinPenLimit } from '../chart/state';
+    keptView, tagPath, viewPen, withinPenLimit } from '../chart/state';
 import { resolveRange } from '../chart/timeRange';
 import { adaptChart, adaptNotice } from '../chart/timeModel';
 import { decodeState, encodeState } from '../chart/urlState';
@@ -83,7 +83,9 @@ describe('chart state', () => {
         s.pens.forEach((p) => { rec[p.id] = { path: p.path ?? p.expr! }; });
         expect(Object.getPrototypeOf(rec)).toBe(Object.prototype);
         s.pens.forEach((p) => expect(rec[p.id].path).toBe(p.path ?? p.expr));
-        expect(s.pens[5].expr).toBe(`{#${ids[0]}} + {#${ids[1]}} + {#p2}`);
+        // (A calculation stored before inputs had names gets them: its pens by the ids they have now.)
+        expect(s.pens[5].inputs?.map((i) => i.pen)).toEqual([ids[0], ids[1], 'p2']);
+        expect(s.pens[5].expr).toBe('{A} + {B} + {E}');
     });
 
     test('bad colours fall back to the palette', () => {
@@ -120,15 +122,76 @@ describe('chart state', () => {
         const pens = [{ id: 'p1' }, { id: 'c2' }] as never[];
         expect(newPenId(pens)).toBe('p3');
         expect(newPenId(pens, 'c')).toBe('c3');
-        // An id a calculation still refers to is not given out again.
-        const left = [{ id: 'p1' }, { id: 'c2', kind: 'calc', expr: 'derivative({p3})' }] as never[];
+        // An id a calculation still has as an input is not given out again.
+        const left = [{ id: 'p1' }, { id: 'c2', kind: 'calc', expr: 'derivative({X})', inputs: [{ pen: 'p3', name: 'X' }] }] as never[];
         expect(newPenId(left)).toBe('p4');
     });
 
-    test('a bare id in a saved calculation becomes an id reference', () => {
-        const st = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A' },
-            { id: 'c2', kind: 'calc', expr: 'scale({p1}, 2) + {Other name}' }] }, 1e12);
-        expect(st.pens[1].expr).toBe('scale({#p1}, 2) + {Other name}');
+    test('a saved calculation that named its pens by id gets inputs named as those pens', () => {
+        const st = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]Area/A' },
+            { id: 'c2', kind: 'calc', expr: '{p1} * 2 + {Other name}' }] }, 1e12);
+        expect(st.pens[1].expr).toBe('{A} * 2 + {Other name}');
+        expect(st.pens[1].inputs).toEqual([{ pen: 'p1', name: 'A' }]);
+    });
+
+    test('a calculation saved before inputs had names, whose tag names would outgrow an expression, gets short names', () => {
+        const pens = Array.from({ length: 25 }, (_, i) => ({ id: `p${i + 1}`, path: `[x]Area/${'Long'.repeat(20)}${i + 1}` }));
+        const expr = `sum(${pens.map((p) => `{${p.id}}`).join(', ')})`;
+        const st = normalizeState({ pens: [...pens, { id: 'c1', kind: 'calc', expr }] }, 1e12);
+        const c = st.pens[25];
+        expect(c.inputs).toHaveLength(25);
+        expect(c.inputs![0].name).toBe('In1');
+        expect(c.expr).toBe(`sum(${pens.map((_, i) => `{In${i + 1}}`).join(', ')})`);
+    });
+
+    test('a calculation before 1.3 that named a pen, not its id, gets that pen as an input; a name two pens share gets none', () => {
+        const st = normalizeState({ pens: [{ id: 'p1', path: '[x]Line1/Outlet flow', name: 'Line 1 outlet flow' }, { id: 'p2', path: '[x]Line2/Level' },
+            { id: 'c1', kind: 'calc', expr: '{Line 1 outlet flow} - {level}' }] }, 1e12);
+        expect(st.pens[2].inputs?.map((i) => i.pen)).toEqual(['p1', 'p2']);
+        // (A name given to one reference is never taken for another: {Inlet} becomes {Flow}, {Flow} {TotalFlow}.)
+        const swap = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow', name: 'Inlet' }, { id: 'p2', path: '[x]B/TotalFlow', name: 'Flow' },
+            { id: 'c1', kind: 'calc', expr: '{Inlet} - {Flow}' }] }, 1e12);
+        const [i1, i2] = swap.pens[2].inputs!;
+        expect(swap.pens[2].expr).toBe(`{${i1.name}} - {${i2.name}}`);
+        expect([i1.pen, i2.pen]).toEqual(['p1', 'p2']);
+        expect(i1.name).not.toBe(i2.name);
+        // (One pen spelt two ways: one input, both renamed.)
+        const both = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow' }, { id: 'c1', kind: 'calc', expr: '{p1} + {#p1}' }] }, 1e12);
+        expect(both.pens[1].inputs).toEqual([{ pen: 'p1', name: 'Flow' }]);
+        expect(both.pens[1].expr).toBe('{Flow} + {Flow}');
+        const two = normalizeState({ pens: [{ id: 'p1', path: '[x]A/Flow' }, { id: 'p2', path: '[x]B/Flow' },
+            { id: 'c1', kind: 'calc', expr: '{Flow} * 2' }] }, 1e12);
+        expect(two.pens[2].inputs).toBeUndefined();
+    });
+
+    test('a calculation keeps more inputs than the editor adds: one saved before inputs had names may use them', () => {
+        const pens = Array.from({ length: 21 }, (_, i) => ({ id: `p${i + 1}`, path: `[x]T${i + 1}` }));
+        const inputs = pens.map((p, i) => ({ pen: p.id, name: `T${i + 1}` }));
+        const st = normalizeState({ pens: [...pens, { id: 'c1', kind: 'calc', expr: inputs.map((x) => `{${x.name}}`).join(' + '), inputs }] }, 1e12);
+        expect(st.pens[21].inputs).toHaveLength(21);
+    });
+
+    test('a condition keeps its inputs, durations and a view of it; a view of no condition is dropped', () => {
+        const st = normalizeState({ pens: [{ id: 'p1', path: '[default]Pump/Status' },
+            { id: 'k1', kind: 'cond', expr: '{Status} = "Running"', inputs: [{ pen: 'p1', name: 'Status' }], minMs: 60_000, bridgeMs: -5 }],
+        view: { mode: 'chain', cond: 'k1', pick: { last: 5 } } }, 1e12);
+        expect(st.pens[1]).toMatchObject({ kind: 'cond', inputs: [{ pen: 'p1', name: 'Status' }], minMs: 60_000 });
+        expect(st.pens[1].bridgeMs).toBeUndefined();
+        expect(st.view).toEqual({ mode: 'chain', cond: 'k1', pick: { last: 5 } });
+        expect(normalizeState({ pens: [{ id: 'p1', path: '[x]A' }], view: { mode: 'chain', cond: 'p1' } }, 1e12).view).toBeUndefined();
+    });
+
+    test('capsule colours by start: a colour each, anything else left out; kept without a view, never without a condition', () => {
+        const pens = [{ id: 'p1', path: '[default]Pump/Status' }, { id: 'k1', kind: 'cond', expr: '{Status} = 1', inputs: [{ pen: 'p1', name: 'Status' }] }];
+        const capsuleColors = { '1000': '#ff0000', '2000': 'not a colour!', '__proto__': '#00ff00', 'x': '#0000ff', '1.5': '#00ffff' };
+        const st = normalizeState({ pens, capsuleColors }, 1e12);
+        expect(st.capsuleColors).toEqual({ '1000': '#ff0000' });
+        expect(st.view).toBeUndefined();
+        expect(normalizeState({ pens, capsuleColors: { x: '#fff' } }, 1e12).capsuleColors).toBeUndefined();
+        expect(normalizeState({ pens: [pens[0]], capsuleColors }, 1e12).capsuleColors).toBeUndefined();
+        // (Its condition removed, its colours go.)
+        expect(keptView({ ...st, pens: st.pens.slice(0, 1) }).capsuleColors).toBeUndefined();
+        expect(keptView(st).capsuleColors).toEqual({ '1000': '#ff0000' });
     });
 });
 
@@ -336,5 +399,41 @@ describe('a colour as a chart keeps one (Fable, round 30)', () => {
         for (const c of ['#abc', '#abcd', '#a1b2c3', '#a1b2c3d4', 'rgb(1, 2, 3)', 'rgba(1,2,3,0.5)', 'teal']) expect(validColor(c)).toBe(c);
         for (const c of ['#ab', '#abcde', '#a1b2c3d', '#a1b2c3d4e', '#ggg', 'url(x)']) expect(validColor(c)).toBeUndefined();
         expect(normalizeState({ pens: [{ path: '[x]1', color: '#12345' }] }, NOW).pens[0].color).toBe(PALETTE[0]);
+    });
+});
+
+describe('a view of a condition and the inputs a chart keeps', () => {
+    const { normalizeState, keptView, withinPenLimit } = require('../chart/state') as typeof import('../chart/state');
+    const raw = {
+        pens: [{ id: 'p1', kind: 'tag', path: '[default]Line2/PumpStatus' },
+            { id: 'k1', kind: 'cond', expr: '{S} = "Running"', inputs: [{ pen: 'p1', name: 'S' }, { pen: '__proto__', name: 'X' }] }],
+        view: { mode: 'chain', cond: 'k1', pick: { last: 5 } }
+    };
+
+    test('an input names a pen by an id of the pen id form only', () => {
+        const s = normalizeState(raw, 0);
+        expect(s.pens[1].inputs).toEqual([{ pen: 'p1', name: 'S' }]);
+        expect(s.view).toEqual({ mode: 'chain', cond: 'k1', pick: { last: 5 } });
+    });
+
+    test('a view ends with its condition: removed, or cut by the pen limit', () => {
+        const s = normalizeState(raw, 0);
+        expect(keptView({ ...s, pens: [s.pens[0]] }).view).toBeUndefined();
+        expect(keptView(s)).toBe(s);
+        expect(withinPenLimit(s, 1).state.view).toBeUndefined();
+    });
+});
+
+describe('inputs named at once', () => {
+    test('two tags of one name are both told apart by their folders, also in a chart saved before inputs were named', () => {
+        const { inputNames } = require('../chart/state') as typeof import('../chart/state');
+        const tag = (id: string, path: string) => ({ id, kind: 'tag' as const, path });
+        expect(inputNames([tag('p1', '[default]Plant/Line1/Flow'), tag('p2', '[default]Plant/Line2/Flow'), tag('p3', '[default]Plant/Level')]))
+            .toEqual(['Line1/Flow', 'Line2/Flow', 'Level']);
+        const s = normalizeState({ v: 1, pens: [{ id: 'p1', path: '[default]A/Line1/Flow' }, { id: 'p2', path: '[default]A/Line2/Flow' },
+            { id: 'c1', kind: 'calc', expr: '{#p1} - {#p2}' }] }, 1e12);
+        const c = s.pens.find((p) => p.id === 'c1')!;
+        expect(c.expr).toBe('{Line1/Flow} - {Line2/Flow}');
+        expect(c.inputs).toEqual([{ pen: 'p1', name: 'Line1/Flow' }, { pen: 'p2', name: 'Line2/Flow' }]);
     });
 });

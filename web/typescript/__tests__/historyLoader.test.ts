@@ -980,6 +980,30 @@ describe('comparisons', () => {
     });
 });
 
+describe('a capsule of a view', () => {
+    test('a zoom while its read is on its way, answered aggregated, reads the capsule again finer', async () => {
+        const range = { start: T0 - 60 * MIN, end: T0 - 30 * MIN };
+        const cap: Comparison = { key: 'cap:1', index: 0, shift: 2 * 60 * MIN, label: 'Capsule', tag: 'Capsule', source: 'capsule', range, width: 800 };
+        const h = harness({ comparisons: [cap] });
+        h.state.chart = { ...h.state.chart, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const compares = () => h.ops('history').filter((x) => x.payload.stream === 'compare0');
+        expect(compares()).toHaveLength(1);
+        // (A zoom: the same capsule drawn five times as wide.)
+        h.setComparisons([{ ...cap, width: 4000 }]);
+        h.loader.schedule(false);
+        expect(compares()).toHaveLength(1);
+        const first = compares()[0];
+        h.loader.onSeries(first.payload.seq, 'p1', { mode: 'agg', t: [range.start - cap.shift], v: [1], min: [0], max: [2] });
+        first.resolve({});
+        await settle();
+        expect(compares()).toHaveLength(2);
+        expect(compares()[1].payload.buckets).toBeGreaterThan(first.payload.buckets);
+        h.loader.dispose();
+    });
+});
+
 describe('live values that may have been lost', () => {
     /** A live chart whose history has answered, with p1 on screen. */
     const ready = async () => {

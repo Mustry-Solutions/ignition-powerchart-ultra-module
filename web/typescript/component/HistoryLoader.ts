@@ -192,6 +192,15 @@ export class HistoryLoader {
     /** The start of the current history read. */
     private queryStart = 0;
 
+    /**
+     * The comparisons changed without the chart (a view's capsules, known once its condition's
+     * data is there, or another part of its axis shown): each is read that is not there yet.
+     */
+    followComparisons(): void {
+        if (!this.queryKey) return;
+        this.compare.follow(this.host.view().chart.end);
+    }
+
     /** Another chart is on screen: series still streaming for the one before are dropped from here on. */
     reset(): void {
         this.resets++;

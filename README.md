@@ -80,9 +80,10 @@ activation, no fee per gateway.
   tick on the range's very start or end (Yesterday's midnights) is labelled on every
   chart, its label drawn inward. A dashboard tile keeps the row with the date: its
   plots get shorter rather than run under the legend.
-- **Zoom and pan**: two toolbar buttons pick what a drag does, box zoom or pan (the one in
-  use is pressed); Shift-drag does the other, a middle-button drag always pans, one finger
-  pans; scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
+- **Zoom and pan**: three toolbar buttons pick what a drag does, box zoom, pan or the range
+  brush (the one in use is pressed); Shift-drag pans with box zoom or the brush and zooms a box
+  with pan, a middle-button drag always pans, one finger pans (unless the range brush is picked);
+  scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
   down to scale it around the point you grabbed, Shift-drag it to move it, and
   double-click it to go back to auto-range.
 - **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
@@ -91,6 +92,34 @@ activation, no fee per gateway.
   trace's time is written in full in its badge on the time axis ("Fri 27 Nov 2026 21:32:18");
   a time inside a box (a bar's period, a comparison's time) in one short form
   ("Fri 27 Nov 21:00").
+- **Range brush**: with the brush tool, a drag across the plot marks a span and the chart keeps
+  its range. A table under the chart gives every visible pen's statistics over the span, in the
+  legend's words with the pen's unit and number format, and a row under the pen for each
+  comparison: by default **Min**, **Max**, **Avg** (weighted by time), **Delta** (Last minus
+  First), **First** and **Last**; its **Columns** menu adds **Median**, **Std dev**, **LCL**,
+  **UCL** and **Sum** (of the values stored in the span: their median, standard deviation as of a
+  sample, mean minus and plus three standard deviations, and total) or takes any away. The pick
+  goes with the chart, in its link and saved chart; the view's `brushColumns` prop sets the
+  default. The table takes at most about a third of the component's height and scrolls beyond
+  that; drag the border between the chart and the table (or focus it and use the arrow keys)
+  for another height, kept for that chart in this browser, and double-click it (or press Enter
+  on it) to go back.
+  Up to six brushes, numbered in the order drawn, each a group in the table with
+  **Zoom to** and ×, and **Clear all**; × on a brush's number on the chart removes it too. From
+  the keyboard, with the brush picked, Enter on the plot marks a start and Enter again the end.
+  The numbers come from the data the chart holds: of a pen read as aggregated slices, Min and Max
+  are the slices' own minimum and maximum, Avg weighs the slices' averages and Median is the
+  slices' averages' median, and the table says so ("≈ From averages of 1 minute with their min
+  and max: zoom in for raw values"); Sum, Std dev, LCL and UCL are left empty there with why (a
+  total of averages is no total of the values, and averages hide the spread within each slice). Bad quality
+  and gaps are left out of every number, and the row says for how long; uncertain values count
+  and the row says so. A step lane gives its state at each edge and how often it changed, a pen
+  shown as bars per period says to hover a bar. A brush keeps its times while you pan, zoom or go
+  Live; one outside the data the chart holds says so, with **Show it**, and one only partly inside
+  it gives the numbers of that part and says so. Brushes are a reading,
+  like pinned traces: they travel in the address, a link and a saved chart, never mark it
+  Changed, and show on every chart of a sync group. A phone picks the brush in the **⋯** menu; a brush's statistics then take the
+  legend's place, one brush at a time with ‹ ›. A clean display has no brush.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding. Unset, a
   boolean's True is a deep teal and False grey on every chart, whatever the pen's
@@ -155,7 +184,7 @@ activation, no fee per gateway.
 - **URL state**: the whole chart is in the link (after `#pcu=`), so an unsaved
   chart can be shared too.
 - **Synchronised charts**: charts with the same `syncGroup` share their time:
-  hover, x-traces, zoom, pan, Go to now and Live (see *Synchronised charts*).
+  hover, x-traces, range brushes, zoom, pan, Go to now and Live (see *Synchronised charts*).
 - **Export** to CSV or Excel: every stored point of the pens on screen over the
   visible range, one column per pen with its name and unit, real timestamps.
   The Excel file has a Chart sheet saying what was exported. The configuration's
@@ -178,8 +207,17 @@ activation, no fee per gateway.
   stored yet: the chart says so and asks the gateway for nothing. The file names
   and calculates its pens as they were when the export started, also when another
   chart is opened while it runs; a switch of the chart's configuration stops it.
-- **Calculated pens**: expressions over other pens (derivative, delta, offset,
-  scale, sum, ...).
+- **Calculated pens and conditions**: from the Pens tab's **+ Add…**, an expression in
+  Ignition's expression language over other pens, with trend functions of its own
+  (`derivative`, `delta`, `previous`, `movingAvg`). Its inputs have names it calls them by
+  (`{Flow}`), dragged or clicked into the expression and renamed there too; a hidden input is
+  still read. A **condition** is an expression that is true or false: its periods (capsules)
+  are a thin lane above the plots with a light shade over them, periods shorter than a minimum
+  left out and gaps shorter than a bridge joined.
+- **Chain View and Capsule Time**: a condition's capsules shown on their own. Chain View puts them
+  end to end, each cut between them a grey band that says how long it is; Capsule Time lays them
+  over each other from their start, each in a colour of its own (which you can change). Both from the condition's row in the
+  Pens tab or the View menu, with the capsules to show (the last 3 to 20, or those ticked).
 - **Period comparison**: the same pens a day, week or year earlier, or from
   earlier starts you give (View > Compare with > Other times…, or the
   `compareTo` prop), up to four at once. Each comparison is the chart's span from
@@ -488,8 +526,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   or opening the chart again. Reading the rows again before answering would only move
   that moment, not close the gap.
 - A copied link carries the chart as shown: its pens (tag paths), range, chart
-  notes and pinned x-traces travel in the link itself (the traces also for a saved
-  chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a
+  notes, pinned x-traces and range brushes travel in the link itself (the traces and brushes
+  also for a saved chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a
   private chart. The recipient's every read is still checked against their own
   access. A link holds only that chart's state, not another chart's on the page.
   A second chart on a saved chart's page (one that does not own the page's path)
@@ -634,7 +672,9 @@ under the pen's, in its dash: the time its value is from ("Fri 27 Nov 13:27") an
 as the desktop's x-trace box says them. The readout takes the legend's room (its rows
 scroll; "2 more readings ↓" and "3 more readings ↑" say how many are below and above
 until they are scrolled to, and a new trace opens at its first reading), so the plot
-keeps its size. Removing the last trace brings the legend back. The toolbar's Plots and View
+keeps its size. Removing the last trace brings the legend back. Range brushes (the **⋯** menu's
+Range brush) take the legend's place the same way, one brush at a time: the newest of a pinned
+trace and a brush is the one shown. The toolbar's Plots and View
 buttons say their word beside the icon.
 
 ## Editors
@@ -642,8 +682,8 @@ buttons say their word beside the icon.
 A pen's settings open from its name in the Pens tab, or from the pencil on its
 legend entry (shown on hover and focus with a mouse, always on a touch screen; Tab
 from a focused legend entry reaches it too; on a phone from the Pens sheet). **Chart settings** is
-at the foot of the View menu. A calculated pen's expression opens from its
-settings (or **+ Calculated pen** in the Tags tab), comparisons from View > Other
+at the foot of the View menu. A calculated pen's or a condition's expression opens from its
+settings (a new one from **+ Add…** in the Pens tab), comparisons from View > Other
 times… or from Chart settings.
 
 - **Where**: on a desktop, a sheet at the left of the chart in the side panel's
@@ -696,6 +736,7 @@ times… or from Chart settings.
 | `hideTagsWithoutHistory` | `null` | Whether this chart's tag browser and search leave out tags that store no history. `true` or `false` overrides the configuration's *Hide tags without history* for this chart, either way, so a view of realtime tags can list them where the configuration hides them. Like the setting it changes only what is listed, not what the chart may read: the browse roots, excluded paths and allowed historians still decide, and a tag on the chart, in a saved chart or a link stays. Any other value (`null`, the default, also a view from before this prop, text such as `"true"`, or a number such as `0` or `1` from an integer binding) follows the configuration. The gateway reads the prop as it reads `configuration`: set it in the view or by a binding or script, as a write from the browser is ignored. A bidirectional binding lets such a write through (it writes the binding's source, which then sets the prop on the gateway), as for `configuration`. A change starts the tag tree again and searches the query typed again. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
 | `cleanNavigation` | `false` | In clean display, enable drag to pan and Alt/Option-scroll to zoom time. Plain scrolling still moves the page. |
+| `brushColumns` | `["min", "max", "avg", "delta", "first", "last"]` | The statistics the range brush table shows in this view (see *Range brush*): any of `min`, `max`, `avg`, `median`, `stddev`, `lcl`, `ucl`, `sum`, `delta`, `first`, `last`, in any order (the table keeps its own). A user's pick in the table's **Columns** menu goes with their chart, in its link and saved chart, and comes first. Empty, or no name it knows: the default. |
 | `liveDelivery` | `batched` | `responsive` sends live samples on changes, grouping bursts to at most ten batches per second. `batched` chooses an interval based on the time range and plot width. |
 | `theme` | `light` | `dark` for the dark theme. Every colour is a `--pcu-*` CSS variable that the component's `style` can set, in either theme (see *Themes and colours*). |
 | `legend` | `true` | In the clean display: show the legend under the plot. |
@@ -1107,6 +1148,9 @@ their time:
 - **Hover**: pointing at one chart shows the trace line and each pen's value at that time on
   every chart of the group that shows that time.
 - **Pinned x-traces**: a click pins a trace on every chart; removing it removes it everywhere.
+- **Range brushes**: a brush drawn on one chart shows on every chart, each with its own table
+  of its own pens; removing one, or Clear all, does so everywhere. A clean dashboard tile shows
+  no brushes and leaves the group's alone.
 - **The range**: a box zoom, wheel zoom, pan, a range picked in the time picker, the arrows
   and zoom out, Back, Reset, Go to now and Live in one chart move them all. The zoom history
   is shared, so Back on any chart undoes the last move of the group.
@@ -1120,7 +1164,7 @@ happens in the browser, so hovering costs the gateway
 nothing; charts on another page or in another tab are not synchronised.
 
 A chart that joins a group later (an embedded view that loads, a chart whose group is set)
-takes on the group's time and traces. The first chart of a group brings its own.
+takes on the group's time, traces and brushes. The first chart of a group brings its own.
 
 **With a Time Range component.** A chart whose `range` follows a Time Range moves its whole
 group whenever that range changes, also when it joins (it takes the traces pinned there). A zoom or pan in the group moves that
@@ -1308,32 +1352,97 @@ A query binding on `data` alone cannot say which range its rows cover, so leave
 `start` and `end` out there; use the script transform above (which returns
 both with the rows) when exports and comparisons must know.
 
-## Calculated pens
+## Calculated pens and conditions
 
-**+ Calculated pen** in the side panel adds a pen computed from others. Pick
-Input A (and B, for a sum or difference), each shown with its whole path, and a
-calculation: the editor shows a worked example of it in your pens' names and
-unit. Or write an expression (**How to write an expression** lists what it
-takes). Pens are referred to in braces by their id
-(`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`). When the pen
-is added, names become the ids of the pens they name then (`{#p1}`), so renaming
-or removing a pen never makes the calculation use another one: a removed input is
-reported. A name two pens share is refused.
+**+ Add…** at the foot of the Pens tab adds a **calculated pen** (a value worked out from
+other pens) or a **condition** (when something is true, as periods). Both open the same
+editor:
 
-| Expression | Result |
+- **Inputs**: the chart's pens the expression uses, each with the name it calls it by in
+  braces (`{Flow}`; a tag pen is named by the end of its path, made longer while two would
+  share a name). Rename one and the expression follows. Drag an input, or a pen row from the
+  Pens tab, into the expression where it goes, or click it to put it in at the cursor. The eye
+  hides an input from the chart; it is still read for the calculation. A pen that uses the one
+  being edited (also through others) cannot be its input. At most 20 inputs.
+- **Expression**: Ignition's expression language, as far as it fits a trend, with **Start
+  from** examples and the **Functions** reference in the editor. Under it, what it gives over
+  the chart's data now: the last value and how many points, or for a condition how many periods
+  and how much of the range it is true. A calculated pen's unit follows its inputs' (kept
+  through sums and differences, a rate per hour gets `/h`) until you type one.
+- A condition has a **minimum duration** (shorter periods are left out) and **gaps under …
+  bridged** (periods apart by less are one).
+
+Expressions are worked out in the browser, on the data on screen and on the raw data of an
+export. Series are combined at every timestamp of any of them, each holding its last value.
+
+### Expressions
+
+| Writes | Means |
 |---|---|
-| `derivative({p1})` | Change per second; `derivative({p1}, 3600)` per hour |
-| `delta({p1})` | Change since the previous point |
-| `offset({p1}, -2.5)`, `scale({p1}, 1000)` | Shifted or scaled |
-| `sum({p1}, {p2})`, `avg(...)`, `min(...)`, `max(...)` | Combined at every timestamp of any input, each holding its last value |
-| `({p1} - {p2}) / {p2} * 100` | Any arithmetic with `+ - * / ^`, `abs()` |
+| `{Flow}` | An input, by its name |
+| `+ - * / % ^` | Add, subtract, multiply, divide, remainder, power; `+` joins text |
+| `= != < <= > >=` | Compare (`==` and `<>` read as `=` and `!=`); text compares as written, in its letters |
+| `&& \|\| !` | And, or, not |
+| `"text"`, `true`, `false`, `null` | Text in double or single quotes, true and false, no value |
 
-Calculated pens are evaluated in the browser, on the data on screen and on the
-raw data of an export.
+Ignition's functions: `if(c, then, else)`, `abs`, `round(x[, decimals])`, `floor`, `ceil`,
+`sqrt`, `pow`, `log`, `log10`, `exp`, `min(a, b, ...)`, `max(a, b, ...)`,
+`coalesce(a, b, ...)` and `isNull(x)`, as Ignition has them. Trend functions, which Ignition
+has no equivalent of:
+
+| Function | Result |
+|---|---|
+| `derivative({Level})` | Change per second; `derivative({Level}, 3600)` per hour |
+| `delta({Counter})` | Change since the previous point |
+| `previous({Status})` | The value at the previous point, so `{Status} != previous({Status})` marks each change |
+| `movingAvg({Flow}, 600)` | The average of the points over the last 600 seconds |
+
+Over aggregated data (a long range) each point is a slice's average, and each slice's lowest
+and highest value go through the expression too where it keeps their order: a calculated pen
+gets a min/max band, and a condition knows whether a slice is wholly true, wholly false or holds
+an edge (put in its middle). The editor and the pen's tooltip then say **from aggregated data,
+zoom in for raw**. A chart saved before inputs had names keeps its expressions: their
+`offset(x, k)`, `scale(x, k)`, `sum(...)` and `avg(...)` still read as `x + k`, `x * k` and
+the sum or average of their arguments.
+
+### Conditions
+
+A condition is drawn as a thin lane above the plots, a block for each period it is true, with a
+light shade of its colour over every plot behind it. Its row in the Pens tab says how many
+periods the range holds (the last one still open on a live chart, growing as values come), and
+its legend entry and x-trace say whether it is true. Exported, a condition is a column of 1
+(true) and 0 (false) at the real times it changes.
+
+### Chain View and Capsule Time
+
+Both show only a condition's periods, and are turned on from the condition's row in the Pens
+tab (**⛓ Chain View**, **⧉ Capsule Time**) or the View menu, which lists them once the chart
+has a condition: **Capsule Time: …** under **Compare with**, and **Chain View: …** under
+**Time** beside **Continuous**. The view that is on is a chip beside View; its **✕** ends it.
+Under the condition's row the Pens tab lists its periods with their start and duration: show
+the last 3, 5, 10 or 20, or tick those you want (at most 20). A period already true when the
+range starts is left out of both views, since its real start is not in the range.
+
+- **Chain View**: the periods end to end, the time between them cut out. Each cut is a narrow
+  grey band that says how much it left out ("2 h 27 min cut"), each period's start is labelled
+  with its date and time, and the ticks inside a period are its own times. The x-trace, notes,
+  alarms and range brushes keep their real times; zoom and pan work along the chain. Each
+  period is read on its own, sized to its share of the chain, so a zoom reads raw data sooner.
+- **Capsule Time**: the periods laid over each other from their start, along a time axis that
+  counts from it ("+1 h"). Each period is a solid line in a colour of its own, the same on every
+  pen: the newest in the pen's own colour, the older ones in distinct colours. A swatch beside
+  each period in the Pens tab changes its colour (**↺** gives back its default), and the chosen
+  colours go with the chart. The condition's lane is left out, since every period starts at the
+  same place. The legend's head lists the older periods by their start, as it lists comparisons. Picking a period
+  comparison (a day, a week, other times) ends it, and the regular comparisons are not drawn in
+  either view.
+
+The view, its condition and the periods picked are part of the chart's state: its link and its
+saved chart open on the same view. An export always has the real timestamps.
 
 ## URL state
 
-The chart (pens, range or live span, view options, x-traces, notes) is encoded
+The chart (pens, range or live span, view options, x-traces, range brushes, notes) is encoded
 after `#pcu=` as `<version>.<base64url JSON>`. Several charts on one page each need
 their own `urlKey`: when two have the same, only the first keeps that entry and the other
 stays out of the URL (its state is not kept in links or over a reload, and opening or saving
