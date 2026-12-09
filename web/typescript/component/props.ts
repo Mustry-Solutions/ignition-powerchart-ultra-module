@@ -53,6 +53,20 @@ export interface PowerChartProps {
     range: BoundRange;
     /** The time picker's quick ranges; undefined: the built-in list. */
     quickRanges?: QuickRange[];
+    theme: Theme;
+}
+
+/** The colours a component is drawn in: the light or the dark set of its `--pcu-*` custom properties. */
+export type Theme = 'light' | 'dark';
+
+/** A theme prop as a theme: anything but `dark` is light. */
+export function readTheme(tree: PropertyTree): Theme {
+    return tree.readString('theme', 'light') === 'dark' ? 'dark' : 'light';
+}
+
+/** The classes of a component's root (`.pcu` and, dark, `.pcu--dark`; powerchart.scss). */
+export function themeClasses(theme: Theme, ...more: string[]): string[] {
+    return ['pcu', ...(theme === 'dark' ? ['pcu--dark'] : []), ...more];
 }
 
 function plain(x: unknown): unknown {
@@ -133,7 +147,8 @@ function readAll(tree: PropertyTree): PowerChartProps {
         liveDelivery: tree.readString('liveDelivery', 'batched') === 'responsive' ? 'responsive' : 'batched',
         legend: tree.readBoolean('legend', true),
         range: rangeOf(plain(tree.read('range', {}))),
-        quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined)))
+        quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined))),
+        theme: readTheme(tree)
     };
 }
 

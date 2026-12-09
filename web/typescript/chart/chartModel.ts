@@ -8,6 +8,7 @@ import { AxisLayout } from './axes';
 import { arrange, AutoStacked, Geometry, TILE_MIN_PLOT } from './layout';
 import { laneHead, LaneMeasure } from './legend';
 import { PenLabel } from './names';
+import { Ink } from './ink';
 import { AlarmEvent, buildOption, RenderPen } from './options';
 import { ChartState, Note } from './state';
 
@@ -32,6 +33,8 @@ export interface ChartModelInput {
     label(id: string): PenLabel;
     /** Text widths for a lane's header. */
     measure: LaneMeasure;
+    /** The colours it is drawn with; the light theme's when not given. */
+    ink?: Ink;
 }
 
 export interface ChartModel {
@@ -64,7 +67,8 @@ export function chartModel(input: ChartModelInput): ChartModel {
         // (Drawn up to the time the data was read, the same cutoff the readings use, not the
         // clock at drawing: else "last read" moved whenever anything redrew.)
         pens: headed, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, now, input.readAt ?? Infinity),
-        tz: input.tz, now, live: chart.live, markers: chart.markers, band: chart.band, notes: input.notes, alarms: input.alarms
+        tz: input.tz, now, live: chart.live, markers: chart.markers, band: chart.band, notes: input.notes, alarms: input.alarms,
+        ...(input.ink ? { ink: input.ink } : {})
     });
     return { option, layout, geometry: g, ...(autoStacked ? { autoStacked } : {}) };
 }

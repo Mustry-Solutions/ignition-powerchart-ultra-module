@@ -205,6 +205,15 @@ export function compareColor(hex: string, index: number): string {
 }
 
 /**
+ * A comparison's shade of the secondary ink, as the page's styles have it (its key in the legend's
+ * head and in Other times...), lighter towards the raised ground as compareColor makes a pen's.
+ */
+export function compareInkCss(index: number): string {
+    const f = COMPARE_LIGHTEN[Math.min(index, COMPARE_LIGHTEN.length - 1)];
+    return `color-mix(in srgb, var(--pcu-ink-2) ${Math.round((1 - f) * 100)}%, var(--pcu-raised))`;
+}
+
+/**
  * Where a step lane's strips go (fractions of its height, top to bottom): the states now,
  * then one strip per comparison. Null when the comparisons' strips would be thinner than
  * 3 px: then the earlier states are read in the x-trace only.

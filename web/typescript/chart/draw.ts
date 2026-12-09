@@ -1,6 +1,6 @@
 /**
  * What every series of the chart's option is drawn with: emphasis and fading when a pen is pointed
- * at, the ink colours, a colour with opacity, and a custom series' item. Pure.
+ * at, a colour with opacity, and a custom series' item (the colours themselves: ink.ts). Pure.
  */
 
 /**
@@ -11,9 +11,6 @@ export const EMPHASIS = { focus: 'series', blurScope: 'global' } as const;
 
 /** A series faded while another is pointed at. */
 export const BLUR = { lineStyle: { opacity: 0.18 }, itemStyle: { opacity: 0.18 }, areaStyle: { opacity: 0.05 } };
-
-export const INK = { primary: '#0b0b0b', secondary: '#52514e', muted: '#8a8984', grid: '#e6e5e0', surface: '#fcfcfb' };
-
 
 /** A #rrggbb colour with opacity a. */
 export function alpha(hex: string, a: number): string {

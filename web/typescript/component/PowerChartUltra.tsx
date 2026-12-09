@@ -20,6 +20,7 @@ import { Address, linkRefused, Navigation } from './Address';
 import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
 import { chartModel } from '../chart/chartModel';
+import { InkFollower } from '../chart/ink';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
@@ -52,7 +53,7 @@ import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
 import { ChartOutput } from './ChartOutput';
 import { download, ExportCancelled, exportChart, ExportTooLarge, NothingStored } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
-import { inDesigner, PowerChartProps, readProps } from './props';
+import { inDesigner, PowerChartProps, readProps, themeClasses } from './props';
 import { BoundRow, SidePanel, Tab } from './SidePanel';
 import { TagListing, TagNode } from './TagTreeLoader';
 import { noteFixed, noteRows, PenRow, penRows } from '../chart/penRows';
@@ -293,6 +294,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.addEventListener('pagehide', this.onPageHide);
         this.address.claim();
         void this.configLink.start();
+        this.inkFollower.start();
     }
 
     /** Bound pen ids seen so far: one that appears later and is marked visible joins the chart. */
@@ -356,6 +358,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (el === this.area) return;
         this.areaObserver?.disconnect();
         this.area = el;
+        this.inkFollower.check();
         if (!el || typeof ResizeObserver === 'undefined') return;
         const read = () => {
             const root = el.closest('[data-testid="pcu-root"]') as HTMLElement | null;
@@ -408,6 +411,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     componentWillUnmount(): void {
         this.mounted = false;
+        this.inkFollower.stop();
         window.removeEventListener('focus', this.onWindowFocus);
         this.sync.leave();
         this.address.release();
@@ -431,6 +435,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private propsBefore: PowerChartProps | null = null;
 
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
+        this.inkFollower.check();
         this.watchSignIn();
         this.applyFocusIntent();
         this.announceAutoStack();
@@ -1923,18 +1928,26 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (The pens as drawn are part of the key, by content: their limits, read again from a tag, and
         // their data, bars per period too, change without any other input changing.)
         const key = [chart, data, this.compareData(), this.state.size.w, this.state.size.h, this.state.alarms, notes,
-            this.state.tagInfo, this.props.props.boundPens, this.tz, this.state.loaded, this.props.props.display];
+            this.state.tagInfo, this.props.props.boundPens, this.tz, this.state.loaded, this.props.props.display, this.inkFollower.ink];
         if (key.every((k, i) => k === this.optionCache.key[i]) && sameRenderPens(pens, this.optionCache.pens)) {
             return this.optionCache;
         }
         const model = chartModel({
             chart, pens, width: this.state.size.w, height: this.state.size.h, tile: this.props.props.display === 'clean', notes,
             alarms: this.state.alarms, readAt: this.state.loaded?.asOf, tz: this.tz, now: Date.now(), label: (id) => this.labelOf(id),
-            measure: this.measureLane
+            measure: this.measureLane, ink: this.inkFollower.ink
         });
         this.optionCache = { key, pens, ...model };
         return this.optionCache;
     }
+
+    /**
+     * The colours the canvas is drawn with: the component's `--pcu-*` properties as its theme, style,
+     * style classes and the page's stylesheets set them (chart/ink.ts); drawn again only when one changed.
+     */
+    private inkFollower = new InkFollower(() => this.area?.closest('.pcu') as HTMLElement | null, () => {
+        if (this.mounted) this.forceUpdate();
+    });
 
     /** A step lane header's text widths: its key and its label (bold), 10 px. */
     private measureLane = { text: textMeasurer('10px sans-serif'), bold: textMeasurer('600 10px sans-serif') };
@@ -2129,7 +2142,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     render() {
         const p = this.props.props;
         const s = this.state;
-        const emit = this.props.emit({ classes: ['pcu'] });
+        const emit = this.props.emit({ classes: themeClasses(p.theme) });
         if (s.phase === 'failed') {
             return (
                 <div {...emit} data-testid="pcu-root">

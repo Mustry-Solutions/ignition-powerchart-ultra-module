@@ -24,6 +24,14 @@
       "title": "Timescale trend",
       "viewPath": "Timescale"
     },
+    "/dark": {
+      "title": "Dark",
+      "viewPath": "Dark"
+    },
+    "/dark/:chartId": {
+      "title": "Dark trend",
+      "viewPath": "Dark"
+    },
     "/dashboard": {
       "title": "Dashboard",
       "viewPath": "Dashboard"
@@ -83,6 +91,10 @@
     "/longtext": {
       "title": "Long text values",
       "viewPath": "LongText"
+    },
+    "/themed": {
+      "title": "Colours from the style",
+      "viewPath": "Themed"
     },
     "/late/:chartId": {
       "title": "Late chartId",

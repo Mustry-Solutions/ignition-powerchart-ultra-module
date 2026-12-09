@@ -52,6 +52,15 @@
             "description": "While the range follows the clock: how often start and end are written again, in seconds (1 to 3,600).",
             "default": 10
         },
+        "theme": {
+            "type": "string",
+            "enum": [
+                "light",
+                "dark"
+            ],
+            "description": "Colours: light or dark. Each colour is a --pcu-* CSS variable (see the README, Themes and colours) that the component's style, a style class or a theme stylesheet can set, for either theme. To follow the session's Perspective theme, bind it to an expression such as if(indexOf({session.props.theme}, \"dark\") >= 0, \"dark\", \"light\").",
+            "default": "light"
+        },
         "start": {
             "type": "number",
             "description": "Written by the component: start of the range, epoch milliseconds."

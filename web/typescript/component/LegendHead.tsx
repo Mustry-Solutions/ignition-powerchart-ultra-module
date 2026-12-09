@@ -5,9 +5,9 @@
  * out what they show and hands it in, with what a click does.
  */
 import * as React from 'react';
-import { COMPARE_DASHES, compareColor, Comparison } from '../chart/compare';
+import { COMPARE_DASHES, compareInkCss, Comparison } from '../chart/compare';
 import { formatShort } from '../chart/format';
-import { AlarmEvent, alarmColor } from '../chart/options';
+import { AlarmEvent, alarmCss } from '../chart/options';
 import { Swatch } from './Legend';
 import { plural } from './SidePanel';
 import { CompareError } from '../chart/legend';
@@ -23,7 +23,7 @@ export interface CompareFocus {
 }
 
 function CompareSwatch(props: { c: Comparison }) {
-    return <Swatch pen={{ color: compareColor('#52514e', props.c.index), dash: 'solid', style: 'line' }}
+    return <Swatch pen={{ color: compareInkCss(props.c.index), dash: 'solid', style: 'line' }}
         compareDash={COMPARE_DASHES[props.c.index % COMPARE_DASHES.length]} />;
 }
 
@@ -79,7 +79,7 @@ export function AlarmList(props: { alarms: AlarmEvent[]; penOf(a: AlarmEvent): s
                             title="Show this period on the chart"
                             onClick={() => show(a)}
                             onKeyDown={(e) => { if (e.key === 'Enter') show(a); }}>
-                            <td className="pcu-alarmlist__name"><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
+                            <td className="pcu-alarmlist__name"><span className="pcu-alarmlist__dot" style={{ background: alarmCss(a.priorityLevel) }} />{a.label || a.name}</td>
                             <td className="pcu-alarmlist__pen">{props.penOf(a)}</td>
                             <td className="pcu-alarmlist__prio">{a.priority}</td>
                             <td className="pcu-alarmlist__from">{formatShort(a.active, props.tz, 'date')}</td>

@@ -2,6 +2,7 @@ import * as React from 'react';
 import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
 import { withStateColor } from '../chart/discrete';
 import { EditorBox } from '../chart/editor';
+import { themedCss } from '../chart/ink';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
 import { AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
@@ -74,7 +75,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
         const head = (
             <div className="pcu-pened__who" data-testid="pcu-pen-editor-who">
                 {lane
-                    ? <span className="pcu-pened__swatch" style={{ background: stateStripes(r.states!.map((s) => s.color)) }} aria-hidden="true" />
+                    ? <span className="pcu-pened__swatch" style={{ background: stateStripes(r.states!.map((s) => themedCss(s.color))) }} aria-hidden="true" />
                     : <span className="pcu-pened__swatch" style={{ background: r.pen.color }} aria-hidden="true" />}
                 <span className="pcu-pened__text">
                     <span className="pcu-pened__name" data-testid="pcu-pen-editor-name">{r.name}{r.unit && <span className="pcu-tree__unit"> {r.unit}</span>}</span>

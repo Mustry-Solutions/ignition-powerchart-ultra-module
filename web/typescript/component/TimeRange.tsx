@@ -11,7 +11,7 @@ import { followsProps, FromTo, newSourceId, PickerTime, pickerZone, RangeSource,
     timeKey } from '../chart/sync';
 import { inTime } from '../chart/timeModel';
 import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange, valueText } from '../chart/timeRange';
-import { inDesigner } from './props';
+import { inDesigner, readTheme, Theme, themeClasses } from './props';
 import { TimePicker } from './TimePicker';
 
 export const TIME_RANGE_TYPE = 'mustrysolutions.powerchartultra.timerange';
@@ -27,6 +27,7 @@ export interface TimeRangeProps {
     refreshSeconds: number;
     /** The picker's quick ranges; undefined: the built-in list. */
     quickRanges?: QuickRange[];
+    theme: Theme;
 }
 
 export interface RangeValue {
@@ -56,7 +57,8 @@ function readTimeRangeProps(tree: PropertyTree): TimeRangeProps {
         timeZone: tree.readString('timeZone', '') ?? '',
         maxRangeDays: num(tree.read('maxRangeDays', 366), 366, 1, 36600),
         refreshSeconds: num(tree.read('refreshSeconds', 10), 10, 1, 3600),
-        quickRanges: parseQuickRanges(plainOf(tree.read('quickRanges', undefined)))
+        quickRanges: parseQuickRanges(plainOf(tree.read('quickRanges', undefined))),
+        theme: readTheme(tree)
     };
 }
 
@@ -237,7 +239,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     render() {
         const s = this.state;
         return (
-            <div {...this.props.emit({ classes: ['pcu', 'pcu-timerange'] })} data-testid="pcu-timerange">
+            <div {...this.props.emit({ classes: themeClasses(this.props.props.theme, 'pcu-timerange') })} data-testid="pcu-timerange">
                 <TimePicker start={s.start} end={s.end} live={s.live} expr={s.expr} tz={this.tz} exprTz={this.zone()} maxRange={this.maxRange}
                     ranges={this.props.props.quickRanges}
                     spanLock={s.spanLock} onApply={this.apply} onShift={this.shift} onZoomOut={this.zoomOut} onLive={this.live}

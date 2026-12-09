@@ -87,6 +87,7 @@ export default defineConfig({
 						{ label: 'Views and pages', slug: 'integrate/views-and-pages' },
 						{ label: 'Bound pens', slug: 'integrate/bound-pens' },
 						{ label: 'Dashboards', slug: 'integrate/dashboards' },
+						{ label: 'Themes and colours', slug: 'integrate/themes' },
 						{ label: 'Synchronised charts', slug: 'integrate/sync' },
 						{ label: 'Several charts on a page', slug: 'integrate/several-charts' },
 						{ label: 'Historians, gaps and quality', slug: 'admin/historians' },

@@ -35,34 +35,43 @@ def button(name, text, action, visible_expr):
             "events": {"component": {"onActionPerformed": {"type": action, "scope": "C", "config": {}}}}}
 
 
-def link(name, text, url):
+def link(name, text, url, dark=False):
+    style = {"fontSize": "13px", "marginLeft": "12px"}
+    if dark:
+        style["color"] = "#a9cbf7"
     return {"type": "ia.navigation.link", "version": 0, "meta": {"name": name},
-            "props": {"text": text, "url": url, "style": {"fontSize": "13px", "marginLeft": "12px"}},
-            "position": {"shrink": 0}}
+            "props": {"text": text, "url": url, "style": style}, "position": {"shrink": 0}}
 
 
-def header(title):
+# The header's colours on a light page and, beside a chart with theme "dark", on a dark one.
+LIGHT = {"surface": "#fcfcfb", "raised": "#ffffff", "line": "#e0dfd9", "ink": "#0b0b0b", "ink2": "#52514e"}
+DARK = {"surface": "#1a1a19", "raised": "#232322", "line": "#3b3a37", "ink": "#ececea", "ink2": "#a6a59f"}
+
+
+def header(title, dark=False):
     user_expr = ("if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName},"
                  " 'Not signed in')")
+    c = DARK if dark else LIGHT
     # Wraps on a phone: the links go to a second line instead of off the screen.
     return {"type": "ia.container.flex", "version": 0, "meta": {"name": "header"},
             "position": {"shrink": 0, "basis": "auto"},
             "props": {"direction": "row", "alignItems": "center", "wrap": "wrap",
-                      "style": {"padding": "6px 12px", "borderBottom": "1px solid #e0dfd9", "gap": "4px 12px",
-                                "backgroundColor": "#ffffff", "minHeight": "44px"}},
+                      "style": {"padding": "6px 12px", "borderBottom": "1px solid " + c["line"], "gap": "4px 12px",
+                                "backgroundColor": c["raised"], "minHeight": "44px"}},
             "children": [
-                label("title", title, style={"fontSize": "16px", "fontWeight": "600"}),
-                link("trends", "Trends", "/trends"),
-                link("overview", "Overview", "/overview"),
-                link("restricted", "Restricted", "/restricted"),
-                link("timescale", "Timescale", "/timescale"),
-                link("dashboard", "Dashboard", "/dashboard"),
-                link("batches", "Batches", "/batches"),
-                link("sync", "Synchronised", "/sync"),
+                label("title", title, style=dict({"fontSize": "16px", "fontWeight": "600"}, **({"color": c["ink"]} if dark else {}))),
+                link("trends", "Trends", "/trends", dark),
+                link("overview", "Overview", "/overview", dark),
+                link("restricted", "Restricted", "/restricted", dark),
+                link("timescale", "Timescale", "/timescale", dark),
+                link("dashboard", "Dashboard", "/dashboard", dark),
+                link("batches", "Batches", "/batches", dark),
+                link("sync", "Synchronised", "/sync", dark),
+                link("dark", "Dark", "/dark", dark),
                 {"type": "ia.container.flex", "version": 0, "meta": {"name": "spacer"}, "position": {"grow": 1},
                  "props": {}},
                 label("user", binding={"type": "expr", "config": {"expression": user_expr}},
-                      style={"fontSize": "12px", "color": "#52514e"}),
+                      style={"fontSize": "12px", "color": c["ink2"]}),
                 button("signIn", "Sign in", "login", "!{session.props.auth.authenticated}"),
                 button("signOut", "Sign out", "logout", "{session.props.auth.authenticated}"),
             ]}
@@ -383,13 +392,58 @@ def long_text_page():
     return view("PowerChart Ultra: long text values", c)
 
 
-def view(title, chart_component, params=None):
+def view(title, chart_component, params=None, dark=False):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
             "props": {"defaultSize": {"width": 1280, "height": 760}},
             "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
-                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
-                     "children": [header(title), chart_component]}}
+                     "props": {"direction": "column",
+                               "style": {"backgroundColor": (DARK if dark else LIGHT)["surface"]}},
+                     "children": [header(title, dark), chart_component]}}
+
+
+# The chart's theme bound to the session's: dark under any of Perspective's dark themes.
+SESSION_THEME = 'if(indexOf({session.props.theme}, "dark") >= 0, "dark", "light")'
+
+
+def dark_page():
+    """The trend page in the dark theme, on a dark page: the tank level with its limits,
+    temperature, flow and two step lanes, and the lab values bound as on /trends. The chart's
+    theme is bound to the session's (SESSION_THEME, as the README shows), and the page switches
+    the session to Perspective's dark theme while it is open."""
+    c = chart({
+        "configuration": "default",
+        "chartUrl": "/dark/{chartId}",
+        "newChartUrl": "/dark",
+        "initial": {"pens": [{"path": "[default]PowerChartDemo/Tank/Level", "limits": {"draw": "both"}},
+                             {"path": "[default]PowerChartDemo/Line1/Temperature"},
+                             {"path": "[default]PowerChartDemo/Line1/Flow"},
+                             {"path": "[default]PowerChartDemo/Line1/PumpRunning"},
+                             {"path": "[default]PowerChartDemo/Line1/Mode"}],
+                    "span": "1d", "live": True, "stacked": False},
+        "quickRanges": TREND_RANGES,
+        "boundPens": [], "annotations": [],
+    }, bound=True)
+    c["propConfig"]["props.theme"] = {"binding": {"type": "expr", "config": {"expression": SESSION_THEME}}}
+    v = view("PowerChart Ultra: dark theme", c, {"chartId": ""}, dark=True)
+    v["root"]["events"] = {"system": {
+        "onStartup": {"type": "script", "scope": "G", "config": {"script": "\tself.session.props.theme = 'dark'"}},
+        "onShutdown": {"type": "script", "scope": "G", "config": {"script": "\tself.session.props.theme = 'light'"}}}}
+    return v
+
+
+def themed_page():
+    """Colours set in the component's style: a dark chart whose grid and accent come from its
+    style, and a Time Range in the dark theme."""
+    c = chart({"configuration": "default", "theme": "dark", "chartUrl": "", "newChartUrl": "", "urlState": False,
+               "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"}], "span": "1h", "live": True,
+                           "stacked": False},
+               "style": {"--pcu-grid": "#ff00ff", "--pcu-accent": "#00a050"}}, chart_id=False)
+    picker = {"type": "mustrysolutions.powerchartultra.timerange", "version": 0, "meta": {"name": "TimeRange"},
+              "position": {"shrink": 0, "basis": "44px"}, "props": {"theme": "dark", "from": "now-1h", "to": "now"}}
+    return view("PowerChart Ultra: colours from the style", {
+        "type": "ia.container.flex", "version": 0, "meta": {"name": "body"}, "position": {"grow": 1, "basis": "400px"},
+        "props": {"direction": "column"}, "children": [picker, c]}, dark=True)
 
 
 def config_button(name, config):
@@ -491,6 +545,7 @@ views = {
                              {"path": "[default]PowerChartTimescale/Tank/Level"}],
                     "span": "1d", "live": True, "stacked": False},
     }), {"chartId": ""}),
+    "Dark": dark_page(),
     "Dashboard": dashboard(),
     "Batches": view("PowerChart Ultra: compared with earlier batches", batches_chart()),
     "Restricted": view("PowerChart Ultra: restricted configuration", chart({
@@ -503,7 +558,7 @@ views = {
     "Sync": sync_page(),
     "SyncTile": sync_tile_view(),
     "TwoCharts": two_charts_page(),
-    # (Limited to LongText: views only the e2e suite uses, left out of the release's sample ZIP by
+    # (Limited to Themed: views only the e2e suite uses, left out of the release's sample ZIP by
     # ops/sample-zip.py, which names them.)
     "Limited": limited_page(),
     "OwnRange": own_range_page(),
@@ -512,6 +567,7 @@ views = {
     "Pair": pair_page(),
     "Late": late_page(),
     "LongText": long_text_page(),
+    "Themed": themed_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -538,6 +594,8 @@ pages = {"pages": {
     "/restricted": {"title": "Restricted", "viewPath": "Restricted"},
     "/timescale": {"title": "Timescale", "viewPath": "Timescale"},
     "/timescale/:chartId": {"title": "Timescale trend", "viewPath": "Timescale"},
+    "/dark": {"title": "Dark", "viewPath": "Dark"},
+    "/dark/:chartId": {"title": "Dark trend", "viewPath": "Dark"},
     "/dashboard": {"title": "Dashboard", "viewPath": "Dashboard"},
     "/overview": {"title": "Overview", "viewPath": "Overview"},
     "/batches": {"title": "Batches", "viewPath": "Batches"},
@@ -553,6 +611,7 @@ pages = {"pages": {
     "/pair/:chartId": {"title": "Two charts, two keys", "viewPath": "Pair"},
     "/late": {"title": "Late chartId", "viewPath": "Late"},
     "/longtext": {"title": "Long text values", "viewPath": "LongText"},
+    "/themed": {"title": "Colours from the style", "viewPath": "Themed"},
     "/late/:chartId": {"title": "Late chartId", "viewPath": "Late"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)

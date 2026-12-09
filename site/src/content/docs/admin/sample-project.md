@@ -19,6 +19,7 @@ in the repository. Copy its **Trends** view into your own project to start.
 | `/dashboard` | A Time Range component above five clean dashboard tiles. |
 | `/batches` | Comparisons with the starts of earlier batches, from the `compareTo` prop. |
 | `/sync` | Synchronised charts and an embedded tile in one sync group, under a Time Range. |
+| `/dark` | The trend page in the dark theme: its `theme` is bound to the session's, and the page switches the session to Perspective's dark theme while it is open. |
 | `/twocharts` | Two charts with the same `urlKey`, to show what happens. |
 | `/pair` | Two editable charts, each with its own `urlKey`, on one saved chart's page. |
 | `/pinned` | A dashboard tile beside a saved chart's page. |

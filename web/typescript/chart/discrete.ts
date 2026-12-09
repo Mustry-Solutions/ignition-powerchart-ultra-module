@@ -4,6 +4,7 @@
  */
 import { BAD, GAP, PenData, Value } from './series';
 import { formatValue, stateName } from './format';
+import { FALSE_COLOR } from './ink';
 import { MAX_STATE_COLORS, MAX_STATE_KEY } from './state';
 
 export interface Segment {
@@ -63,7 +64,8 @@ export function distinctStates(d: PenData): Value[] {
 
 /** A boolean's colours when none are set: true a deep teal, false a quiet grey, on every chart alike. */
 export const TRUE_COLOR = '#1f7a8c';
-export const FALSE_COLOR = '#c8c7c1';
+/** (Drawn in the theme's grey for off, `--pcu-state-off`: ink.themed.) */
+export { FALSE_COLOR };
 
 /**
  * Colour of a state, the same whatever range is shown and whatever the pen's place on the chart:

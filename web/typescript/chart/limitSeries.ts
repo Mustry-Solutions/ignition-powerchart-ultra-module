@@ -2,9 +2,10 @@
  * A pen's limits on its plot: the lines, bands and labels of its levels, and the shading where its
  * line is beyond one. Pure.
  */
-import { EMPHASIS, group, INK } from './draw';
+import { alpha, EMPHASIS, group } from './draw';
+import { fadeOf, Ink, LIGHT_INK } from './ink';
 import {
-    EXCURSION_STITCH, LIMIT_DASH, LIMIT_EXCURSION_FILL, LIMIT_EXCURSION_HALO, LIMIT_FILL, LIMIT_INK, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, Limit,
+    EXCURSION_STITCH, LIMIT_DASH, limitExcursionFill, limitExcursionHalo, limitFill, limitInk, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, Limit,
     formatLimit, LimitExcursion, ResolvedLimits
 } from './limits';
 import type { RenderPen } from './options';
@@ -88,10 +89,12 @@ export function limitDrawing(pen: RenderPen, lim: ResolvedLimits, axis: { min: n
  * in `pcuLimits`, for checks that cannot read the canvas.
  */
 export function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: number; plot: number }, yi: number,
-    start: number): Record<string, unknown>[] {
-    const fade = { style: { opacity: 0.18 } };
-    const rich = { s: { fill: pen.color, fontSize: 10 }, p: { fill: INK.secondary, fontSize: 10 },
-        n: { fill: INK.primary, fontSize: 10, fontWeight: 600 }, c: { fill: INK.secondary, fontSize: 10, fontStyle: 'italic' } };
+    start: number, ink: Ink = LIGHT_INK): Record<string, unknown>[] {
+    const fade = { style: { opacity: fadeOf(ink) } };
+    const rich = { s: { fill: pen.color, fontSize: 10 }, p: { fill: ink.secondary, fontSize: 10 },
+        n: { fill: ink.primary, fontSize: 10, fontWeight: 600 }, c: { fill: ink.secondary, fontSize: 10, fontStyle: 'italic' } };
+    const fills = limitFill(ink);
+    const lines = limitInk(ink);
     const base = {
         type: 'custom', xAxisIndex: axis.plot, yAxisIndex: yi, data: [[start, axis.min]], encode: { x: 0, y: 1 },
         silent: true, animation: false, emphasis: EMPHASIS, clip: false
@@ -107,14 +110,14 @@ export function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number
             const y = (v: number) => api.coord([start, v])[1];
             const children: any[] = d.bands.map((b) => ({
                 type: 'rect', shape: { x: cs.x, y: y(b.to), width: cs.width, height: Math.max(0, y(b.from) - y(b.to)) },
-                style: { fill: LIMIT_FILL[b.level] }, emphasis: { style: { fill: LIMIT_FILL[b.level] } }, blur: fade
+                style: { fill: fills[b.level] }, emphasis: { style: { fill: fills[b.level] } }, blur: fade
             }));
             for (const l of d.lines) {
                 const heavy = l.level === 'hihi' || l.level === 'lolo';
                 // (On the half pixel, so a 1 px line is crisp. HiHi and LoLo dash-dotted and heavier: never
                 // read as a pen's line, an orange one included, nor as Hi and Lo.)
                 const at = Math.round(y(l.value)) + 0.5;
-                const style = { stroke: LIMIT_INK[l.level], lineWidth: heavy ? 2 : 1, lineDash: heavy ? LIMIT_DASH.outer : LIMIT_DASH.inner, fill: null };
+                const style = { stroke: lines[l.level], lineWidth: heavy ? 2 : 1, lineDash: heavy ? LIMIT_DASH.outer : LIMIT_DASH.inner, fill: null };
                 // (Its pen pointed at: the limit keeps its colour, it does not light up.)
                 children.push({ type: 'line', shape: { x1: cs.x, y1: at, x2: cs.x + cs.width, y2: at }, style, emphasis: { style }, blur: fade });
             }
@@ -133,8 +136,8 @@ export function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number
                 d.labels.filter((l) => l.top !== undefined).map((l) => ({
                     type: 'text', x: cs.x + 3, y: cs.y + l.top!,
                     // (A light chip, so a label reads over the lines, bands and the trend under it.)
-                    style: { text: l.texts.join(' · '), rich, fill: INK.secondary, fontSize: 10, verticalAlign: 'top',
-                        backgroundColor: 'rgba(255,255,255,0.92)', borderColor: 'rgba(11,11,11,0.14)', borderWidth: 1,
+                    style: { text: l.texts.join(' · '), rich, fill: ink.secondary, fontSize: 10, verticalAlign: 'top',
+                        backgroundColor: alpha(ink.raised, 0.92), borderColor: alpha(ink.primary, 0.14), borderWidth: 1,
                         padding: [1, 4, 1, 4], borderRadius: 3 },
                     blur: fade
                 }))
@@ -149,17 +152,19 @@ export function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number
  * shade of its limit's colour, and a halo along the line there, under the line (a custom series, so
  * they fade with the pen).
  */
-export function excursionSeries(pen: RenderPen, shapes: LimitExcursion[], axis: { plot: number; min: number }, yi: number, start: number):
-    Record<string, unknown>[] {
+export function excursionSeries(pen: RenderPen, shapes: LimitExcursion[], axis: { plot: number; min: number }, yi: number, start: number,
+    ink: Ink = LIGHT_INK): Record<string, unknown>[] {
     const blur = { style: { opacity: 0.18 } };
-    // (The line beyond a limit stitched in white over the pen's own line: it reads as broken there in
+    const fills = limitExcursionFill(ink);
+    const halos = limitExcursionHalo(ink);
+    // (The line beyond a limit stitched in the plot's ground over the pen's own line: it reads as broken there in
     // any pen colour, at any plot height, also where the shade beside it is a sliver.)
     const stitch = {
         id: `excursionstitch:${pen.id}`, name: `${pen.name} beyond its limits, stitched`, type: 'custom', xAxisIndex: axis.plot, yAxisIndex: yi,
         data: [[start, axis.min]], encode: { x: 0, y: 1 }, silent: true, animation: false, emphasis: EMPHASIS, clip: true, z: 3,
         tooltip: { show: false },
         renderItem: (_params: any, api: any) => group(shapes.map((x) => {
-            const style = { fill: null, stroke: 'rgba(255,255,255,0.95)', lineWidth: 1.2, lineDash: EXCURSION_STITCH, lineCap: 'butt' };
+            const style = { fill: null, stroke: alpha(ink.raised, 0.95), lineWidth: 1.2, lineDash: EXCURSION_STITCH, lineCap: 'butt' };
             return { type: 'polyline', shape: { points: x.points.slice(1, -1).map((pt) => api.coord(pt)) }, style, emphasis: { style }, blur, z2: 10 };
         }))
     };
@@ -171,9 +176,9 @@ export function excursionSeries(pen: RenderPen, shapes: LimitExcursion[], axis: 
         pcuExcursions: shapes.length,
         renderItem: (_params: any, api: any) => group(shapes.flatMap((x) => {
             const at = x.points.map((pt) => api.coord(pt));
-            const fill = { fill: LIMIT_EXCURSION_FILL[x.level], stroke: null };
+            const fill = { fill: fills[x.level], stroke: null };
             // (And a halo along the line itself, so it reads thicker there: a small excursion has little shade.)
-            const halo = { fill: null, stroke: LIMIT_EXCURSION_HALO[x.level], lineWidth: 5, lineJoin: 'round', lineCap: 'round' };
+            const halo = { fill: null, stroke: halos[x.level], lineWidth: 5, lineJoin: 'round', lineCap: 'round' };
             return [
                 { type: 'polygon', shape: { points: at }, style: fill, emphasis: { style: fill }, blur },
                 { type: 'polyline', shape: { points: at.slice(1, -1) }, style: halo, emphasis: { style: halo }, blur }
