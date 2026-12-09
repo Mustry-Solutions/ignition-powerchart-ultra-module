@@ -22,6 +22,17 @@ describe('spanStats', () => {
         expect(s.max).toBe(10);
     });
 
+    test('Chain View\'s cuts are no time: neither held through nor missing', () => {
+        // (Two capsules, 0 to 10 min at 10 and 12 to 22 min at 20, the cut between them 10 to 12 min.)
+        const d: PenData = { ...raw([T0, T0 + 10 * M, T0 + 11 * M, T0 + 12 * M, T0 + 22 * M], [10, 10, null, 20, 20], [192, 192, GAP, 192, 192]),
+            drawnOnly: [T0 + 10 * M, T0 + 22 * M] };
+        const s = spanStats(d, T0, T0 + 22 * M, { ...step, cuts: [{ x0: T0 + 10 * M, x1: T0 + 12 * M }] });
+        expect(s.span).toBe(20 * M);
+        expect(s.missing).toBe(0);
+        if (s.kind !== 'numeric') throw new Error(s.kind);
+        expect(s.avg).toBe(15);
+    });
+
     test('a linear line: the values at the edges read off the line, its time-weighted average and its extremes', () => {
         // 0 at 08:00 rising to 10 at 08:10, then 10 held to 08:20.
         const d = raw([T0, T0 + 10 * M, T0 + 20 * M], [0, 10, 10]);
@@ -73,7 +84,6 @@ describe('spanStats', () => {
         expect(s.avg).toBeCloseTo(3);
         expect(s.missing).toBe(20 * M);
         expect(s.bad).toBe(true);
-        expect(s.gap).toBe(true);
         expect(s.uncertain).toBe(true);
         expect(s.points).toBe(4);
     });

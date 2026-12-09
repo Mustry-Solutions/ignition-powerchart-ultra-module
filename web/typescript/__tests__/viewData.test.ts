@@ -5,7 +5,7 @@ import { PenData } from '../chart/series';
 import { ChartView, MAX_CAPSULE_COLORS, PALETTE } from '../chart/state';
 import {
     brushTimes, capsuleColorRows, capsuleKey, chosenColor, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens,
-    viewPlan, viewTraces, withCapsuleColor, NO_ZOOM_BACK, popZoom, pushZoom, viewAxisKey
+    viewBrushReal, viewPlan, viewTraces, withCapsuleColor, NO_ZOOM_BACK, popZoom, pushZoom, viewAxisKey
 } from '../chart/viewData';
 import { CAPSULE_COLORS } from '../chart/compare';
 import { MAX_PICKED } from '../chart/conditions';
@@ -113,6 +113,9 @@ describe('the pens as a view draws them', () => {
         expect(d.t).toEqual([0, 10, 17.5, 20, 30]);
         expect(d.v).toEqual([1, 1, null, 2, 2]);
         expect(joinParts([{ data: undefined, end: 1 }])).toBeUndefined();
+        expect(d.heldUntil).toBeUndefined();
+        // (A later part without data yet: the line ends with the last part that has some.)
+        expect(joinParts([{ data: a, end: 15 }, { data: undefined, end: 30 }])!.heldUntil).toBe(15);
     });
 
     test('Chain View: one line over every capsule, broken at each cut, and no comparison', () => {
@@ -190,22 +193,42 @@ describe('the pens as a view draws them', () => {
 
     test('a chosen colour is found again while its start moves within what it is known to, or after a finer read; set and reset by one key', () => {
         const rough = { start: T0 + 600_000.5, end: T0 + 2 * H, rough: 900_000 };
-        expect(chosenColor({ [String(T0)]: '#123456' }, [rough], 0)).toBe('#123456');
-        expect(chosenColor({ [String(T0)]: '#123456' }, [{ start: T0 + 1000, end: T0 + H }], 0)).toBeUndefined();
+        expect(chosenColor({ [String(T0)]: '#123456' }, [rough], rough)).toBe('#123456');
+        const plain = { start: T0 + 1000, end: T0 + H };
+        expect(chosenColor({ [String(T0)]: '#123456' }, [plain], plain)).toBeUndefined();
         // (A finer read moved its start past that: still its own while after the capsule before it.)
         const before = { start: T0 - 3 * H, end: T0 - H };
         const fine = { start: T0 + 42_000, end: T0 + 2 * H };
-        expect(chosenColor({ [String(T0 + 30_000)]: '#123456' }, [before, fine], 1)).toBe('#123456');
-        expect(chosenColor({ [String(T0 - 2 * H)]: '#123456' }, [before, fine], 1)).toBeUndefined();
+        expect(chosenColor({ [String(T0 + 30_000)]: '#123456' }, [before, fine], fine)).toBe('#123456');
+        expect(chosenColor({ [String(T0 - 2 * H)]: '#123456' }, [before, fine], fine)).toBeUndefined();
+        // (The capsule before is one the view may pick, ticked or not: an unticked one keeps its colour.)
+        const b = { start: T0 + 3 * H, end: T0 + 4 * H };
+        const c = { start: T0 + 5 * H, end: T0 + 6 * H };
+        expect(chosenColor({ [String(b.start)]: '#123456' }, [before, fine, b, c], c)).toBeUndefined();
         // (Set under its start in whole ms, an older key of it replaced; null takes it away.)
-        const set = withCapsuleColor({ [String(T0)]: '#123456', '5': '#000000' }, [rough], 0, '#abcdef')!;
+        const set = withCapsuleColor({ [String(T0)]: '#123456', '5': '#000000' }, [rough], rough, '#abcdef', [rough])!;
         expect(set).toEqual({ '5': '#000000', [String(Math.round(rough.start))]: '#abcdef' });
-        expect(withCapsuleColor(set, [rough], 0, null)).toEqual({ '5': '#000000' });
-        expect(withCapsuleColor({ [String(T0)]: '#123456' }, caps, 0, null)).toBeUndefined();
+        expect(withCapsuleColor(set, [rough], rough, null, [rough])).toEqual({ '5': '#000000' });
+        expect(withCapsuleColor({ [String(T0)]: '#123456' }, caps, caps[0], null, caps)).toBeUndefined();
         // (Past what a chart keeps, only those of the capsules shown.)
         const many: Record<string, string> = {};
         for (let i = 0; i < MAX_CAPSULE_COLORS; i++) many[String(i)] = '#111111';
-        expect(Object.keys(withCapsuleColor(many, caps, 1, '#222222')!)).toEqual([String(T0 + 5 * H)]);
+        expect(Object.keys(withCapsuleColor(many, caps, caps[1], '#222222', caps)!)).toEqual([String(T0 + 5 * H)]);
+    });
+
+    test('a capsule true since before the range is in neither view: its start moves with a live range', () => {
+        const cut = [{ start: T0 - H, end: T0, before: true as const }, ...caps];
+        expect(viewPlan(since, cut, NOW, 1000, 'UTC')!.caps).toEqual(viewPlan(since, caps, NOW, 1000, 'UTC')!.caps);
+        expect(viewPlan(since, [cut[0]], NOW, 1000, 'UTC')).toBeNull();
+    });
+
+    test('a brush the view does not show is said by its own times; in Capsule Time its length is its one capsule\'s', () => {
+        const plan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
+        const own = { start: T0 - 5 * H, end: T0 - 4 * H };
+        expect(viewBrushReal(plan, { start: plan.scale.min - 2, end: plan.scale.min - 1 }, own)).toEqual({ brush: own, ms: H, hidden: true });
+        const r = viewBrushReal(plan, { start: plan.scale.min, end: plan.scale.min + 600_000 }, undefined)!;
+        expect(r.ms).toBe(600_000);
+        expect(r.brush.end - r.brush.start).toBe(600_000);
     });
 
     test('a plot width that changes moves no capsule along Chain View\'s x, so their reads stay', () => {

@@ -8,8 +8,8 @@ import { AxisLayout, dragAxis, newPlotRefusal, placePen, withAxisScale, zoomAxis
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
 import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
 import { unitOf as exprUnit } from '../chart/expr';
-import { DEFAULT_PICK } from '../chart/conditions';
-import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
+import { DEFAULT_PICK, viewable } from '../chart/conditions';
+import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
 import { scaleTicks, scaleTimeText, timeNear } from '../chart/timeScale';
 import {
     compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
@@ -1624,8 +1624,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const next = clampWindow(plan.scale, { x0, x1 });
         if (zoom) {
             const now = Date.now();
-            this.zoomBack = pushZoom(this.zoomBack, viewAxisKey(plan), this.state.viewWindow, next, zoom === 'wheel' && now - this.wheelAt < 600);
-            if (zoom === 'wheel') this.wheelAt = now;
+            const was = this.state.viewWindow;
+            this.zoomBack = pushZoom(this.zoomBack, viewAxisKey(plan), was, next, zoom === 'wheel' && now - this.wheelAt < 600);
+            // (A notch that changes nothing starts no turn of the wheel: the next one is a zoom of its own.)
+            const moved = was?.x0 !== next?.x0 || was?.x1 !== next?.x1;
+            if (zoom === 'wheel' && moved) this.wheelAt = now;
         }
         this.setState({ viewWindow: next });
     }
@@ -1915,8 +1918,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Zooms to a brush with a tenth of its length on each side, so its edges show (and its data is read). */
     private onShowBrush = (index: number) => {
         // (In a view, the brush as it is laid on the view's axis.)
-        const b = this.shownChart().brushes?.[index];
-        if (!b || b.end <= b.start) return;
+        const plan = this.viewPlan();
+        const b = this.shownChart(plan).brushes?.[index];
+        // (One the view does not show has no place on its axis to zoom to.)
+        if (!b || b.end <= b.start || (plan && b.end <= plan.scale.min)) return;
         const m = Math.max(1000, (b.end - b.start) / 10);
         this.onBoxZoom(b.start - m, b.end + m);
     };
@@ -1926,9 +1931,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * chart holds (penRows says which are aggregated and how), with their comparisons.
      */
     private brushGroups(pens: RenderPen[], rows: PenRow[]) {
-        const chart = this.shownChart();
-        // (To the second: a brush reaching beyond now is worked out again once a second, not on every hover frame.)
-        const now = Math.floor(Date.now() / 1000) * 1000;
+        const plan = this.viewPlan();
+        const chart = this.shownChart(plan);
+        // (To the second: a brush reaching beyond now is worked out again once a second, not on every
+        // hover frame. A view's x is no clock time: its lines end where their values are known.)
+        const now = plan ? plan.scale.max : Math.floor(Date.now() / 1000) * 1000;
         const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
             const row = rows.find((r) => r.pen.id === x.id);
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
@@ -1937,15 +1944,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
         // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)
-        const plan = this.viewPlan();
-        const real = plan ? (b: { start: number; end: number }) => {
-            const t = brushTimes(plan.scale, b.start, b.end);
-            const ms = plan.scale.segments.reduce((n, g) => n + Math.max(0, Math.min(b.end, g.x0 + g.end - g.start) - Math.max(b.start, g.x0)), 0);
-            return t ? { brush: t, ms } : null;
-        } : undefined;
+        const real = plan ? (b: { start: number; end: number }, index: number) => viewBrushReal(plan, b, this.state.chart.brushes?.[index]) : undefined;
         const held = plan ? { start: plan.scale.min, end: plan.scale.max } : heldSpan(this.state.loaded, chart, now);
         return brushGroups({ brushes: chart.brushes ?? [], columns: shownColumns(chart.brushColumns, this.props.props.brushColumns), pens: list, held, now,
-            tz: this.tz, ref: plan ? this.state.chart.end : chart.start, real });
+            tz: this.tz, ref: plan ? this.state.chart.end : chart.start, real, ...(plan ? { cuts: plan.scale.cuts } : {}) });
     }
 
     private canNote(): boolean {
@@ -2005,9 +2007,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onCapsuleColor = (start: number, color: string | null) => {
         const c = this.state.chart;
         const plan = this.viewPlan();
-        const k = plan ? plan.caps.findIndex((x) => x.start === start) : -1;
-        if (!plan || k < 0) return;
-        this.setState({ chart: { ...c, capsuleColors: withCapsuleColor(c.capsuleColors, plan.caps, k, color) } });
+        const cap = plan?.caps.find((x) => x.start === start);
+        if (!plan || !cap) return;
+        this.setState({ chart: { ...c, capsuleColors: withCapsuleColor(c.capsuleColors, plan.among, cap, color, plan.caps) } });
     };
 
     private onRemoveTrace = (t: number) => {
@@ -2705,7 +2707,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onRevealTag={(path) => this.revealPen(real.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
                             onRevealBound={(id) => this.revealPen(real.pens.find((x) => x.kind === 'bound' && x.ref === id))}
                             onAddDerived={(penKind) => this.setState({ dialog: { kind: 'calc', penKind, editId: null, gen: this.gens.shown } })}
-                            view={real.view ?? null} viewCapsules={real.view ? this.penData()[real.view.cond]?.capsules ?? [] : undefined}
+                            view={real.view ?? null} viewCapsules={real.view ? viewable(this.penData()[real.view.cond]?.capsules ?? []) : undefined}
                             onView={this.onView} onPick={(pick) => real.view && this.setState({ chart: { ...real, view: { ...real.view, pick } } })}
                             capsuleColors={this.viewPlan() ? capsuleColorRows(this.viewPlan()!, real.capsuleColors) : undefined} onCapsuleColor={this.onCapsuleColor}
                             penColors={real.pens.filter((x) => x.kind !== 'cond' && x.visible).map((x) => x.color)}

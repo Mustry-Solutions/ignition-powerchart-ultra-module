@@ -244,7 +244,8 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                     // (One true since before the range starts there: the value before it is held from
                     // when it was stored, which says nothing of when the period began. One true past
                     // the range's end ends there: the row after it is outside the range.)
-                    .map((c) => (c.start < from || c.end > until ? { ...c, start: Math.max(c.start, from), end: Math.min(c.end, until) } : c));
+                    .map((c) => (c.start < from || c.end > until
+                        ? { ...c, start: Math.max(c.start, from), end: Math.min(c.end, until), ...(c.start < from ? { before: true as const } : {}) } : c));
                 const steps = capsuleSteps(capsules, data.t.length ? data.t[0] : until);
                 result[id] = { data: Number.isFinite(cut) ? { ...steps, heldUntil: cut } : steps, capsules };
                 made += steps.t.length;

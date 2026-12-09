@@ -6,7 +6,7 @@
  * alarms, traces and brushes are then laid on the scale (timeScale.ts), so the canvas, the axis and
  * the x-trace work in x as they work in time. Pure.
  */
-import { Capsule, pickedCapsules } from './conditions';
+import { Capsule, pickedCapsules, viewable } from './conditions';
 import { capsuleColor, CompareCurve, Comparison, shiftForward } from './compare';
 import type { AlarmEvent, RenderPen } from './options';
 import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
@@ -22,6 +22,8 @@ export interface ViewPlan {
     view: ChartView;
     scale: TimeScale;
     caps: Capsule[];
+    /** Every capsule it may pick from (`viewable`), oldest first: what a chosen colour is kept against. */
+    among: Capsule[];
     /** One per closed capsule, oldest first: its range along x, the shift its own time is read with, its width. */
     windows: Comparison[];
 }
@@ -42,7 +44,8 @@ export const capsuleKey = (start: number) => `cap:${start}`;
  */
 export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth: number, tz: string,
     shown?: ViewWindow | null, colors?: Record<string, string>): ViewPlan | null {
-    const caps = pickedCapsules(all, view.pick);
+    const among = viewable(all);
+    const caps = pickedCapsules(among, view.pick);
     if (!caps.length) return null;
     const scale = view.mode === 'chain' ? chainScale(caps, now) : sinceScale(caps, now);
     const span = shown ? Math.max(1, shown.x1 - shown.x0) : Math.max(1, scale.max - scale.min);
@@ -59,9 +62,9 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
         const age = view.mode === 'capsule' ? Math.max(0, n - 2 - k) : 0;
         windows.push({ key: capsuleKey(seg.start), shift: x0 - seg.start, label, tag: label, index: age, source: 'capsule',
             range: { start: x0, end: x0 + dur }, width,
-            ...(view.mode === 'capsule' ? { color: capsuleColor(age, chosenColor(colors, caps, k)) } : {}) });
+            ...(view.mode === 'capsule' ? { color: capsuleColor(age, chosenColor(colors, among, caps[k])) } : {}) });
     });
-    return { view, scale, caps, windows };
+    return { view, scale, caps, among, windows };
 }
 
 /**
@@ -79,22 +82,23 @@ export function headWindows(plan: ViewPlan): Comparison[] {
 const colorKey = (start: number) => String(Math.round(start));
 
 /**
- * Whether a colour kept under `key` is the capsule `caps[k]`'s: kept by its start, found again while
- * that start moves within what it is known to (`rough`, an edge read from an aggregated slice), and
- * once a finer read moves it further, any key after the capsule before it ended and before its own end.
+ * Whether a colour kept under `key` is the capsule `cap`'s, one of `among` (every capsule a view may
+ * pick, oldest first): kept by its start, found again while that start moves within what it is
+ * known to (`rough`, an edge read from an aggregated slice), and once a finer read moves it
+ * further, any key after the capsule before it ended and before its own end.
  */
-function keyOf(caps: Capsule[], k: number, key: number): boolean {
-    const c = caps[k];
-    if (Math.abs(key - c.start) <= (c.rough ?? 0) + 1) return true;
-    return k > 0 && key > caps[k - 1].end && key < c.end;
+function keyOf(among: Capsule[], cap: Capsule, key: number): boolean {
+    if (Math.abs(key - cap.start) <= (cap.rough ?? 0) + 1) return true;
+    const k = among.findIndex((c) => c.start === cap.start);
+    return k > 0 && key > among[k - 1].end && key < cap.end;
 }
 
-/** The colour chosen for the capsule `caps[k]`, if any. */
-export function chosenColor(colors: Record<string, string> | undefined, caps: Capsule[], k: number): string | undefined {
+/** The colour chosen for the capsule `cap`, one of `among`, if any. */
+export function chosenColor(colors: Record<string, string> | undefined, among: Capsule[], cap: Capsule): string | undefined {
     if (!colors) return undefined;
-    const exact = colors[colorKey(caps[k].start)];
+    const exact = colors[colorKey(cap.start)];
     if (exact) return exact;
-    const hit = Object.keys(colors).find((x) => keyOf(caps, k, Number(x)));
+    const hit = Object.keys(colors).find((x) => keyOf(among, cap, Number(x)));
     return hit === undefined ? undefined : colors[hit];
 }
 
@@ -112,23 +116,24 @@ export function capsuleColorRows(plan: ViewPlan, colors: Record<string, string> 
             out.set(c.start, { chosen: false, own: true });
             return;
         }
-        const chosen = chosenColor(colors, plan.caps, k);
+        const chosen = chosenColor(colors, plan.among, c);
         out.set(c.start, { color: plan.windows.find((w) => w.key === capsuleKey(c.start))?.color ?? capsuleColor(n - 2 - k, chosen), chosen: !!chosen });
     });
     return out;
 }
 
 /**
- * The chart's capsule colours with the capsule `caps[k]`'s set (`color`) or back to its default
- * (null), any other key it was kept under taken away; past MAX_CAPSULE_COLORS, only those of the
- * capsules `caps` (those shown). Undefined when none is left.
+ * The chart's capsule colours with the capsule `cap`'s set (`color`) or back to its default (null),
+ * any other key it was kept under taken away; past MAX_CAPSULE_COLORS, only those of the capsules
+ * `shown`. `among`: every capsule the view may pick, oldest first. Undefined when none is left.
  */
-export function withCapsuleColor(colors: Record<string, string> | undefined, caps: Capsule[], k: number, color: string | null): Record<string, string> | undefined {
+export function withCapsuleColor(colors: Record<string, string> | undefined, among: Capsule[], cap: Capsule, color: string | null,
+    shown: Capsule[]): Record<string, string> | undefined {
     const out: Record<string, string> = {};
-    for (const [key, v] of Object.entries(colors ?? {})) if (!keyOf(caps, k, Number(key))) out[key] = v;
-    if (color) out[colorKey(caps[k].start)] = color;
+    for (const [key, v] of Object.entries(colors ?? {})) if (!keyOf(among, cap, Number(key))) out[key] = v;
+    if (color) out[colorKey(cap.start)] = color;
     if (Object.keys(out).length > MAX_CAPSULE_COLORS) {
-        for (const key of Object.keys(out)) if (!caps.some((_, j) => keyOf(caps, j, Number(key)))) delete out[key];
+        for (const key of Object.keys(out)) if (!shown.some((c) => keyOf(among, c, Number(key)))) delete out[key];
     }
     return Object.keys(out).length ? out : undefined;
 }
@@ -277,9 +282,13 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
     const gaps = shown.map((p) => p.data!.gapAfter).filter((x): x is number => x !== undefined);
     if (gaps.length) out.gapAfter = Math.max(...gaps);
     if (drawnOnly.length) out.drawnOnly = drawnOnly;
-    // (Only the last part's: the parts before it end at a cut.)
-    const last = shown[shown.length - 1].data!;
-    if (last.heldUntil !== undefined) out.heldUntil = last.heldUntil;
+    // (Only the last part's: the parts before it end at a cut. Parts after it without data yet: its
+    // line ends with it, never held across them.)
+    const lastPart = shown[shown.length - 1];
+    const last = lastPart.data!;
+    const unread = parts.indexOf(lastPart) < parts.length - 1 ? Math.max(lastPart.end, out.t[out.t.length - 1]) : Infinity;
+    const until = Math.min(last.heldUntil ?? Infinity, unread);
+    if (Number.isFinite(until)) out.heldUntil = until;
     return out;
 }
 
@@ -394,6 +403,21 @@ export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Bru
         // (One the view does not show stays in its place in the list, before the axis, so none is drawn for it.)
         return a !== null && e !== null && e > a ? { ...b, start: a, end: e } : { ...b, start: scale.min - 2, end: scale.min - 1 };
     });
+}
+
+/**
+ * A brush of a view's table: the real times it says and the time in capsules it holds (in Capsule
+ * Time its one capsule's, the capsules lying over each other), or `hidden` with its own times
+ * (`own`) when the view does not show it (viewBrushes put it before the axis). Null when neither.
+ */
+export function viewBrushReal(plan: ViewPlan, b: Brush, own: Brush | undefined): { brush: Brush; ms: number; hidden?: true } | null {
+    const { scale } = plan;
+    if (b.end <= scale.min) return own ? { brush: own, ms: own.end - own.start, hidden: true } : null;
+    const t = brushTimes(scale, b.start, b.end);
+    if (!t) return null;
+    const ms = scale.kind === 'since' ? t.end - t.start
+        : scale.segments.reduce((n, g) => n + Math.max(0, Math.min(b.end, segEnd(g)) - Math.max(b.start, g.x0)), 0);
+    return { brush: t, ms };
 }
 
 /** A brush drawn along x as real times: an edge in a cut moves to the capsule on the brush's side. */

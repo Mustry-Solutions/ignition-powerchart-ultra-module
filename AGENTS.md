@@ -543,20 +543,24 @@ Perspective session.
     start), a time to x and back (`toX`, `toTime`, near a cut the edge asked for, `timeNear`,
     `xNear`), its ticks with each capsule's start in full (`scaleTicks`) and the x-trace's time
     (`scaleTimeText`).
-  - `viewData.ts`: what a view reads and draws (`viewPlan`: each closed capsule read as a
+  - `viewData.ts`: what a view reads and draws (`viewPlan`: of the capsules it may show, none true
+    since before the range, `conditions.viewable`, each closed capsule read as a
     comparison of its own, `source: 'capsule'`, with its range along x and its own width; the open
     one the chart's own live data moved onto x), its zoom (`clampWindow`) and Back through its
     zooms on the same axis (`pushZoom`, `popZoom`, `viewAxisKey`), a capsule's part of a pen
     (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
-    past what the pen is known to, that row `drawnOnly` so statistics leave it out), the pens as
+    past what the pen is known to, that row and one held in from before `drawnOnly` so statistics
+    leave them out), the pens as
     drawn (`viewPens`: Chain View one line through the capsules, broken in each cut; Capsule Time the
     newest as the line in each pen's own colour and the older ones as solid curves by age, each capsule
     in its colour on every pen, `compare.capsuleColor`: one chosen in the chart's `capsuleColors` by
-    its start, found again within its `rough`, `chosenColor`, else `CAPSULE_COLORS`, none a pen's; no
+    its start, found again within its `rough` or after the capsule before it, `chosenColor`, else `CAPSULE_COLORS`, none a pen's; no
     condition row, `row: false`), the Pens tab's capsule colours (`capsuleColorRows`,
     `withCapsuleColor`), the legend head's capsules
     (`headWindows`), and notes, alarms, traces and brushes laid on the scale and back
-    (`viewNotes`, `viewAlarms`, `viewTraces`, `viewBrushes`, `brushTimes`).
+    (`viewNotes`, `viewAlarms`, `viewTraces`, `viewBrushes`, `brushTimes`, a brush's real times
+    and length for the brush table, `viewBrushReal`, whose statistics leave Chain View's cuts out,
+    `brushStats.SpanOptions.cuts`).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
     digits below 1, `autoFormat`), the instant a day starts in a zone
     by Java's rule, as the gateway's `Periods` has it (`startOfDay`), a typed time to the

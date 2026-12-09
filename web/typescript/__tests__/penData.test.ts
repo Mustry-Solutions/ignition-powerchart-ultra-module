@@ -280,7 +280,7 @@ describe('the data cache', () => {
         const input = { chart: { pens, start: 0, end: 50 }, facts: facts(), data, barData: {}, coverWanted: 50 };
         expect(cache.penData(input).k1.capsules).toEqual([{ start: 10, end: 20 }, { start: 30, end: 40 }]);
         // (Zoomed in on what is held: only the period there, from where the range starts.)
-        expect(cache.penData({ ...input, chart: { pens, start: 35, end: 50 } }).k1.capsules).toEqual([{ start: 35, end: 40 }]);
+        expect(cache.penData({ ...input, chart: { pens, start: 35, end: 50 } }).k1.capsules).toEqual([{ start: 35, end: 40, before: true }]);
     });
 
     test('a bound pen that falls behind the range, or catches up, is a change', () => {

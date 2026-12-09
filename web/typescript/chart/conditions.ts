@@ -17,6 +17,16 @@ export interface Capsule {
     open?: boolean;
     /** Its start or end came from an aggregated slice: known to within this many milliseconds. */
     rough?: number;
+    /** True since before the chart's range: its start is the range's, not when it began. */
+    before?: true;
+}
+
+/**
+ * The capsules a view lays out: not one true since before the range, whose start is not known
+ * (and moves with a live chart's range, which would move the whole view on every tick).
+ */
+export function viewable(caps: Capsule[]): Capsule[] {
+    return caps.some((c) => c.before) ? caps.filter((c) => !c.before) : caps;
 }
 
 export interface ConditionRules {

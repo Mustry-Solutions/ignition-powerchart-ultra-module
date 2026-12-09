@@ -54,5 +54,6 @@ are not drawn in either view.
 
 While a view is on, the Pens tab lists the condition's periods under its row, newest first, with
 their start and duration. Show **the last 3, 5, 10 or 20**, or tick the ones you want (at most 20).
+A period already true when the chart's range starts is left out: its real start is not in the range.
 
 The view, its condition and the periods picked go with the chart: in its link and its saved chart.

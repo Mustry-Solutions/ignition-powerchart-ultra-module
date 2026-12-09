@@ -72,6 +72,15 @@ export interface SpanOptions {
      * only then are the values kept and sorted. Absent: wanted.
      */
     ofValues?: boolean;
+    /** Chain View's cuts along x: no time, so neither held through nor missing. */
+    cuts?: ReadonlyArray<{ x0: number; x1: number }>;
+}
+
+/** How much of `a` to `b` the cuts take. */
+function cutIn(cuts: SpanOptions['cuts'], a: number, b: number): number {
+    let n = 0;
+    for (const c of cuts ?? []) n += Math.max(0, Math.min(b, c.x1) - Math.max(a, c.x0));
+    return n;
 }
 
 const quality = (d: PenData, i: number) => (d.q ? d.q[i] : GOOD);
@@ -95,7 +104,7 @@ const cache = new WeakMap<PenData, Map<string, SpanStats>>();
  */
 export function spanStats(d: PenData, start: number, end: number, opts: SpanOptions): SpanStats {
     const until = Math.min(end, opts.until ?? Infinity);
-    const key = `${start}|${until}|${opts.linear}|${opts.discrete}|${opts.ofValues !== false}`;
+    const key = `${start}|${until}|${opts.linear}|${opts.discrete}|${opts.ofValues !== false}|${(opts.cuts ?? []).map((c) => c.x0).join()}`;
     let kept = cache.get(d);
     const hit = kept?.get(key);
     if (hit) return hit;
@@ -103,7 +112,8 @@ export function spanStats(d: PenData, start: number, end: number, opts: SpanOpti
     // it is missing, not a shorter span.)
     const held = Math.max(start, Math.min(until, d.heldUntil ?? Infinity));
     const base = compute(d, start, held, opts);
-    const out = held < until ? { ...base, span: Math.max(0, until - start), missing: base.missing + (until - held) } : base;
+    const out = held < until ? { ...base, span: Math.max(0, until - start - cutIn(opts.cuts, start, until)),
+        missing: base.missing + (until - held - cutIn(opts.cuts, held, until)) } : base;
     if (!kept) cache.set(d, (kept = new Map()));
     if (kept.size > 64) kept.clear();
     kept.set(key, out);
@@ -112,7 +122,7 @@ export function spanStats(d: PenData, start: number, end: number, opts: SpanOpti
 
 function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats {
     const n = d.t.length;
-    const span = Math.max(0, b - a);
+    const span = Math.max(0, b - a - cutIn(opts.cuts, a, b));
     const i0 = indexAtOrBefore(d.t, a);
     let points = 0;
     let missing = 0;
@@ -135,7 +145,7 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
     const values: number[] = [];
     let changes = 0;
     let prev: Value | undefined;
-    if (span > 0 && (i0 < 0 || n === 0)) missing += Math.min(n ? d.t[0] : b, b) - a;
+    if (span > 0 && (i0 < 0 || n === 0)) missing += Math.min(n ? d.t[0] : b, b) - a - cutIn(opts.cuts, a, Math.min(n ? d.t[0] : b, b));
     // (A row that only holds the value before it, as a view draws to a capsule's end, is no value stored.)
     const drawnOnly = new Set(d.drawnOnly ?? []);
     for (let k = Math.max(0, i0); k < n && d.t[k] <= b; k++) {
@@ -143,7 +153,7 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
         const next = k + 1 < n ? d.t[k + 1] : Infinity;
         const segA = Math.max(t, a);
         const segB = Math.min(next, b);
-        const len = Math.max(0, segB - segA);
+        const len = Math.max(0, segB - segA - cutIn(opts.cuts, segA, segB));
         const inside = t >= a;
         const q = quality(d, k);
         if (q === GAP) {
@@ -447,7 +457,9 @@ export interface BrushTableInput {
      * A view of a condition's capsules: a span along its axis as the real times it says and the
      * time in capsules it holds (the cuts left out). Absent: the axis is time.
      */
-    real?: (b: Brush) => { brush: Brush; ms: number } | null;
+    real?: (b: Brush, index: number) => { brush: Brush; ms: number; hidden?: true } | null;
+    /** Chain View's cuts along x, which hold no time. */
+    cuts?: ReadonlyArray<{ x0: number; x1: number }>;
 }
 
 const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', median: '', stddev: '', lcl: '', ucl: '', sum: '', delta: '', first: '', last: '' };
@@ -463,12 +475,12 @@ const TIPS = {
 const VALUE_KEYS: StatKey[] = ['median', 'sum', 'stddev', 'lcl', 'ucl'];
 
 function rowOf(id: string, name: string, color: string, d: PenData | undefined, pen: BrushPen, brush: Brush, now: number,
-    aggregated: boolean, compare: boolean, ofValues = true): BrushRow {
+    aggregated: boolean, compare: boolean, ofValues = true, cuts?: SpanOptions['cuts']): BrushRow {
     const reduced = !!d?.reduced;
     const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
     if (pen.bars) return { ...base, cells: EMPTY, message: 'Shown as bars per period: hover a bar for its value', aggregated: false };
     if (!d) return { ...base, cells: EMPTY, message: pen.error ?? 'Not read yet', aggregated: false };
-    const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now, ofValues });
+    const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now, ofValues, cuts });
     if (s.span <= 0) return { ...base, cells: EMPTY, message: compare ? 'No earlier values here yet' : 'Not yet: the brush starts after now',
         aggregated: false };
     const flags: string[] = [];
@@ -521,7 +533,9 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
     const how = (d: PenData, pen: BrushPen) => (d.reduced ? 'changes reduced to two per slice of the chart\'s width'
         : pen.fromAggregated && d.mode !== 'agg' ? 'calculated from aggregated data' : aggregatedWords(d, pen.calculated));
     return brushes.map((brush, index) => {
-        const part = heldPart(brush, held, now);
+        const r = input.real?.(brush, index);
+        // (One the view does not show: said by its own times, without rows.)
+        const part = r?.hidden ? null : heldPart(brush, held, now);
         const rows: BrushRow[] = [];
         const agg = new Set<string>();
         if (part) {
@@ -529,7 +543,7 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
                 const d = pen.data;
                 const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
                 if (aggregated && d) agg.add(how(d, pen));
-                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false, ofValues));
+                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false, ofValues, input.cuts));
                 (pen.compare ?? []).forEach((c, k) => {
                     const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                     if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
@@ -539,8 +553,7 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             }
         }
         const whole = !!part && part.start === brush.start && part.end === brush.end;
-        const r = input.real?.(brush);
-        const rp = part && input.real ? input.real(part) : null;
+        const rp = part && input.real ? input.real(part, index) : null;
         return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !part, rows,
             ...(part && !whole ? { part: brushWords(rp?.brush ?? part, tz, ref) } : {}), aggregated: [...agg].join('; ') };
     });

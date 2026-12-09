@@ -1420,7 +1420,8 @@ tab (**⛓ Chain View**, **⧉ Capsule Time**) or the View menu, which lists the
 has a condition: **Capsule Time: …** under **Compare with**, and **Chain View: …** under
 **Time** beside **Continuous**. The view that is on is a chip beside View; its **✕** ends it.
 Under the condition's row the Pens tab lists its periods with their start and duration: show
-the last 3, 5, 10 or 20, or tick those you want (at most 20).
+the last 3, 5, 10 or 20, or tick those you want (at most 20). A period already true when the
+range starts is left out of both views, since its real start is not in the range.
 
 - **Chain View**: the periods end to end, the time between them cut out. Each cut is a narrow
   grey band that says how much it left out ("2 h 27 min cut"), each period's start is labelled
