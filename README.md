@@ -80,9 +80,10 @@ activation, no fee per gateway.
   tick on the range's very start or end (Yesterday's midnights) is labelled on every
   chart, its label drawn inward. A dashboard tile keeps the row with the date: its
   plots get shorter rather than run under the legend.
-- **Zoom and pan**: two toolbar buttons pick what a drag does, box zoom or pan (the one in
-  use is pressed); Shift-drag does the other, a middle-button drag always pans, one finger
-  pans; scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
+- **Zoom and pan**: three toolbar buttons pick what a drag does, box zoom, pan or the range
+  brush (the one in use is pressed); Shift-drag pans with box zoom or the brush and zooms a box
+  with pan, a middle-button drag always pans, one finger pans (unless the range brush is picked);
+  scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
   down to scale it around the point you grabbed, Shift-drag it to move it, and
   double-click it to go back to auto-range.
 - **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
@@ -91,6 +92,23 @@ activation, no fee per gateway.
   trace's time is written in full in its badge on the time axis ("Fri 27 Nov 2026 21:32:18");
   a time inside a box (a bar's period, a comparison's time) in one short form
   ("Fri 27 Nov 21:00").
+- **Range brush**: with the brush tool, a drag across the plot marks a span and the chart keeps
+  its range. A table under the chart gives every visible pen's **Min**, **Max**, **Avg**
+  (weighted by time), **Delta** (Last minus First), **First** and **Last** over the span, in the
+  legend's words with the pen's unit and number format, and a row under the pen for each
+  comparison. Up to six brushes, numbered in the order drawn, each a group in the table with
+  **Zoom to** and ×, and **Clear all**; × on a brush's number on the chart removes it too. From
+  the keyboard, with the brush picked, Enter on the plot marks a start and Enter again the end.
+  The numbers come from the data the chart holds: of a pen read as aggregated slices, Min and Max
+  are the slices' own minimum and maximum and Avg weighs the slices' averages, and the table says
+  so ("≈ From averages of 1 minute with their min and max: zoom in for raw values"). Bad quality
+  and gaps are left out of every number, and the row says for how long; uncertain values count
+  and the row says so. A step lane gives its state at each edge and how often it changed, a pen
+  shown as bars per period says to hover a bar. A brush keeps its times while you pan, zoom or go
+  Live; one outside the data the chart holds says so, with **Show it**. Brushes are a reading,
+  like pinned traces: they travel in the address, a link and a saved chart, and never mark it
+  Changed. A phone picks the brush in the **⋯** menu; a brush's statistics then take the
+  legend's place, one brush at a time with ‹ ›. A clean display has no brush.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding. Unset, a
   boolean's True is a deep teal and False grey on every chart, whatever the pen's
@@ -488,8 +506,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   or opening the chart again. Reading the rows again before answering would only move
   that moment, not close the gap.
 - A copied link carries the chart as shown: its pens (tag paths), range, chart
-  notes and pinned x-traces travel in the link itself (the traces also for a saved
-  chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a
+  notes, pinned x-traces and range brushes travel in the link itself (the traces and brushes
+  also for a saved chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a
   private chart. The recipient's every read is still checked against their own
   access. A link holds only that chart's state, not another chart's on the page.
   A second chart on a saved chart's page (one that does not own the page's path)
@@ -634,7 +652,9 @@ under the pen's, in its dash: the time its value is from ("Fri 27 Nov 13:27") an
 as the desktop's x-trace box says them. The readout takes the legend's room (its rows
 scroll; "2 more readings ↓" and "3 more readings ↑" say how many are below and above
 until they are scrolled to, and a new trace opens at its first reading), so the plot
-keeps its size. Removing the last trace brings the legend back. The toolbar's Plots and View
+keeps its size. Removing the last trace brings the legend back. Range brushes (the **⋯** menu's
+Range brush) take the legend's place the same way, one brush at a time: the newest of a pinned
+trace and a brush is the one shown. The toolbar's Plots and View
 buttons say their word beside the icon.
 
 ## Editors
@@ -1333,7 +1353,7 @@ raw data of an export.
 
 ## URL state
 
-The chart (pens, range or live span, view options, x-traces, notes) is encoded
+The chart (pens, range or live span, view options, x-traces, range brushes, notes) is encoded
 after `#pcu=` as `<version>.<base64url JSON>`. Several charts on one page each need
 their own `urlKey`: when two have the same, only the first keeps that entry and the other
 stays out of the URL (its state is not kept in links or over a reload, and opening or saving

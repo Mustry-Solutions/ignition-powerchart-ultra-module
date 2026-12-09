@@ -8,7 +8,7 @@ import { AxisLayout, dragAxis, newPlotRefusal, placePen, withAxisScale, zoomAxis
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
-    compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
+    compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     parseCompareTimes, shiftTo
 } from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, validTimeZone } from '../chart/format';
@@ -42,7 +42,9 @@ import {
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
 import { sameInAddress } from '../chart/urlState';
-import { ChartCanvas, NoteFlag } from './ChartCanvas';
+import { ChartCanvas, DragTool, NoteFlag } from './ChartCanvas';
+import { BrushPen, brushGroups, heldSpan, snapBrush, withBrush } from '../chart/brushStats';
+import { BrushReadout, BrushTable } from './BrushTable';
 import { noteFlags } from '../chart/flags';
 import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, Readout } from './Legend';
@@ -164,7 +166,8 @@ interface State {
     size: { w: number; h: number };
     panelOpen: boolean;
     tab: Tab;
-    panMode: boolean;
+    /** What a drag across the plot does: box zoom, pan or the range brush. */
+    dragTool: DragTool;
     noteMode: boolean;
     dialog: Dialog | null;
     dialogBusy: boolean;
@@ -203,6 +206,10 @@ interface State {
     cmpPinned: number | null;
     /** On a phone, the pinned trace the readout shows (else the newest). */
     readoutPin?: number;
+    /** On a phone, the range brush its readout shows (else the newest). */
+    brushPin?: number;
+    /** On a phone with traces and brushes both, which the legend's place shows: the one added last. */
+    phoneShows?: 'trace' | 'brush';
     /** The component's own size and its plot area's (the legend's width and rows follow them). */
     rootSize: { w: number; h: number };
     areaSize: { w: number; h: number };
@@ -244,7 +251,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
             notice: null, toast: null, data: {}, barData: {}, compare: {}, compareBars: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
-            panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
+            panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', dragTool: 'zoom', noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {}, exporting: null,
             hnotes: [], notesError: null, notesTruncated: false, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }, shareRoles: null
@@ -1223,7 +1230,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             : 'It opens this page; another chart on this page keeps this chart\'s urlKey, so the link does not carry this chart.')
             : !s.saved ? 'It opens this chart as it is now, without saving it.'
             : sameInAddress(s.chart, s.saved.state) ? `It opens "${s.saved.title}" for whoever may open it.`
-                : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" with your x-traces pinned.`
+                : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" with your x-traces and range brushes.`
                 : `It opens "${s.saved.title}" with your unsaved changes on top.`;
         try {
             await navigator.clipboard.writeText(link);
@@ -1610,8 +1617,57 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const c = this.state.chart;
         const traces = add || this.state.multiPin ? [...c.traces, t].slice(-10) : [t];
-        this.setState({ chart: { ...c, traces } });
+        this.setState({ chart: { ...c, traces }, phoneShows: 'trace' });
     };
+
+    /** A range brush drawn: its edges on whole steps of the axis (snapBrush), the newest last. */
+    private onBrush = (a: number, b: number) => {
+        const c = this.state.chart;
+        const g = this.optionCache.geometry;
+        const perPx = g ? (c.end - c.start) / Math.max(1, g.plotWidth) : 0;
+        const brushes = withBrush(c.brushes, snapBrush(a, b, perPx));
+        this.setState({ chart: { ...c, brushes }, phoneShows: 'brush', brushPin: brushes.length - 1 });
+    };
+
+    private onRemoveBrush = (index: number) => {
+        const c = this.state.chart;
+        const brushes = (c.brushes ?? []).filter((_, i) => i !== index);
+        const { brushes: _gone, ...rest } = c;
+        void _gone;
+        this.setState((st) => ({ chart: brushes.length ? { ...c, brushes } : rest,
+            brushPin: st.brushPin !== undefined && st.brushPin >= index ? Math.max(0, st.brushPin - 1) : st.brushPin }));
+    };
+
+    private onClearBrushes = () => {
+        const { brushes, ...rest } = this.state.chart;
+        void brushes;
+        this.setState({ chart: rest, brushPin: undefined });
+    };
+
+    /** Zooms to a brush with a tenth of its length on each side, so its edges show (and its data is read). */
+    private onShowBrush = (index: number) => {
+        const b = this.state.chart.brushes?.[index];
+        if (!b) return;
+        const m = Math.max(1000, (b.end - b.start) / 10);
+        this.onBoxZoom(b.start - m, b.end + m);
+    };
+
+    /**
+     * The brush table's groups: the visible pens in the legend's order and words, from the data the
+     * chart holds (penRows says which are aggregated and how), with their comparisons.
+     */
+    private brushGroups(pens: RenderPen[], rows: PenRow[]) {
+        const chart = this.state.chart;
+        const now = Date.now();
+        const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
+            const row = rows.find((r) => r.pen.id === x.id);
+            return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
+                line: x.line, data: x.data, bars: !!x.data?.ends, calculated: !!row?.calculated,
+                fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
+                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: compareColor(x.color, c.index), data: c.data })) };
+        });
+        return brushGroups({ brushes: chart.brushes ?? [], pens: list, held: heldSpan(this.state.loaded, chart, now), now, tz: this.tz, ref: chart.start });
+    }
 
     private canNote(): boolean {
         return !!this.state.user.canNote && !this.props.props.readOnly;
@@ -2194,7 +2250,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const narrow = s.panelOpen && (s.rootSize.w ? s.rootSize.w - p.panel.width < 520 : s.size.w < 520);
         const clean = p.display === 'clean';
         const phone = this.isPhone();
+        const toolbarNarrow = (s.rootSize.w || s.size.w) < 640;
         const labels = this.penLabels();
+        // (Range brushes: their table under the chart, a phone's in the legend's place. None on a clean display.)
+        const groups = !clean && chart.brushes?.length ? this.brushGroups(pens, penRows) : [];
         // (A range prop bound to a Time Range component: the tile follows it, which says the range.)
         const followsRange = Object.keys(p.range ?? {}).length > 0;
         const box = editorBox(s.rootSize.w || s.size.w, p.panel.width);
@@ -2247,15 +2306,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onSettings={() => this.setState({ dialog: { kind: 'settings', gen: this.gens.shown }, dialogError: null })}
                     onNoCompare={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
                     markers={chart.markers} band={chart.band} alarms={chart.alarms} notes={s.showNotes}
-                    alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
+                    alarmsAvailable={!!s.config?.alarms} dragTool={s.dragTool} noteMode={s.noteMode}
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}
                     tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
-                    exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640} medium={(s.rootSize.w || s.size.w) < 1000}
+                    exporting={!!s.exporting} narrow={toolbarNarrow} medium={(s.rootSize.w || s.size.w) < 1000}
                     tight={(s.rootSize.w || s.size.w) < 760}
                     onRange={this.onRange} onShift={this.onShift} onZoomOut={this.onZoomOut} onLive={this.onLiveToggle}
                     onSpanLock={(on) => this.setState({ chart: { ...chart, spanLock: on } })}
-                    onBack={this.onBack} onReset={this.onReset} onPanMode={(on) => this.setState({ panMode: on })}
+                    onBack={this.onBack} onReset={this.onReset} onDragTool={(tool) => this.setState({ dragTool: tool })}
                     onPlots={this.onPlots}
                     onCompare={(c) => this.setState({ chart: { ...chart, compare: c } })}
                     onMarkers={(m: MarkerMode) => this.setState({ chart: { ...chart, markers: m } })}
@@ -2322,6 +2381,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         {s.noteMode && <div className="pcu-notebar" data-testid="pcu-note-hint" role="status">
                             <span>Tap or click the chart where the note goes.</span>
                             <button type="button" className="pcu-btn" data-testid="pcu-note-cancel" onClick={() => this.setState({ noteMode: false })}>Cancel</button></div>}
+                        {/* (A phone's toolbar has no drag tools: while the range brush is picked, a strip says so and ends it.) */}
+                        {!clean && !s.noteMode && s.dragTool === 'brush' && toolbarNarrow && <div className="pcu-notebar" data-testid="pcu-brush-hint" role="status">
+                            <span>Drag across the chart to measure a range.</span>
+                            <button type="button" className="pcu-btn" data-testid="pcu-brush-done" onClick={() => this.setState({ dragTool: 'zoom' })}>Done</button></div>}
                         <div ref={this.setWrap} className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}${s.dropping ? ' pcu-canvas-wrap--drop' : ''}`}
                             onDragOver={(e) => {
                                 if (clean || p.readOnly || !e.dataTransfer.types.includes('application/x-pcu-tag')) return;
@@ -2331,7 +2394,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             }}
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
-                            <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
+                            <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} tool={s.dragTool}
+                                brushes={clean ? undefined : chart.brushes} onBrush={this.onBrush} onRemoveBrush={this.onRemoveBrush}
                                 traces={traces} hover={hover} locked={clean && !p.cleanNavigation} cleanNavigation={clean && p.cleanNavigation} live={chart.live} phone={phone} emphasis={this.emphasis(comparisons) ?? editingPen}
                                 penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
@@ -2374,9 +2438,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             {/* (At the top of the plots: never over the time axis, the trace's time or the legend.) */}
                             {!takeover && toast}
                         </div>
+                        {groups.length > 0 && !phone && (
+                            <BrushTable groups={groups} maxHeight={Math.max(96, Math.round((s.areaSize.h || s.size.h) * 0.4))}
+                                onRemove={this.onRemoveBrush} onClear={this.onClearBrushes} onShow={this.onShowBrush} />
+                        )}
                         {(() => {
-                            // On a phone a pinned trace's values take the legend's place.
+                            // On a phone a pinned trace's values, or a range brush's statistics (the one added
+                            // last), take the legend's place.
                             const readout = phone ? this.renderReadout(pens) : null;
+                            if (phone && groups.length && (!readout || s.phoneShows !== 'trace')) {
+                                const index = Math.min(groups.length - 1, s.brushPin ?? groups.length - 1);
+                                return <BrushReadout groups={groups} index={index} onRemove={this.onRemoveBrush} onClear={this.onClearBrushes}
+                                    onShow={this.onShowBrush}
+                                    height={this.legendH > 0 ? Math.max(140, this.legendH) : Math.round((s.areaSize.h || s.size.h) * 0.42)}
+                                    onStep={(d) => this.setState({ brushPin: (index + d + groups.length) % groups.length })} />;
+                            }
                             if (readout) return readout;
                             const error = clean && s.notice?.kind === 'error' ? s.notice.text : null;
                             // (A tile without its legend still says why its chart is not there: deleted, no access.)

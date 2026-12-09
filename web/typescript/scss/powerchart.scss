@@ -1456,3 +1456,66 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (Rows scrolled out above: the same cue at the top, pointing up.)
 .pcu-readout__more--above { top: 37px; bottom: auto; padding: 0 10px 8px;
     background: linear-gradient(to top, transparent, var(--pcu-surface) 55%); }
+
+// ----- Range brushes: a band over the plots per brush, its number and × at its foot -----
+// (The accent, fainter than a zoom box and with dashed edges: the chart's own shading of days and nights is in the ink.)
+.pcu-brush { position: absolute; pointer-events: none; border-left: 1px dashed var(--pcu-accent); border-right: 1px dashed var(--pcu-accent);
+    background: rgba(42, 120, 214, 0.09); background: color-mix(in srgb, var(--pcu-accent) 9%, transparent); }
+.pcu-brush--drawing { border-style: solid; background: rgba(42, 120, 214, 0.15); background: color-mix(in srgb, var(--pcu-accent) 15%, transparent); }
+.pcu-brush__tag { position: absolute; left: 3px; display: flex; align-items: center; gap: 2px; height: 18px; padding: 0 2px 0 0;
+    border-radius: 4px; background: var(--pcu-accent); color: var(--pcu-on-fill); font-size: 11px; pointer-events: auto; z-index: 2; }
+.pcu-brush__num { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+    border-radius: 4px; background: var(--pcu-accent); color: var(--pcu-on-fill); font-size: 11px; font-weight: 600;
+    font-variant-numeric: tabular-nums; }
+.pcu-brush__close { border: 0; background: transparent; color: var(--pcu-on-fill); cursor: pointer; padding: 0 3px; font-size: 13px; line-height: 1; }
+@media (pointer: coarse) { .pcu-brush__close { position: relative; min-width: 18px; }
+    .pcu-brush__close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); } }
+
+// ----- The range brushes' statistics under the chart: a group per brush, a row per pen -----
+.pcu-brushes { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--pcu-line);
+    background: var(--pcu-surface); font-size: 12px; line-height: 16px; }
+.pcu-brushes__scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.pcu-brushes__table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums;
+    th, td { padding: 3px 8px; text-align: right; white-space: nowrap; font-weight: 400; }
+    thead th { position: sticky; top: 0; z-index: 1; background: var(--pcu-surface); color: var(--pcu-ink-2); font-size: 11px;
+        border-bottom: 1px solid var(--pcu-line); }
+    td { color: var(--pcu-ink); } }
+.pcu-brushes__table th.pcu-brushes__pen { text-align: left; width: 34%; max-width: 0; }
+.pcu-brushes__row:hover { background: var(--pcu-surface-2); }
+.pcu-brushes__title { font-weight: 600; color: var(--pcu-ink); margin-right: 10px; }
+.pcu-brushes__clear, .pcu-brushes__act, .pcu-brushes__link { border: 0; background: transparent; padding: 2px 4px; color: var(--pcu-accent); cursor: pointer;
+    font: inherit; font-size: 11px; border-radius: 4px;
+    &:hover { background: var(--pcu-accent-faint); } }
+.pcu-brushes__group th { text-align: left; padding-top: 6px; background: var(--pcu-surface-2); }
+.pcu-brushes__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pcu-brushes__span { font-weight: 600; color: var(--pcu-ink); overflow: hidden; text-overflow: ellipsis; }
+.pcu-brushes__length { color: var(--pcu-ink-2); }
+.pcu-brushes__head .pcu-brushes__act:first-of-type { margin-left: auto; }
+.pcu-brushes__x { font-size: 14px; color: var(--pcu-ink-2); min-width: 24px; }
+.pcu-brushes__row { border-bottom: 1px solid var(--pcu-surface-2); }
+.pcu-brushes__name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pcu-brushes__swatch { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 2px; }
+.pcu-brushes__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--pcu-ink); }
+.pcu-brushes__unit { flex: 0 0 auto; color: var(--pcu-ink-3); }
+.pcu-brushes__approx { flex: 0 0 auto; color: var(--pcu-ink-2); font-weight: 600; cursor: help; }
+.pcu-brushes__flags { display: block; margin-left: 16px; color: var(--pcu-warning-ink); font-size: 11px; white-space: normal; }
+.pcu-brushes__row--compare { font-size: 11.5px;
+    .pcu-brushes__name { padding-left: 16px; }
+    .pcu-brushes__label, td { color: var(--pcu-ink-2); } }
+.pcu-brushes__table td.pcu-brushes__message { text-align: left; color: var(--pcu-ink-2); white-space: normal; }
+.pcu-brushes__note td { text-align: left; color: var(--pcu-ink-2); font-size: 11px; white-space: normal; }
+
+// ----- A phone's view of the range brushes, in the legend's place: one at a time -----
+.pcu-brushout .pcu-readout__head { gap: 8px; }
+.pcu-brushout__time { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;
+    font-variant-numeric: tabular-nums; }
+.pcu-brushout__length { margin-right: auto; color: var(--pcu-ink-2); }
+.pcu-brushout__row { padding: 6px 10px; border-bottom: 1px solid var(--pcu-surface-2); }
+.pcu-brushout__row--compare { padding-left: 26px; .pcu-brushes__label, dd { color: var(--pcu-ink-2); } }
+.pcu-brushout__stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 10px; margin: 4px 0 0 16px;
+    div { display: flex; justify-content: space-between; gap: 6px; min-width: 0; }
+    dt { color: var(--pcu-ink-2); }
+    dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+.pcu-brushout__message { margin: 4px 0 0 16px; color: var(--pcu-ink-2); }
+.pcu-brushout__note { padding: 6px 10px; color: var(--pcu-ink-2); font-size: 11px; }
+.pcu-brushout__actions { display: flex; align-items: center; gap: 8px; padding: 8px 10px 10px; flex-wrap: wrap; }

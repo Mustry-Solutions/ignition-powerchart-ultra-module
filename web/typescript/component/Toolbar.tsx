@@ -4,6 +4,7 @@ import { COMPARE_LABEL } from '../chart/compare';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS, PlotMode } from '../chart/state';
 import { QuickRange, RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
+import type { DragTool } from './ChartCanvas';
 import { starClass, starFailure, starIcon } from './Star';
 import { starAction, starsText, StarStatus } from '../chart/favourites';
 import { plotChoice } from '../chart/layout';
@@ -54,7 +55,8 @@ export interface ToolbarProps {
     alarms: boolean;
     alarmsAvailable: boolean;
     notes: boolean;
-    panMode: boolean;
+    /** What a drag across the plot does. */
+    dragTool: DragTool;
     noteMode: boolean;
     canNote: boolean;
     noteHint: string;
@@ -87,7 +89,7 @@ export interface ToolbarProps {
     onSpanLock(on: boolean): void;
     onBack(): void;
     onReset(): void;
-    onPanMode(on: boolean): void;
+    onDragTool(tool: DragTool): void;
     onPlots(layout: PlotLayout): void;
     onCompare(c: CompareOffset | null): void;
     /** Opens the dialog of comparisons from other times. */
@@ -144,6 +146,7 @@ const ICON: Record<string, React.ReactElement> = {
     zoom: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1" fill="none" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.4 1.6" /></svg>,
     view: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.3" /></svg>,
     export: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 2v8M4.8 7L8 10.2 11.2 7M2.5 11.5v2h11v-2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>,
+    brush: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="4.5" y="3" width="7" height="10" fill="currentColor" opacity="0.28" /><path d="M4.5 1.8v12.4M11.5 1.8v12.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>,
     pan: <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 1.8v12.4M1.8 8h12.4M8 1.8L6.2 3.6M8 1.8l1.8 1.8M8 14.2l-1.8-1.8M8 14.2l1.8-1.8M1.8 8l1.8-1.8M1.8 8l1.8 1.8M14.2 8l-1.8-1.8M14.2 8l-1.8 1.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
 };
 
@@ -257,6 +260,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             this.item('Export Excel', () => p.onExport('xlsx'), { disabled: p.exporting, testId: 'pcu-export-xlsx' })
         ].filter(Boolean) : [];
         const zoomItems = p.narrow ? [
+            // (No drag tools on a phone's toolbar: a finger pans, unless the range brush is picked here.)
+            this.item('Range brush', () => p.onDragTool(p.dragTool === 'brush' ? 'zoom' : 'brush'), { checked: p.dragTool === 'brush',
+                role: 'menuitemcheckbox', testId: 'pcu-tool-brush', title: 'Drag across the chart to see each pen\'s statistics over that time' }),
             this.item('Back to the previous range', p.onBack, { disabled: !p.canBack, testId: 'pcu-back' }),
             this.item('Zoom out', p.onZoomOut, { disabled: p.spanLock, testId: 'pcu-zoom-out' }),
             this.item('Reset the zoom', p.onReset, { testId: 'pcu-reset' })
@@ -461,11 +467,14 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                     </div>}
                     {/* What a drag on the plot does: one button per tool, the one in use pressed. */}
                     {!p.narrow && <div className="pcu-group pcu-group--tight" role="group" aria-label="Drag tool">
-                        {this.button(ICON.zoom, () => p.onPanMode(false), { active: !p.panMode, icon: true, ariaLabel: 'Box zoom',
+                        {this.button(ICON.zoom, () => p.onDragTool('zoom'), { active: p.dragTool === 'zoom', icon: true, ariaLabel: 'Box zoom',
                             title: 'Box zoom: drag across the plot to zoom in (Shift-drag or a middle-button drag pans)', testId: 'pcu-tool-zoom' })}
-                        {this.button(ICON.pan, () => p.onPanMode(true), { active: p.panMode, icon: true, ariaLabel: 'Pan',
-                            title: 'Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag pans with either tool)',
+                        {this.button(ICON.pan, () => p.onDragTool('pan'), { active: p.dragTool === 'pan', icon: true, ariaLabel: 'Pan',
+                            title: 'Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag pans with any tool)',
                             testId: 'pcu-tool-pan' })}
+                        {this.button(ICON.brush, () => p.onDragTool('brush'), { active: p.dragTool === 'brush', icon: true, ariaLabel: 'Range brush',
+                            title: 'Range brush: drag across the plot to mark a span; a table under the chart gives each pen\'s Min, Max, Avg, Delta, First and Last there (Shift-drag pans)',
+                            testId: 'pcu-tool-brush' })}
                     </div>}
                     <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} exprTz={p.exprTz} maxRange={p.maxRange} spanLock={p.spanLock} limited={p.limited}
                         compact={p.narrow} ranges={p.quickRanges} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}

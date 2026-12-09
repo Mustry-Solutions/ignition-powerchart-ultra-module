@@ -1,0 +1,426 @@
+/**
+ * Range brushes and what the table under the chart says of them: a pen's statistics over a span
+ * (lowest, highest, time-weighted average, the values at its edges and the change between them),
+ * worked out from the data the chart holds, raw or aggregated, never read again for it; whether
+ * the data held reaches over a brush; a brush's edges as a drag puts them; its span in words.
+ * Pure.
+ */
+import { Loaded } from './aggregation';
+import { formatBoxDate, formatValue, wallTime } from './format';
+import { BAD, GAP, GOOD, indexAtOrBefore, PenData, sampleAt, typicalStep, UNCERTAIN, Value } from './series';
+import { Brush, MAX_BRUSHES } from './state';
+import { shortSpan, spanWords } from './timeRange';
+
+/** A numeric pen's statistics over a span (see spanStats). */
+export interface NumericStats {
+    kind: 'numeric';
+    /** The lowest and highest value held in the span: of an aggregated pen, its slices' min and max. */
+    min: number | null;
+    max: number | null;
+    /** The time-weighted average of the line drawn, over the time it has a good value. */
+    avg: number | null;
+    /** The line's value at the span's start and end (else its first and last good value in it). */
+    first: number | null;
+    last: number | null;
+    /** last minus first. */
+    delta: number | null;
+}
+
+/** A step lane's (or a text pen's) state at the span's edges, and how often it changed in it. */
+export interface StateStats {
+    kind: 'states';
+    first: Value;
+    last: Value;
+    changes: number;
+}
+
+/** What spanStats says of a pen over a span. */
+export type SpanStats = (NumericStats | StateStats) & {
+    /** Stored values (or aggregated slices) inside the span, gap points left out. */
+    points: number;
+    /** Time in the span without a good value (bad quality, nothing stored, before the data), ms. */
+    missing: number;
+    /** The span's time the values cover (it ends at the end of the data held, or now), ms. */
+    span: number;
+    bad: boolean;
+    gap: boolean;
+    uncertain: boolean;
+};
+
+export interface SpanOptions {
+    /** The line is drawn straight between values (else each value is held until the next). */
+    linear: boolean;
+    /** A step lane: its states at the edges, no arithmetic on them. */
+    discrete: boolean;
+    /** Nothing is held past this time (now): a span reaching beyond it ends here. */
+    until?: number;
+}
+
+const quality = (d: PenData, i: number) => (d.q ? d.q[i] : GOOD);
+const numberAt = (d: PenData, i: number) => {
+    const v = d.v[i];
+    const q = quality(d, i);
+    return q !== GAP && q !== BAD && typeof v === 'number' && Number.isFinite(v) ? v : null;
+};
+
+const cache = new WeakMap<PenData, Map<string, SpanStats>>();
+
+/**
+ * A pen's statistics over [start, end] from the data the chart holds. A numeric pen: the lowest
+ * and highest value it holds there (the line at the span's edges too, and an aggregated slice's
+ * min and max for each slice inside it), the average of the line as drawn weighted by time (a
+ * linear line between two values by its trapezoid, a held value by its rectangle), the line's
+ * value at each edge and their difference. Bad quality, a gap and time before the data count as
+ * missing, never as a value; uncertain values count and are said. A step lane or a pen of text: its
+ * state at each edge and how often it changed. Data is replaced, never changed, so a result is
+ * kept per data and span.
+ */
+export function spanStats(d: PenData, start: number, end: number, opts: SpanOptions): SpanStats {
+    const until = Math.min(end, opts.until ?? Infinity, d.heldUntil ?? Infinity);
+    const key = `${start}|${until}|${opts.linear}|${opts.discrete}`;
+    let kept = cache.get(d);
+    const hit = kept?.get(key);
+    if (hit) return hit;
+    const out = compute(d, start, until, opts);
+    if (!kept) cache.set(d, (kept = new Map()));
+    if (kept.size > 64) kept.clear();
+    kept.set(key, out);
+    return out;
+}
+
+function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats {
+    const n = d.t.length;
+    const span = Math.max(0, b - a);
+    const i0 = indexAtOrBefore(d.t, a);
+    let points = 0;
+    let missing = 0;
+    let bad = false;
+    let gap = false;
+    let uncertain = false;
+    // (A pen whose values in the span are text is said by its states, as a step lane is.)
+    let text = false;
+    for (let k = Math.max(0, i0); k < n && d.t[k] <= b; k++) if (typeof d.v[k] === 'string') text = true;
+    const states = opts.discrete || text;
+    let min = Infinity;
+    let max = -Infinity;
+    const see = (v: number | null | undefined) => {
+        if (typeof v !== 'number' || !Number.isFinite(v)) return;
+        if (v < min) min = v;
+        if (v > max) max = v;
+    };
+    let integral = 0;
+    let goodTime = 0;
+    let changes = 0;
+    let prev: Value | undefined;
+    if (span > 0 && (i0 < 0 || n === 0)) missing += Math.min(n ? d.t[0] : b, b) - a;
+    for (let k = Math.max(0, i0); k < n && d.t[k] <= b; k++) {
+        const t = d.t[k];
+        const next = k + 1 < n ? d.t[k + 1] : Infinity;
+        const segA = Math.max(t, a);
+        const segB = Math.min(next, b);
+        const len = Math.max(0, segB - segA);
+        const inside = t >= a;
+        const q = quality(d, k);
+        if (q === GAP) {
+            if (inside || len > 0) gap = true;
+            missing += len;
+            continue;
+        }
+        if (inside) points++;
+        const v = d.v[k];
+        if (v === null || q === BAD || (typeof v === 'number' && !Number.isFinite(v))) {
+            if (inside || len > 0) bad = true;
+            missing += len;
+            continue;
+        }
+        if (q === UNCERTAIN && (inside || len > 0)) uncertain = true;
+        if (states) {
+            if (inside && prev !== undefined && prev !== v) changes++;
+            prev = v;
+            goodTime += len;
+            continue;
+        }
+        if (typeof v !== 'number') continue;
+        if (inside) {
+            see(v);
+            see(d.min?.[k]);
+            see(d.max?.[k]);
+        }
+        if (len <= 0) continue;
+        const v2 = k + 1 < n ? numberAt(d, k + 1) : null;
+        const toBad = k + 1 < n && quality(d, k + 1) !== GAP && v2 === null;
+        if (opts.linear && toBad) {
+            // (The line stops at the last good value before a bad one: what follows is that bad
+            // quality, as the band drawn there and an x-trace say.)
+            missing += len;
+            bad = true;
+            continue;
+        }
+        if (opts.linear && v2 !== null && next > t) {
+            const at = (x: number) => v + (v2 - v) * ((x - t) / (next - t));
+            const va = at(segA);
+            const vb = at(segB);
+            see(va);
+            see(vb);
+            integral += ((va + vb) / 2) * len;
+        } else {
+            see(v);
+            integral += v * len;
+        }
+        goodTime += len;
+    }
+    const common = { points, missing, span, bad, gap, uncertain };
+    const edge = (at: number) => {
+        const s = sampleAt(d, at, opts.linear && !states);
+        return s && s.q !== GAP && s.q !== BAD && s.v !== null ? s.v : null;
+    };
+    // (No value at an edge, the line not yet started or in a gap there: the first or last good
+    // value inside the span.)
+    const firstInside = () => {
+        for (let k = Math.max(0, i0); k < n && d.t[k] <= b; k++) {
+            if (d.t[k] >= a && quality(d, k) !== GAP && quality(d, k) !== BAD && d.v[k] !== null) return d.v[k];
+        }
+        return null;
+    };
+    const lastInside = () => {
+        for (let k = indexAtOrBefore(d.t, b); k >= 0 && d.t[k] >= a; k--) {
+            if (quality(d, k) !== GAP && quality(d, k) !== BAD && d.v[k] !== null) return d.v[k];
+        }
+        return null;
+    };
+    const first = span > 0 ? edge(a) ?? firstInside() : null;
+    const last = span > 0 ? edge(b) ?? lastInside() : null;
+    if (states) return { kind: 'states', first, last, changes, ...common };
+    const num = (v: Value) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const f = num(first);
+    const l = num(last);
+    return {
+        kind: 'numeric',
+        min: min <= max ? min : null,
+        max: min <= max ? max : null,
+        avg: goodTime > 0 ? integral / goodTime : min === max ? min : null,
+        first: f,
+        last: l,
+        delta: f !== null && l !== null ? l - f : null,
+        ...common
+    };
+}
+
+/** What the statistics of a pen are worked out from, for the note beside them. */
+export function aggregatedWords(d: PenData, calculated: boolean): string {
+    if (calculated) return 'calculated from aggregated data';
+    const step = typicalStep(d);
+    return Number.isFinite(step) && step > 0
+        ? `from averages of ${spanWords(Math.max(1000, Math.round(step / 1000) * 1000))} with their min and max`
+        : 'from aggregated data';
+}
+
+/**
+ * The time the data held reaches over: what the last history read covered (a live chart's
+ * values since, up to now), else the range on screen.
+ */
+export function heldSpan(loaded: Loaded | null, chart: { start: number; end: number; live: boolean }, now: number): Brush {
+    if (!loaded) return { start: chart.start, end: chart.end };
+    const from = Math.max(loaded.start, loaded.droppedBefore ?? -Infinity);
+    const to = loaded.live && chart.live ? Math.max(now, loaded.end) : Math.max(loaded.end, loaded.coveredUntil ?? -Infinity);
+    return { start: from, end: to };
+}
+
+/**
+ * Whether the data held covers a brush (a second's leeway at each edge), so its statistics are
+ * of the whole brush; a part of it beyond now counts as covered (nothing is stored there yet).
+ */
+export function brushHeld(brush: Brush, held: Brush, now: number): boolean {
+    return brush.start >= held.start - 1000 && Math.min(brush.end, now) <= held.end + 1000;
+}
+
+/** Steps a brush's edges are put on: whole seconds to a quarter hour, the same in every time zone. */
+const STEPS = [1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000];
+
+/**
+ * A brush as a drag from `a` to `b` puts it, `perPx` ms to a pixel: its edges on the largest whole
+ * step within about three pixels (as a person reads them off the axis), never so large that the
+ * brush shrinks to nothing; under a second a pixel, to the millisecond.
+ */
+export function snapBrush(a: number, b: number, perPx: number): Brush {
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    const step = [...STEPS].reverse().find((s) => s <= perPx * 3 && s * 4 <= hi - lo);
+    if (!step) return { start: Math.round(lo), end: Math.round(hi) };
+    const start = Math.round(lo / step) * step;
+    const end = Math.round(hi / step) * step;
+    return end > start ? { start, end } : { start: Math.round(lo), end: Math.round(hi) };
+}
+
+/** The brushes with one more drawn: the oldest goes once there are MAX_BRUSHES; one drawn again exactly is not added twice. */
+export function withBrush(brushes: Brush[] | undefined, brush: Brush): Brush[] {
+    const list = (brushes ?? []).filter((x) => x.start !== brush.start || x.end !== brush.end);
+    return [...list, brush].slice(-MAX_BRUSHES);
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * A brush's span in words, in the short form of the trace badges: "Thu 26 Nov 08:00 to 09:30",
+ * "Thu 26 Nov 23:00 to Fri 27 Nov 01:00", with seconds when an edge has them, the year only when
+ * it is not the year of `ref`.
+ */
+export function brushWords(brush: Brush, tz: string, ref = brush.start): string {
+    const a = wallTime(brush.start, tz);
+    const b = wallTime(brush.end, tz);
+    const secs = a.second !== 0 || b.second !== 0 || a.ms !== 0 || b.ms !== 0;
+    const time = (w: typeof a) => `${pad(w.hour)}:${pad(w.minute)}${secs ? `:${pad(w.second)}` : ''}`;
+    const sameDay = a.day === b.day && a.month === b.month && a.year === b.year;
+    return `${formatBoxDate(brush.start, tz, ref)} ${time(a)} to ${sameDay ? '' : `${formatBoxDate(brush.end, tz, ref)} `}${time(b)}`;
+}
+
+/** A brush's length in short words: "1 h 30 min". */
+export function brushLength(brush: Brush): string {
+    return shortSpan(brush.end - brush.start);
+}
+
+/** How a statistic is said in the table: in the pen's format and unit; a difference with its sign. */
+export function statText(v: number | null, format: string | undefined, unit: string, signed = false): string {
+    if (v === null) return '';
+    const text = formatValue(v, format, unit || undefined);
+    // (A rise says +, so it reads apart from a value; formatValue writes a fall's - itself.)
+    return signed && v > 0 && !text.startsWith('+') ? `+${text}` : text;
+}
+
+/** A pen as the brush table is handed it: its legend entry and what the chart holds of it. */
+export interface BrushPen {
+    id: string;
+    /** Its name as the legend says it, in full. */
+    name: string;
+    color: string;
+    unit: string;
+    format?: string;
+    states?: Record<string, string>;
+    discrete: boolean;
+    line: 'linear' | 'step';
+    data?: PenData;
+    /** Its comparisons: their words ("1 week earlier"), colour and data, already on the chart's time. */
+    compare?: Array<{ label: string; color: string; data: PenData }>;
+    /** Shown as one bar per period. */
+    bars: boolean;
+    /** A calculated pen (its aggregated data is calculated from aggregated inputs). */
+    calculated: boolean;
+    /** Calculated from at least one aggregated input. */
+    fromAggregated: boolean;
+    /** Why the pen has no data, when it says so in the legend. */
+    error?: string;
+}
+
+/** The six statistics a row says, in the table's order. */
+export const STAT_COLUMNS = [
+    { key: 'min', label: 'Min', tip: 'The lowest value in the brush' },
+    { key: 'max', label: 'Max', tip: 'The highest value in the brush' },
+    { key: 'avg', label: 'Avg', tip: 'The average over the brush, weighted by time' },
+    { key: 'delta', label: 'Delta', tip: 'Last minus First (of a step lane: how often its state changed)' },
+    { key: 'first', label: 'First', tip: 'The value at the brush\'s start' },
+    { key: 'last', label: 'Last', tip: 'The value at the brush\'s end' }
+] as const;
+
+export type StatKey = typeof STAT_COLUMNS[number]['key'];
+
+/** A row of the brush table: a pen, or one of its comparisons under it. */
+export interface BrushRow {
+    id: string;
+    name: string;
+    color: string;
+    /** The unit its numbers are in (said beside its name, not in every cell). */
+    unit: string;
+    /** A comparison's row, under its pen. */
+    compare?: boolean;
+    /** Each statistic as said, in the pen's format ('' when it has none). */
+    cells: Record<StatKey, string>;
+    /** No statistics, and why ("Bars per period: hover a bar for its value"), said across the row. */
+    message?: string;
+    /** Worked out from aggregated data. */
+    aggregated: boolean;
+    /** What else to know: missing time, uncertain values. */
+    flags: string[];
+}
+
+/** A brush in the table: its words and its rows. */
+export interface BrushGroup {
+    index: number;
+    brush: Brush;
+    words: string;
+    length: string;
+    /** The data held does not reach over it: no rows until the chart shows it. */
+    outside: boolean;
+    rows: BrushRow[];
+    /** Rows from aggregated data, said under the group: how they were made. */
+    aggregated: string;
+}
+
+export interface BrushTableInput {
+    brushes: Brush[];
+    pens: BrushPen[];
+    held: Brush;
+    now: number;
+    tz: string;
+    /** The year the chart is in: a brush in another says its year. */
+    ref: number;
+}
+
+const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', delta: '', first: '', last: '' };
+
+function rowOf(id: string, name: string, color: string, d: PenData | undefined, pen: BrushPen, brush: Brush, now: number,
+    aggregated: boolean, compare: boolean): BrushRow {
+    const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
+    if (pen.bars) return { ...base, cells: EMPTY, message: 'Shown as bars per period: hover a bar for its value', aggregated: false };
+    if (!d) return { ...base, cells: EMPTY, message: pen.error ?? 'Not read yet', aggregated: false };
+    const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now });
+    if (s.span <= 0) return { ...base, cells: EMPTY, message: 'Not yet: the brush starts after now', aggregated: false };
+    const flags: string[] = [];
+    const part = (ms: number) => (ms >= s.span - 1 ? 'all of it' : brushLength({ start: 0, end: ms }));
+    if (s.missing > 0) {
+        flags.push(s.bad && s.gap ? `no good value for ${part(s.missing)}` : s.bad ? `bad quality for ${part(s.missing)}`
+            : s.gap ? `nothing stored for ${part(s.missing)}` : `no data for ${part(s.missing)}`);
+    }
+    if (s.uncertain) flags.push('includes uncertain values');
+    if (s.kind === 'states') {
+        const say = (v: Value) => (v === null ? '' : formatValue(v, pen.format, undefined, pen.states));
+        if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? 'Bad quality' : 'No data in the brush', flags: [] };
+        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last),
+            delta: s.changes === 1 ? '1 change' : `${s.changes} changes` }, flags };
+    }
+    if (s.min === null && s.avg === null && s.first === null) {
+        return { ...base, cells: EMPTY, message: s.bad && !s.gap ? 'Bad quality in the whole brush' : s.gap && !s.bad ? 'Nothing stored in the brush'
+            : 'No data in the brush', flags: [] };
+    }
+    const t = (v: number | null, signed = false) => statText(v, pen.format, '', signed);
+    return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, flags };
+}
+
+/**
+ * The brush table: a group per brush in the order drawn, numbered from 1, with a row per pen (in
+ * the legend's order and words) and a row under it per comparison. A brush the data held does
+ * not reach over has no rows (outside). A step lane says its states at the edges and its changes;
+ * a pen shown as bars per period says why it has no statistics.
+ */
+export function brushGroups(input: BrushTableInput): BrushGroup[] {
+    const { brushes, pens, held, now, tz, ref } = input;
+    return brushes.map((brush, index) => {
+        const outside = !brushHeld(brush, held, now);
+        const rows: BrushRow[] = [];
+        const agg = new Set<string>();
+        if (!outside) {
+            for (const pen of pens) {
+                const d = pen.data;
+                const aggregated = !pen.bars && (d?.mode === 'agg' || pen.fromAggregated);
+                if (aggregated && d) agg.add(pen.fromAggregated && d.mode !== 'agg' ? 'calculated from aggregated data' : aggregatedWords(d, pen.calculated));
+                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, brush, now, aggregated, false));
+                (pen.compare ?? []).forEach((c, k) => {
+                    const ca = !pen.bars && c.data.mode === 'agg';
+                    if (ca) agg.add(aggregatedWords(c.data, false));
+                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, brush, now, ca, true));
+                });
+            }
+        }
+        return { index, brush, words: brushWords(brush, tz, ref), length: brushLength(brush), outside, rows,
+            aggregated: [...agg].join('; ') };
+    });
+}

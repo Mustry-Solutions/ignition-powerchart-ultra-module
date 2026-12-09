@@ -1,0 +1,253 @@
+import { BrushPen, brushGroups, brushHeld, brushLength, brushWords, heldSpan, snapBrush, spanStats, statText, withBrush, aggregatedWords } from '../chart/brushStats';
+import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
+import { normalizeState, MAX_BRUSHES } from '../chart/state';
+import { compact, sameInAddress } from '../chart/urlState';
+import { sameChart, defaultState } from '../chart/state';
+
+const M = 60_000;
+const T0 = Date.UTC(2026, 10, 26, 8);
+
+const raw = (t: number[], v: Array<number | string | null>, q?: number[]): PenData => ({ mode: 'raw', t, v, ...(q ? { q } : {}) });
+const linear = { linear: true, discrete: false };
+const step = { linear: false, discrete: false };
+
+describe('spanStats', () => {
+    test('a linear line: the values at the edges read off the line, its time-weighted average and its extremes', () => {
+        // 0 at 08:00 rising to 10 at 08:10, then 10 held to 08:20.
+        const d = raw([T0, T0 + 10 * M, T0 + 20 * M], [0, 10, 10]);
+        const s = spanStats(d, T0 + 5 * M, T0 + 15 * M, linear);
+        expect(s.kind).toBe('numeric');
+        if (s.kind !== 'numeric') return;
+        expect(s.first).toBeCloseTo(5);
+        expect(s.last).toBeCloseTo(10);
+        expect(s.delta).toBeCloseTo(5);
+        expect(s.min).toBeCloseTo(5);
+        expect(s.max).toBeCloseTo(10);
+        // Five minutes from 5 to 10 (average 7.5), five at 10: 8.75.
+        expect(s.avg).toBeCloseTo(8.75);
+        expect(s.points).toBe(1);
+        expect(s.missing).toBe(0);
+    });
+
+    test('a step line holds each value until the next, and its average weighs the time each held', () => {
+        const d = raw([T0, T0 + 10 * M, T0 + 40 * M], [0, 10, 4]);
+        const s = spanStats(d, T0, T0 + 40 * M, step);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        // 0 for 10 minutes, 10 for 30.
+        expect(s.avg).toBeCloseTo(7.5);
+        expect(s.first).toBe(0);
+        expect(s.last).toBe(4);
+        expect(s.delta).toBe(4);
+        expect([s.min, s.max]).toEqual([0, 10]);
+        expect(s.points).toBe(3);
+    });
+
+    test('aggregated slices give their min and max; their averages weigh the average', () => {
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M, T0 + 3 * M], v: [5, 6, 7, 8], min: [1, 2, -3, 4], max: [9, 20, 11, 12] };
+        const s = spanStats(d, T0 + M, T0 + 3 * M, linear);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect(s.min).toBe(-3);
+        expect(s.max).toBe(20);
+        expect(s.avg).toBeCloseTo(7);
+        expect(aggregatedWords(d, false)).toBe('from averages of 1 minute with their min and max');
+        expect(aggregatedWords(d, true)).toBe('calculated from aggregated data');
+    });
+
+    test('bad quality and a gap are missing time, never a value; uncertain values count and are said', () => {
+        const d = raw([T0, T0 + 10 * M, T0 + 20 * M, T0 + 30 * M, T0 + 40 * M], [2, 999, 4, null, 6], [UNCERTAIN, BAD, 0, GAP, 0]);
+        const s = spanStats(d, T0, T0 + 40 * M, step);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect(s.max).toBe(6);
+        expect(s.min).toBe(2);
+        // 2 for 10 minutes, 4 for 10; the bad 10 and the gap 10 left out.
+        expect(s.avg).toBeCloseTo(3);
+        expect(s.missing).toBe(20 * M);
+        expect(s.bad).toBe(true);
+        expect(s.gap).toBe(true);
+        expect(s.uncertain).toBe(true);
+        expect(s.points).toBe(4);
+    });
+
+    test('a linear line stops before a bad value: the time up to it is missing, as the chart draws it', () => {
+        const d = raw([T0, T0 + 10 * M, T0 + 20 * M], [0, 50, 10], [0, BAD, 0]);
+        const s = spanStats(d, T0, T0 + 20 * M, linear);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect(s.missing).toBe(20 * M);
+        expect(s.max).toBe(10);
+        expect(s.first).toBe(0);
+        expect(s.last).toBe(10);
+    });
+
+    test('time before the data is missing; the first value inside stands in for the edge', () => {
+        const d = raw([T0 + 10 * M, T0 + 20 * M], [3, 5]);
+        const s = spanStats(d, T0, T0 + 20 * M, step);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect(s.missing).toBe(10 * M);
+        expect(s.first).toBe(3);
+        expect(s.avg).toBe(3);
+        expect(s.delta).toBe(2);
+    });
+
+    test('a value held from before the span counts over it', () => {
+        const d = raw([T0], [42]);
+        const s = spanStats(d, T0 + 10 * M, T0 + 20 * M, linear);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect([s.min, s.max, s.avg, s.first, s.last, s.delta]).toEqual([42, 42, 42, 42, 42, 0]);
+        expect(s.points).toBe(0);
+    });
+
+    test('nothing is held past now: a span reaching beyond it ends there', () => {
+        const d = raw([T0, T0 + 10 * M], [0, 10]);
+        const s = spanStats(d, T0, T0 + 60 * M, { ...step, until: T0 + 20 * M });
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect(s.span).toBe(20 * M);
+        expect(s.avg).toBeCloseTo(5);
+    });
+
+    test('a step lane says its states at the edges and how often it changed', () => {
+        const d = raw([T0, T0 + 5 * M, T0 + 10 * M, T0 + 15 * M], [0, 1, 0, 1]);
+        const s = spanStats(d, T0 + 2 * M, T0 + 12 * M, { linear: false, discrete: true });
+        expect(s).toMatchObject({ kind: 'states', first: 0, last: 0, changes: 2 });
+    });
+
+    test('text values are said by their states, never added up', () => {
+        const d = raw([T0, T0 + 5 * M], ['Idle', 'Running']);
+        const s = spanStats(d, T0, T0 + 10 * M, linear);
+        expect(s).toMatchObject({ kind: 'states', first: 'Idle', last: 'Running', changes: 1 });
+    });
+
+    test('a pen with no data in the span has no numbers, and says the whole span is missing', () => {
+        const s = spanStats(raw([], []), T0, T0 + M, linear);
+        if (s.kind !== 'numeric') throw new Error('numeric');
+        expect([s.min, s.max, s.avg, s.first, s.last, s.delta]).toEqual([null, null, null, null, null, null]);
+        expect(s.missing).toBe(M);
+    });
+
+    test('a result is kept for the same data and span', () => {
+        const d = raw([T0, T0 + M], [1, 2]);
+        expect(spanStats(d, T0, T0 + M, linear)).toBe(spanStats(d, T0, T0 + M, linear));
+        expect(spanStats(d, T0, T0 + M, linear)).not.toBe(spanStats(d, T0, T0 + M, step));
+    });
+});
+
+describe('brushes', () => {
+    test('edges go on whole steps within about three pixels', () => {
+        // 30 s a pixel: whole minutes.
+        expect(snapBrush(T0 + 61_234, T0 + 10 * M + 29_000, 30_000)).toEqual({ start: T0 + M, end: T0 + 10 * M });
+        // Drawn right to left: the same brush.
+        expect(snapBrush(T0 + 10 * M + 29_000, T0 + 61_234, 30_000)).toEqual({ start: T0 + M, end: T0 + 10 * M });
+        // Under a second a pixel and a short brush: to the millisecond.
+        expect(snapBrush(T0 + 1.4, T0 + 900.6, 100)).toEqual({ start: T0 + 1, end: T0 + 901 });
+        // Never so coarse the brush is gone.
+        const b = snapBrush(T0 + 10_000, T0 + 40_000, 300_000);
+        expect(b.end).toBeGreaterThan(b.start);
+    });
+
+    test('a new brush goes last, the oldest leaves past the most kept, the same brush is not added twice', () => {
+        let list = withBrush(undefined, { start: 1, end: 2 });
+        list = withBrush(list, { start: 1, end: 2 });
+        expect(list).toEqual([{ start: 1, end: 2 }]);
+        for (let i = 0; i < MAX_BRUSHES; i++) list = withBrush(list, { start: 10 + i, end: 20 + i });
+        expect(list).toHaveLength(MAX_BRUSHES);
+        expect(list[0]).toEqual({ start: 10, end: 20 });
+    });
+
+    test('words for a brush: the date once, seconds only when an edge has them', () => {
+        expect(brushWords({ start: T0, end: T0 + 90 * M }, 'UTC')).toBe('Thu 26 Nov 08:00 to 09:30');
+        expect(brushWords({ start: T0 + 1000, end: T0 + 90 * M }, 'UTC')).toBe('Thu 26 Nov 08:00:01 to 09:30:00');
+        expect(brushWords({ start: T0 + 15 * 60 * M, end: T0 + 17 * 60 * M }, 'UTC')).toBe('Thu 26 Nov 23:00 to Fri 27 Nov 01:00');
+        expect(brushWords({ start: T0, end: T0 + 90 * M }, 'Europe/Brussels')).toBe('Thu 26 Nov 09:00 to 10:30');
+        expect(brushLength({ start: T0, end: T0 + 90 * M })).toBe('1 h 30 min');
+    });
+
+    test('the data held: what the last read covered, a live chart up to now', () => {
+        const chart = { start: T0, end: T0 + 60 * M, live: false };
+        expect(heldSpan(null, chart, T0 + 60 * M)).toEqual({ start: T0, end: T0 + 60 * M });
+        const loaded = { start: T0 - 10 * M, end: T0 + 60 * M, aggregated: false, width: 800 };
+        expect(heldSpan(loaded, chart, T0 + 60 * M)).toEqual({ start: T0 - 10 * M, end: T0 + 60 * M });
+        expect(heldSpan({ ...loaded, live: true, droppedBefore: T0 }, { ...chart, live: true }, T0 + 90 * M))
+            .toEqual({ start: T0, end: T0 + 90 * M });
+        const held = { start: T0, end: T0 + 60 * M };
+        expect(brushHeld({ start: T0 + M, end: T0 + 2 * M }, held, T0 + 60 * M)).toBe(true);
+        expect(brushHeld({ start: T0 - 5 * M, end: T0 + 2 * M }, held, T0 + 60 * M)).toBe(false);
+        // (Beyond now nothing is stored yet: that part counts as held.)
+        expect(brushHeld({ start: T0 + 50 * M, end: T0 + 70 * M }, held, T0 + 60 * M)).toBe(true);
+    });
+
+    test('a statistic in the pen\'s format and unit, a rise with its sign', () => {
+        expect(statText(1.5, '#,##0.0', 'bar')).toBe('1.5 bar');
+        expect(statText(1.5, '#,##0.0', 'bar', true)).toBe('+1.5 bar');
+        expect(statText(-1.5, '#,##0.0', '', true)).toBe('-1.5');
+        expect(statText(null, '', 'bar')).toBe('');
+    });
+});
+
+describe('brushes in the chart state', () => {
+    test('kept from a link, valid spans only, at most the most kept', () => {
+        const raw = { v: 1, pens: [], start: T0, end: T0 + 60 * M, brushes: [{ start: T0, end: T0 + M }, { start: 5, end: 4 }, 'x',
+            ...Array.from({ length: 10 }, (_, i) => ({ start: T0 + i, end: T0 + 2 * M }))] };
+        const s = normalizeState(raw, T0);
+        expect(s.brushes?.[0]).toEqual({ start: T0, end: T0 + M });
+        expect(s.brushes).toHaveLength(MAX_BRUSHES);
+        expect(normalizeState({ v: 1, pens: [], start: T0, end: T0 + M }, T0).brushes).toBeUndefined();
+    });
+
+    test('a brush never marks a chart Changed, yet the address and a link keep it', () => {
+        const a = defaultState(T0);
+        const b = { ...a, brushes: [{ start: T0 - M, end: T0 }] };
+        expect(sameChart(a, b)).toBe(true);
+        expect(sameInAddress(a, b)).toBe(false);
+        expect(compact(b).brushes).toEqual([{ start: T0 - M, end: T0 }]);
+        expect(compact(a).brushes).toBeUndefined();
+    });
+});
+
+describe('brushGroups', () => {
+    const pen = (over: Partial<BrushPen>): BrushPen => ({ id: 'p1', name: 'Line1/Flow', color: '#2a78d6', unit: 'm³/h', format: '#,##0.0',
+        discrete: false, line: 'linear', bars: false, calculated: false, fromAggregated: false, ...over });
+    const held = { start: T0 - 60 * M, end: T0 + 60 * M };
+    const base = { held, now: T0 + 60 * M, tz: 'UTC', ref: T0 };
+
+    test('a group per brush, numbered in the order drawn, a row per pen and one per comparison', () => {
+        const groups = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }, { start: T0 + 20 * M, end: T0 + 30 * M }],
+            pens: [pen({ data: raw([T0, T0 + 10 * M, T0 + 30 * M], [1, 3, 3]),
+                compare: [{ label: '1 day earlier', color: '#99c', data: raw([T0], [7]) }] })] });
+        expect(groups.map((g) => [g.index, g.words, g.length])).toEqual([[0, 'Thu 26 Nov 08:00 to 08:10', '10 min'], [1, 'Thu 26 Nov 08:20 to 08:30', '10 min']]);
+        const [row, cmp] = groups[0].rows;
+        expect(row.cells).toEqual({ min: '1.0', max: '3.0', avg: '2.0', delta: '+2.0', first: '1.0', last: '3.0' });
+        expect(row.unit).toBe('m³/h');
+        expect(row.flags).toEqual([]);
+        expect(cmp).toMatchObject({ id: 'p1:0', name: '1 day earlier', compare: true });
+        expect(cmp.cells.avg).toBe('7.0');
+        expect(cmp.cells.delta).toBe('0.0');
+    });
+
+    test('aggregated data says how it was made; a brush outside the data held has no rows', () => {
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };
+        const [g, out] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }, { start: T0 - 120 * M, end: T0 }], pens: [pen({ data: d })] });
+        expect(g.rows[0].aggregated).toBe(true);
+        expect(g.aggregated).toBe('from averages of 1 minute with their min and max');
+        expect(out.outside).toBe(true);
+        expect(out.rows).toEqual([]);
+    });
+
+    test('a step lane says its states and changes; bars and pens without data say why across the row', () => {
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }], pens: [
+            pen({ id: 'run', discrete: true, line: 'step', states: { 0: 'Stopped', 1: 'Running' }, data: raw([T0, T0 + 5 * M], [0, 1]) }),
+            pen({ id: 'bars', bars: true, data: raw([T0], [1]) }),
+            pen({ id: 'none', data: raw([], []) }),
+            pen({ id: 'bad', data: raw([T0 - M], [null], [BAD]) }),
+            pen({ id: 'err', error: 'No such tag.' })] });
+        expect(g.rows[0].cells).toMatchObject({ first: 'Stopped', last: 'Running', delta: '1 change', min: '', avg: '' });
+        expect(g.rows[1].message).toBe('Shown as bars per period: hover a bar for its value');
+        expect(g.rows[2].message).toBe('No data in the brush');
+        expect(g.rows[3].message).toBe('Bad quality in the whole brush');
+        expect(g.rows[4].message).toBe('No such tag.');
+    });
+
+    test('missing time and uncertain values are said with the row', () => {
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 20 * M }],
+            pens: [pen({ line: 'step', data: raw([T0, T0 + 10 * M], [1, 2], [UNCERTAIN, BAD]) })] });
+        expect(g.rows[0].flags).toEqual(['bad quality for 10 min', 'includes uncertain values']);
+    });
+});

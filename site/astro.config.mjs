@@ -67,6 +67,7 @@ export default defineConfig({
 						{ label: 'Plots and axes', slug: 'guide/plots-and-axes' },
 						{ label: 'Zoom and pan', slug: 'guide/zoom-and-pan' },
 						{ label: 'X-trace and readings', slug: 'guide/x-trace' },
+						{ label: 'Range brush', slug: 'guide/range-brush' },
 						{ label: 'Bars per period', slug: 'guide/bars' },
 						{ label: 'Limits', slug: 'guide/limits' },
 						{ label: 'Comparing periods', slug: 'guide/comparisons' },

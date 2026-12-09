@@ -134,7 +134,19 @@ export interface ChartState {
     axes: Record<string, AxisScale>;
     /** X-trace timestamps. */
     traces: number[];
+    /**
+     * Range brushes, in the order they were drawn: spans whose statistics the table under the
+     * chart shows. A reading, as the traces are: kept in the address and a saved chart, never a
+     * change. Absent when there are none.
+     */
+    brushes?: Brush[];
     notes: Note[];
+}
+
+/** A range brush: a span of time marked on the chart, epoch ms, start before end. */
+export interface Brush {
+    start: number;
+    end: number;
 }
 
 export const STATE_VERSION = 1;
@@ -344,6 +356,16 @@ export function noteLimitRefusal(state: ChartState): string | null {
 /** Most characters a note's text keeps, a chart's own and a binding's alike. */
 export const MAX_NOTE_TEXT = 1000;
 export const MAX_TRACES = 10;
+/** Most range brushes a chart keeps: one more drawn takes the place of the oldest. */
+export const MAX_BRUSHES = 6;
+
+/** The range brushes a chart keeps from a link or a stored state: spans a Date holds, at most MAX_BRUSHES. */
+export function brushesOf(raw: unknown): Brush[] {
+    if (!Array.isArray(raw)) return [];
+    const ok = (x: unknown) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < MAX_TIME;
+    return raw.filter((b): b is Brush => isObj(b) && ok(b.start) && ok(b.end) && (b.start as number) < (b.end as number))
+        .map((b) => ({ start: b.start, end: b.end })).slice(0, MAX_BRUSHES);
+}
 
 /**
  * A tag path as the gateway reads it (PathRules.parse): trimmed, and its provider and each of its
@@ -541,6 +563,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         traces: Array.isArray(raw.traces)
             ? raw.traces.filter((t): t is number => typeof t === 'number' && Math.abs(t) < MAX_TIME).slice(0, MAX_TRACES)
             : [],
+        ...(brushesOf(raw.brushes).length ? { brushes: brushesOf(raw.brushes) } : {}),
         notes
     };
 }
@@ -576,9 +599,10 @@ export function compareShiftsOf(raw: unknown, max: number): number[] {
  * moves with the clock, so only its span counts, not its start and end.
  */
 export function canonical(state: ChartState): string {
-    // (Pinned x-traces are a reading, not a change to the chart: they never mark it Changed.)
-    const { start, end, traces, ...rest } = state;
+    // (Pinned x-traces and range brushes are readings, not a change to the chart: they never mark it Changed.)
+    const { start, end, traces, brushes, ...rest } = state;
     void traces;
+    void brushes;
     // (A range picked relative to now is its expressions; a live one otherwise its span.)
     const time = state.expr ? {} : state.live ? { span: Math.round((end - start) / 1000) } : { start, end };
     return stableStringify({ ...rest, ...time });

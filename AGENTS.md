@@ -478,7 +478,8 @@ Perspective session.
     to `MAX_STATE_KEY` characters, the longest text a chart keeps, at most `MAX_STATE_COLORS` per
     pen; `MAX_AXIS_SCALES` manual scales).
   - `urlState.ts`: URL state (the state the address and a copied link keep, by one rule,
-    `keptState`, pinned x-traces counted though they never mark a chart Changed, `sameInAddress`;
+    `keptState`, pinned x-traces and range brushes counted though they never mark a chart Changed,
+    `sameInAddress`;
     an entry with a saved chart's id beside it, or an unsaved chart's marked `new`, `encodeEntry`,
     `decodeEntry`).
   - `timeModel.ts`: the time model, with a fixed range's final read after its end
@@ -535,6 +536,14 @@ Perspective session.
     numbered again (`placePen`, `newPlotRefusal`).
   - `traceLayout.ts`: trace layout (the hover trace short of room between pinned lines reaching
     past them, clear of their values, `placeTraces`).
+  - `brushStats.ts`: range brushes (`state.ts` `Brush`, at most `MAX_BRUSHES`, kept from a link by
+    `brushesOf`, never part of `canonical`): a pen's statistics over a span from the data the chart
+    holds, never read again for it (`spanStats`: min and max of the values held, an aggregated
+    slice's own min and max, the line at the edges; the line's average weighted by time; the line's
+    value at each edge and their difference; bad quality, gaps and time before the data missing; a
+    step lane's or text pen's states at the edges and changes; kept per data and span), the time the
+    data held reaches over (`heldSpan`, `brushHeld`), a drag's edges on whole steps (`snapBrush`),
+    and the table's groups and rows in the legend's words (`brushGroups`).
   - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
@@ -747,8 +756,9 @@ Perspective session.
     prop a component holds with the view (8.3.6, `exportPropertyTreeForSave`).
   - `gateway.ts`: the browser end of the gateway delegate (requests, `series` and `live` events,
     the browser's deadline).
-  - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the box zoom and pan tools (one
-    button each, the one in use pressed), the time picker and the Plots, View, Export and chart menus.
+  - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the box zoom, pan and range brush
+    tools (one button each, the one in use pressed; on a phone the brush in the chart menu), the time
+    picker and the Plots, View, Export and chart menus.
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens and Charts
@@ -762,7 +772,12 @@ Perspective session.
     when its answer comes, one being read is not read twice, and nothing asked before a start
     again (`restart`) or after the panel closed is shown.
   - `ChartCanvas.tsx`: the ECharts canvas and its pointer work (box zoom, pan, wheel, axis
-    drag, traces, hover; a middle-button drag pans whichever tool is in use).
+    drag, traces, hover; a middle-button drag pans whichever tool is in use; with the range brush a
+    drag, a finger's too, or Enter twice from the keyboard marks a brush, `DragTool`), and the
+    brushes' bands with their number and ×.
+  - `BrushTable.tsx`: the range brushes' statistics under the chart (`BrushTable`: a group per
+    brush with Zoom to and ×, a row per visible pen and comparison, Clear all) and a phone's in the
+    legend's place (`BrushReadout`: one brush at a time, the newest of it and a pinned trace shown).
   - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why).

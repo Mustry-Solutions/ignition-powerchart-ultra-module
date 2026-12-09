@@ -98,24 +98,26 @@ export function compact(state: ChartState): Record<string, unknown> {
     if (state.expr) out.expr = state.expr;
     if (Object.keys(state.axes).length) out.axes = state.axes;
     if (state.traces.length) out.traces = state.traces;
+    if (state.brushes?.length) out.brushes = state.brushes;
     if (state.notes.length) out.notes = state.notes;
     return out;
 }
 
 /**
  * Whether two states are the same as the address keeps them: the same chart (sameChart) with the
- * same pinned x-traces, which a link carries though they never mark a chart Changed.
+ * same pinned x-traces and range brushes, which a link carries though they never mark a chart Changed.
  */
 export function sameInAddress(a: ChartState, b: ChartState): boolean {
     const traces = (s: ChartState) => [...s.traces].sort((x, y) => x - y).join(',');
-    return sameChart(a, b) && traces(a) === traces(b);
+    const brushes = (s: ChartState) => (s.brushes ?? []).map((x) => `${x.start}-${x.end}`).join(',');
+    return sameChart(a, b) && traces(a) === traces(b) && brushes(a) === brushes(b);
 }
 
 /**
  * The state a chart keeps in the address, and its link carries: a saved chart's while it differs
  * from the saved one, its pinned x-traces too; an unsaved chart's when it has pens or differs
  * otherwise from the view's own empty chart (`blank`): chart notes, a range picked, a setting
- * changed, a trace pinned. Else none, so a page opened and left as it is keeps a clean address.
+ * changed, a trace pinned, a range brushed. Else none, so a page opened and left as it is keeps a clean address.
  */
 export function keptState(chart: ChartState, saved: ChartState | null, blank: ChartState): ChartState | null {
     if (saved) return sameInAddress(chart, saved) ? null : chart;
