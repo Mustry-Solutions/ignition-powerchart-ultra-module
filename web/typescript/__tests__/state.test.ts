@@ -373,3 +373,17 @@ describe('a view of a condition and the inputs a chart keeps', () => {
         expect(withinPenLimit(s, 1).state.view).toBeUndefined();
     });
 });
+
+describe('inputs named at once', () => {
+    test('two tags of one name are both told apart by their folders, also in a chart saved before inputs were named', () => {
+        const { inputNames } = require('../chart/state') as typeof import('../chart/state');
+        const tag = (id: string, path: string) => ({ id, kind: 'tag' as const, path });
+        expect(inputNames([tag('p1', '[default]Plant/Line1/Flow'), tag('p2', '[default]Plant/Line2/Flow'), tag('p3', '[default]Plant/Level')]))
+            .toEqual(['Line1/Flow', 'Line2/Flow', 'Level']);
+        const s = normalizeState({ v: 1, pens: [{ id: 'p1', path: '[default]A/Line1/Flow' }, { id: 'p2', path: '[default]A/Line2/Flow' },
+            { id: 'c1', kind: 'calc', expr: '{#p1} - {#p2}' }] }, 1e12);
+        const c = s.pens.find((p) => p.id === 'c1')!;
+        expect(c.expr).toBe('{Line1/Flow} - {Line2/Flow}');
+        expect(c.inputs).toEqual([{ pen: 'p1', name: 'Line1/Flow' }, { pen: 'p2', name: 'Line2/Flow' }]);
+    });
+});

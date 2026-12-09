@@ -516,13 +516,13 @@ function inputsOf(raw: unknown): PenInput[] | undefined {
  * it as tell them apart ({Pump2/Flow}). Any other pen by its name (`label`, or its reference). Never
  * one of `taken` (in any letters).
  */
-export function inputName(pen: Pick<PenState, 'kind' | 'path' | 'ref' | 'name' | 'id'>, taken: string[], label?: string): string {
+export function inputName(pen: Pick<PenState, 'kind' | 'path' | 'ref' | 'name' | 'id'>, taken: string[], label?: string, from = 1): string {
     const used = new Set(taken.map((t) => t.toLowerCase()));
     const free = (n: string) => inputNameOk(n) && !used.has(n.trim().toLowerCase());
-    const clean = (n: string) => n.replace(/[{}\n\r]/g, ' ').replace(/^#+/, '').trim().slice(0, MAX_INPUT_NAME);
+    const clean = cleanInputName;
     if (pen.kind === 'tag' && pen.path) {
-        const parts = pen.path.replace(/^\[[^\]]*\]/, '').split('/').filter(Boolean);
-        for (let k = 1; k <= parts.length; k++) {
+        const parts = pathParts(pen.path);
+        for (let k = Math.min(from, parts.length); k <= parts.length; k++) {
             const n = clean(parts.slice(-k).join('/'));
             if (free(n)) return n;
         }
@@ -534,6 +534,29 @@ export function inputName(pen: Pick<PenState, 'kind' | 'path' | 'ref' | 'name' |
         if (free(n)) return n;
     }
     return pen.id;
+}
+
+const cleanInputName = (n: string) => n.replace(/[{}\n\r]/g, ' ').replace(/^#+/, '').trim().slice(0, MAX_INPUT_NAME);
+const pathParts = (path: string) => path.replace(/^\[[^\]]*\]/, '').split('/').filter(Boolean);
+
+/**
+ * The names of several inputs named at once, as inputName names each: tags of the same name with as
+ * many folders as tell them apart, all of them alike ({Line1/Flow} and {Line2/Flow}, never {Flow}
+ * beside {Line2/Flow}).
+ */
+export function inputNames(pens: Pick<PenState, 'kind' | 'path' | 'ref' | 'name' | 'id'>[]): string[] {
+    const names: string[] = [];
+    const tags = pens.map((p) => (p.kind === 'tag' && p.path ? pathParts(p.path).map((x) => x.toLowerCase()) : null));
+    const tail = (parts: string[], k: number) => parts.slice(-k).join('/');
+    pens.forEach((pen, i) => {
+        const own = tags[i];
+        let from = 1;
+        if (own) {
+            while (from < own.length && tags.some((o, j) => j !== i && o && tail(o, from) === tail(own, from))) from++;
+        }
+        names.push(inputName(pen, names, undefined, from));
+    });
+    return names;
 }
 
 /** A view as kept: Chain View or Capsule Time of a condition on the chart, with its pick; else none. */
@@ -683,14 +706,17 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             } catch {
                 refs = [];
             }
+            const found: { ref: string; id: string }[] = [];
             for (const ref of refs) {
                 const bare = ref.startsWith('#') ? ref.slice(1) : ref;
                 const id = renamed.get(bare) ?? bare;
-                if (!ids.has(id) || inputs.some((i) => i.pen === id)) continue;
-                const name = inputName(pens.find((x) => x.id === id)!, inputs.map((i) => i.name));
-                inputs.push({ pen: id, name });
-                expr = expr.replace(/\{([^{}]*)\}/g, (all, r: string) => (r.trim() === ref ? `{${name}}` : all));
+                if (ids.has(id) && !found.some((f) => f.id === id)) found.push({ ref, id });
             }
+            const names = inputNames(found.map((f) => pens.find((x) => x.id === f.id)!));
+            found.forEach((f, k) => {
+                inputs.push({ pen: f.id, name: names[k] });
+                expr = expr.replace(/\{([^{}]*)\}/g, (all, r: string) => (r.trim() === f.ref ? `{${names[k]}}` : all));
+            });
             if (inputs.length) {
                 p.inputs = inputs;
                 p.expr = expr;

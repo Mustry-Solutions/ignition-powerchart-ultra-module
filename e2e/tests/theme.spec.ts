@@ -7,8 +7,8 @@ import { expect, openChart, test } from './helpers';
 // chart with its grid and accent set in its style).
 
 /** The chart's canvas pixels near a colour (within a small distance). */
-function pixelsNear(page: Page, hex: string): Promise<number> {
-    return page.evaluate((h) => {
+function pixelsNear(page: Page, hex: string, within = 6): Promise<number> {
+    return page.evaluate(([h, near]) => {
         const want = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
         let n = 0;
         document.querySelectorAll<HTMLCanvasElement>('[data-testid=pcu-root] canvas').forEach((c) => {
@@ -16,11 +16,11 @@ function pixelsNear(page: Page, hex: string): Promise<number> {
             if (!ctx || !c.width) return;
             const d = ctx.getImageData(0, 0, c.width, c.height).data;
             for (let i = 0; i < d.length; i += 4) {
-                if (d[i + 3] > 200 && Math.abs(d[i] - want[0]) + Math.abs(d[i + 1] - want[1]) + Math.abs(d[i + 2] - want[2]) < 6) n++;
+                if (d[i + 3] > 200 && Math.abs(d[i] - want[0]) + Math.abs(d[i + 1] - want[1]) + Math.abs(d[i + 2] - want[2]) < near) n++;
             }
         });
         return n;
-    }, hex);
+    }, [hex, within] as const);
 }
 
 /** A computed style of the first element matching the selector. */
@@ -41,8 +41,9 @@ test('theme dark: the dark surface and panels, and the canvas in the dark grid c
     expect(await styleOf(page, '[data-testid=pcu-root]', 'background-color')).toBe('rgb(26, 26, 25)');
     expect(await styleOf(page, '.pcu-panel', 'background-color')).toBe('rgb(35, 35, 34)');
     await expect.poll(() => pixelsNear(page, '#2e2e2b')).toBeGreaterThan(200);
-    // (A grid line is thousands of pixels; a few may match where text and lines blend.)
-    expect(await pixelsNear(page, '#e6e5e0')).toBeLessThan(20);
+    // (A grid line is thousands of pixels; a few may match where text and lines blend. The dark
+    // theme's own text, #ececea, smoothed over its ground comes within 5 of it: hence closer.)
+    expect(await pixelsNear(page, '#e6e5e0', 4)).toBeLessThan(20);
     // (A menu over it is dark too.)
     await page.getByRole('button', { name: /^View/ }).first().click();
     expect(await styleOf(page, '.pcu-menu__list', 'background-color')).toBe('rgb(35, 35, 34)');
