@@ -144,25 +144,32 @@ export function clampWindow(scale: TimeScale, w: ViewWindow | null): ViewWindow 
  */
 export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
     const moved = shift ? shiftForward(d, shift) : d;
+    // (Where its values are known to on x: a pen whose binding has not answered for later time yet.)
+    const known = d.heldUntil !== undefined ? d.heldUntil + shift : Infinity;
     // (The row before is held from `a` only when no row is at `a` itself.)
     const all = sliceData(moved, a, b, !moved.t.includes(a));
-    if (!all.t.length) return all;
     // (A capsule ends where its condition turns false: a value stored at its very end is the one
-    // after it, so it is left out and the value before held to the end instead.)
-    const s = all.t.length > 1 && all.t[all.t.length - 1] >= b ? cutLast(all) : all;
+    // after it, so it is left out and the value before held to the end instead; a part whose only
+    // row is there has no value in the capsule.)
+    const s = all.t.length && all.t[all.t.length - 1] >= b ? cutLast(all) : all;
+    const { heldUntil: _h, ...rest } = s;
+    void _h;
+    if (!s.t.length) return rest;
     const t = s.t.slice();
     if (t[0] < a) t[0] = a;
-    const out: PenData = { ...s, t };
-    // (Held to the capsule's end, as the chart holds a value to the range's end.)
+    const out: PenData = { ...rest, t, ...(known < b ? { heldUntil: known } : {}) };
+    // (Held to the capsule's end, as the chart holds a value to the range's end, never past what is known.)
+    const to = Math.min(b, known);
     const last = t.length - 1;
-    if (t[last] < b && s.v[last] !== null && (!s.q || s.q[last] !== GAP)) {
-        out.t = [...t, b];
+    if (t[last] < to && s.v[last] !== null && (!s.q || s.q[last] !== GAP)) {
+        out.t = [...t, to];
         out.v = [...s.v, s.v[last]];
         if (s.q) out.q = [...s.q, s.q[last]];
         if (s.min && s.max) {
             out.min = [...s.min, s.min[last]];
             out.max = [...s.max, s.max[last]];
         }
+        out.drawnOnly = [...(s.drawnOnly ?? []), to];
     }
     return out;
 }
@@ -185,8 +192,10 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
     const out: PenData = { mode: shown.some((p) => p.data!.mode === 'agg') ? 'agg' : 'raw', t: [], v: [], q: [] };
     const min: Array<number | null> = [];
     const max: Array<number | null> = [];
+    const drawnOnly: number[] = [];
     shown.forEach((p, k) => {
         const d = p.data!;
+        drawnOnly.push(...(d.drawnOnly ?? []));
         for (let i = 0; i < d.t.length; i++) {
             if (out.t.length && d.t[i] <= out.t[out.t.length - 1]) continue;
             out.t.push(d.t[i]);
@@ -218,6 +227,7 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
     }
     const gaps = shown.map((p) => p.data!.gapAfter).filter((x): x is number => x !== undefined);
     if (gaps.length) out.gapAfter = Math.max(...gaps);
+    if (drawnOnly.length) out.drawnOnly = drawnOnly;
     return out;
 }
 

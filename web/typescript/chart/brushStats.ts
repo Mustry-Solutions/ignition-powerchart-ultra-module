@@ -136,6 +136,8 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
     let changes = 0;
     let prev: Value | undefined;
     if (span > 0 && (i0 < 0 || n === 0)) missing += Math.min(n ? d.t[0] : b, b) - a;
+    // (A row that only holds the value before it, as a view draws to a capsule's end, is no value stored.)
+    const drawnOnly = new Set(d.drawnOnly ?? []);
     for (let k = Math.max(0, i0); k < n && d.t[k] <= b; k++) {
         const t = d.t[k];
         const next = k + 1 < n ? d.t[k + 1] : Infinity;
@@ -166,7 +168,7 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
         if (typeof v !== 'number') continue;
         if (inside) {
             see(v);
-            if (opts.ofValues !== false) values.push(v);
+            if (opts.ofValues !== false && !drawnOnly.has(t)) values.push(v);
         }
         // (An aggregated slice from its start to the next: its min and max count wherever it reaches
         // into the span, as the band under the line shows them there.)

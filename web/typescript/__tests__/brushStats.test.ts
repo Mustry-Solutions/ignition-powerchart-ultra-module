@@ -12,6 +12,16 @@ const linear = { linear: true, discrete: false };
 const step = { linear: false, discrete: false };
 
 describe('spanStats', () => {
+    test('a row a view only draws (held on to a capsule\'s end) is no value stored', () => {
+        const d: PenData = { ...raw([T0, T0 + 10 * M], [10, 10]), drawnOnly: [T0 + 10 * M] };
+        const s = spanStats(d, T0, T0 + 10 * M, linear);
+        expect(s.kind).toBe('numeric');
+        if (s.kind !== 'numeric') return;
+        expect(ofValues([10]).sum).toBe(10);
+        expect(s.sum).toBe(10);
+        expect(s.max).toBe(10);
+    });
+
     test('a linear line: the values at the edges read off the line, its time-weighted average and its extremes', () => {
         // 0 at 08:00 rising to 10 at 08:10, then 10 held to 08:20.
         const d = raw([T0, T0 + 10 * M, T0 + 20 * M], [0, 10, 10]);

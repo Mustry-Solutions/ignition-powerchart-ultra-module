@@ -101,7 +101,8 @@ export function chainScale(caps: Capsule[], now: number): TimeScale {
 /**
  * The scale of Capsule Time: every capsule laid from the newest one's start (x is the newest
  * capsule's own time there, and the time since each start is x less that start), as long as the
- * longest. A real time maps through the newest capsule (the one drawn strongest).
+ * longest. A real time maps through the newest capsule; past the newest one's end, x is the time
+ * of the newest older capsule that reaches there (so a trace can be pinned on it too).
  */
 export function sinceScale(caps: Capsule[], now: number): TimeScale {
     const ends = caps.map((c) => (c.open ? Math.max(c.end, now) : c.end));
@@ -110,10 +111,28 @@ export function sinceScale(caps: Capsule[], now: number): TimeScale {
     const origin = newest ? newest.start : 0;
     const segs: Segment[] = caps.map((c, i) => ({ start: c.start, end: ends[i], x0: origin, ...(c.open ? { open: true } : {}) }));
     const newestEnd = newest ? ends[caps.length - 1] : 0;
+    // (Past the newest one's end: the newest older capsule that reaches x.)
+    const olderAt = (x: number): Segment | undefined => {
+        for (let k = segs.length - 2; k >= 0; k--) if (x - origin <= segs[k].end - segs[k].start) return segs[k];
+        return undefined;
+    };
     return {
         kind: 'since', min: origin, max: origin + longest, segments: segs, cuts: [],
-        toX: (t) => (newest && t >= newest.start && t <= newestEnd ? t : null),
-        toTime: (x) => (newest && x >= origin && x <= newestEnd ? x : null)
+        toX: (t) => {
+            if (!newest) return null;
+            if (t >= newest.start && t <= newestEnd) return t;
+            // (An older capsule's time, where it reaches past the newest one's end.)
+            // (Only the one a time there maps back through, so a trace pinned there stays the same.)
+            const s = segs.find((g) => t >= g.start && t <= g.end);
+            const x = s ? origin + (t - s.start) : null;
+            return x !== null && x > newestEnd && olderAt(x) === s ? x : null;
+        },
+        toTime: (x) => {
+            if (!newest || x < origin) return null;
+            if (x <= newestEnd) return x;
+            const s = olderAt(x);
+            return s ? s.start + (x - origin) : null;
+        }
     };
 }
 
@@ -194,7 +213,10 @@ export function scaleTicks(scale: TimeScale, x0: number, x1: number, width: numb
         const segEnd = s.x0 + (s.end - s.start);
         if (segEnd < x0 || s.x0 > x1) continue;
         if (s.x0 >= x0) out.push({ x: s.x0, label: capsuleStartLabel(s.start, tz, ref), strong: true });
-        for (const t of calendarTicks(s.start, s.end, step, tz)) {
+        // (Only the part of it shown: a zoom deep into a long capsule gets its ticks too.)
+        const from = Math.max(s.start, s.start + (x0 - s.x0));
+        const to = Math.min(s.end, s.start + (x1 - s.x0));
+        for (const t of calendarTicks(from, to, step, tz)) {
             const x = s.x0 + (t - s.start);
             if (x < x0 || x > x1 || x - s.x0 < clear) continue;
             out.push({ x, label: tickLabel(t, step, tz) });

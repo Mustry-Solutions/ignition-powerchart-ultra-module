@@ -59,7 +59,28 @@ describe('Chain View\'s scale', () => {
     });
 });
 
+describe('Chain View\'s ticks', () => {
+    test('a zoom deep into a long capsule still has ticks', () => {
+        const long = chainScale([{ start: T0, end: T0 + 24 * H }, { start: T0 + 30 * H, end: T0 + 31 * H }], T0 + 40 * H);
+        const x1 = T0 + 24 * H - 1000;
+        const ticks = scaleTicks(long, x1 - 60_000, x1, 800, 'UTC', T0 + 40 * H);
+        expect(ticks.length).toBeGreaterThan(2);
+        expect(ticks.every((t) => t.x >= x1 - 60_000 && t.x <= x1)).toBe(true);
+    });
+});
+
 describe('Capsule Time\'s scale', () => {
+    test('past the newest capsule\'s end, x is the time of the newest older one that reaches there, both ways', () => {
+        // (A 30 min capsule, then a 5 min newest one.)
+        const sc = sinceScale([{ start: T0, end: T0 + 30 * 60_000 }, { start: T0 + 5 * H, end: T0 + 5 * H + 5 * 60_000 }], T0 + 10 * H);
+        const x = T0 + 5 * H + 20 * 60_000;
+        expect(sc.toTime(x)).toBe(T0 + 20 * 60_000);
+        expect(sc.toX(T0 + 20 * 60_000)).toBe(x);
+        // (Its time inside the newest one's length maps through the newest instead.)
+        expect(sc.toX(T0 + 2 * 60_000)).toBeNull();
+        expect(sc.toTime(T0 + 5 * H + 31 * 60_000)).toBeNull();
+    });
+
     const s = sinceScale(caps, T0 + 10 * H);
 
     const N = T0 + 5 * H;

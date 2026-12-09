@@ -44,6 +44,11 @@ export interface PenData {
      */
     heldUntil?: number;
     /**
+     * Times of rows that only hold the value before them on to there (a capsule's end in a view of
+     * a condition): drawn, but no stored value, so statistics leave them out.
+     */
+    drawnOnly?: number[];
+    /**
      * The last value the historian held when this data was read (from the gateway): live
      * values after it are not in the history yet.
      */

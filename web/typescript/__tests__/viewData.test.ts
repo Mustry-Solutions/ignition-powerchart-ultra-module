@@ -95,8 +95,14 @@ describe('the pens as a view draws them', () => {
         const agg: PenData = { mode: 'agg', t: [T0, T0 + H, T0 + 2 * H], v: [1, 2, 9], min: [0, 1, 8], max: [2, 3, 10] };
         const f = clipTo(agg, T0, T0 + 2 * H);
         expect([f.t, f.v, f.min, f.max]).toEqual([[T0, T0 + H, T0 + 2 * H], [1, 2, 2], [0, 1, 1], [2, 3, 3]]);
-        // (A part whose only row is at its end keeps it: no value before it to hold.)
-        expect(clipTo({ mode: 'raw', t: [T0 + H], v: [5] }, T0, T0 + H).v).toEqual([5]);
+        // (A part whose only row is at its end has no value in the capsule.)
+        expect(clipTo({ mode: 'raw', t: [T0 + H], v: [5] }, T0, T0 + H).t).toEqual([]);
+        // (The row held on to the end is said to be drawn only, no value stored.)
+        expect(e.drawnOnly).toEqual([T0 + 2 * H]);
+        // (Never held past what a pen's values are known to, moved onto x with them.)
+        const known = clipTo({ ...hourly(T0, T0 + 3 * H), heldUntil: T0 + 1.5 * H }, T0 + 10 * H, T0 + 12 * H, 10 * H - 0);
+        expect(known.t[known.t.length - 1]).toBe(T0 + 11.5 * H);
+        expect(known.heldUntil).toBe(T0 + 11.5 * H);
     });
 
     test('parts joined with a gap where one ends', () => {

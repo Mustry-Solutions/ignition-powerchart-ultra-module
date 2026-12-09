@@ -1611,9 +1611,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     /** A view's axis zoomed or panned to x0 to x1 (within it; all of it again: null). */
-    private setViewWindow(x0: number, x1: number) {
+    /**
+     * A view's zooms, for Back: the windows before each box or wheel zoom, of the view they were
+     * made in (another view's are not taken back). Back in a view goes back along its own axis,
+     * never the chart's range underneath.
+     */
+    private viewBack: { view: string; stack: Array<ViewWindow | null> } = { view: '', stack: [] };
+
+    private viewKey(): string {
+        const v = this.state.chart.view;
+        return v ? `${v.mode}:${v.cond}` : '';
+    }
+
+    private setViewWindow(x0: number, x1: number, remember = false) {
         const plan = this.viewPlan();
-        if (plan) this.setState({ viewWindow: clampWindow(plan.scale, { x0, x1 }) });
+        if (!plan) return;
+        if (remember) {
+            const key = this.viewKey();
+            const stack = this.viewBack.view === key ? this.viewBack.stack : [];
+            this.viewBack = { view: key, stack: [...stack, this.state.viewWindow].slice(-50) };
+        }
+        this.setState({ viewWindow: clampWindow(plan.scale, { x0, x1 }) });
+    }
+
+    /** Whether Back has a zoom of the view on screen to go back from. */
+    private viewCanBack(): boolean {
+        return this.viewBack.view === this.viewKey() && this.viewBack.stack.length > 0;
     }
 
     // ----- time model handlers -----
@@ -1636,6 +1659,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onLiveToggle = (live: boolean) => this.setChart(setLive(this.state.chart, live, this.now()));
 
     private onBack = () => {
+        if (this.viewPlan()) {
+            if (!this.viewCanBack()) return;
+            const stack = this.viewBack.stack;
+            this.viewBack = { view: this.viewBack.view, stack: stack.slice(0, -1) };
+            this.setState({ viewWindow: stack[stack.length - 1] });
+            return;
+        }
         const p = popHistory(this.state.history);
         if (!p) return;
         // (As it is now, with its expression and zone; within this chart's maximum range, the group
@@ -1652,6 +1682,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onReset = () => {
         // (A view zoomed or panned: all of its axis again.)
         if (this.viewPlan() && this.state.viewWindow) {
+            this.viewBack = { view: '', stack: [] };
             this.setState({ viewWindow: null });
             return;
         }
@@ -1671,7 +1702,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private onBoxZoom = (a: number, b: number) => {
         if (this.viewPlan()) {
-            this.setViewWindow(Math.min(a, b), Math.max(a, b));
+            this.setViewWindow(Math.min(a, b), Math.max(a, b), true);
             return;
         }
         this.setChart(setRange(this.state.chart, a, b, this.now(), this.maxRange));
@@ -1717,7 +1748,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (The anchor is the pointer's share of the plot's width, 0 to 1.)
             const v = this.shownChart();
             const at = v.start + anchor * (v.end - v.start);
-            this.setViewWindow(at - (at - v.start) * factor, at + (v.end - at) * factor);
+            this.setViewWindow(at - (at - v.start) * factor, at + (v.end - at) * factor, true);
             return;
         }
         const c = this.state.chart;
@@ -2475,13 +2506,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * with its label and its reading at the trace's time.
      */
     private renderReadout(pens: RenderPen[]) {
-        const chart = this.state.chart;
+        // (In a view the traces and the pens' data are along its x, the part of it shown: as the desktop's.)
+        const plan = this.viewPlan();
+        const chart = this.shownChart(plan);
         const at = readoutTrace(chart.traces, chart.start, chart.end, this.state.readoutPin);
         if (!at) return null;
         const rows = readoutRows(this.legendPens(pens, this.penData(), false), pens, at.t, this.readingContext());
         return (
             // (The same words for the time as the x-trace's badge on a desktop: "Fri 27 Nov 2026 18:14:43".)
-            <Readout time={formatLong(at.t, this.tz)}
+            <Readout time={plan ? scaleTimeText(plan.scale, at.t, this.tz) : formatLong(at.t, this.tz)}
                 index={at.index} count={at.count} rows={rows} width={this.state.areaSize.w || this.state.size.w}
                 // (Its rows scroll within: the legend's room, at least the time and two rows.)
                 height={this.legendH > 0 ? Math.max(100, this.legendH) : Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
@@ -2611,7 +2644,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onNoCompare={() => this.setState({ chart: { ...real, compare: null, compareShifts: undefined, view: real.view?.mode === 'capsule' ? undefined : real.view }, viewWindow: null })}
                     markers={real.markers} band={real.band} alarms={real.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} dragTool={s.dragTool} noteMode={s.noteMode}
-                    canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}
+                    canNote={this.canNote()} noteHint={this.noteHint()} canBack={this.viewPlan() ? this.viewCanBack() : s.history.stack.length > 0}
                     tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
                     exporting={!!s.exporting} narrow={toolbarNarrow} medium={(s.rootSize.w || s.size.w) < 1000}

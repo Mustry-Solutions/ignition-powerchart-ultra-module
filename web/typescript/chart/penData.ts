@@ -102,7 +102,8 @@ export function penData(input: PenDataInput): Record<string, PenResult> {
     // period too, so a calculation over bars follows them as they load.)
     if (!chart.pens.some(derived)) return out;
     // (A live chart's condition holds to now: a period still true there is open.)
-    return { ...out, ...evaluateCalcs(chart.pens, out, facts, { live: chart.live, until: chart.live ? Math.max(chart.end, Date.now()) : chart.end }) };
+    return { ...out, ...evaluateCalcs(chart.pens, out, facts, { live: chart.live, from: chart.start,
+        until: chart.live ? Math.max(chart.end, Date.now()) : chart.end }) };
 }
 
 /**
@@ -176,6 +177,8 @@ export interface CalcOptions {
     span?: { start: number; end: number };
     /** Where a condition's last value holds to, and whether a period true there is open (a live chart). */
     until?: number;
+    /** Where the chart's range starts: a condition's periods that end before it are not in the range (data held from earlier reads may hold them). */
+    from?: number;
     live?: boolean;
 }
 
@@ -235,7 +238,9 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
             const data = Number.isFinite(cut) ? { ...sliceBracketed(raw, -Infinity, cut), heldUntil: cut } : raw;
             if (pen.kind === 'cond') {
                 const until = Math.min(cut, opts.until ?? (data.t.length ? data.t[data.t.length - 1] : 0));
-                const capsules = capsulesOf(data, { minMs: pen.minMs ?? 0, bridgeMs: pen.bridgeMs ?? 0 }, until, !!opts.live && !Number.isFinite(cut));
+                const from = opts.from ?? -Infinity;
+                const capsules = capsulesOf(data, { minMs: pen.minMs ?? 0, bridgeMs: pen.bridgeMs ?? 0 }, until, !!opts.live && !Number.isFinite(cut))
+                    .filter((c) => c.end > from && c.start < until);
                 const steps = capsuleSteps(capsules, data.t.length ? data.t[0] : until);
                 result[id] = { data: Number.isFinite(cut) ? { ...steps, heldUntil: cut } : steps, capsules };
                 made += steps.t.length;

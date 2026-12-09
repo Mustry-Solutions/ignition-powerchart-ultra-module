@@ -182,6 +182,10 @@ describe('the data a chart draws per pen', () => {
         expect(out.k1.capsules).toEqual([{ start: 20, end: 30 }, { start: 40, end: 50, open: true }]);
         expect(out.k1.data).toEqual({ mode: 'raw', t: [0, 20, 30, 40], v: [0, 1, 0, 1] });
         expect(out.c1.data!.v).toEqual([0, 10, 0, 10]);
+        // (Only the periods in the chart's range: data held from an earlier, wider read may hold more.)
+        const narrow = evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 50, from: 35, live: true });
+        expect(narrow.k1.capsules).toEqual([{ start: 40, end: 50, open: true }]);
+        expect(evaluateCalcs(pens, { p1: { data: status } }, facts(), { until: 35, from: 0 }).k1.capsules).toEqual([{ start: 20, end: 30 }]);
     });
 
     test('only the calculated pens asked for are worked out; each result is bounded before it is made', () => {

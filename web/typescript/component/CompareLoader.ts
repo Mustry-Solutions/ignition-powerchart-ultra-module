@@ -241,7 +241,8 @@ export class CompareLoader {
             const v2 = this.host.view();
             const next = v2.comparisons[slot];
             const at = next && this.placeOf(next, v2.chart.live ? Date.now() : Math.min(v2.chart.end, Date.now()));
-            if (next && at && !next.range && compareTooCoarse(s.cover, at.start, at.end, at.width)) {
+            // (A capsule's read too: a zoom in a view of a condition sizes it anew.)
+            if (next && at && next.key === cmp.key && compareTooCoarse(s.cover, at.start, at.end, at.width)) {
                 this.read(next, slot);
             }
         } catch (e) {
