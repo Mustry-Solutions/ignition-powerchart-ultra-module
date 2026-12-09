@@ -12,9 +12,9 @@ describe('Chain View\'s scale', () => {
         expect(s.segments.map((g) => g.x0)).toEqual([T0, T0 + 2 * H + s.cuts[0].x1 - s.cuts[0].x0]);
         expect(s.cuts).toHaveLength(1);
         expect(s.cuts[0].ms).toBe(3 * H);
-        // (A narrow band: a small share of the capsules' own time, about 14 px across 1,400.)
+        // (A narrow band: a small share of the capsules' own time, about 13 px across 1,000.)
         expect(s.cuts[0].x1 - s.cuts[0].x0).toBe(Math.round(3 * H * CUT_SHARE));
-        expect(((s.cuts[0].x1 - s.cuts[0].x0) / (s.max - s.min)) * 1400).toBeLessThan(15);
+        expect(((s.cuts[0].x1 - s.cuts[0].x0) / (s.max - s.min)) * 1000).toBeLessThan(14);
         expect(cutText(s.cuts[0].ms)).toBe('3 h cut');
         expect(s.max).toBe(s.segments[1].x0 + H);
     });
@@ -50,12 +50,21 @@ describe('Chain View\'s scale', () => {
         expect(scaleTimeText(s, (s.cuts[0].x0 + s.cuts[0].x1) / 2, 'UTC')).toBe('3 h cut out');
     });
 
-    test('an open capsule ends now, and its growing moves no cut', () => {
+    test('beside a long open capsule the cuts stay in sight', () => {
+        const M5 = 5 * 60_000;
+        const sc = chainScale([{ start: T0, end: T0 + M5 }, { start: T0 + H, end: T0 + H + M5 }, { start: T0 + 2 * H, end: T0 + 2 * H, open: true }],
+            T0 + 12 * H);
+        const px = ((sc.cuts[0].x1 - sc.cuts[0].x0) / (sc.max - sc.min)) * 1000;
+        expect(px).toBeGreaterThan(11);
+    });
+
+    test('an open capsule ends now, and its growing moves no cut until all their time passes a power of two', () => {
         const live = chainScale([{ start: T0, end: T0 + H, open: true }], T0 + 4 * H);
         expect(live.segments[0]).toMatchObject({ end: T0 + 4 * H, open: true });
         const two = (now: number) => chainScale([caps[0], { start: T0 + 5 * H, end: T0 + 5 * H, open: true }], now);
-        expect(two(T0 + 6 * H).cuts).toEqual(two(T0 + 9 * H).cuts);
-        expect(two(T0 + 6 * H).segments[1].x0).toBe(two(T0 + 9 * H).segments[1].x0);
+        // (2 h closed and 1 h or 2 h open: both under 2^24 ms, about 4.7 h.)
+        expect(two(T0 + 6 * H).cuts).toEqual(two(T0 + 7 * H).cuts);
+        expect(two(T0 + 6 * H).segments[1].x0).toBe(two(T0 + 7 * H).segments[1].x0);
     });
 });
 

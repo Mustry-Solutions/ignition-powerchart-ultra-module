@@ -545,11 +545,11 @@ Perspective session.
     (`scaleTimeText`).
   - `viewData.ts`: what a view reads and draws (`viewPlan`: each closed capsule read as a
     comparison of its own, `source: 'capsule'`, with its range along x and its own width; the open
-    one the chart's own live data moved onto x), its zoom (`clampWindow`), the pens as drawn
-    (`clipTo`: a capsule's part of a pen, a value stored at its very end left out, its last value
-    held on to the end, never past what the pen is known to, that row `drawnOnly` so statistics
-    leave it out), the pens as drawn
-    (`viewPens`: Chain View one line through the capsules, broken in each cut; Capsule Time the
+    one the chart's own live data moved onto x), its zoom (`clampWindow`) and Back through its
+    zooms on the same axis (`pushZoom`, `popZoom`, `viewAxisKey`), a capsule's part of a pen
+    (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
+    past what the pen is known to, that row `drawnOnly` so statistics leave it out), the pens as
+    drawn (`viewPens`: Chain View one line through the capsules, broken in each cut; Capsule Time the
     newest as the line in each pen's own colour and the older ones as solid curves by age, each capsule
     in its colour on every pen, `compare.capsuleColor`: one chosen in the chart's `capsuleColors` by
     its start, found again within its `rough`, `chosenColor`, else `CAPSULE_COLORS`, none a pen's; no

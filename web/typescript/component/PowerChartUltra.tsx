@@ -9,7 +9,7 @@ import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../
 import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
 import { unitOf as exprUnit } from '../chart/expr';
 import { DEFAULT_PICK } from '../chart/conditions';
-import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor } from '../chart/viewData';
+import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
 import { scaleTicks, scaleTimeText, timeNear } from '../chart/timeScale';
 import {
     compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
@@ -1610,33 +1610,26 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.sync.hover(plan && t !== null ? plan.scale.toTime(t) : t);
     };
 
-    /** A view's axis zoomed or panned to x0 to x1 (within it; all of it again: null). */
-    /**
-     * A view's zooms, for Back: the windows before each box or wheel zoom, of the view they were
-     * made in (another view's are not taken back). Back in a view goes back along its own axis,
-     * never the chart's range underneath.
-     */
-    private viewBack: { view: string; stack: Array<ViewWindow | null> } = { view: '', stack: [] };
+    /** A view's zooms, for Back (chart/viewData.ts), and when the wheel last zoomed it. */
+    private zoomBack: ZoomBack = NO_ZOOM_BACK;
+    private wheelAt = 0;
 
-    private viewKey(): string {
-        const v = this.state.chart.view;
-        return v ? `${v.mode}:${v.cond}` : '';
-    }
-
-    private setViewWindow(x0: number, x1: number, remember = false) {
+    /** A view's axis zoomed or panned: the part of it shown, within it; a box or wheel zoom is one Back can take back. */
+    private setViewWindow(x0: number, x1: number, zoom: 'box' | 'wheel' | null = null) {
         const plan = this.viewPlan();
         if (!plan) return;
-        if (remember) {
-            const key = this.viewKey();
-            const stack = this.viewBack.view === key ? this.viewBack.stack : [];
-            this.viewBack = { view: key, stack: [...stack, this.state.viewWindow].slice(-50) };
+        const next = clampWindow(plan.scale, { x0, x1 });
+        if (zoom) {
+            const now = Date.now();
+            this.zoomBack = pushZoom(this.zoomBack, viewAxisKey(plan), this.state.viewWindow, next, zoom === 'wheel' && now - this.wheelAt < 600);
+            if (zoom === 'wheel') this.wheelAt = now;
         }
-        this.setState({ viewWindow: clampWindow(plan.scale, { x0, x1 }) });
+        this.setState({ viewWindow: next });
     }
 
     /** Whether Back has a zoom of the view on screen to go back from. */
-    private viewCanBack(): boolean {
-        return this.viewBack.view === this.viewKey() && this.viewBack.stack.length > 0;
+    private viewCanBack(plan: ViewPlan): boolean {
+        return !!popZoom(this.zoomBack, viewAxisKey(plan));
     }
 
     // ----- time model handlers -----
@@ -1659,11 +1652,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onLiveToggle = (live: boolean) => this.setChart(setLive(this.state.chart, live, this.now()));
 
     private onBack = () => {
-        if (this.viewPlan()) {
-            if (!this.viewCanBack()) return;
-            const stack = this.viewBack.stack;
-            this.viewBack = { view: this.viewBack.view, stack: stack.slice(0, -1) };
-            this.setState({ viewWindow: stack[stack.length - 1] });
+        const plan = this.viewPlan();
+        if (plan) {
+            // (In a view, its own zooms: never the chart's range underneath.)
+            const p = popZoom(this.zoomBack, viewAxisKey(plan));
+            if (!p) return;
+            this.zoomBack = p.back;
+            this.setState({ viewWindow: p.window });
             return;
         }
         const p = popHistory(this.state.history);
@@ -1682,7 +1677,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onReset = () => {
         // (A view zoomed or panned: all of its axis again.)
         if (this.viewPlan() && this.state.viewWindow) {
-            this.viewBack = { view: '', stack: [] };
+            this.zoomBack = NO_ZOOM_BACK;
             this.setState({ viewWindow: null });
             return;
         }
@@ -1702,7 +1697,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private onBoxZoom = (a: number, b: number) => {
         if (this.viewPlan()) {
-            this.setViewWindow(Math.min(a, b), Math.max(a, b), true);
+            this.setViewWindow(Math.min(a, b), Math.max(a, b), 'box');
             return;
         }
         this.setChart(setRange(this.state.chart, a, b, this.now(), this.maxRange));
@@ -1748,7 +1743,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (The anchor is the pointer's share of the plot's width, 0 to 1.)
             const v = this.shownChart();
             const at = v.start + anchor * (v.end - v.start);
-            this.setViewWindow(at - (at - v.start) * factor, at + (v.end - at) * factor, true);
+            this.setViewWindow(at - (at - v.start) * factor, at + (v.end - at) * factor, 'wheel');
             return;
         }
         const c = this.state.chart;
@@ -2270,10 +2265,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }));
     }
 
-    /** The pens as drawn: on time, or laid on a view's axis (chart/viewData.ts). */
     /** Each pen's data as a view draws it, kept while what it is made from is the same (sameRenderPens compares data by identity). */
     private viewPenCache = new Map<string, { key: unknown[]; pen: Pick<RenderPen, 'data' | 'compare' | 'condition'> }>();
 
+    /** The pens as drawn: on time, or laid on a view's axis (chart/viewData.ts). */
     private drawnPens(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {
         const pens = this.renderPens(data);
         if (!plan) {
@@ -2644,7 +2639,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onNoCompare={() => this.setState({ chart: { ...real, compare: null, compareShifts: undefined, view: real.view?.mode === 'capsule' ? undefined : real.view }, viewWindow: null })}
                     markers={real.markers} band={real.band} alarms={real.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} dragTool={s.dragTool} noteMode={s.noteMode}
-                    canNote={this.canNote()} noteHint={this.noteHint()} canBack={this.viewPlan() ? this.viewCanBack() : s.history.stack.length > 0}
+                    canNote={this.canNote()} noteHint={this.noteHint()} canBack={this.viewPlan() ? this.viewCanBack(this.viewPlan()!) : s.history.stack.length > 0}
                     tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
                     exporting={!!s.exporting} narrow={toolbarNarrow} medium={(s.rootSize.w || s.size.w) < 1000}

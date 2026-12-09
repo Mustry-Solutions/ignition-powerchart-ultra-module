@@ -5,7 +5,7 @@ import { PenData } from '../chart/series';
 import { ChartView, MAX_CAPSULE_COLORS, PALETTE } from '../chart/state';
 import {
     brushTimes, capsuleColorRows, capsuleKey, chosenColor, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens,
-    viewPlan, viewTraces, withCapsuleColor
+    viewPlan, viewTraces, withCapsuleColor, NO_ZOOM_BACK, popZoom, pushZoom, viewAxisKey
 } from '../chart/viewData';
 import { CAPSULE_COLORS } from '../chart/compare';
 import { MAX_PICKED } from '../chart/conditions';
@@ -235,6 +235,48 @@ describe('what is laid on a view\'s scale', () => {
         expect(brushTimes(s, x0, x1)).toEqual({ start: T0 + H, end: T0 + 5.5 * H });
         expect(brushTimes(s, s.cuts[0].x0 + 1, s.cuts[0].x1 - 1)).toBeNull();
         expect(viewBrushes([{ id: 'b1', start: T0 + H, end: T0 + 5.5 * H }] as never, s)![0]).toMatchObject({ start: x0, end: x1 });
+    });
+
+    test('Capsule Time: a brush reaching past the newest capsule\'s end ends with it', () => {
+        const sc = viewPlan(since, [{ start: T0, end: T0 + 2 * H }, { start: T0 + 5 * H, end: T0 + 6 * H }], NOW, 1000, 'UTC')!.scale;
+        expect(brushTimes(sc, sc.min + 0.5 * H, sc.min + 1.5 * H)).toEqual({ start: T0 + 5.5 * H, end: T0 + 6 * H });
+    });
+});
+
+describe('Back in a view', () => {
+    const plan = viewPlan(chain, caps, NOW, 1000, 'UTC')!;
+    const axis = viewAxisKey(plan);
+    const w1 = { x0: T0, x1: T0 + H };
+    const w2 = { x0: T0, x1: T0 + 0.5 * H };
+
+    test('goes back through the zooms made on this axis, one wheel turn as one', () => {
+        let b = pushZoom(NO_ZOOM_BACK, axis, null, w1, false);
+        b = pushZoom(b, axis, w1, w2, false);
+        // (Notches of one wheel turn: one step back.)
+        b = pushZoom(b, axis, w2, { x0: T0, x1: T0 + 0.4 * H }, false);
+        b = pushZoom(b, axis, { x0: T0, x1: T0 + 0.4 * H }, { x0: T0, x1: T0 + 0.3 * H }, true);
+        // (A zoom that leaves the window as it was is none.)
+        b = pushZoom(b, axis, w1, { ...w1 }, false);
+        const p1 = popZoom(b, axis)!;
+        expect(p1.window).toEqual(w2);
+        const p2 = popZoom(p1.back, axis)!;
+        expect(p2.window).toEqual(w1);
+        expect(popZoom(p2.back, axis)!.window).toBeNull();
+    });
+
+    test('takes no zoom of another axis: another pick, or the capsules moved', () => {
+        const b = pushZoom(NO_ZOOM_BACK, axis, null, w1, false);
+        const other = viewAxisKey(viewPlan({ ...chain, pick: { last: 1 } }, caps, NOW, 1000, 'UTC')!);
+        expect(popZoom(b, other)).toBeNull();
+        // (The open capsule growing is the same axis.)
+        expect(viewAxisKey(viewPlan(chain, caps, NOW + H, 1000, 'UTC')!)).toBe(axis);
+    });
+});
+
+describe('a view\'s line through its capsules', () => {
+    test('Chain View keeps where the last capsule\'s pen is known to', () => {
+        const d = joinParts([{ data: { mode: 'raw', t: [0, 10], v: [1, 1] }, end: 15 }, { data: { mode: 'raw', t: [20, 25], v: [2, 2], heldUntil: 25 }, end: 30 }])!;
+        expect(d.heldUntil).toBe(25);
     });
 });
 

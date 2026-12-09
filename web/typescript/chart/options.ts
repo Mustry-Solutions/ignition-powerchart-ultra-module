@@ -646,7 +646,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (!inRange(cut.x0, cut.x1)) continue;
             const w = (Math.min(cut.x1, end) - Math.max(cut.x0, start)) * pxPerMs;
             markAreas.push([{ xAxis: Math.max(cut.x0, start), itemStyle: { color: alpha(ink.muted, 0.22) },
-                label: { show: top && w >= 12, formatter: () => cutText(cut.ms), position: 'inside', rotate: 90, color: ink.secondary, fontSize: 10 } },
+                label: { show: top && w >= 11, formatter: () => cutText(cut.ms), position: 'inside', rotate: 90, color: ink.secondary, fontSize: 10 } },
             { xAxis: Math.min(cut.x1, end) }]);
         }
         const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;

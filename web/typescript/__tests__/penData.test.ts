@@ -271,6 +271,16 @@ describe('the data cache', () => {
         expect(cache.penData({ ...input, data: fresh, facts: facts({ tagInfo: {} }) })).not.toBe(next);
     });
 
+    test('with a condition, another range is a change even when no data was read for it', () => {
+        const cache = new PenDataCache();
+        const pens = [tag('p1', '[x]Status'), cond('k1', '{S} = 1', { S: 'p1' })];
+        const data: Record<string, PenResult> = { p1: { data: raw([0, 10, 20, 30, 40], [0, 1, 0, 1, 0]) } };
+        const input = { chart: { pens, start: 0, end: 50 }, facts: facts(), data, barData: {}, coverWanted: 50 };
+        expect(cache.penData(input).k1.capsules).toEqual([{ start: 10, end: 20 }, { start: 30, end: 40 }]);
+        // (Zoomed in on what is held: only the period there, from where the range starts.)
+        expect(cache.penData({ ...input, chart: { pens, start: 35, end: 50 } }).k1.capsules).toEqual([{ start: 35, end: 40 }]);
+    });
+
     test('a bound pen that falls behind the range, or catches up, is a change', () => {
         const cache = new PenDataCache();
         const b = parseBoundPens([{ id: 'lab', data: [[T0 - H, 1]], start: T0 - 2 * H, end: T0 - H }]);

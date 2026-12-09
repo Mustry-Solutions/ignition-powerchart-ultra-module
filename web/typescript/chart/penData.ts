@@ -240,7 +240,10 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                 const until = Math.min(cut, opts.until ?? (data.t.length ? data.t[data.t.length - 1] : 0));
                 const from = opts.from ?? -Infinity;
                 const capsules = capsulesOf(data, { minMs: pen.minMs ?? 0, bridgeMs: pen.bridgeMs ?? 0 }, until, !!opts.live && !Number.isFinite(cut))
-                    .filter((c) => c.end > from && c.start < until);
+                    .filter((c) => c.end > from && c.start < until)
+                    // (One true since before the range starts there: the value before it is held from
+                    // when it was stored, which says nothing of when the period began.)
+                    .map((c) => (c.start < from ? { ...c, start: from } : c));
                 const steps = capsuleSteps(capsules, data.t.length ? data.t[0] : until);
                 result[id] = { data: Number.isFinite(cut) ? { ...steps, heldUntil: cut } : steps, capsules };
                 made += steps.t.length;
@@ -277,7 +280,9 @@ export class PenDataCache {
         // (Every input of penData: tag info and the zone decide which pens are bars and how
         // calculations find their pens by name.)
         const key = [chart.pens, input.data, facts.input.bound, coverStates(facts.input.bound, chart.start, input.coverWanted),
-            input.barData, facts.input.tagInfo, facts.input.tz, chart.live];
+            input.barData, facts.input.tagInfo, facts.input.tz, chart.live,
+            // (A condition's periods are those in the range: a zoom that reads nothing still changes them.)
+            ...(chart.pens.some((p) => p.kind === 'cond') ? [chart.start, chart.end] : [])];
         if (sameKey(key, this.dataKey)) return this.dataValue;
         this.dataKey = key;
         this.dataValue = penData(input);

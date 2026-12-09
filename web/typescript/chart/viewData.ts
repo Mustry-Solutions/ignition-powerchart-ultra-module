@@ -128,6 +128,48 @@ export function withCapsuleColor(colors: Record<string, string> | undefined, cap
     return Object.keys(out).length ? out : undefined;
 }
 
+/** A view's zooms for Back: the windows before each zoom, of the axis they were made on (`axis`). */
+export interface ZoomBack {
+    axis: string;
+    stack: Array<ViewWindow | null>;
+}
+
+export const NO_ZOOM_BACK: ZoomBack = { axis: '', stack: [] };
+
+/** Most zooms of a view Back goes through. */
+const MAX_ZOOM_BACK = 50;
+
+/**
+ * What a view's axis is, for its zooms: its view and where each capsule lies along x (the open one
+ * by its start only, as it grows). Another pick, range or capsule is another axis, whose windows
+ * Back does not take.
+ */
+export function viewAxisKey(plan: ViewPlan): string {
+    const segs = plan.scale.segments.map((g) => (g.open ? `${g.x0}+` : `${g.x0}:${g.end - g.start}`)).join(',');
+    return `${plan.view.mode}:${plan.view.cond}:${segs}`;
+}
+
+/**
+ * The zooms with one more made from `current` to `next` on `axis`: none when the window stays as it
+ * was, nor while one zoom goes on (`ongoing`, wheel notches close together: one Back takes them all).
+ */
+export function pushZoom(back: ZoomBack, axis: string, current: ViewWindow | null, next: ViewWindow | null, ongoing: boolean): ZoomBack {
+    const stack = back.axis === axis ? back.stack : [];
+    if (sameWindow(current, next)) return back.axis === axis ? back : { axis, stack };
+    if (ongoing && stack.length) return { axis, stack };
+    return { axis, stack: [...stack, current].slice(-MAX_ZOOM_BACK) };
+}
+
+/** Back on `axis`: the window before the last zoom and the zooms left, or null when there is none. */
+export function popZoom(back: ZoomBack, axis: string): { window: ViewWindow | null; back: ZoomBack } | null {
+    if (back.axis !== axis || !back.stack.length) return null;
+    return { window: back.stack[back.stack.length - 1], back: { axis, stack: back.stack.slice(0, -1) } };
+}
+
+function sameWindow(a: ViewWindow | null, b: ViewWindow | null): boolean {
+    return a === b || (!!a && !!b && a.x0 === b.x0 && a.x1 === b.x1);
+}
+
 /** A view window within the scale, at least a second wide; null for all of it. */
 export function clampWindow(scale: TimeScale, w: ViewWindow | null): ViewWindow | null {
     if (!w) return null;
@@ -228,6 +270,9 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
     const gaps = shown.map((p) => p.data!.gapAfter).filter((x): x is number => x !== undefined);
     if (gaps.length) out.gapAfter = Math.max(...gaps);
     if (drawnOnly.length) out.drawnOnly = drawnOnly;
+    // (Only the last part's: the parts before it end at a cut.)
+    const last = shown[shown.length - 1].data!;
+    if (last.heldUntil !== undefined) out.heldUntil = last.heldUntil;
     return out;
 }
 
@@ -347,6 +392,10 @@ export function viewBrushes(brushes: Brush[] | undefined, scale: TimeScale): Bru
 /** A brush drawn along x as real times: an edge in a cut moves to the capsule on the brush's side. */
 export function brushTimes(scale: TimeScale, a: number, b: number): { start: number; end: number } | null {
     const start = timeNear(scale, Math.min(a, b), 1);
-    const end = timeNear(scale, Math.max(a, b), -1);
+    let end = timeNear(scale, Math.max(a, b), -1);
+    // (Capsule Time: a brush reaching into another capsule's part of the axis ends with the one it
+    // starts in.)
+    const seg = start === null ? undefined : scale.segments.find((g) => start >= g.start && start <= g.end);
+    if (scale.kind === 'since' && seg && end !== null && (end < seg.start || end > seg.end)) end = seg.end;
     return start !== null && end !== null && end > start ? { start, end } : null;
 }
