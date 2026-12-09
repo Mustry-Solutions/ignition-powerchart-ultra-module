@@ -182,13 +182,18 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
             const data = joinParts(scale.segments.map((seg) => ({ data: partOf(seg, seg.x0), end: segEnd(seg) })));
             return { ...p, data, compare: undefined };
         }
+        // (Each capsule's line ends with it: its last value is not held on to the axis's end.)
+        const ownPart = (seg: Segment): PenData | undefined => {
+            const d = partOf(seg, scale.min);
+            return d && { ...d, heldUntil: Math.min(d.heldUntil ?? Infinity, scale.min + (seg.end - seg.start)) };
+        };
         const segs = scale.segments;
         const newest = segs[segs.length - 1];
-        const data = partOf(newest, scale.min);
+        const data = ownPart(newest);
         const older: CompareCurve[] = [];
         for (let k = segs.length - 2, age = 0; k >= 0; k--, age++) {
             const seg = segs[k];
-            const d = partOf(seg, scale.min);
+            const d = ownPart(seg);
             const c = curves.get(capsuleKey(seg.start));
             if (d && c) older.push({ ...c, index: age, data: d });
         }

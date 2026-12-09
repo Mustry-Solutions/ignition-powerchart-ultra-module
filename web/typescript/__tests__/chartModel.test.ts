@@ -30,6 +30,17 @@ type Series = { id: string; type: string; data: unknown[] };
 const series = (option: Record<string, unknown>, id: string) => (option.series as Series[]).find((s) => s.id === id)!;
 
 describe('what a chart draws (chartModel)', () => {
+    test("a condition's row sits between the plot and its unit, which stays above it", () => {
+        const gap = (m: ReturnType<typeof chartModel>) => (m.option.yAxis as Array<{ nameGap: number }>)[0].nameGap;
+        const plain = chartModel(input([pen('a', '%')]));
+        const cond = pen('run', '', { data: undefined, condition: { capsules: [{ start: T0 - 2 * H, end: T0 - H }] } });
+        const withCond = chartModel(input([pen('a', '%'), cond]));
+        const g = withCond.geometry;
+        expect(g.conditions).toHaveLength(1);
+        // (The unit as high above the condition's row as it is above a plot without one.)
+        expect(g.plots[0].top - gap(withCond)).toBe(g.conditions[0].top - gap(plain));
+    });
+
     test('a fixed range is drawn up to when its data was read, a live one to its end: not the clock at drawing', () => {
         const fixed = chartModel(input([pen('a', '%')], { readAt: T0 - 30 * 60_000 }));
         expect(series(fixed.option, 'pen:a').data.at(-1)).toEqual([T0 - 30 * 60_000, 2]);

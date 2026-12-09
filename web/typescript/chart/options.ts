@@ -311,7 +311,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             ...(layout.plots > 1
                 ? { nameLocation: 'middle', nameRotate: a.side === 'left' ? 90 : -90, nameGap: 44,
                     nameTextStyle: { color: ink.secondary, fontSize: 11, rich: swatches(a) } }
-                : { nameLocation: 'end', nameGap: 8,
+                // (Above the conditions' rows, which sit between it and its plot.)
+                : { nameLocation: 'end', nameGap: 8 + (g.conditions.length ? g.plots[0].top - g.conditions[0].top : 0),
                     nameTextStyle: { color: ink.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left', rich: swatches(a) } }),
             // An axis of one pen wears that pen's colour on its line, so it is clear whose it is.
             axisLine: { show: true, lineStyle: { color: soloColor(a) ?? (a.manual ? ink.primary : ink.muted), width: a.manual || soloColor(a) ? 2 : 1 } },

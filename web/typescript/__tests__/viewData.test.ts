@@ -117,6 +117,10 @@ describe('the pens as a view draws them', () => {
         expect(p.data!.t[0]).toBe(sPlan.scale.min);
         expect(p.data!.v[0]).toBe(8);
         expect(p.compare!.map((c) => [c.key, c.index, c.data.v[0]])).toEqual([[capsuleKey(T0 + 5 * H), 0, 5], [capsuleKey(T0), 1, 0]]);
+        // (Each line ends with its capsule, never held on to the end of the longest.)
+        const lengths = sPlan.scale.segments.map((g) => g.end - g.start);
+        expect(p.data!.heldUntil).toBe(sPlan.scale.min + lengths[lengths.length - 1]);
+        expect(p.compare!.map((c) => c.data.heldUntil)).toEqual(lengths.slice(0, -1).reverse().map((l) => sPlan.scale.min + l));
     });
 
     test('a condition keeps its lane on the view\'s axis; bars per period draw nothing in a view', () => {
