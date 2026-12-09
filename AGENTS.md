@@ -437,10 +437,10 @@ Perspective session.
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
-      `hideTagsWithoutHistory` prop in `ListingChoice`, both followed for changes made on the
-      gateway only, never a browser's write, the chart's readers, the `init` answer) and routes
-      each request to the classes above; a request
-      before its `onStartup` has made them is answered "not started yet".
+      `hideTagsWithoutHistory` prop in `ListingChoice`, the chart's readers, the `init` answer) and
+      routes each request to the classes above; a request before its `onStartup` has made them is
+      answered "not started yet". It follows both props for changes made on the gateway only, never
+      a browser's write.
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
       then (`Once`); a write recorded as made (`Reply.committed`) is answered by its

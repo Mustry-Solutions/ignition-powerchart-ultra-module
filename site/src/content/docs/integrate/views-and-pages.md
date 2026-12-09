@@ -71,14 +71,16 @@ another only historised ones, on the same configuration:
 
 | `hideTagsWithoutHistory` | Tags without history in the tag tree and search |
 |---|---|
-| `null` (the default) | As the configuration's **Hide Tags Without History** says. |
+| `null` (the default), or anything but `true` and `false` | As the configuration's **Hide Tags Without History** says. An integer binding's `0` or `1` counts as this too. |
 | `true` | Left out, whatever the configuration says. |
 | `false` | Listed, marked **live**, whatever the configuration says. |
 
 It changes only what is listed. The browse roots, excluded paths and allowed historians of the
 configuration still decide what the chart may show and read, and a tag already on the chart, in a
 saved chart or in a link stays. As with `configuration`, the gateway reads the prop itself and ignores
-writes to it from the browser: set it in the view, or by a binding or a script.
+writes to it from the browser: set it in the view, or by a binding or a script. A bidirectional
+binding lets such a write through, since it writes the binding's source, which then sets the prop on
+the gateway.
 
 ## Events
 
