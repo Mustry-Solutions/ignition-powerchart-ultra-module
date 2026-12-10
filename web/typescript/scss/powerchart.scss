@@ -1669,3 +1669,16 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu .pcu-viewchip__off { border: 0; background: transparent; color: var(--pcu-accent-ink); cursor: pointer; width: 22px; height: 22px; border-radius: 11px;
     &:hover { background: var(--pcu-accent-faint); background: color-mix(in srgb, var(--pcu-accent-ink) 14%, transparent); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 0; } }
+
+// A row's tags under its title, each a filter (beside the row's buttons, not inside its open button).
+.pcu-chartrow--tagged { flex-wrap: wrap; }
+.pcu-chartrow__tags { flex: 1 0 100%; margin: -3px 0 3px; padding-left: 25px; }
+.pcu-tagchip--row { cursor: pointer; font: inherit; font-size: 11px; line-height: 17px;
+    &:hover { border-color: var(--pcu-accent-line); }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 1px; } }
+
+// Recently deleted: a heading that opens the list, each row with Restore.
+.pcu-disclosure { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; padding: 0; font: inherit;
+    color: inherit; cursor: pointer; &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 1px; } }
+.pcu-disclosure__mark { display: inline-block; width: 10px; color: var(--pcu-ink-3); }
+.pcu-deleted__restore { flex: 0 0 auto; font-size: 12px; padding: 2px 8px; }

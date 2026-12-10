@@ -13,7 +13,7 @@ import { Asked, lostChart, SavedTarget, savedTarget, stillAsked } from '../chart
 import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
-import { errorText } from './errors';
+import { codeOf, errorText } from './errors';
 import { ChartUsage, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
 
 /**
@@ -83,6 +83,11 @@ export interface UsageView {
 /** The dialogs opened from the Charts list, each with the list it was opened from (`ListScope`). */
 type ListDialog = ListedDelete | UsageView;
 
+/** Whether a dialog is a delete confirmation (the toolbar's, or one from the Charts list). */
+function isDelete(d: { kind: string } | null): boolean {
+    return !!d && (d.kind === 'delete' || d.kind === 'deleteListed');
+}
+
 function isListDialog(d: { kind: string } | null): d is ListDialog {
     return !!d && (d.kind === 'deleteListed' || d.kind === 'usage');
 }
@@ -132,6 +137,8 @@ export interface DialogHost {
     focusIntent(id: string): void;
     /** Whether the chart reads the saved charts' list (not in a clean display). */
     listsCharts(): boolean;
+    /** Whether the view shows the chart read-only (its `readOnly` prop): nothing is deleted then. */
+    readOnly(): boolean;
 }
 
 export class SavedChartDialogs {
@@ -161,6 +168,11 @@ export class SavedChartDialogs {
     changed(): boolean {
         const d = this.host.state().dialog;
         const stale = isSavedDialog(d) ? !this.stillAsked(d) : isListDialog(d) && !this.inScope(d.scope);
+        // (A delete asked before the view turned read-only is no longer one it may make.)
+        if (!stale && isDelete(d) && this.host.readOnly()) {
+            this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
+            return true;
+        }
         if (!stale) return false;
         this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
         return true;
@@ -338,12 +350,17 @@ export class SavedChartDialogs {
     async submitDelete(sure = false): Promise<void> {
         const d = this.current();
         if (!d || d.kind !== 'delete' || (d.opensLostSince && !sure)) return;
+        if (this.host.readOnly()) {
+            this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
+            return;
+        }
         const target = d.asked.chart;
         const config = this.host.configGeneration();
         this.host.update({ dialogBusy: true, dialogError: null });
-        const r = await this.host.savedCharts.remove(target, d.listedAt ?? null);
+        const r = await this.host.savedCharts.remove(target, d.listedAt ?? null, !!d.opensLostSince && sure);
         if (!this.host.mounted()) return;
         const open = this.host.state().dialog === d;
+        if (!r.ok && open && this.unconfirmed(d, r.error)) return;
         // (Refused from the clean-up list, as opened since it was read: the list read again, the clean-up with it.)
         if (!r.ok && d.listedAt && config === this.host.configGeneration()) void this.host.savedCharts.load();
         if (r.ok && config !== this.host.configGeneration()) {
@@ -378,7 +395,10 @@ export class SavedChartDialogs {
      * read, and while opens were lost (`opensLostSince`) confirmed once more.
      */
     openDeleteListed(target: SavedTarget, owner: string | null, cleanUp: CleanUpRead | null = null): void {
-        if (this.host.state().saved?.id === target.id) {
+        // (The chart on screen at the revision the row showed: the toolbar's Delete. Saved again since the
+        // list was read, the row's revision is the one confirmed, which the gateway then refuses.)
+        const saved = this.host.state().saved;
+        if (saved?.id === target.id && saved.revision === target.revision) {
             this.openDelete(cleanUp);
             return;
         }
@@ -403,11 +423,16 @@ export class SavedChartDialogs {
             return;
         }
         if (listed.opensLostSince && !sure) return;
+        if (this.host.readOnly()) {
+            this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
+            return;
+        }
         const target = listed.target;
         this.host.update({ dialogBusy: true, dialogError: null });
-        const r = await this.host.savedCharts.removeListed(target, listed.listedAt ?? null);
+        const r = await this.host.savedCharts.removeListed(target, listed.listedAt ?? null, !!listed.opensLostSince && sure);
         if (!this.host.mounted()) return;
         const open = this.host.state().dialog === d;
+        if (!r.ok && open && this.unconfirmed(listed, r.error)) return;
         if (r.ok) {
             if (open) this.host.update({ dialog: null, dialogBusy: false });
             this.host.toast(`"${target.title}" was deleted.`);
@@ -421,6 +446,18 @@ export class SavedChartDialogs {
         } else {
             this.host.toast(`Not deleted: ${errorText(r.error)}`);
         }
+    }
+
+    /**
+     * A delete from the clean-up list the gateway refused until it is confirmed again (opens since the
+     * list was read were lost, `unconfirmed`): the dialog stays with why and the box to confirm it. True
+     * when it was that.
+     */
+    private unconfirmed(d: ListedDelete | (SavedDialog & { kind: 'delete' }), error: unknown): boolean {
+        if (codeOf(error) !== 'unconfirmed' || !d.listedAt) return false;
+        const asked = { ...d, opensLostSince: d.opensLostSince || d.listedAt };
+        this.host.update({ dialog: asked, dialogBusy: false, dialogError: errorText(error) });
+        return true;
     }
 
     // ----- usage -----

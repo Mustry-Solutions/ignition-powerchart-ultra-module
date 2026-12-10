@@ -149,8 +149,11 @@ export function tagChips(charts: Listed[], offered: string[], picked: string[] =
     }));
     picked.forEach((t) => { if (!chips.has(lower(t))) chips.set(lower(t), { tag: t, count: 0, offered: false }); });
     const all = [...chips.values()];
-    return [...all.filter((c) => c.offered),
-        ...all.filter((c) => !c.offered).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }))];
+    // (The configuration's own first, in its order, then the others, the most used first; and every tag no
+    // chart shown carries after those that some do, so the first chips are of charts there.)
+    const ordered = (cs: TagChip[]) => [...cs.filter((c) => c.offered),
+        ...cs.filter((c) => !c.offered).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }))];
+    return [...ordered(all.filter((c) => c.count > 0)), ...ordered(all.filter((c) => c.count === 0))];
 }
 
 /** Tag chips shown before "more": the rest stay a click away. */
@@ -259,6 +262,28 @@ export function unusedFacts(c: Listed, countingSince: number | null | undefined,
     const opened = c.lastOpened ? `Last opened ${formatBoxTime(c.lastOpened, tz, now)}`
         : `Never opened since ${formatBoxDate(knownFrom(countingSince, now), tz, now)}`;
     return [c.owner, opened, `Last saved ${formatBoxTime(c.updatedAt, tz, now)}`];
+}
+
+/** A chart deleted lately (`charts.deleted`), which its owner or an admin may restore for `restoreDays` after. */
+export interface DeletedChart {
+    id: string;
+    title: string;
+    tags: string[];
+    owner: string;
+    mine: boolean;
+    deletedAt: number;
+    deletedBy: string | null;
+    canRestore: boolean;
+}
+
+/**
+ * What a row of the recently deleted list says beside its title: whose it is (not the user's own),
+ * when it was deleted and by whom, and until when it can be restored.
+ */
+export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, now: number): string[] {
+    const by = c.deletedBy ? ` by ${c.deletedBy}` : '';
+    return [...(c.mine ? [] : [c.owner]), `Deleted ${formatBoxTime(c.deletedAt, tz, now)}${by}`,
+        `Restorable until ${formatBoxDate(c.deletedAt + restoreDays * 86_400_000, tz, now)}`];
 }
 
 /** The list's choices a browser keeps: how it groups and sorts. */

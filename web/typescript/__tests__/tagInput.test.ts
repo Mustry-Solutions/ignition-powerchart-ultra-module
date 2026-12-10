@@ -1,4 +1,4 @@
-import { addTag, addTags, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
+import { addTag, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -53,6 +53,11 @@ describe('tagInput', () => {
         expect(suggestions([], 'li', { offered: ['Quality', 'Line 1'], usersCreate: true }, ['Utilities', 'Line 2']))
             .toEqual(['Line 1', 'Line 2', 'Quality', 'Utilities']);
         expect(suggestions([], '', ONLY, ['Shift'])).toEqual(['Kiln', 'Energy']);
+        // (Ranked before they are cut: a tag starting with what is typed is never cut for those that only hold it.)
+        const holding = Array.from({ length: MAX_SUGGESTIONS + 3 }, (_, i) => `Area ${i} kiln`);
+        const ranked = suggestions([], 'kil', { offered: [], usersCreate: true }, [...holding, 'Kiln 9']);
+        expect(ranked).toHaveLength(MAX_SUGGESTIONS);
+        expect(ranked[0]).toBe('Kiln 9');
     });
 
     it('lists the tags in use, the most used first', () => {

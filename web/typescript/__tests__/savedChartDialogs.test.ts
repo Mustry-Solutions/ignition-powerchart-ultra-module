@@ -31,6 +31,7 @@ function harness() {
     const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[] };
     let gen = 0;
     let config = 0;
+    let readOnly = false;
     const request = <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
         sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
     });
@@ -54,7 +55,8 @@ function harness() {
         toast: (t) => said.toasts.push(t),
         fire: (event) => said.events.push(event),
         focusIntent: () => undefined,
-        listsCharts: () => true
+        listsCharts: () => true,
+        readOnly: () => readOnly
     });
     const savedOf = (id: string, revision = 1): SavedChart => savedCharts.toSaved(record(id, revision), T0);
     return {
@@ -62,6 +64,8 @@ function harness() {
         ops: (op: string) => sent.filter((s) => s.op === op),
         /** Another chart put on screen (opened, new, browser Back or Forward): a new chart generation. */
         show: (saved: SavedChart | null) => { gen++; Object.assign(state, { saved }); dialogs.changed(); },
+        /** The view's `readOnly` prop turned on or off. */
+        setReadOnly: (on: boolean) => { readOnly = on; dialogs.changed(); },
         /** The chart switched to another configuration. */
         switchConfig: () => { config++; savedCharts.reset(); dialogs.changed(); },
         /** The saved chart on screen saved again (a Save that was on its way). */
@@ -409,14 +413,20 @@ describe('Delete from the Charts list', () => {
         expect(h.state.dialogError).toContain('saved again');
     });
 
-    test('the chart on screen deleted from its row takes the toolbar\'s Delete: its words, and what is on screen kept unsaved', async () => {
+    test('the chart on screen deleted from its row at the revision the row showed takes the toolbar\'s Delete; saved since, the row\'s revision stays', async () => {
         const h = harness();
         h.state.saved = { ...h.savedOf('a', 3), title: 'Kiln' };
         h.dialogs.openDeleteListed({ id: 'a', title: 'Kiln', revision: 2 }, null);
+        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', target: { id: 'a', revision: 2 } });
+        void h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 2 });
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('It was saved again since.'), { code: 'conflict' }));
+        await settle();
+        h.dialogs.openDeleteListed({ id: 'a', title: 'Kiln', revision: 3 }, null);
         expect(h.state.dialog).toMatchObject({ kind: 'delete', asked: { chart: { id: 'a', revision: 3 } } });
         const p = h.dialogs.submitDelete();
-        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 3 });
-        h.ops('charts.delete')[0].resolve({ ok: true });
+        expect(h.ops('charts.delete')[1].payload).toEqual({ id: 'a', revision: 3 });
+        h.ops('charts.delete')[1].resolve({ ok: true });
         await p;
         expect(h.state.saved).toBeNull();
         expect(h.said.toasts).toContain('Chart deleted. What is on screen is kept as an unsaved chart.');
@@ -449,9 +459,9 @@ describe('Delete from the Charts list', () => {
         const p = h.dialogs.submitDeleteListed();
         expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4, listedAt: T0 - 5 });
         const lists = h.ops('charts.list').length;
-        h.ops('charts.delete')[0].reject(Object.assign(new Error('Opened since the list was read: nothing was deleted.'), { code: 'conflict' }));
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('This chart was opened since the list was read, so it is in use: nothing was deleted.'), { code: 'conflict' }));
         await p;
-        expect(h.state.dialogError).toContain('Opened since the list was read');
+        expect(h.state.dialogError).toContain('opened since the list was read');
         // (The list read again, and with it the clean-up list it shows.)
         expect(h.ops('charts.list').length).toBeGreaterThan(lists);
         // The chart on screen from that list: the toolbar's Delete names it too, and a refusal reads the list again.
@@ -460,13 +470,44 @@ describe('Delete from the Charts list', () => {
         const q = h.dialogs.submitDelete();
         expect(h.ops('charts.delete')[1].payload).toEqual({ id: 'a', revision: 1, listedAt: T0 - 5 });
         const before = h.ops('charts.list').length;
-        h.ops('charts.delete')[1].reject(Object.assign(new Error('Opened since the list was read: nothing was deleted.'), { code: 'conflict' }));
+        h.ops('charts.delete')[1].reject(Object.assign(new Error('This chart was opened since the list was read, so it is in use: nothing was deleted.'), { code: 'conflict' }));
         await q;
         expect(h.ops('charts.list').length).toBeGreaterThan(before);
         // From the list itself (no clean-up): no time named.
         h.dialogs.openDeleteListed({ id: 'c', title: 'c', revision: 2 }, null);
         void h.dialogs.submitDeleteListed();
         expect(h.ops('charts.delete')[2].payload).toEqual({ id: 'c', revision: 2 });
+    });
+
+    test('a delete the view turned read-only since is closed and never made', async () => {
+        const h = harness();
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
+        const d = h.state.dialog;
+        h.setReadOnly(true);
+        expect(h.state.dialog).toBeNull();
+        // (Submitted before the chart could close it: refused all the same.)
+        h.state.dialog = d;
+        await h.dialogs.submitDeleteListed();
+        h.state.saved = h.savedOf('a');
+        h.state.dialog = { kind: 'delete', asked: { gen: 0, chart: { id: 'a', title: 'a', revision: 1 } } } as SavedDialog;
+        await h.dialogs.submitDelete();
+        expect(h.ops('charts.delete')).toHaveLength(0);
+        expect(h.state.dialog).toBeNull();
+    });
+
+    test('from the clean-up list a delete the gateway wants confirmed (opens lost since) asks for it, then sends it confirmed', async () => {
+        const h = harness();
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5 });
+        void h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('Some opens since the list was read could not be recorded.'),
+            { code: 'unconfirmed' }));
+        await settle();
+        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', opensLostSince: T0 - 5 });
+        expect(h.state.dialogError).toContain('could not be recorded');
+        await h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')).toHaveLength(1);
+        void h.dialogs.submitDeleteListed(true);
+        expect(h.ops('charts.delete')[1].payload).toEqual({ id: 'b', revision: 4, listedAt: T0 - 5, confirmed: true });
     });
 
     test('a delete answered after a switch of configuration says the delete and touches neither list nor chart', async () => {
@@ -589,5 +630,66 @@ describe('the usage dialog', () => {
         h.ops('charts.usage')[0].resolve(usage);
         await settle();
         expect(h.state.dialog).toBeNull();
+    });
+});
+
+describe('recently deleted', () => {
+    const deleted = (id: string, over: Record<string, unknown> = {}) => ({ id, title: id, tags: [], owner: 'bob', mine: true,
+        deletedAt: T0 - 1000, deletedBy: 'bob', canRestore: true, ...over });
+
+    test('is read while its list is open, again with every list, and put away', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        expect(h.state.deleted).toEqual({ items: null, restoreDays: 30, error: null, restoring: [] });
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a')], restoreDays: 30 });
+        await settle();
+        expect(h.state.deleted!.items).toHaveLength(1);
+        void h.savedCharts.load();
+        h.ops('charts.list')[0].resolve({ items: [] });
+        await settle();
+        expect(h.ops('charts.deleted')).toHaveLength(2);
+        void h.savedCharts.loadDeleted(true);
+        expect(h.state.deleted).toBeNull();
+        // (An answer after it was put away is not shown.)
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('a')] });
+        await settle();
+        expect(h.state.deleted).toBeNull();
+    });
+
+    test('restores a chart: gone from the list at once, the lists read again, said', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b')], restoreDays: 30 });
+        await settle();
+        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln' });
+        expect(h.state.deleted!.restoring).toEqual(['a']);
+        expect(h.ops('charts.restore')[0].payload).toEqual({ id: 'a' });
+        h.ops('charts.restore')[0].resolve({ id: 'a' });
+        expect(await p).toBe(true);
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['b']);
+        expect(h.state.deleted!.restoring).toEqual([]);
+        expect(h.said.toasts).toContain('"Kiln" was restored.');
+        expect(h.ops('charts.list')).toHaveLength(1);
+    });
+
+    test('a refused restore says why and reads the lists again', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a')] });
+        await settle();
+        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln' });
+        h.ops('charts.restore')[0].reject(Object.assign(new Error('This chart was deleted more than 30 days ago and can no longer be restored.'),
+            { code: 'conflict' }));
+        expect(await p).toBe(false);
+        expect(h.said.toasts[h.said.toasts.length - 1]).toContain('was not restored: This chart was deleted more than 30 days ago');
+        expect(h.state.deleted!.restoring).toEqual([]);
+        expect(h.ops('charts.list')).toHaveLength(1);
+    });
+
+    test('a switch of configuration puts it away', () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.switchConfig();
+        expect(h.state.deleted).toBeNull();
     });
 });

@@ -32,7 +32,7 @@ import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
 import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
-import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles, UnusedCharts } from './SavedCharts';
+import { ChartSummary, SavedChart, SavedCharts, SavedState, RESTORE_DAYS, ShareRoles, UnusedCharts, DeletedCharts } from './SavedCharts';
 import { DialogState, ListedDelete, SavedChartDialogs, SavedDialog, UsageView } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
@@ -193,6 +193,8 @@ interface State {
     countingSince?: number | null;
     /** The charts nobody opens, read on the gateway for an admin's clean-up (null: not asked). */
     unused?: UnusedCharts | null;
+    /** The charts deleted lately, while their list is open (null: closed). */
+    deleted?: DeletedCharts | null;
     chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
@@ -2106,7 +2108,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         toast: (text) => this.toast(text),
         fire: (event, payload) => this.props.componentEvents.fireComponentEvent(event, payload),
         focusIntent: (id) => this.focusIntent(id),
-        listsCharts: () => this.listsCharts()
+        listsCharts: () => this.listsCharts(),
+        readOnly: () => !!this.props.props.readOnly
     });
 
     /**
@@ -2753,6 +2756,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             usageProblem={s.config?.savesCharts ? s.usageProblem : null} chartTags={s.config?.chartTags ?? []} isAdmin={!!s.user.isAdmin}
                             countingSince={s.countingSince ?? null} unused={s.unused ?? null}
                             onUnused={(on) => void this.savedCharts.loadUnused(!on)}
+                            deleted={s.deleted ?? null}
+                            onDeleted={s.config?.savesCharts && s.user.authenticated ? (on) => void this.savedCharts.loadDeleted(!on) : undefined}
+                            onRestore={(c) => void this.savedCharts.restore(c)}
                             onDeleteChart={(c, unused) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner,
                                 unused && s.unused ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}
                             onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
@@ -3025,13 +3031,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             ? `Some opens since ${formatBoxTime(since, this.tz, Date.now())} could not be recorded, so this chart may have been opened. Delete it anyway.`
             : undefined;
         if (d.kind === 'delete') {
-            return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted.`}
+            return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
                 check={lostCheck(d.opensLostSince)}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDelete(sure)} onClose={close} />;
         }
         if (d.kind === 'deleteListed') {
             const whose = d.owner ? ` by ${d.owner}` : '';
-            return <ConfirmDialog title="Delete chart" text={`Delete "${d.target.title}"${whose}? Links to it will say it was deleted.`}
+            return <ConfirmDialog title="Delete chart" text={`Delete "${d.target.title}"${whose}? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
                 check={lostCheck(d.opensLostSince)}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDeleteListed(sure)} onClose={close} />;
         }

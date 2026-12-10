@@ -321,6 +321,20 @@ interface UsageProps {
 export class UsageDialog extends React.Component<UsageProps, { week: number | null }> {
     state = { week: null as number | null };
 
+    /** The weeks' bars, to move the focus between them. */
+    private bars = React.createRef<SVGSVGElement>();
+
+    /** Left and Right (Up and Down too) move to the week before or after, Home and End to the first and last. */
+    private weekKey(e: React.KeyboardEvent, i: number, n: number) {
+        const to = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? i - 1 : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? i + 1
+            : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null;
+        if (to === null) return;
+        e.preventDefault();
+        const next = Math.max(0, Math.min(n - 1, to));
+        this.setState({ week: next });
+        (this.bars.current?.querySelectorAll('[data-testid="pcu-usage-week-bar"]')[next] as SVGGElement | undefined)?.focus();
+    }
+
     render() {
         const props = this.props;
         const u = props.usage;
@@ -349,16 +363,20 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
                         {u.problem ? <p className="pcu-error pcu-small">{u.problem}</p> : (
                             <>
                                 <svg className="pcu-usage__bars" width={W} height={H + 2} viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" role="group"
-                                    data-testid="pcu-usage-bars"
+                                    data-testid="pcu-usage-bars" ref={this.bars}
                                     aria-label={`Opens per week over the last ${weeks.length} weeks, ${plural(u.opens ?? 0, 'open', 'opens')} in all`}>
                                     <line x1={0} x2={W} y1={H + 0.5} y2={H + 0.5} className="pcu-usage__base" />
                                     {weeks.map((w, i) => {
                                         const h = w.opens ? Math.max(2, Math.round((w.opens / max) * (H - 4))) : 0;
                                         return (
                                             // (The whole height of its week takes a tap or a pointer, also a week of no opens.)
-                                            <g key={w.start} tabIndex={0} role="img" aria-label={weekText(i)} data-testid="pcu-usage-week-bar"
+                                            // (One tab stop for the weeks: the week picked, else this week; the arrow keys,
+                                            // Home and End move between them.)
+                                            <g key={w.start} tabIndex={i === (picked ?? weeks.length - 1) ? 0 : -1} role="img" aria-label={weekText(i)}
+                                                data-testid="pcu-usage-week-bar"
                                                 className={`pcu-usage__week${picked === i ? ' pcu-usage__week--on' : ''}`}
                                                 onFocus={() => this.setState({ week: i })} onClick={() => this.setState({ week: i })}
+                                                onKeyDown={(e) => this.weekKey(e, i, weeks.length)}
                                                 onMouseEnter={() => this.setState({ week: i })}>
                                                 <rect x={i * step} y={0} width={step} height={H} className="pcu-usage__hit" />
                                                 <rect x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx={1}
@@ -372,7 +390,7 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
                                     <span>{weeks.length > 0 ? `Week of ${formatBoxDate(weeks[0].start, 'UTC', props.now)}` : ''}</span><span>This week</span>
                                 </div>
                                 <p className="pcu-small pcu-usage__week-text" data-testid="pcu-usage-week" aria-live="polite">
-                                    {picked !== null ? weekText(picked) : 'Tap or focus a week for its opens.'}</p>
+                                    {picked !== null ? weekText(picked) : 'Tap a week, or focus the weeks and use the arrow keys, for its opens.'}</p>
                                 <dl className="pcu-usage__facts">
                                     <dt>Opens, 26 weeks</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
                                     <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>

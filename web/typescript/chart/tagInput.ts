@@ -106,13 +106,14 @@ export function suggestions(current: string[], typed: string, rules: TagRules, u
     const out: string[] = [];
     const pool = rules.usersCreate ? [...rules.offered, ...used] : [...rules.offered, ...(rules.carried ?? [])];
     for (const s of pool) {
-        if (out.length >= MAX_SUGGESTIONS) break;
         if (seen.has(key(s)) || (t && !key(s).includes(t))) continue;
         seen.add(key(s));
         out.push(s);
     }
-    // (A stable sort: within each half the order above stays.)
-    return t ? out.sort((a, b) => Number(!key(a).startsWith(t)) - Number(!key(b).startsWith(t))) : out;
+    // (Ranked, then cut: those starting with what was typed first, a stable sort keeping the order above
+    // within each half.)
+    const ranked = t ? out.sort((a, b) => Number(!key(a).startsWith(t)) - Number(!key(b).startsWith(t))) : out;
+    return ranked.slice(0, MAX_SUGGESTIONS);
 }
 
 /** The tags used in the list, the most used first (then by name), each once in its first spelling. */

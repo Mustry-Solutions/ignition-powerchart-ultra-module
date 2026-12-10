@@ -1,5 +1,5 @@
 import {
-    CHIPS_SHOWN, groupCharts, hasTags, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips,
+    CHIPS_SHOWN, deletedFacts, groupCharts, hasTags, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips,
     unusedChip, unusedFacts, unusedSince, UNUSED_DAYS, UNUSED_FROM_DAYS
 } from '../chart/chartList';
 
@@ -79,8 +79,9 @@ describe('chartList', () => {
     it('offers the configuration\'s tags first, then the others by how many charts carry them', () => {
         const list = [chart('a', { tags: ['b-tag', 'Kiln'] }), chart('b', { tags: ['B-Tag'] }), chart('c', { tags: ['a-tag'] })];
         expect(tagChips(list, ['Shift', 'kiln'])).toEqual([
-            { tag: 'Shift', count: 0, offered: true }, { tag: 'kiln', count: 1, offered: true },
-            { tag: 'b-tag', count: 2, offered: false }, { tag: 'a-tag', count: 1, offered: false }]);
+            { tag: 'kiln', count: 1, offered: true }, { tag: 'b-tag', count: 2, offered: false },
+            { tag: 'a-tag', count: 1, offered: false }, { tag: 'Shift', count: 0, offered: true }]);
+        // (A tag no chart shown carries comes after every tag in use, so it never crowds them behind "more".)
     });
 
     it('keeps a picked tag as a chip while it is picked, also once no chart carries it', () => {
@@ -156,10 +157,17 @@ describe('chartList', () => {
         const picked = ['Energy'];
         const shown = all.filter((c) => matchesText(c, 'kiln') && hasTags(c, picked));
         expect(tagChips(shown, ['Quality'], picked)).toEqual([
-            { tag: 'Quality', count: 0, offered: true },
             { tag: 'Energy', count: 1, offered: false },
-            { tag: 'Line 1', count: 1, offered: false }
+            { tag: 'Line 1', count: 1, offered: false },
+            { tag: 'Quality', count: 0, offered: true }
         ]);
+    });
+
+    it('says of a recently deleted row whose it is, when and by whom it was deleted, and until when it can be restored', () => {
+        const row = { id: 'a', title: 'A', tags: [], owner: 'Bob', mine: false, deletedAt: NOW - 2 * DAY, deletedBy: 'root', canRestore: true };
+        expect(deletedFacts(row, 30, 'UTC', NOW)).toEqual(['Bob', expect.stringMatching(/^Deleted .* by root$/),
+            expect.stringMatching(/^Restorable until /)]);
+        expect(deletedFacts({ ...row, mine: true, deletedBy: null }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted /);
     });
 
     it('says of a clean-up row whose it is, when it was last opened or never since counting started, and when saved', () => {

@@ -52,8 +52,10 @@ export interface ToolbarProps extends ViewChoice {
     limited?: boolean;
     spanLock: boolean;
     plots: PlotLayout;
-    /** Stacked by the chart itself: too narrow for its unit axes side by side. */
-    /** Why the chart shows a plot per unit although the layout asks for one plot. */
+    /**
+     * Why the chart shows a plot per unit although the layout asks for one plot (stacked by the chart
+     * itself: too narrow for its unit axes side by side, or too many of them).
+     */
     autoStacked?: 'narrow' | 'many';
     /** Plots on screen now. */
     plotCount: number;
