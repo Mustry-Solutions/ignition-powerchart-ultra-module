@@ -28,11 +28,19 @@ async function newChart(page: Page): Promise<void> {
 const rowOf = (page: Page, id: string) => page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]`);
 
 /** A row's bin, shown as the pointer is on its row. */
-async function binOf(page: Page, id: string) {
+/**
+ * Clicks a row's delete. The bin takes the pointer only while its row is hovered, and the list may draw
+ * again under the mouse (a filter applied once typing pauses, a list read again), so it hovers and
+ * clicks again until a click lands.
+ */
+async function clickBin(page: Page, id: string) {
     // (The row in the list, not its copy under Favourites.)
     const row = page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]:not([data-section=favourites])`).first();
-    await row.hover();
-    return row.getByTestId('pcu-chart-delete');
+    const bin = row.getByTestId('pcu-chart-delete');
+    await expect(async () => {
+        await row.hover();
+        await bin.click({ timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
 }
 
 const DAY = 24 * 3600_000;
@@ -182,6 +190,8 @@ test('opens are counted and shown per week', async ({ browser }) => {
 });
 
 test('an admin sees a private chart of someone else in the list and deletes it there', async ({ browser }) => {
+    // (The first clean-up of a run waits up to a minute for the gateway to read the counting start again.)
+    test.setTimeout(240_000);
     const title = unique('E2E admin list');
     const carol = await sessionAs(browser, 'carol');
     const id = await saveAs(carol.page, title, ['Cleanup'], 'private');
@@ -219,7 +229,7 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     await openTab(admin.page, 'charts');
     await expect(unused).toHaveAttribute('aria-pressed', 'false');
     await admin.page.getByLabel('Filter saved charts').fill(title);
-    await (await binOf(admin.page, id)).click();
+    await clickBin(admin.page, id);
     await expect(admin.page.getByTestId('pcu-confirm')).toContainText(title);
     await admin.page.getByTestId('pcu-dialog-ok').click();
     await expect(admin.page.getByTestId('pcu-toast')).toContainText('was deleted');
@@ -248,7 +258,7 @@ test('a row\'s tag filters the list; a deleted chart comes back by Undo and whol
     await expect(alice.page.getByTestId('pcu-star')).toHaveAttribute('aria-pressed', 'true');
     // Deleted (the chart on screen, from its row), the confirmation naming where to restore it; the
     // toast's Undo restores it and opens it again.
-    await (await binOf(alice.page, id)).click();
+    await clickBin(alice.page, id);
     await expect(alice.page.getByTestId('pcu-confirm')).toContainText('Recently deleted');
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-toast-action')).toHaveText('Undo');
@@ -257,7 +267,7 @@ test('a row\'s tag filters the list; a deleted chart comes back by Undo and whol
     await expect(alice.page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
     await expect(rowOf(alice.page, id).first()).toBeVisible({ timeout: 30_000 });
     // Deleted again; Recently deleted says how many while closed, and who deleted it.
-    await (await binOf(alice.page, id)).click();
+    await clickBin(alice.page, id);
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]:not([data-section=favourites])`))
         .toHaveCount(0, { timeout: 30_000 });
@@ -300,7 +310,7 @@ test('a chart opened after the clean-up list was read is not deleted from it, an
     // (His open committed to the table, so the list read again after the refusal leaves it out by its row.)
     await expect.poll(() => sql(`SELECT COUNT(*) FROM pcu_chart_view WHERE chart_id = '${id}'`), { timeout: 30_000 })
         .not.toBe('0');
-    await (await binOf(admin.page, id)).click();
+    await clickBin(admin.page, id);
     await admin.page.getByTestId('pcu-dialog-ok').click();
     await expect(admin.page.getByTestId('pcu-confirm').getByRole('alert')).toContainText('opened since the list was read');
     await admin.page.keyboard.press('Escape');
