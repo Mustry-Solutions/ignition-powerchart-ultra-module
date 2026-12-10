@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,10 +36,14 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * per person, chart of a chart table ({@link #keyOf}) and minute of a UTC day ({@link #SAME_OPEN_MS}; an anonymous session: per session): a
  * page loaded again, or a chart opened twice in a row, is one open; the first open of a new day always
  * counts. A person is kept as a keyed code
- * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
- * opens past {@link ChartUsage#KEEP_DAYS} days from each chart table once a day ({@link #pruneDue}),
- * by the table, so a configuration made again over the same table does not prune it again. Pruning
- * follows a count: a table nobody opens a chart of keeps its old rows until one is. The opens lost are
+ * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. A chart table's upkeep,
+ * its missing indexes ({@link ChartOpens#ensureIndex}) and the prune of its opens past
+ * {@link ChartUsage#KEEP_DAYS} days once a day ({@link #pruneDue}, by the table, so a configuration made
+ * again over the same table does not prune it again; a day of opens a statement, {@link #PRUNE_DAYS_PER_TURN}
+ * a turn; tried again an hour after a failure, {@link #PRUNE_RETRY_MS}), is a turn of its own in its
+ * database's queue after the count that asked for it left it ({@link Upkeep}): never a count's, so module
+ * upkeep holds no count in hand, and the database's counts and upkeep still go one at a time. It follows a
+ * count: a table nobody opens a chart of keeps its old rows until one is. The opens lost are
  * kept over a restart: written to their table's markers by its next count that goes through, and to a
  * file of the gateway's own ({@link OpenLedger#save}) when a count fails or is refused and at shutdown,
  * which first
@@ -71,6 +76,10 @@ public final class ChartViews {
     static final long DRAIN_MS = 2_000;
     /** How long shutdown waits for the file of the opens lost to be written (one stuck is left, logged). */
     static final long SAVE_WAIT_MS = 2_000;
+    /** How long after a prune of a chart table failed (or ran out of time) it is tried again. */
+    static final long PRUNE_RETRY_MS = 60 * 60_000;
+    /** Days of opens a prune removes in one turn ({@link ChartOpens#pruneOldestDay}); more wait for its next. */
+    static final int PRUNE_DAYS_PER_TURN = 7;
 
     private final Executor executor;
     /** Where the file of the opens lost is written ({@link #saveSoon}): never a request's thread. */
@@ -80,8 +89,16 @@ public final class ChartViews {
     private final KeyedHash viewers;
     /** When each person's (or anonymous session's) chart was last counted, the oldest first. */
     private final LinkedHashMap<String, Long> counted = new LinkedHashMap<>();
-    /** The UTC day each chart table's opens were last pruned on, by {@link #keyOf}. */
+    /** The UTC day each chart table's opens were last pruned through on, by {@link #keyOf}. */
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
+    /** When a prune of each chart table last failed, by {@link #keyOf}: tried again {@link #PRUNE_RETRY_MS} later. */
+    private final Map<String, Long> pruneFailed = new ConcurrentHashMap<>();
+    /** The chart tables whose upkeep waits in their database's queue ({@link Upkeep}), by {@link #keyOf}. */
+    private final Set<String> upkeepQueued = ConcurrentHashMap.newKeySet();
+    /** The charts an anonymous daily open is counted of, or on its way, on {@link #anonymousDay}, oldest first. */
+    private final Set<String> anonymousDaily = new LinkedHashSet<>();
+    /** The UTC day {@link #anonymousDaily} is of. */
+    private long anonymousDay = Long.MIN_VALUE;
     /** The counting thread when it is the hook's (null in tests): drained at {@link #shutdown}. */
     private final ExecutorService own;
     private final UsageThreads usage;
@@ -90,8 +107,8 @@ public final class ChartViews {
     /** The counts the counting threads are making now. */
     private final Set<Count> running = ConcurrentHashMap.newKeySet();
     /** The counts waiting, by database ({@link ChartOpens#countingLane}); a database is here while it has a turn. */
-    private final Map<String, ArrayDeque<Count>> lanes = new HashMap<>();
-    /** How many counts the lanes hold. */
+    private final Map<String, ArrayDeque<Job>> lanes = new HashMap<>();
+    /** How many counts the lanes hold (their upkeep left out). */
     private int waitingCount;
     /** Set by {@link #shutdown}: a database's turn then makes all its counts it can in the time given. */
     private volatile boolean draining;
@@ -166,22 +183,26 @@ public final class ChartViews {
         String once = anonymous ? "s\u0000" + session : "u\u0000" + viewer;
         ChartOpens opens = charts.opens();
         String table = keyOf(opens);
-        if (daily && anonymous && !firstAnonymousDaily(table + "\u0000" + chartId, ChartUsage.dayOf(at))) {
+        // (Reserved while its count waits or once it went through; given back when it does not, below and
+        // in lost, so another display counts that day.)
+        String daySlot = daily && anonymous ? table + "\u0000" + chartId : null;
+        if (daySlot != null && !firstAnonymousDaily(daySlot, ChartUsage.dayOf(at))) {
             return;
         }
         // (Of its chart table, where it is: a chart of one id in two tables is two charts. Within its UTC
         // day: the first open of a new day is counted, however soon after the last.)
         String key = once + "\u0000" + table + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
         if (!firstInMinute(key, at)) {
+            releaseAnonymousDaily(daySlot, ChartUsage.dayOf(at));
             return;
         }
-        Count count = new Count(opens, table, chartId, viewer, key, at);
+        Count count = new Count(opens, table, chartId, viewer, key, at, daySlot);
         String database = count.lane;
         ledger.queued(table, chartId, viewer, at);
         boolean refused;
         boolean start = false;
         synchronized (lanes) {
-            ArrayDeque<Count> lane = lanes.get(database);
+            ArrayDeque<Job> lane = lanes.get(database);
             refused = waitingCount >= MAX_WAITING || lane != null && lane.size() >= MAX_WAITING_PER_DATABASE;
             if (!refused) {
                 if (lane == null) {
@@ -222,15 +243,17 @@ public final class ChartViews {
      */
     private void countFor(String database) {
         while (true) {
-            Count next;
+            Job next;
             synchronized (lanes) {
-                ArrayDeque<Count> lane = lanes.get(database);
+                ArrayDeque<Job> lane = lanes.get(database);
                 next = lane == null ? null : lane.poll();
                 if (next == null) {
                     lanes.remove(database);
                     return;
                 }
-                waitingCount--;
+                if (next instanceof Count) {
+                    waitingCount--;
+                }
             }
             Error error = null;
             try {
@@ -240,7 +263,7 @@ public final class ChartViews {
                 error = e;
             }
             synchronized (lanes) {
-                ArrayDeque<Count> lane = lanes.get(database);
+                ArrayDeque<Job> lane = lanes.get(database);
                 if (lane == null || lane.isEmpty()) {
                     lanes.remove(database);
                     if (error != null) {
@@ -259,17 +282,17 @@ public final class ChartViews {
         }
     }
 
-    /** The counts of {@code database} still waiting, lost (none is made). */
+    /** The counts of {@code database} still waiting, lost (none is made), and its upkeep left for another time. */
     private void dropLane(String database) {
-        ArrayDeque<Count> lane;
+        ArrayDeque<Job> lane;
         synchronized (lanes) {
             lane = lanes.remove(database);
             if (lane != null) {
-                waitingCount -= lane.size();
+                waitingCount -= (int) lane.stream().filter(j -> j instanceof Count).count();
             }
         }
         if (lane != null) {
-            lane.forEach(Count::drop);
+            lane.forEach(Job::drop);
         }
     }
 
@@ -310,8 +333,14 @@ public final class ChartViews {
         }
     }
 
+    /** What a database's turn on the counting threads makes: a count, or a chart table's upkeep after one. */
+    private interface Job extends Runnable {
+        /** Not made (its queue dropped): a count is lost, an upkeep left for a later count to ask again. */
+        void drop();
+    }
+
     /** One open to count on the counting thread; while it waits, a delete from the clean-up list is refused. */
-    private final class Count implements Runnable {
+    private final class Count implements Job {
         private final ChartOpens opens;
         /** Its chart table as it was known when it was asked ({@link #keyOf}): its wait is kept under it. */
         private final String table;
@@ -321,8 +350,15 @@ public final class ChartViews {
         private final long at;
         /** The database it is counted in turn with ({@link ChartOpens#countingLane}), as known when it was asked. */
         final String lane;
+        /** The anonymous daily slot it holds ({@link #firstAnonymousDaily}), or null. */
+        final String daySlot;
+        /** Whether its open went into the table. */
+        private boolean finished;
+        /** The loss shutdown recorded while it was still being made ({@link #lostAtShutdown}), or null. */
+        private OpenLedger.Change shutdownLoss;
 
-        Count(ChartOpens opens, String table, String chartId, String viewer, String key, long at) {
+        Count(ChartOpens opens, String table, String chartId, String viewer, String key, long at, String daySlot) {
+            this.daySlot = daySlot;
             this.lane = opens.countingLane();
             this.opens = opens;
             this.table = table;
@@ -341,7 +377,9 @@ public final class ChartViews {
             running.add(this);
             ChartOpens.Lost keep = ledger.toKeep(keysOf(opens));
             try {
-                if (opens.countOpen(chartId, viewer, at, keep)) {
+                boolean kept = opens.countOpen(chartId, viewer, at, keep);
+                finished();
+                if (kept) {
                     for (String k : keysOf(opens)) {
                         ledger.written(k, keep);
                     }
@@ -360,22 +398,107 @@ public final class ChartViews {
                 running.remove(this);
                 ledger.dequeued(table(), chartId, viewer, at);
             }
-            prune(opens, at);
+            // (Its table's indexes and prune in a turn of their own, after this count left the queue.)
+            upkeepSoon(opens, lane, at);
+        }
+
+        /** Its open is in the table: a loss shutdown recorded for it meanwhile is taken back. */
+        private synchronized void finished() {
+            finished = true;
+            if (shutdownLoss != null) {
+                ledger.takeBack(shutdownLoss);
+                shutdownLoss = null;
+            }
+        }
+
+        /**
+         * At shutdown, still being made past the time given: taken as lost unless it went into the table, and
+         * that loss taken back should it go in before the file is written ({@link #finished}).
+         */
+        synchronized void lostAtShutdown() {
+            if (!finished && shutdownLoss == null) {
+                shutdownLoss = ledger.lostUnlessCounted(keyOf(opens), at, at);
+            }
         }
 
         /** Not counted: lost, and only then no longer waiting, so a clean-up always sees one or the other. */
-        void drop() {
+        @Override
+        public void drop() {
             lost(this);
             ledger.dequeued(table(), chartId, viewer, at);
         }
     }
 
-    /** An open not counted: remembered for its table (where it is, once known), and its minute given back. */
+    /**
+     * An open not counted: remembered for its table (where it is, once known), and its minute given back, an
+     * anonymous daily slot it held too ({@link #releaseAnonymousDaily}), so another display counts that day.
+     */
     private void lost(Count c) {
         ledger.lost(keyOf(c.opens), c.at, c.at);
         synchronized (this) {
             counted.remove(c.key, c.at);
         }
+        releaseAnonymousDaily(c.daySlot, ChartUsage.dayOf(c.at));
+    }
+
+    /**
+     * A chart table's upkeep: its indexes where they are due ({@link ChartOpens#ensureIndex}) and its prune
+     * ({@link #prune}), in a turn of their own in its database's queue, after the count that asked for it
+     * left it: so neither holds a count in hand (a clean-up sees no count waiting for them, shutdown none
+     * running), and the database's counts still go one at a time with them. Skipped at shutdown. At most one
+     * waits per table.
+     */
+    private final class Upkeep implements Job {
+        private final ChartOpens opens;
+        private final String table;
+        private final String lane;
+        private final long at;
+
+        Upkeep(ChartOpens opens, String table, String lane, long at) {
+            this.opens = opens;
+            this.table = table;
+            this.lane = lane;
+            this.at = at;
+        }
+
+        @Override
+        public void run() {
+            boolean more = false;
+            try {
+                if (!draining) {
+                    opens.ensureIndex();
+                    more = prune(opens, table, at);
+                }
+            } finally {
+                upkeepQueued.remove(table);
+            }
+            if (more) {
+                // (A backlog: its next days in another turn, behind the counts that came meanwhile.)
+                upkeepSoon(opens, lane, at);
+            }
+        }
+
+        @Override
+        public void drop() {
+            upkeepQueued.remove(table);
+        }
+    }
+
+    /** {@code opens}' table's upkeep queued behind its database's counts, when it has anything to do. */
+    private void upkeepSoon(ChartOpens opens, String lane, long at) {
+        String table = keyOf(opens);
+        if (draining || !opens.indexDue() && !pruneDue(table, ChartUsage.dayOf(at), at) || !upkeepQueued.add(table)) {
+            return;
+        }
+        synchronized (lanes) {
+            ArrayDeque<Job> queue = lanes.get(lane);
+            if (queue != null) {
+                queue.add(new Upkeep(opens, table, lane, at));
+                return;
+            }
+        }
+        // (Its queue was dropped meanwhile: shutting down.)
+        upkeepQueued.remove(table);
     }
 
     // ----- what a clean-up asks -----
@@ -386,6 +509,14 @@ public final class ChartViews {
      */
     long listedAt(ChartOpens opens, long now) {
         return ledger.listedAt(keysOf(opens), now);
+    }
+
+    /**
+     * The charts of {@code opens}' table of which a count of an open still waits: a clean-up list read now
+     * leaves them out, since they were opened ({@link ChartService#unused}).
+     */
+    Set<String> waitingCharts(ChartOpens opens) {
+        return ledger.waitingCharts(keysOf(opens));
     }
 
     /**
@@ -431,36 +562,57 @@ public final class ChartViews {
         return List.of(id, opens.usageTable());
     }
 
-    /** The opens past {@link ChartUsage#KEEP_DAYS} days removed from {@code charts}' table, once a day. */
-    private void prune(ChartOpens opens, long at) {
+    /**
+     * The opens past {@link ChartUsage#KEEP_DAYS} days removed from {@code opens}' table (kept under
+     * {@code table}), once a day, a day of them per statement and {@link #PRUNE_DAYS_PER_TURN} at most a turn:
+     * the day is taken as pruned only once none is left; a failure or a statement given up leaves it to be
+     * tried again {@link #PRUNE_RETRY_MS} later (the days removed before stay removed). Whether days are left
+     * for another turn.
+     */
+    private boolean prune(ChartOpens opens, String table, long at) {
         long day = ChartUsage.dayOf(at);
-        if (!pruneDue(keyOf(opens), day)) {
-            return;
+        if (!pruneDue(table, day, at)) {
+            return false;
         }
         try {
-            opens.pruneOpens(day - ChartUsage.KEEP_DAYS);
+            for (int i = 0; i < PRUNE_DAYS_PER_TURN; i++) {
+                if (!opens.pruneOldestDay(day - ChartUsage.KEEP_DAYS)) {
+                    prunedOn.put(table, day);
+                    pruneFailed.remove(table);
+                    return false;
+                }
+            }
+            return true;
         } catch (Exception e) {
-            log.debugf("Old chart opens were not removed: %s", e.toString());
+            pruneFailed.put(table, at);
+            log.debugf("Old chart opens were not removed, tried again in an hour: %s", e.toString());
+            return false;
         }
     }
 
-    /** Whether the table of this key was not pruned on {@code day} yet; remembers it as pruned then. */
-    boolean pruneDue(String table, long day) {
+    /**
+     * Whether the table of this key has opens to prune on {@code day} at {@code now}: not pruned through that
+     * day yet, and no prune failed in the {@link #PRUNE_RETRY_MS} before {@code now}. Reads nothing.
+     */
+    boolean pruneDue(String table, long day, long now) {
         if (prunedOn.size() > MAX_TABLES) {
             prunedOn.clear();
+        }
+        if (pruneFailed.size() > MAX_TABLES) {
+            pruneFailed.clear();
         }
         Long last = prunedOn.get(table);
         if (last != null && last >= day) {
             return false;
         }
-        prunedOn.put(table, day);
-        return true;
+        Long failed = pruneFailed.get(table);
+        return failed == null || now < failed || now - failed >= PRUNE_RETRY_MS;
     }
 
-    /** Whether this key's chart was not counted in the minute before {@code now}; remembers it as counted then. */
     /**
-     * Whether no anonymous daily open of {@code chart} (its table and id) was counted on UTC day {@code day}
-     * yet: noted when not. Those of earlier days are forgotten as a new day starts; past
+     * Whether no anonymous daily open of {@code chart} (its table and id) is counted or on its way on UTC day
+     * {@code day} yet: reserved when not, until its count goes through, and given back when it does not
+     * ({@link #releaseAnonymousDaily}). Those of earlier days are forgotten as a new day starts; past
      * {@link #MAX_REMEMBERED} the oldest noted are, so a chart may then count once more that day.
      */
     private synchronized boolean firstAnonymousDaily(String chart, long day) {
@@ -479,10 +631,14 @@ public final class ChartViews {
         return true;
     }
 
-    /** The charts an anonymous daily open was counted of on {@link #anonymousDay}, oldest first. */
-    private final Set<String> anonymousDaily = new java.util.LinkedHashSet<>();
-    private long anonymousDay = Long.MIN_VALUE;
+    /** The anonymous daily slot of {@code chart} on {@code day} given back (its count did not go through). */
+    private synchronized void releaseAnonymousDaily(String chart, long day) {
+        if (chart != null && day == anonymousDay) {
+            anonymousDaily.remove(chart);
+        }
+    }
 
+    /** Whether this key's chart was not counted in the minute before {@code now}; remembers it as counted then. */
     private synchronized boolean firstInMinute(String key, long now) {
         Long last = counted.get(key);
         if (last != null && now - last < SAME_OPEN_MS && now >= last) {
@@ -516,8 +672,9 @@ public final class ChartViews {
 
     /**
      * Stops the threads: the counts still waiting are given {@link #DRAIN_MS} to be made, the rest are
-     * dropped as lost, and one still in hand then is taken as lost too (made after all, it was counted as
-     * well: a lost open only says opens may be missing); then the opens lost are kept in the file for the
+     * dropped as lost, and one still in hand then is taken as lost too, unless it goes into the table before
+     * the file is written ({@link Count#lostAtShutdown}: made after the file, it was counted as well, and a
+     * lost open only says opens may be missing); no upkeep is made then; then the opens lost are kept in the file for the
      * next start, waited for {@link #SAVE_WAIT_MS} at most: a write that does not end then (a file system
      * that hangs, or a save before it stuck) is left to itself, logged, and the gateway goes on stopping.
      */
@@ -535,7 +692,7 @@ public final class ChartViews {
             }
         }
         for (Count c : running) {
-            ledger.lost(keyOf(c.opens), c.at, c.at);
+            c.lostAtShutdown();
         }
         saveWithin(SAVE_WAIT_MS);
     }

@@ -67,6 +67,39 @@ class OpenLedgerTest {
         assertEquals("1 2 t\n", java.nio.file.Files.readString(file));
     }
 
+    /** A file of the opens lost kept from before that others could read is the gateway's own alone before it is read. */
+    @Test
+    void aFileOthersCouldReadIsMadeTheGatewaysAloneBeforeItIsRead(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+        throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        java.nio.file.Path file = dir.resolve("opens-lost");
+        long at = System.currentTimeMillis() - ChartUsage.DAY_MS;
+        java.nio.file.Files.writeString(file, at + " " + at + " t%3Aabc\n");
+        java.nio.file.Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        OpenLedger ledger = new OpenLedger(file);
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(
+            java.nio.file.Files.getPosixFilePermissions(file)));
+        assertEquals(at, ledger.lostSince("t:abc", null, 0), "and read");
+    }
+
+    @Test
+    void aLossTakenBackLeavesWhatWasLostBeforeAndIsKeptWhenMoreWasLostSince() {
+        OpenLedger ledger = new OpenLedger(null);
+        ledger.lost("t", NOW - 10, NOW);
+        OpenLedger.Change c = ledger.lostUnlessCounted("t", NOW, NOW);
+        assertEquals(NOW - 10, ledger.lostSince("t", null, 0));
+        ledger.takeBack(c);
+        assertEquals(new ChartOpens.Lost(NOW - 10, NOW - 10), ledger.toKeep(java.util.List.of("t")), "as before");
+        // One lost of a table with none before goes whole; once more was lost meanwhile, it stays.
+        OpenLedger.Change alone = ledger.lostUnlessCounted("u", NOW, NOW);
+        ledger.takeBack(alone);
+        assertEquals(0, ledger.lostSince("u", null, 0));
+        OpenLedger.Change kept = ledger.lostUnlessCounted("u", NOW, NOW);
+        ledger.lost("u", NOW + 5, NOW + 5);
+        ledger.takeBack(kept);
+        assertEquals(NOW, ledger.lostSince("u", null, 0));
+    }
+
     @Test
     void opensLostUnderAConnectionsNameAreCarriedToWhereTheTableIs() {
         OpenLedger ledger = new OpenLedger(null);

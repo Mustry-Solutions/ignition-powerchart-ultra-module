@@ -11,12 +11,14 @@ import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -62,7 +64,9 @@ public final class KeyedHash {
      * The key kept in {@code file} (hex text), made at random and written there when there is none,
      * the file readable by the gateway's own user only: with POSIX permissions {@code rw-------} from the
      * moment it exists, else (Windows) an access list of its owner's entry alone, set before the key is
-     * written ({@link #ownerOnly}); where neither can be set, that is logged at warn. A file whose
+     * written ({@link #ownerOnly}); where neither can be set, that is logged at warn. A file there already
+     * (kept from before, empty or not) is made so first, before it is read or written again ({@link #tighten}),
+     * logged at warn when it had to be or could not be. A file whose
      * text is no key is replaced by a new one, logged once at warn, as an empty one is written. A file
      * that cannot be read or written leaves a key made at random for this run, logged once: the people
      * counted then start again at the next start, the opens do not.
@@ -78,6 +82,17 @@ public final class KeyedHash {
     }
 
     private static byte[] readOrMake(Path file) throws IOException {
+        if (Files.exists(file)) {
+            // (One kept from before, or by hand: readable by the gateway's own user only before it is used.)
+            switch (tighten(file)) {
+                case TIGHTENED -> log.warnf("The key that keeps chart viewers anonymous in %s could be read by others "
+                    + "than the gateway's own user: it is now readable by that user only.", file);
+                case OPEN -> log.warnf("The key that keeps chart viewers anonymous in %s could not be made readable "
+                    + "by the gateway's own user only. Limit who may read it by hand.", file);
+                case OWNER_ONLY -> {
+                }
+            }
+        }
         if (Files.exists(file) && Files.size(file) > 0) {
             try {
                 return read(file);
@@ -123,6 +138,54 @@ public final class KeyedHash {
         Files.createFile(file);
         AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class);
         return acl != null && ownerOnly(acl);
+    }
+
+    /** What {@link #tighten} found and did. */
+    enum Access {
+        /** Readable by its owner alone already. */
+        OWNER_ONLY,
+        /** Readable by others too, now by its owner alone. */
+        TIGHTENED,
+        /** Readable by others, or not known, and could not be made its owner's alone. */
+        OPEN
+    }
+
+    /**
+     * An existing {@code file} made readable by the gateway's own user alone where it is not: POSIX
+     * permissions 600 (no more than read and write for its owner) where the file system has them, else an
+     * access list of its owner alone ({@link #ownerOnly}). What it found and did, never thrown.
+     */
+    static Access tighten(Path file) {
+        try {
+            if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Set<PosixFilePermission> now = Files.getPosixFilePermissions(file);
+                Set<PosixFilePermission> own = PosixFilePermissions.fromString("rw-------");
+                if (own.containsAll(now)) {
+                    return Access.OWNER_ONLY;
+                }
+                Files.setPosixFilePermissions(file, own);
+                return Access.TIGHTENED;
+            }
+            AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class);
+            if (acl == null) {
+                return Access.OPEN;
+            }
+            List<AclEntry> entries = acl.getAcl();
+            if (entries.stream().allMatch(e -> e.type() != AclEntryType.ALLOW || owns(acl, e))) {
+                return Access.OWNER_ONLY;
+            }
+            return ownerOnly(acl) ? Access.TIGHTENED : Access.OPEN;
+        } catch (IOException | RuntimeException e) {
+            return Access.OPEN;
+        }
+    }
+
+    private static boolean owns(AclFileAttributeView acl, AclEntry e) {
+        try {
+            return e.principal().equals(acl.getOwner());
+        } catch (IOException | RuntimeException x) {
+            return false;
+        }
     }
 
     /**

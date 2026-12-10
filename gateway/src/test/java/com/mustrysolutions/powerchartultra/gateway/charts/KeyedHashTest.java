@@ -64,6 +64,31 @@ class KeyedHashTest {
         assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
     }
 
+    /** A key file kept from before that others could read is the gateway's own alone before it is used. */
+    @Test
+    void aKeyFileOthersCouldReadIsMadeTheGatewaysAloneBeforeItIsUsed() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        Path file = dir.resolve("viewer-key");
+        Files.writeString(file, "11".repeat(KeyedHash.KEY_BYTES));
+        Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        String code = KeyedHash.fromFile(file).of("a");
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+        assertEquals(new KeyedHash(new byte[] {
+            0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+            0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11}).of("a"),
+            code, "the key it held kept");
+        assertEquals(KeyedHash.Access.OWNER_ONLY, KeyedHash.tighten(file), "and nothing to do the next time");
+        // An empty one and one that is no key alike, before either is written again.
+        for (String text : new String[] {"", "not hex"}) {
+            Files.writeString(file, text);
+            Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-rw-"));
+            KeyedHash.fromFile(file);
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(
+                Files.getPosixFilePermissions(file)), "'" + text + "'");
+            assertEquals(KeyedHash.KEY_BYTES * 2, Files.readString(file).length());
+        }
+    }
+
     @Test
     void anEmptyKeyFileIsWrittenAgain() throws Exception {
         Path file = dir.resolve("viewer-key");

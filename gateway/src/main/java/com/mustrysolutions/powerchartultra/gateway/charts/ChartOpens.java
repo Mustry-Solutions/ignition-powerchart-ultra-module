@@ -23,7 +23,8 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * opens. It reads and writes through the store's side table ({@link ChartStore.SideTable}): saved
  * charts work without it. Its indexes (by chart and day, and by day for the prune) are made with the
  * table, while it is new and empty ({@link #made}); a table that exists without them gets them on the
- * thread that counts opens ({@link #ensureIndex}), never on SQLite. Its marker of when it started counting
+ * counting threads in a turn of its own after a count ({@link #ensureIndex}, asked by {@link ChartViews}),
+ * never on SQLite. Its marker of when it started counting
  * ({@link #COUNTING_SINCE}) is written there or read inside a guarded read, never with any other DDL, and
  * its markers of the opens lost ({@link #LOST_FIRST}, {@link #LOST_LAST}) by a count that goes through
  * with lost opens to keep. SQL only: what is waiting to be counted or was lost is {@link OpenLedger}'s,
@@ -159,7 +160,8 @@ final class ChartOpens {
      * table has none, never later than the open ({@link #countingSince(Connection, IntSupplier,
      * ChartStore.Check, long)}), and moved back to it when a guarded read wrote it later than an open
      * counted after ({@link #notAfter}); the opens lost {@code keep} (null: none) written to their markers
-     * once it went through ({@link #keepLost}), and the indexes tried when they are due. Throws when the
+     * once it went through ({@link #keepLost}); never the indexes nor a prune, which {@link ChartViews} asks
+     * for in a turn of their own after it ({@link #ensureIndex}, {@link #pruneOldestDay}). Throws when the
      * open could not be counted; once its statement went through, a failure closing a statement or the
      * connection is only logged ({@link #update}, {@link #close}), so an open is never counted twice nor
      * taken as lost. Returns whether the opens lost {@code keep} are in its markers now (true for none).
@@ -198,7 +200,6 @@ final class ChartOpens {
             log.debugf("An open was counted in %s, but what followed failed: %s", viewTable, e.toString());
         }
         close(c, viewTable);
-        ensureIndex();
         Lost now = marked;
         return keep == null || now != null && now.covers(keep);
     }
@@ -321,15 +322,33 @@ final class ChartOpens {
     }
 
     /**
-     * Removes the counted opens of the days before {@code firstDay}, never a marker; how many rows went.
-     * Found by the index by day ({@link StoreSchema#dayIndex}), and given up after {@link #PRUNE_TIMEOUT_S}.
+     * Removes the counted opens of the oldest day before {@code firstDay}, never a marker; whether there was
+     * such a day. One day a step, so a backlog of many goes in bounded statements (the caller takes as many
+     * steps as it gives itself), each found by the index by day ({@link StoreSchema#dayIndex}) and given up
+     * after {@link #PRUNE_TIMEOUT_S}. Throws when a statement fails; a day removed before stays removed.
      */
-    int pruneOpens(long firstDay) throws Exception {
-        try (Connection c = views.open(true);
-                PreparedStatement ps = ChartStore.prepare(c, "DELETE FROM " + viewTable
+    boolean pruneOldestDay(long firstDay) throws Exception {
+        try (Connection c = views.open(true)) {
+            long oldest;
+            try (PreparedStatement ps = ChartStore.prepare(c, "SELECT MIN(view_day) FROM " + viewTable
                     + " WHERE view_day < ? AND chart_id IS NOT NULL", PRUNE_TIMEOUT_S)) {
-            ps.setLong(1, firstDay);
-            return ps.executeUpdate();
+                ps.setLong(1, firstDay);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return false;
+                    }
+                    oldest = rs.getLong(1);
+                    if (rs.wasNull()) {
+                        return false;
+                    }
+                }
+            }
+            try (PreparedStatement ps = ChartStore.prepare(c, "DELETE FROM " + viewTable
+                    + " WHERE view_day <= ? AND chart_id IS NOT NULL", PRUNE_TIMEOUT_S)) {
+                ps.setLong(1, oldest);
+                ps.executeUpdate();
+            }
+            return true;
         }
     }
 
@@ -486,17 +505,19 @@ final class ChartOpens {
 
     /**
      * The indexes of a table that exists without them (made before they were made with the table),
-     * looked for once on the counting thread on a connection of its own; made there unless the database is
+     * looked for once on the counting threads, in a turn of their own after a count ({@link ChartViews}), on a
+     * connection of its own; made there unless the database is
      * SQLite, where building one holds the whole database and so every chart write: there it is only said,
      * once, that they are missing. Each statement is given up after {@link TableIndexes#INDEX_TIMEOUT_S} and
      * on PostgreSQL its lock after {@link TableIndexes#INDEX_LOCK_TIMEOUT}: while it builds, the counts of
-     * opens (never a chart) wait for it, {@link TableIndexes#INDEX_TIMEOUT_S} at most. One that cannot be
+     * that database's opens (never a chart) wait in their queue, {@link TableIndexes#INDEX_TIMEOUT_S} at most,
+     * none of them taken in hand (and none at shutdown, which skips it). One that cannot be
      * made is logged once and tried again after {@link #INDEX_RETRY_MS}: the counts work without it, only
      * slower. (The chart table's own index is the store's, {@link ChartStore#ensureSchema}.)
      */
     void ensureIndex() {
         long now = clock.getAsLong();
-        if (indexed || indexTried && now - indexTriedAt < INDEX_RETRY_MS) {
+        if (!indexDue()) {
             return;
         }
         indexTriedAt = now;
@@ -520,6 +541,14 @@ final class ChartOpens {
         } catch (Exception | AbstractMethodError e) {
             indexProblem(e);
         }
+    }
+
+    /**
+     * Whether {@link #ensureIndex} has anything to do: the indexes not known to be there, and not tried in the
+     * last {@link #INDEX_RETRY_MS}. Reads nothing.
+     */
+    boolean indexDue() {
+        return !indexed && !(indexTried && clock.getAsLong() - indexTriedAt < INDEX_RETRY_MS);
     }
 
     /**

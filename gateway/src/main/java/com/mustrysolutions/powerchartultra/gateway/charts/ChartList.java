@@ -385,7 +385,12 @@ final class ChartList {
         }
     }
 
-    /** The statements of one list: {@code scan} asked before each but the first. */
+    /**
+     * The statements of one list: {@code scan} asked before each but the first. Advanced from the list's
+     * thread and from the usage thread its open counts are read on while the list's thread waits for them,
+     * which it stops waiting for past their budget while that thread may still go on: its methods are
+     * synchronized, so either sees what the other did.
+     */
     private static final class Statements {
         private final ChartService.Scan scan;
         private boolean first = true;
@@ -396,7 +401,7 @@ final class ChartList {
             this.scan = scan;
         }
 
-        void next() throws ChartException {
+        synchronized void next() throws ChartException {
             if (!first) {
                 try {
                     scan.check();
@@ -409,7 +414,7 @@ final class ChartList {
         }
 
         /** Whether {@code e} is {@code scan} stopping the list, never a favourites problem. */
-        boolean stoppedBy(Exception e) {
+        synchronized boolean stoppedBy(Exception e) {
             return e != null && e == stop;
         }
     }

@@ -770,7 +770,8 @@ public final class ChartService {
      * favourites are unavailable, none, and why); then the rows of those charts read again, last, which
      * the answer is built from: one deleted or saved meanwhile is left out, one renamed told as it is
      * now. {@code scan} is asked before every statement after the first; {@code views} (null: none) tells
-     * the counts still waiting and the opens lost. Refused when the user is no admin, the opens cannot be
+     * the counts still waiting (a chart with one, taken before the charts are read, is left out: it was
+     * opened) and the opens lost. Refused when the user is no admin, the opens cannot be
      * read, or they have been counted fewer than {@link ChartUsage#UNUSED_FROM_DAYS} days.
      */
     public Unused unused(ChartUser user, int max, Scan scan, ChartViews views) throws ChartException {
@@ -795,7 +796,11 @@ public final class ChartService {
             }
             since = ChartUsage.unusedSince(countingSince, clock.getAsLong());
             scan.check();
-            found = store.opens().unused(since, max + 1, scan::check);
+            // (Taken before the statement: a chart whose open waits to be counted was opened, so it is left
+            // out, whether its count lands before the statement reads or after; as many more read for them.)
+            Set<String> opened = views == null ? Set.of() : views.waitingCharts(store.opens());
+            found = new ArrayList<>(store.opens().unused(since, max + 1 + opened.size(), scan::check));
+            found.removeIf(u -> opened.contains(u.chart().id()));
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;

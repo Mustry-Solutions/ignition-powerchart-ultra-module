@@ -226,7 +226,7 @@ class ChartUsageTest {
         assertEquals(1, oldRows(db), "not pruned again on the same day");
         counting.opened(again, "s2", BOB, c.id(), NOW + DAY);
         assertEquals(0, oldRows(db), "the next day it is");
-        assertFalse(counting.pruneDue(ChartViews.keyOf(again.opens()), ChartUsage.dayOf(NOW + DAY)));
+        assertFalse(counting.pruneDue(ChartViews.keyOf(again.opens()), ChartUsage.dayOf(NOW + DAY), NOW + DAY));
     }
 
     /** The rows of opens older than the days kept. */
@@ -629,7 +629,16 @@ class ChartUsageTest {
         db.exec("DROP INDEX pcu_view_day");
         db.exec("DROP INDEX pcu_view_days");
         ChartService again = service(db);
-        count(again, c.id(), BOB);
+        java.util.ArrayDeque<Runnable> turns = new java.util.ArrayDeque<>();
+        ChartViews views = new ChartViews(turns::add, KEY);
+        views.opened(again, "s1", BOB, c.id(), clock.get());
+        turns.poll().run();
+        assertEquals(1, opensRows(db), "counted in its turn");
+        assertFalse(hasViewIndex(db), "the index not in the count's turn");
+        assertEquals(clock.get() + 5, views.listedAt(again.opens(), clock.get() + 5), "nor does a count wait for it");
+        // Its own turn, after the count left the queue.
+        turns.poll().run();
+        assertTrue(turns.isEmpty());
         assertEquals(!db.isSqlite(), hasViewIndex(db), "SQLite builds no index on a table in use");
         assertEquals(!db.isSqlite(), hasIndex(db, "pcu_view_days"));
         assertEquals(1, opensRows(db), "the open counted either way");
@@ -910,7 +919,7 @@ class ChartUsageTest {
         assertEquals(ChartService.OPENED_SINCE_LISTED, e.getMessage());
         assertEquals(ReadStatus.OK, s.open(BOB, opened.id()).status());
         // Opened, its count still waiting.
-        java.util.List<Runnable> queue = new java.util.ArrayList<>();
+        java.util.ArrayDeque<Runnable> queue = new java.util.ArrayDeque<>();
         ChartViews slow = new ChartViews(queue::add, KEY);
         slow.opened(s, "s1", ALICE, waiting.id(), NOW + 1);
         e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
@@ -920,7 +929,10 @@ class ChartUsageTest {
         clock.set(NOW + 10);
         JsonObject again = as(s, ADMIN, slow).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
         assertEquals(NOW + 1, again.get("listedAt").getAsLong());
-        queue.forEach(Runnable::run);
+        // (Each turn run as it comes: a count's turn queues its table's upkeep after it.)
+        while (!queue.isEmpty()) {
+            queue.poll().run();
+        }
         e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
             () -> as(s, ADMIN, slow).handle("charts.delete", deleteOf(waiting, again.get("listedAt").getAsLong())));
         assertEquals(ChartException.Code.CONFLICT, e.code());
@@ -1871,6 +1883,151 @@ class ChartUsageTest {
         views.opened(s, "wall1", ChartUser.ANONYMOUS, c.id(), NOW + DAY + 1_000, true);
         views.opened(s, "alice", ALICE, c.id(), NOW + DAY + 2_000, true);
         assertEquals(4, opensOf(db, c.id()));
+    }
+
+    /** A service whose connections fail while {@code fail} is set and a frame of {@code method} is on the stack. */
+    private ChartService failingIn(TestDb db, String method, java.util.concurrent.atomic.AtomicBoolean fail) {
+        ChartStore store = Charts.store("pcu_", () -> {
+            if (fail.get() && StackWalker.getInstance().walk(f -> f.anyMatch(x -> x.getMethodName().equals(method)))) {
+                throw new java.sql.SQLException("down");
+            }
+            return db.open();
+        }, db);
+        return serviceOn(store, method);
+    }
+
+    @Test
+    void anAnonymousDailyOpenNotCountedGivesItsDayBack() throws Exception {
+        TestDb db = TestDb.h2("anonslot" + System.nanoTime());
+        java.util.concurrent.atomic.AtomicBoolean fail = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartService s = failingIn(db, "countOpen", fail);
+        ChartRecord c = Charts.create(s, BOB, "Wall", "", Visibility.EVERYONE, List.of(), "{}");
+        java.util.concurrent.atomic.AtomicBoolean refuse = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartViews views = new ChartViews(r -> {
+            if (refuse.get()) {
+                throw new java.util.concurrent.RejectedExecutionException("full");
+            }
+            r.run();
+        }, KEY);
+        // Its write failed: the next display that day counts.
+        fail.set(true);
+        views.opened(s, "wall0", ChartUser.ANONYMOUS, c.id(), NOW, true);
+        fail.set(false);
+        assertEquals(0, opensOf(db, c.id()));
+        // Refused by the queue: the same.
+        refuse.set(true);
+        views.opened(s, "wall1", ChartUser.ANONYMOUS, c.id(), NOW + 1_000, true);
+        refuse.set(false);
+        assertEquals(0, opensOf(db, c.id()));
+        views.opened(s, "wall2", ChartUser.ANONYMOUS, c.id(), NOW + 2_000, true);
+        assertEquals(1, opensOf(db, c.id()), "counted by a later display");
+        // Held once it went through: no other display that day.
+        views.opened(s, "wall3", ChartUser.ANONYMOUS, c.id(), NOW + 3_000, true);
+        assertEquals(1, opensOf(db, c.id()));
+    }
+
+    /** A chart whose open waits to be counted was opened: the clean-up leaves it out, its count made or not. */
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartWhoseOpenWaitsToBeCountedIsNotListedAsUnused(TestDb db) throws Exception {
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord opened = Charts.create(s, BOB, "Opened", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord unused = Charts.create(s, BOB, "Unused", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        java.util.ArrayDeque<Runnable> turns = new java.util.ArrayDeque<>();
+        ChartViews views = new ChartViews(turns::add, KEY);
+        views.opened(s, "s1", BOB, opened.id(), NOW);
+        ChartService.Unused u = s.unused(ADMIN, 1, () -> { }, views);
+        assertEquals(List.of(unused.id()), u.charts().stream().map(x -> x.chart().id()).toList());
+        assertFalse(u.more(), "one was asked for, and only one is unused");
+        // Counted: left out as before, by its row.
+        while (!turns.isEmpty()) {
+            turns.poll().run();
+        }
+        u = s.unused(ADMIN, 100, () -> { }, views);
+        assertEquals(List.of(unused.id()), u.charts().stream().map(x -> x.chart().id()).toList());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aPruneGoesADayAtATimeInTurnsAndIsTriedAgainAnHourAfterItFailed(TestDb db) throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean fail = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartService s = failingIn(db, "pruneOldestDay", fail);
+        ChartRecord c = Charts.create(s, ALICE, "Old", "", Visibility.EVERYONE, List.of(), "{}");
+        for (int d = 0; d < 10; d++) {
+            s.opens().countOpen(c.id(), viewer(ALICE), NOW - (ChartUsage.KEEP_DAYS + 1 + d) * DAY, null);
+        }
+        java.util.ArrayDeque<Runnable> turns = new java.util.ArrayDeque<>();
+        ChartViews views = new ChartViews(turns::add, KEY);
+        String table = ChartViews.keyOf(s.opens());
+        long day = ChartUsage.dayOf(NOW);
+        // It fails: not taken as pruned, and not tried again within the hour.
+        fail.set(true);
+        views.opened(s, "s1", ALICE, c.id(), NOW);
+        while (!turns.isEmpty()) {
+            turns.poll().run();
+        }
+        fail.set(false);
+        assertEquals(10, oldRows(db));
+        assertFalse(views.pruneDue(table, day, NOW + 60_000));
+        views.opened(s, "s2", BOB, c.id(), NOW + 60_000);
+        while (!turns.isEmpty()) {
+            turns.poll().run();
+        }
+        assertEquals(10, oldRows(db), "not within the hour");
+        // An hour later: seven days in one turn, after the count, the rest in the next.
+        assertTrue(views.pruneDue(table, day, NOW + ChartViews.PRUNE_RETRY_MS));
+        views.opened(s, "s3", ALICE, c.id(), NOW + ChartViews.PRUNE_RETRY_MS);
+        turns.poll().run();
+        assertEquals(10, oldRows(db), "not in the count's turn");
+        turns.poll().run();
+        assertEquals(10 - ChartViews.PRUNE_DAYS_PER_TURN, oldRows(db));
+        assertTrue(views.pruneDue(table, day, NOW + ChartViews.PRUNE_RETRY_MS), "not done yet");
+        turns.poll().run();
+        assertEquals(0, oldRows(db));
+        assertTrue(turns.isEmpty());
+        assertFalse(views.pruneDue(table, day, NOW + ChartViews.PRUNE_RETRY_MS), "done for the day");
+    }
+
+    /** A count still being made when shutdown takes it as lost, made after all: no longer lost. */
+    @Test
+    void aCountMadeAfterShutdownTookItAsLostIsNotLost(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+        throws Exception {
+        TestDb db = TestDb.h2("late" + System.nanoTime());
+        java.util.concurrent.CountDownLatch inCount = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean hold = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartStore store = Charts.store("pcu_", () -> {
+            if (hold.get() && StackWalker.getInstance().walk(f -> f.anyMatch(x -> x.getMethodName().equals("countOpen")))) {
+                hold.set(false);
+                inCount.countDown();
+                // (A driver that does not stop for an interrupt: the count ends after the time given.)
+                while (true) {
+                    try {
+                        go.await();
+                        break;
+                    } catch (InterruptedException e) {
+                        // (Ignored, as such a driver does.)
+                    }
+                }
+            }
+            return db.open();
+        }, db);
+        ChartService s = serviceOn(store, "late");
+        ChartRecord c = Charts.create(s, BOB, "Late", "", Visibility.EVERYONE, List.of(), "{}");
+        java.util.concurrent.ExecutorService threads = java.util.concurrent.Executors.newSingleThreadExecutor();
+        ChartViews views = new ChartViews(threads, Runnable::run, UsageThreads.forTests(), KEY, dir.resolve("opens-lost"));
+        hold.set(true);
+        views.opened(s, "s1", BOB, c.id(), NOW);
+        assertTrue(inCount.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        views.shutdown();
+        assertEquals(NOW, views.lostSince(s.opens(), NOW - DAY), "taken as lost while it is still being made");
+        go.countDown();
+        assertTrue(threads.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(1, opensOf(db, c.id()));
+        assertEquals(0, views.lostSince(s.opens(), NOW - DAY), "counted after all: not lost");
     }
 
     private static long opensOf(TestDb db, String chartId) throws Exception {

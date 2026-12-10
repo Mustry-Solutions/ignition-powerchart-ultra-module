@@ -11,8 +11,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -97,6 +100,10 @@ final class OpenLedger {
             times.computeIfPresent(at, (k, n) -> n > 1 ? n - 1 : null);
         }
 
+        synchronized Set<String> charts() {
+            return Set.copyOf(charts.keySet());
+        }
+
         synchronized boolean has(String chartId, String exceptViewer) {
             Map<String, Integer> v = charts.get(chartId);
             return v != null && v.keySet().stream().anyMatch(viewer -> !viewer.equals(exceptViewer));
@@ -133,6 +140,39 @@ final class OpenLedger {
     }
 
     private boolean overLogged;
+
+    /** What {@link #lostUnlessCounted} changed of one table's opens lost, to take back ({@link #takeBack}). */
+    record Change(String table, ChartOpens.Lost before, ChartOpens.Lost after, ChartOpens.Lost writtenBefore) {
+    }
+
+    /**
+     * As {@link #lost}, for an open still being counted (at shutdown, past the time its counts were given):
+     * what it changed, so that once it is counted after all the loss is taken back ({@link #takeBack}).
+     */
+    synchronized Change lostUnlessCounted(String table, long at, long now) {
+        ChartOpens.Lost before = lost.get(table);
+        ChartOpens.Lost writtenBefore = written.get(table);
+        lost(table, at, now);
+        return new Change(table, before, lost.get(table), writtenBefore);
+    }
+
+    /**
+     * The loss {@code c} recorded taken back: its open was counted after all. Kept when more of its table
+     * was lost since (the opens lost only say opens may be missing, and those may be).
+     */
+    synchronized void takeBack(Change c) {
+        if (!Objects.equals(lost.get(c.table()), c.after())) {
+            return;
+        }
+        if (c.before() == null) {
+            lost.remove(c.table());
+        } else {
+            lost.put(c.table(), c.before());
+        }
+        if (c.writtenBefore() != null && c.writtenBefore().equals(c.before())) {
+            written.put(c.table(), c.writtenBefore());
+        }
+    }
 
     /**
      * The opens lost {@code keep} of {@code table} are in its markers now: forgotten first past
@@ -293,12 +333,22 @@ final class OpenLedger {
     /**
      * The opens lost that the file kept taken back: remembered as lost, so the clean-up says so and the
      * next count of each table writes them to its markers. Every line {@link #save} wrote, however many
-     * tables (a save writes all it holds, and it holds past {@link #MAX_TABLES} those no marker holds yet). A
-     * line that cannot be read is skipped; a file that cannot be read is logged at debug.
+     * tables (a save writes all it holds, and it holds past {@link #MAX_TABLES} those no marker holds yet). The
+     * file is first made readable by the gateway's own user alone where it is not ({@link KeyedHash#tighten},
+     * said at warn). A line that cannot be read is skipped; a file that cannot be read is logged at debug.
      */
     private void load() {
         if (file == null || !Files.exists(file)) {
             return;
+        }
+        // (One kept from before, or by hand: readable by the gateway's own user only before it is read.)
+        switch (KeyedHash.tighten(file)) {
+            case TIGHTENED -> log.warnf("The opens lost in %s could be read by others than the gateway's own user: "
+                + "the file is now readable by that user only.", file);
+            case OPEN -> log.warnf("The opens lost in %s could not be made readable by the gateway's own user only. "
+                + "Limit who may read the file by hand.", file);
+            case OWNER_ONLY -> {
+            }
         }
         try {
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
@@ -370,6 +420,18 @@ final class OpenLedger {
             at = w == null ? at : w.earliest(at);
         }
         return at;
+    }
+
+    /** The charts of which a count of an open, by anyone, still waits under any of {@code tables}. */
+    Set<String> waitingCharts(List<String> tables) {
+        Set<String> out = new HashSet<>();
+        for (String t : tables) {
+            Waiting w = waiting.get(t);
+            if (w != null) {
+                out.addAll(w.charts());
+            }
+        }
+        return out;
     }
 
     /** Whether a count of an open of {@code chartId} by anyone but {@code exceptViewer} still waits. */
