@@ -1,12 +1,16 @@
 ---
 title: Saved charts and favourites
-description: Save charts in folders, open, rename, revert, copy and delete them, and star favourites.
+description: Save charts with tags, find them by person or tag, see how often they are opened, and star favourites.
 ---
 
 ## Save a chart
 
-Click **Save** in the title bar. Give the chart a **Title**, an optional **Folder** (such as
-`Line 1/Pumps`), and pick **Who can open it** (see [Sharing and links](/guide/sharing/)).
+Click **Save** in the title bar. Give the chart a **Title**, optional **Tags** (type one and press
+Enter or a comma, or pick a suggestion; the configuration's tags come first), and pick **Who can open
+it** (see [Sharing and links](/guide/sharing/)). A chart has up to 10 tags. When the configuration
+offers only its own tags, the dialog says so and suggests those.
+
+![The Save dialog's tags: the chosen ones as chips, suggestions under them](../../../assets/tags-input.png)
 
 ![The Save dialog, sharing with a role](../../../assets/share-dialog.png)
 
@@ -20,15 +24,37 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
 
 ## The Charts tab
 
-![Favourites, my charts and charts shared with me](../../../assets/charts-tab-panel.png)
+![The Charts tab grouped by person: favourites, my charts and one heading per owner](../../../assets/charts-by-person.png)
 
 - **Favourites**: the charts you starred, with their owner under the title, then stars whose chart
   can no longer be opened.
-- **My charts**: your own charts, by folder. A lock means private; people mean shared with roles; a
+- **Group** by **Person** (the default): **My charts**, then one heading per person who shared
+  charts with you, each person once. By **Tag**: a heading per tag, a chart under each of its tags,
+  the untagged last. Or **None**: one list. A lock means private; people mean shared with roles; a
   globe means shared with everyone.
-- **Shared with me**: charts others shared, by owner and the owner's folder.
-- **Filter charts** finds charts by title, folder or owner. **By name** and **Most starred** sort the list.
-  **Refresh** reads the list again.
+- **Sort** by **Name**, **Most viewed** (opens in the last 30 days), **Most starred** or **Least
+  used**. Your browser remembers the group and sort you picked.
+- Click tags above the list to keep only the charts that carry **all** of them. The filter box finds
+  charts by title, tag or owner. **Refresh** reads the list again.
+
+![Two tags picked: only the chart that carries both](../../../assets/charts-tag-filter.png)
+
+## How often a chart is opened
+
+Each row shows an eye with how often the chart was opened in the last 30 days; its tooltip says by
+how many people and when it was last opened. Click it (or ⋯ > **Usage…** for the chart on screen)
+for its opens per week over the last 26 weeks, the number of people, when it was last opened, made
+and by whom. Only counts are kept, never who opened a chart. The same person opening the same chart
+within a minute counts once.
+
+![A chart's opens per week](../../../assets/chart-usage.png)
+
+## Clean up as an admin
+
+The configuration's admin role sees every chart in the list, private ones too, and deletes any of
+them with the bin at the end of its row (after a confirmation). **Not opened in 90 days** lists the
+charts made more than 90 days ago that nobody opened since, the least used first. Owners delete
+their own charts from the list the same way.
 
 Click a chart to open it. The address bar then holds its link (such as `/trends/<chart id>`).
 
@@ -38,11 +64,11 @@ Click a chart to open it. The address bar then holds its link (such as `/trends/
 |---|---|
 | Save the changes | **Save** (the title shows **Changed** while there are changes) |
 | Keep the original and save as new | ⋯ > **Save a copy…** (anyone who can open a chart may copy it) |
-| Rename or move to a folder | ⋯ > **Rename…** |
+| Rename or change its tags | ⋯ > **Rename…** |
 | Share or make private | **Share** in the title bar |
 | Throw away the changes | ⋯ > **Revert to saved** |
 | Start an empty chart | ⋯ > **New chart** |
-| Delete | ⋯ > **Delete…**, with confirmation |
+| Delete | ⋯ > **Delete…**, or the bin in its row of the Charts tab, with confirmation |
 
 Owners change and delete their own charts; the configuration's admin role manages every chart.
 Someone else's chart you can open, you can copy.

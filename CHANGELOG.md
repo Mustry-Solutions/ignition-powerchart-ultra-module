@@ -5,6 +5,31 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Chart tags.** Tags replace folders: a chart carries up to 10, set in the Save, Save a copy
+  and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
+  configuration offers its own (**Chart Tags**) and can keep users to those (**Users may create
+  tags**, on by default). A chart saved before shows its folder as its one tag.
+- **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
+  under one heading), **Tag** or none; sort by **Name**, **Most viewed**, **Most starred** or
+  **Least used**; the browser keeps both. Click several tags to see the charts that carry them
+  all; the text filter looks in titles, tags and owners.
+- **How often a chart is opened.** Each row shows its opens in the last 30 days, with how many
+  people and when it was last opened; its eye (or **Usage…** in the chart menu) shows its opens
+  per week over 26 weeks. Only counts are kept (table `<prefix>chart_view`, 400 days), never who.
+  The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt` and `tags` per chart, and
+  `charts.usage` reads a chart's weeks under the same checks as opening it.
+- **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
+  tab. The admin role sees every chart there, private ones too, with a **Not opened in 90 days**
+  filter to clean up with.
+
+### Changed
+
+- The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a
+  chart's summary sends `tags` instead of `folder` (a request that still sends `folder` saves it
+  as a tag).
+
 ## [1.3.0] - 2026-12-10
 
 Conditions with Chain View and Capsule Time, reworked calculated pens, and a range brush with

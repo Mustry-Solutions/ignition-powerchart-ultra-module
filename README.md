@@ -176,8 +176,11 @@ activation, no fee per gateway.
   holding, drawn as a line between its neighbours (an outage shows only when bad
   quality was stored for it). To have a gap shown for such a tag, give it a Max
   Time Between Samples. Bound pens say it with `gapAfter`.
-- **Saved charts** with folders: save, save a copy, rename, share or make
-  private, revert, delete with confirmation, and a "Changed" mark.
+- **Saved charts** with tags: save, save a copy, rename, share or make
+  private, revert, delete with confirmation, and a "Changed" mark. The Charts tab
+  groups them by person or by tag, filters on several tags at once, and shows how
+  often each chart was opened, so the charts in use and the ones nobody opens stand
+  out; the admin role deletes any chart from the list.
 - **Favourites**: star any chart you can open, from the chart list or beside the
   chart's title; your starred charts head the Charts tab. Shared charts show how
   many people starred them, and the list sorts by it.
@@ -322,9 +325,9 @@ are renamed or deleted; the gateway page says so. Each has:
 
 | Setting | Meaning |
 |---|---|
-| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, folders and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
+| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, tags and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
 | Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`), which is lower case (`Line1_` gives `line1_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to by its key (the `uuid` in its `resource.json`, which a rename keeps and the gateway page's copy makes new), also while it is disabled, so a renamed configuration keeps them; one that is deleted, or that now names another table prefix, hands them on to the next configuration that uses them (one moved to another connection with the same prefix only once that connection shows its own tables claimed, since two connection names can reach one database). A chart table belongs to one gateway: two gateways on one database need different table prefixes. |
-| Admin role | Users with this role open, change and delete every chart. |
+| Admin role | Users with this role open, change and delete every chart, private ones too, also from the Charts tab's list, where they also get a "Not opened in 90 days" filter to clean up with. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
 | Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
@@ -334,6 +337,8 @@ are renamed or deleted; the gateway page says so. Each has:
 | Hide tags without history | Off (the default): the tag browser and search list tags that store no history too, marked `live`; such a tag charts its live values while the chart is open. On: they are left out of the tag browser and search, so operators only find tags with history. A tag whose history settings cannot be read is still listed. Only what is listed changes: such a tag already on a chart, in a saved chart or a link stays and keeps showing live values. A chart's `hideTagsWithoutHistory` prop overrides this setting for that chart, either way (see [Component props](#component-props)): one view can list realtime tags while another lists only tags with history. |
 | Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
+| Chart Tags | Tags offered for saved charts, one per line, such as `Energy` or `Line 1`: the Save dialog suggests them first and the Charts tab lists them first. At most 40 characters each. Empty: none offered. |
+| Users may create tags | On (the default): users tag their charts with tags of their own too. Off: only the Chart Tags above; a tag a chart already carries may stay. Checked on the gateway. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
 
 The tag browser always omits Ignition's `_types_` definition folder. Browse UDT
@@ -446,9 +451,11 @@ it.
 ### Tables
 
 `<prefix>chart` holds one row per saved chart: id, owner (identity provider and user
-name), title, folder, visibility (`private`, `everyone`, `roles`), the roles it
-is shared with, the chart state as JSON, created and updated times, the last
-editor, a revision and a deletion time. Deleted charts stay as tombstones so a
+name), title, folder (charts saved before tags; see below), visibility (`private`,
+`everyone`, `roles`), the roles it is shared with, the chart state as JSON, created and
+updated times, the last editor, a revision, a deletion time and its tags (a JSON array of
+text). A chart without tags (saved before tags came) shows its folder as its one tag; once
+it is saved again its tags are written and its folder is left as it was. Deleted charts stay as tombstones so a
 link to one says "deleted". Columns are only ever added on upgrade (through
 Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 
@@ -463,10 +470,17 @@ be (Test Connection, or a use a minute later). A star is matched to its user
 exactly, case and all, as a chart's owner is, also on a database that compares
 text without case.
 
+`<prefix>chart_view` counts how often charts are opened: one row per chart, day (UTC) and
+viewer, with that day's opens and the last one's time. A viewer is a hash of the identity
+provider and user name (an anonymous session's own id), never the name itself. Rows older than
+400 days are removed, at most once a day. Like the favourites, the table is made on the first
+start that needs it; if it cannot be, charts work as before and the Charts tab says why it
+shows no counts.
+
 Text columns take the types of the connection's database translator: on SQL Server
 `NVARCHAR(255)` and `NVARCHAR(MAX)` (Unicode, whatever the database's collation), on
 PostgreSQL and MySQL `VARCHAR(255)` and `TEXT`, on Oracle `VARCHAR2(255)` and `NCLOB`. Those
-`VARCHAR` columns hold what the database's character set holds: a title, folder or tag path
+`VARCHAR` columns hold what the database's character set holds: a title, tag or tag path
 outside it (`Débit`, `流量`) is stored as `?` or refused. Use a Unicode database (PostgreSQL `UTF8`, MySQL
 and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and SQLite.
 
@@ -488,8 +502,10 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   when they must not see each other's charts. Which roles a chart is shared with
   is told only to who may change it (its owner, the admin role); anyone else who
   opens it sees that it is shared with roles.
-- A title or folder path has at most 200 characters, and at most 255 bytes as
-  stored (so fewer with accented letters or symbols). A chart's state is at most
+- A title has at most 200 characters, and at most 255 bytes as
+  stored (so fewer with accented letters or symbols). A chart has at most 10 tags of
+  at most 40 characters each; two that differ only in case are one tag, spelt as the
+  configuration's Chart Tags spell it, else as first typed. A chart's state is at most
   60 kB as stored: many chart notes or many long tag paths make it grow. A chart
   keeps at most 500 notes of its own: the note editor adds no more, and Save and
   Save a copy refuse a chart with more and say how many to remove in the notes list.
@@ -544,6 +560,30 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   Forward) closes the pen editor, the calculated pen editor with its draft, the
   comparisons and chart settings, and the dialogs of the chart before.
 
+### Tags and the Charts tab
+
+- A chart carries up to 10 tags, set in the Save, Save a copy and Rename dialogs: type a tag
+  and press Enter or a comma, or pick a suggestion (the configuration's Chart Tags first, then
+  the tags in use); Backspace takes the last one off. When the configuration does not let users
+  create tags, only its own can be picked, and the dialog says so.
+- **Group** the list by **Person** (the default: Favourites, then your charts, then one heading
+  per owner, each owner once), by **Tag** (a heading per tag, the configuration's first, a chart
+  under each of its tags, the untagged last) or not at all. **Sort** by **Name**, **Most viewed**
+  (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
+  last opened). The browser keeps both choices.
+- Click tags above the list to show only the charts that carry all of them. The text filter
+  looks in titles, tags and owners.
+- Each row shows its tags and, beside an eye, how often the chart was opened in the last 30 days
+  (its tooltip says by how many people and when it was last opened). Click it, or **Usage…** in
+  the chart menu, for its opens per week over the last 26 weeks, the people who opened it, when it
+  was last opened, made and by whom. Only counts: never who opened it. An open is a chart opened
+  by its link, from the list or by the view's `chartId`; the same person opening the same chart
+  again within a minute counts once. Opens are counted from this version on.
+- The owner of a chart and the admin role delete it from its row, after a confirmation (at the
+  revision the list showed: a chart saved since is not deleted). The admin role sees every chart,
+  private ones marked with a lock, and has a **Not opened in 90 days** filter: charts made more
+  than 90 days ago that nobody opened since, the least used first.
+
 ### Favourites
 
 - Any signed-in user stars a chart they can open (their own, or one shared with
@@ -551,10 +591,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   the Charts tab, or the star beside the open chart's title. Starring changes
   nothing of the chart, so it needs no save role. Anonymous sessions cannot star;
   their star says "Sign in to star charts".
-- **Favourites** is the first section of the Charts tab: the starred charts by
-  title (or by stars), each with its owner under the title, then the stars whose
-  chart can no longer be opened. **Shared with me** lists charts by owner (a
-  person) and the owner's folder.
+- **Favourites** is the first section of the Charts tab: the starred charts in
+  the list's order, each with its owner under the title, then the stars whose
+  chart can no longer be opened.
 - A shared chart shows how many people starred it, in the list and beside its
   title; **Most starred** sorts the list by it. Only a count: never who. A
   private chart shows no count.
