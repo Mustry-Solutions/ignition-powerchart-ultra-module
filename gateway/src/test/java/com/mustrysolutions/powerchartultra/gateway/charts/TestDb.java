@@ -60,6 +60,11 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
         return new TestDb("jdbc:sqlite:file:" + name + "?mode=memory&cache=shared", true, true);
     }
 
+    /** Whether this is SQLite. */
+    boolean isSqlite() {
+        return sqlite;
+    }
+
     /** From now on the installer fails to create (or extend) this table. */
     void refuse(String table) {
         refused.add(table.toLowerCase(Locale.ROOT));

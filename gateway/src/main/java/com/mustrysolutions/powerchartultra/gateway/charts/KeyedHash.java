@@ -54,8 +54,9 @@ public final class KeyedHash {
 
     /**
      * The key kept in {@code file} (hex text), made at random and written there when there is none,
-     * the file readable by the gateway's own user only where the file system has owners. A file that
-     * cannot be read or written leaves a key made at random for this run, logged once: the people
+     * the file readable by the gateway's own user only where the file system has owners. A file whose
+     * text is no key is replaced by a new one, logged once at warn, as an empty one is written. A file
+     * that cannot be read or written leaves a key made at random for this run, logged once: the people
      * counted then start again at the next start, the opens do not.
      */
     public static KeyedHash fromFile(Path file) {
@@ -70,11 +71,17 @@ public final class KeyedHash {
 
     private static byte[] readOrMake(Path file) throws IOException {
         if (Files.exists(file) && Files.size(file) > 0) {
-            return read(file);
+            try {
+                return read(file);
+            } catch (Unreadable e) {
+                // (Not a key: replaced by a new one, as an empty file is; the people counted start again.)
+                log.warnf("The key that keeps chart viewers anonymous in %s could not be read (%s): a new one "
+                    + "replaces it, so the people counted start again.", file, e.getMessage());
+                return write(file, newKey());
+            }
         }
         Files.createDirectories(file.getParent());
-        byte[] k = new byte[KEY_BYTES];
-        new SecureRandom().nextBytes(k);
+        byte[] k = newKey();
         try {
             // (Readable by the gateway's own user from the moment it exists, where the file system has owners.)
             if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
@@ -89,17 +96,46 @@ public final class KeyedHash {
             }
             // (Made by a start that stopped before it wrote the key: written now.)
         }
-        Files.writeString(file, HexFormat.of().formatHex(k), StandardCharsets.US_ASCII, StandardOpenOption.WRITE,
-            StandardOpenOption.TRUNCATE_EXISTING);
+        write(file, k);
         // (A fresh install is quiet.)
         log.debugf("Made the key that keeps chart viewers anonymous, in %s.", file);
         return k;
     }
 
+    private static byte[] newKey() {
+        byte[] k = new byte[KEY_BYTES];
+        new SecureRandom().nextBytes(k);
+        return k;
+    }
+
+    private static byte[] write(Path file, byte[] k) throws IOException {
+        Files.writeString(file, HexFormat.of().formatHex(k), StandardCharsets.US_ASCII, StandardOpenOption.WRITE,
+            StandardOpenOption.TRUNCATE_EXISTING);
+        return k;
+    }
+
+    /** A key file whose text is no key (not hex, or too short). */
+    private static final class Unreadable extends IOException {
+        Unreadable(String why) {
+            super(why);
+        }
+    }
+
     private static byte[] read(Path file) throws IOException {
-        byte[] k = HexFormat.of().parseHex(Files.readString(file, StandardCharsets.US_ASCII).strip());
+        String text;
+        try {
+            text = Files.readString(file, StandardCharsets.US_ASCII);
+        } catch (java.nio.charset.MalformedInputException e) {
+            throw new Unreadable("it holds text that is no key");
+        }
+        byte[] k;
+        try {
+            k = HexFormat.of().parseHex(text.strip());
+        } catch (IllegalArgumentException e) {
+            throw new Unreadable("it holds text that is no key");
+        }
         if (k.length < 16) {
-            throw new IOException("the key in it is too short");
+            throw new Unreadable("the key in it is too short");
         }
         return k;
     }

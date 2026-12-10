@@ -110,14 +110,19 @@ public final class ChartStore {
         this.viewTable = StoreSchema.viewTable(tablePrefix);
         this.connections = connections;
         this.installer = installer;
-        this.favourites = new SideTable(favouriteTable, StoreSchema.FAVOURITE_COLUMNS, "Favourites");
-        this.views = new SideTable(viewTable, StoreSchema.VIEW_COLUMNS, "Usage counts");
+        this.favourites = new SideTable(favouriteTable, StoreSchema.FAVOURITE_COLUMNS, "Favourites", null);
+        // (The opens table's index made with it, while it is new and empty: ChartOpens.made.)
+        this.views = new SideTable(viewTable, StoreSchema.VIEW_COLUMNS, "Usage counts", this::viewsMade);
         this.opens = new ChartOpens(tablePrefix, table, viewTable, views, () -> clock.getAsLong(),
             (ownerKey != null ? ownerKey : owner == null ? "" : owner) + "|" + viewTable);
     }
 
+    private void viewsMade(Connection c, boolean upper) {
+        opens.made(c, upper);
+    }
+
     /** The opens of this store's charts. */
-    public ChartOpens opens() {
+    ChartOpens opens() {
         return opens;
     }
 
@@ -182,17 +187,24 @@ public final class ChartStore {
         /** Why the table is not there (it could not be created), null when it is. */
         private volatile String problem;
         private volatile long checkedAt;
+        /** Run on the connection right after the table was made (it did not exist): new and empty. */
+        private final Made made;
 
-        SideTable(String name, List<StoreSchema.Column> columns, String what) {
+        SideTable(String name, List<StoreSchema.Column> columns, String what, Made made) {
             this.name = name;
             this.columns = columns;
             this.what = what;
+            this.made = made;
         }
 
         void ensure(Connection c, boolean upper) {
             try {
+                boolean existed = made == null || TableClaims.exists(c, StoreSchema.cased(name, upper));
                 installer.ensure(c, name, columns, upper);
                 problem = null;
+                if (!existed) {
+                    made.made(c, upper);
+                }
             } catch (Exception e) {
                 problem = Errors.logged(log, "the table " + name + " could not be created", e);
             }
@@ -237,6 +249,12 @@ public final class ChartStore {
             }
             return ChartStore.this.open();
         }
+    }
+
+    /** What follows a side table's making, on its connection (its index made while it is empty). */
+    @FunctionalInterface
+    interface Made {
+        void made(Connection c, boolean upper);
     }
 
     /** Why favourites are unavailable (their table could not be created), null when they work. */

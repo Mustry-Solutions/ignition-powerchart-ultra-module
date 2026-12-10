@@ -401,7 +401,8 @@ public final class SavedChartRequests {
      * {@link ChartUsage#UNUSED_DAYS} days ago, or when the chart table started counting opens,
      * {@code countingSince}, when that is later) and not opened since, least recently opened first, then
      * the oldest made, at most {@link #MAX_LISTED} ({@code truncated} when there are more), each as the
-     * list tells a chart, with its last open and last save; {@code opensLostSince} when opens since then
+     * list tells a chart, with its last open and last save; {@code listedAt}, the time it was read for, which
+     * a delete from it names; {@code opensLostSince} when opens since then
      * could not be counted on this gateway (a chart listed may have been opened). Read on the gateway,
      * so no chart past the newest of the list is missed. Refused with why when the opens cannot be read:
      * no chart is called unused without them; and refused as a whole once the user is no admin when the
@@ -431,6 +432,7 @@ public final class SavedChartRequests {
         out.addProperty("unused", true);
         out.addProperty("countingSince", u.countingSince());
         out.addProperty("unusedSince", u.since());
+        out.addProperty("listedAt", u.listedAt());
         if (u.lostSince() > 0) {
             out.addProperty("opensLostSince", u.lostSince());
         }
@@ -589,10 +591,14 @@ public final class SavedChartRequests {
         }, ack[0]);
     }
 
-    /** Deletes the chart at the revision the user confirmed ({@code revision}, required). */
+    /**
+     * Deletes the chart at the revision the user confirmed ({@code revision}, required); from the list of
+     * charts nobody opens, with that list's {@code listedAt}, only while nobody opened it since.
+     */
     Made delete(JsonObject req) throws Exception {
         String id = str(req, "id", "");
         long revision = lng(req, "revision", -1);
+        long listedAt = Math.max(0, lng(req, "listedAt", 0));
         if (revision < 0) {
             throw new ChartException(ChartException.Code.INVALID, "Which revision of the chart to delete is missing.");
         }
@@ -601,7 +607,7 @@ public final class SavedChartRequests {
         out.addProperty("id", id);
         Committed[] ack = {null};
         // (Deleted: acknowledged at once, before the user's own star is taken off.)
-        g.charts().delete(guard(g, null), id, revision, () -> ack[0] = committed(out));
+        g.charts().delete(guard(g, null), id, revision, listedAt, () -> ack[0] = committed(out));
         return new Made(g, n -> out, ack[0]);
     }
 

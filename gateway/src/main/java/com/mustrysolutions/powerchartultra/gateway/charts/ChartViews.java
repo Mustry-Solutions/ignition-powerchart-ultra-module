@@ -1,5 +1,6 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
+import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,7 +26,10 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
  * opens past {@link ChartUsage#KEEP_DAYS} days from each chart table once a day ({@link #pruneDue}),
  * by the table, so a configuration made again over the same table does not prune it again. Pruning
- * follows a count: a table nobody opens a chart of keeps its old rows until one is.
+ * follows a count: a table nobody opens a chart of keeps its old rows until one is. The opens lost are
+ * kept over a restart: written to their table's markers by its next count that goes through, and to a
+ * file of the gateway's own ({@link ChartOpens#saveLost}) when a count fails and at shutdown, which
+ * first gives the counts waiting {@link #DRAIN_MS} to be made.
  */
 public final class ChartViews {
 
@@ -41,6 +45,8 @@ public final class ChartViews {
     static final int MAX_TABLES = 1_000;
     /** The viewer every anonymous session is counted as: one a day per chart, however often it opens. */
     public static final String ANONYMOUS = "anonymous";
+    /** How long the counts still waiting at shutdown are given to be made; the rest are lost. */
+    static final long DRAIN_MS = 2_000;
 
     private final Executor executor;
     private final KeyedHash viewers;
@@ -49,9 +55,14 @@ public final class ChartViews {
     /** The UTC day each chart table's opens were last pruned on, by {@link ChartOpens#usageTable}. */
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor own;
+    /** Where the opens lost are kept over a restart (null: nowhere). */
+    private final Path lostFile;
 
-    /** On a thread of its own ({@link #shutdown} stops it), viewers kept as codes under {@code viewers}. */
-    public ChartViews(KeyedHash viewers) {
+    /**
+     * On a thread of its own ({@link #shutdown} stops it), viewers kept as codes under {@code viewers}, the
+     * opens lost kept in {@code lostFile} over a restart (those it kept taken back now).
+     */
+    public ChartViews(KeyedHash viewers, Path lostFile) {
         ThreadPoolExecutor t = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_WAITING),
             r -> {
                 Thread th = new Thread(r, "PowerChartUltra-chart-opens");
@@ -62,13 +73,22 @@ public final class ChartViews {
         this.own = t;
         this.executor = t;
         this.viewers = viewers;
+        this.lostFile = lostFile;
+        ChartOpens.loadLost(lostFile);
     }
 
     /** On {@code executor} (tests). */
     ChartViews(Executor executor, KeyedHash viewers) {
+        this(executor, viewers, null);
+    }
+
+    /** On {@code executor}, the opens lost kept in {@code lostFile} (tests). */
+    ChartViews(Executor executor, KeyedHash viewers, Path lostFile) {
         this.own = null;
         this.executor = executor;
         this.viewers = viewers;
+        this.lostFile = lostFile;
+        ChartOpens.loadLost(lostFile);
     }
 
     /**
@@ -86,21 +106,52 @@ public final class ChartViews {
         if (!firstInMinute(key, at)) {
             return;
         }
-        ChartOpens opens = charts.opens();
+        Count count = new Count(charts.opens(), chartId, viewer, key, at);
+        count.opens.queued(chartId, at);
         try {
-            executor.execute(() -> {
-                try {
-                    opens.countOpen(chartId, viewer, at);
-                } catch (Exception e) {
-                    log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
-                    lost(opens, key, at);
-                    return;
-                }
-                prune(opens, at);
-            });
+            executor.execute(count);
         } catch (RejectedExecutionException e) {
             // (Shut down, or the queue is full: this open goes uncounted.)
             log.debugf("An open of chart %s was not counted: too many opens wait to be counted", chartId);
+            count.drop();
+        }
+    }
+
+    /** One open to count on the counting thread; while it waits, a delete from the clean-up list is refused. */
+    private final class Count implements Runnable {
+        private final ChartOpens opens;
+        private final String chartId;
+        private final String viewer;
+        private final String key;
+        private final long at;
+
+        Count(ChartOpens opens, String chartId, String viewer, String key, long at) {
+            this.opens = opens;
+            this.chartId = chartId;
+            this.viewer = viewer;
+            this.key = key;
+            this.at = at;
+        }
+
+        @Override
+        public void run() {
+            try {
+                opens.countOpen(chartId, viewer, at);
+            } catch (Exception e) {
+                log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
+                lost(opens, key, at);
+                // (Its table could not be written: the lost open kept in the file meanwhile.)
+                ChartOpens.saveLost(lostFile);
+                return;
+            } finally {
+                opens.dequeued(chartId, at);
+            }
+            prune(opens, at);
+        }
+
+        /** Not counted: lost, and no longer waiting. */
+        void drop() {
+            opens.dequeued(chartId, at);
             lost(opens, key, at);
         }
     }
@@ -171,10 +222,36 @@ public final class ChartViews {
         return ANONYMOUS;
     }
 
-    /** Stops the thread; counts still waiting are dropped. */
+    /**
+     * Stops the thread: the counts still waiting are given {@link #DRAIN_MS} to be made, the rest are
+     * dropped as lost; then the opens lost are kept in the file for the next start.
+     */
     public void shutdown() {
         if (own != null) {
-            own.shutdownNow();
+            own.shutdown();
+            try {
+                if (!own.awaitTermination(DRAIN_MS, TimeUnit.MILLISECONDS)) {
+                    dropWaiting();
+                }
+            } catch (InterruptedException e) {
+                dropWaiting();
+                Thread.currentThread().interrupt();
+            }
+        }
+        ChartOpens.saveLost(lostFile);
+    }
+
+    private void dropWaiting() {
+        for (Runnable r : own.shutdownNow()) {
+            if (r instanceof Count c) {
+                c.drop();
+            }
+        }
+        try {
+            // (The count it was making, interrupted, drops itself.)
+            own.awaitTermination(500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }

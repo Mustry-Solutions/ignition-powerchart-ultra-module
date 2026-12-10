@@ -156,6 +156,16 @@ public final class TableClaims {
         return false;
     }
 
+    /** The connection's own catalog, null when it cannot say. */
+    static String catalogOf(Connection c) {
+        return said(c::getCatalog);
+    }
+
+    /** The connection's own schema, null when it cannot say. */
+    static String schemaOf(Connection c) {
+        return said(c::getSchema);
+    }
+
     /** What the connection says (its catalog or schema), null when it cannot say. */
     private static String said(SqlText what) {
         try {

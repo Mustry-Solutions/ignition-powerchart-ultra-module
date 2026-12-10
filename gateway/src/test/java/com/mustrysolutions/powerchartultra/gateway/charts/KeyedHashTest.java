@@ -30,12 +30,30 @@ class KeyedHashTest {
     }
 
     @Test
-    void aKeyThatCannotBeReadLeavesOneForThisRun() throws Exception {
+    void aKeyFileThatIsNoKeyIsReplacedByANewOne() throws Exception {
         Path file = dir.resolve("viewer-key");
         Files.writeString(file, "not hex");
+        String code = KeyedHash.fromFile(file).of("a");
+        assertNotEquals("not hex", Files.readString(file), "replaced");
+        assertEquals(code, KeyedHash.fromFile(file).of("a"), "and kept from then on");
+        // Too short a key the same way.
+        Files.writeString(file, "abcd");
+        String other = KeyedHash.fromFile(file).of("a");
+        assertEquals(KeyedHash.KEY_BYTES * 2, Files.readString(file).length());
+        assertEquals(other, KeyedHash.fromFile(file).of("a"));
+    }
+
+    @Test
+    void aKeyFileThatCannotBeReadLeavesOneForThisRun() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        Path file = dir.resolve("viewer-key");
+        Files.writeString(file, "00".repeat(KeyedHash.KEY_BYTES));
+        Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+        org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(file), "run as a user who reads every file");
         KeyedHash k = KeyedHash.fromFile(file);
         assertEquals(k.of("a"), k.of("a"));
-        assertEquals("not hex", Files.readString(file), "the file is left as it is");
+        Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        assertEquals("00".repeat(KeyedHash.KEY_BYTES), Files.readString(file), "the file is left as it is");
     }
 
     @Test

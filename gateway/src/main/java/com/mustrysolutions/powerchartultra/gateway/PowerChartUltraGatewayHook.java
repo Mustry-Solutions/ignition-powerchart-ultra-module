@@ -120,8 +120,9 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         PerspectiveContext perspective = PerspectiveContext.get(context);
         // (Viewers kept as keyed codes, the key in the gateway's own folder for this module's local
         // settings, never in a chart database: data/config/local/<module id>/viewer-key.)
-        views = new ChartViews(KeyedHash.fromFile(context.getSystemManager()
-            .getModuleConfigLocalDir(PowerChartUltraModule.MODULE_ID).resolve("viewer-key")));
+        // (The opens lost kept over a restart beside it: opens-lost.)
+        java.nio.file.Path local = context.getSystemManager().getModuleConfigLocalDir(PowerChartUltraModule.MODULE_ID);
+        views = new ChartViews(KeyedHash.fromFile(local.resolve("viewer-key")), local.resolve("opens-lost"));
         Services services = new Services(context, configurations, requests, scheduler,
             reads, workQueues, lookups, queryThreads, views);
         componentRegistry = perspective.getComponentRegistry();
@@ -144,6 +145,10 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         if (componentRegistry != null) {
             PowerChartUltraModule.COMPONENTS.forEach(d -> componentRegistry.removeComponent(d.id()));
         }
+        // (The counts still waiting made first, while the chart databases are there.)
+        if (views != null) {
+            views.shutdown();
+        }
         if (configurations != null) {
             configurations.shutdown();
         }
@@ -157,9 +162,6 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-        }
-        if (views != null) {
-            views.shutdown();
         }
         for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler}) {
             if (e != null) {

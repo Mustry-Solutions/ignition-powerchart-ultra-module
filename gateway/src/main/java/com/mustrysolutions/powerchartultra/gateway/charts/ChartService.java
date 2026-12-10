@@ -414,6 +414,17 @@ public final class ChartService {
      * connection is closed), before the user's own star is taken off.
      */
     public void delete(Guard guard, String id, long expectedRevision, Runnable made) throws ChartException {
+        delete(guard, id, expectedRevision, 0, made);
+    }
+
+    /**
+     * As above, for a chart deleted from the list of charts nobody opens read at {@code listedAt} (its
+     * {@code listedAt}, epoch ms; 0: from elsewhere): refused as a conflict when the chart was opened since
+     * ({@link ChartOpens#openedSince}: an open counted at or after it, or one still waiting to be counted),
+     * and when that cannot be read.
+     */
+    public void delete(Guard guard, String id, long expectedRevision, long listedAt, Runnable made)
+            throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         storable(user);
@@ -421,6 +432,25 @@ public final class ChartService {
         if (expectedRevision != current.revision()) {
             throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
                 + "was deleted. Open it again to see that version.");
+        }
+        if (listedAt > 0) {
+            boolean opened;
+            try {
+                opened = store.opens().openedSince(current.id(), listedAt, () -> guard.now());
+            } catch (ChartException e) {
+                if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
+                    throw e;
+                }
+                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
+                    + "cannot be told, so nothing was deleted: " + e.getMessage());
+            } catch (Exception e) {
+                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
+                    + "cannot be told, so nothing was deleted: "
+                    + storage("read whether the chart was opened", e).getMessage());
+            }
+            if (opened) {
+                throw new ChartException(Code.CONFLICT, OPENED_SINCE_LISTED);
+            }
         }
         try {
             if (!store.markDeleted(current.id(), current.revision(), clock.getAsLong(), user.userName(),
@@ -465,10 +495,13 @@ public final class ChartService {
         }
     }
 
+    /** What a delete from the clean-up list is refused with when the chart was opened since the list was read. */
+    public static final String OPENED_SINCE_LISTED = "Opened since the list was read: nothing was deleted.";
+
     // ----- usage -----
 
     /** The opens of this service's charts: counted, pruned, and their lost ones ({@link ChartOpens}). */
-    public ChartOpens opens() {
+    ChartOpens opens() {
         return store.opens();
     }
 
@@ -496,7 +529,7 @@ public final class ChartService {
         long since = 0;
         try {
             scan.check();
-            report = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, scan::check);
+            report = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now);
             since = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
@@ -528,6 +561,9 @@ public final class ChartService {
         }
         long countingSince;
         long since;
+        // (Read from now, or from the open of the earliest count still waiting: a delete from it asks whether
+        // the chart was opened since, ChartOpens.openedSince.)
+        long listedAt = store.opens().listedAt(clock.getAsLong());
         List<ChartOpens.UnusedChart> found;
         try {
             countingSince = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
@@ -582,17 +618,19 @@ public final class ChartService {
             }
         }
         return new Unused(List.copyOf(rows), more, starred, counts, problem, countingSince, since,
-            store.opens().lostSince(since));
+            store.opens().lostSince(since), listedAt);
     }
 
     /**
      * The charts nobody uses, as {@link #unused} reads them, whether there are more, the user's stars
      * among them and their star counts ({@code favouritesProblem} why those could not be read); when the
      * table started counting, the cut-off, and since when opens after it may be missing
-     * ({@link ChartOpens#lostSince}, 0: none lost).
+     * ({@link ChartOpens#lostSince}, 0: none lost); and the time it was read for, which a delete from it
+     * names ({@link #delete(Guard, String, long, long, Runnable)}).
      */
     public record Unused(List<ChartOpens.UnusedChart> charts, boolean more, Set<String> starred,
-            Map<String, Integer> counts, String favouritesProblem, long countingSince, long since, long lostSince) {}
+            Map<String, Integer> counts, String favouritesProblem, long countingSince, long since, long lostSince,
+            long listedAt) {}
 
     // ----- favourites -----
 

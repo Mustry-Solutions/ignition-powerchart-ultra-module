@@ -79,11 +79,12 @@ class ChartListTest {
         AtomicInteger asked = new AtomicInteger();
         ChartService.Listing one = s.listing(ALICE, 300, asked::incrementAndGet);
         assertEquals(newestOpen(made, 301), one.rows().stream().map(ChartRecord::id).toList());
-        assertEquals(6, asked.get(), "one page read, then the counts, when counting started, the opens (two) and the rows");
+        assertEquals(8, asked.get(), "one page read, then the counts, when counting started (three statements), the opens (two) "
+            + "and the rows");
         // (A few more and the scan goes on into the second page, past ties on its edge.)
         ChartService.Listing two = s.listing(ALICE, 340, asked::incrementAndGet);
         assertEquals(341, two.rows().size());
-        assertEquals(7, asked.get() - 6, "two pages read, those saved meanwhile, then the counts, the opens and the rows");
+        assertEquals(7, asked.get() - 8, "two pages read, those saved meanwhile, then the counts, the opens and the rows");
         // Every chart she may open is read once over the pages, none left out at a page's edge.
         asked.set(0);
         ChartService.Listing all = s.listing(ALICE, MADE, asked::incrementAndGet);
@@ -225,8 +226,8 @@ class ChartListTest {
             assertTrue(l.rows().stream().allMatch(r -> r.title().equals("Saved again " + ties)));
             // (Two pages of the scan, then those saved meanwhile: at different times its second page holds
             // 601 saved later than where it is, so it stops there; at one time it reads all three. Then the
-            // counts, the opens (two statements, when counting started read first the first time) and the rows.)
-            assertEquals(ties ? 2 + 3 + 4 : 2 + 2 + 5, asked.get(), "ties " + ties);
+            // counts, the opens (two statements, when counting started read first the first time, in three) and the rows.)
+            assertEquals(ties ? 2 + 3 + 4 : 2 + 2 + 7, asked.get(), "ties " + ties);
         }
     }
 
@@ -349,7 +350,8 @@ class ChartListTest {
         ChartRecord open = Charts.create(s, BOB, "Open", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.star(s, ALICE, shared.id(), true);
         // (The grant is asked when the list starts, then before each statement after the first: the
-        // candidates, the star counts, when counting started (the first list only), the open counts (two),
+        // candidates, the star counts, when counting started (the first list only: its marker looked up, the
+        // earliest open, the marker written), the open counts (two),
         // the rows read again; then for the answer, and right before it is sent. Bob makes the chart private
         // once the scan has read it shared: before the counts in the first list, before the rows in the second.)
         for (int at : new int[] {3, 6}) {
@@ -370,7 +372,7 @@ class ChartListTest {
             }, Long.MAX_VALUE, System::currentTimeMillis, 10);
             JsonObject out = list.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject());
             assertEquals(1, made.get(), "made private during the list");
-            assertEquals(at == 3 ? 9 : 8, grants.get());
+            assertEquals(at == 3 ? 11 : 8, grants.get());
             // Neither listed nor told among her stars: by its id and status only.
             assertFalse(out.toString().contains("secret"), out.toString());
             assertEquals(List.of(open.id()), ids(out.getAsJsonArray("items")));
@@ -482,9 +484,9 @@ class ChartListTest {
         assertEquals(3, batches.stream().filter(q -> q.contains("COUNT(DISTINCT")).count());
         assertEquals(3, batches.stream().filter(q -> q.contains("MAX(last_at)")).count());
         // (Asked before each statement but the first: six pages, those saved meanwhile (none), then
-        // three batches of counts, when counting started, three batches of opens (two statements each)
-        // and three of rows.)
-        assertEquals(6 + 1 + 3 + 1 + 6 + 3, asked.get());
+        // three batches of counts, when counting started (its marker looked up, the earliest open, the marker
+        // written), three batches of opens (two statements each) and three of rows.)
+        assertEquals(6 + 1 + 3 + 3 + 6 + 3, asked.get());
         // The answer as before: every chart she may see, her stars among them.
         JsonObject out = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
             Long.MAX_VALUE, System::currentTimeMillis, SavedChartRequests.MAX_LISTED)
@@ -503,7 +505,7 @@ class ChartListTest {
         many(db, Charts.store("pcu_", db, db));
         // (Six pages and those saved meanwhile, then the first batch of counts; the second batch's
         // check stops the list.)
-        for (int stopAt : new int[] {9, 14}) {
+        for (int stopAt : new int[] {9, 16}) {
             rec.sql.clear();
             AtomicInteger asked = new AtomicInteger();
             ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
