@@ -29,8 +29,10 @@ const rowOf = (page: Page, id: string) => page.locator(`[data-testid=pcu-chart-r
 
 /** A row's bin, shown as the pointer is on its row. */
 async function binOf(page: Page, id: string) {
-    await rowOf(page, id).hover();
-    return rowOf(page, id).getByTestId('pcu-chart-delete');
+    // (The row in the list, not its copy under Favourites.)
+    const row = page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]:not([data-section=favourites])`).first();
+    await row.hover();
+    return row.getByTestId('pcu-chart-delete');
 }
 
 const DAY = 24 * 3600_000;
@@ -224,7 +226,7 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     for (const s of [carol, bob, admin]) await s.context.close();
 });
 
-test('a row\'s tag filters the list; a deleted chart is restored whole from Recently deleted', async ({ browser }) => {
+test('a row\'s tag filters the list; a deleted chart comes back by Undo and whole from Recently deleted, its star too', async ({ browser }) => {
     const title = unique('E2E restore');
     const tag = unique('Restorable');
     const alice = await sessionAs(browser, 'alice');
@@ -237,22 +239,36 @@ test('a row\'s tag filters the list; a deleted chart is restored whole from Rece
     await expect(alice.page.getByTestId('pcu-charts-mine').getByTestId('pcu-chart-row')).toHaveCount(1);
     await alice.page.getByTestId('pcu-tag-filter-clear').click();
     await alice.page.getByLabel('Filter saved charts').fill(title);
-    // Deleted (the chart on screen, from its row), the confirmation naming where to restore it.
+    // Starred by its owner: a delete takes no star off, so a restore brings it back.
+    await alice.page.getByTestId('pcu-star').click();
+    await expect(alice.page.getByTestId('pcu-star')).toHaveAttribute('aria-pressed', 'true');
+    // Deleted (the chart on screen, from its row), the confirmation naming where to restore it; the
+    // toast's Undo restores it and opens it again.
     await (await binOf(alice.page, id)).click();
     await expect(alice.page.getByTestId('pcu-confirm')).toContainText('Recently deleted');
     await alice.page.getByTestId('pcu-dialog-ok').click();
-    await expect(rowOf(alice.page, id)).toHaveCount(0, { timeout: 30_000 });
-    // Restored from Recently deleted.
+    await expect(alice.page.getByTestId('pcu-toast-action')).toHaveText('Undo');
+    await alice.page.getByTestId('pcu-toast-action').click();
+    await expect(alice.page.getByTestId('pcu-toast')).toContainText('was restored', { timeout: 30_000 });
+    await expect(alice.page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    await expect(rowOf(alice.page, id).first()).toBeVisible({ timeout: 30_000 });
+    // Deleted again; Recently deleted says how many while closed, and who deleted it.
+    await (await binOf(alice.page, id)).click();
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]:not([data-section=favourites])`))
+        .toHaveCount(0, { timeout: 30_000 });
+    await expect(alice.page.getByTestId('pcu-deleted-count')).toHaveText(/\(\d+\+?\)/, { timeout: 30_000 });
     await alice.page.getByTestId('pcu-deleted-toggle').click();
     await expect(alice.page.getByTestId('pcu-deleted-toggle')).toHaveAttribute('aria-expanded', 'true');
     const row = alice.page.locator(`[data-testid=pcu-deleted-row][data-id="${id}"]`);
     await expect(row).toContainText(title, { timeout: 30_000 });
-    await expect(row.getByTestId('pcu-deleted-facts')).toContainText('Deleted ');
+    await expect(row.getByTestId('pcu-deleted-facts')).toContainText(/Deleted .* by you/);
     await row.getByTestId('pcu-deleted-restore').click();
     await expect(alice.page.getByTestId('pcu-toast')).toContainText('was restored');
     await expect(row).toHaveCount(0);
     await expect(rowOf(alice.page, id).first()).toBeVisible({ timeout: 30_000 });
     await expect(rowOf(alice.page, id).first().getByTestId('pcu-chart-tags')).toContainText(tag);
+    await expect(alice.page.locator(`[data-testid=pcu-chart-row][data-id="${id}"][data-section=favourites]`)).toHaveCount(1);
     // Whole: it opens by its link, for others too.
     const bob = await sessionAs(browser, 'bob', `/trends/${id}`);
     await expect(bob.page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
