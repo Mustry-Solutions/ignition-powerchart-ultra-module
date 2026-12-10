@@ -178,6 +178,9 @@ describe('chartList', () => {
             expect.stringMatching(/^Restorable until /)]);
         expect(deletedFacts({ ...row, mine: true, deletedBy: null, deletedByYou: true }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted .* by you$/);
         expect(deletedFacts({ ...row, mine: true, deletedBy: undefined }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted .* by an admin$/);
+        // (Deleted before who deleted it was kept: the owner is not told an admin did.)
+        expect(deletedFacts({ ...row, mine: true, deletedBy: undefined, deleterUnknown: true }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted .* by you or an admin$/);
+        expect(deletedFacts({ ...row, mine: false, deletedBy: undefined, deleterUnknown: true }, 30, 'UTC', NOW)[1]).toMatch(/^Deleted .* by an admin$/);
     });
 
     it('says of a clean-up row whose it is, when it was last opened or never since counting started, and when saved', () => {

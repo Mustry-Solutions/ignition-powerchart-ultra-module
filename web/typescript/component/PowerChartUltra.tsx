@@ -295,6 +295,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const c = this.state.chart;
             const now = Date.now();
             this.bars.tick();
+            // (A saved chart left on screen, a display that stays open, counts as opened once a day.)
+            this.savedCharts.daily(now);
             if (c.live || this.state.loading > 0) return;
             const loaded = this.state.loaded;
             // (Not while a read that did not come through waits to be made again, nor for one the
@@ -2107,7 +2109,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         navigate: (id, push) => this.address.navigate(id, push),
         scheduleUrl: () => this.address.scheduleUrl(),
         toast: (text, action) => this.toast(text, action),
-        openChart: (id) => void this.openChart(id, true),
         fire: (event, payload) => this.props.componentEvents.fireComponentEvent(event, payload),
         focusIntent: (id) => this.focusIntent(id),
         listsCharts: () => this.listsCharts(),

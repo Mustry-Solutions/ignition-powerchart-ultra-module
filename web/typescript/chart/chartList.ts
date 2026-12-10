@@ -289,12 +289,19 @@ export interface DeletedChart {
     deletedByYou?: boolean;
     /** Who deleted it, told to an admin only (anyone else: an admin did, when it was not them). */
     deletedBy?: string | null;
+    /** Deleted before who deleted a chart was kept: whether it was the user is not known. */
+    deleterUnknown?: boolean;
     canRestore: boolean;
 }
 
-/** Who deleted a chart, in words: "you", the login name an admin is told, else "an admin". */
+/**
+ * Who deleted a chart, in words: "you", the login name an admin is told, else "an admin"; of the
+ * user's own chart deleted before who deleted it was kept, "you or an admin".
+ */
 export function deletedByText(c: DeletedChart): string {
-    return c.deletedByYou ? 'you' : c.deletedBy ? c.deletedBy : 'an admin';
+    if (c.deletedByYou) return 'you';
+    if (c.deletedBy) return c.deletedBy;
+    return c.deleterUnknown && c.mine ? 'you or an admin' : 'an admin';
 }
 
 /**

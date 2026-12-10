@@ -29,7 +29,7 @@ function harness() {
     };
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[],
-        actions: [] as Array<{ label: string; run: () => void } | undefined>, opened: [] as string[] };
+        actions: [] as Array<{ label: string; run: () => void } | undefined> };
     let gen = 0;
     let asked = 0;
     let config = 0;
@@ -56,7 +56,6 @@ function harness() {
         navigate: (id) => said.nav.push(id),
         scheduleUrl: () => undefined,
         toast: (t, action) => { said.toasts.push(t); said.actions.push(action); },
-        openChart: (id) => said.opened.push(id),
         fire: (event) => said.events.push(event),
         focusIntent: () => undefined,
         listsCharts: () => true,
@@ -248,9 +247,10 @@ describe('answers', () => {
         const undo = h.said.actions[h.said.actions.length - 1];
         expect(undo?.label).toBe('Undo');
         undo!.run();
-        h.ops('charts.restore')[0].resolve({ id: 'a' });
+        h.ops('charts.restore')[0].resolve({ id: 'a', chart: { ...record('a', 2), updatedAt: T0 } });
         await settle();
-        expect(h.said.opened).toEqual([]);
+        expect(h.state.saved!.id).toBe('b');
+        expect(h.said.nav).toEqual([]);
         expect(h.said.toasts).toContain('"a" was restored: open it from the Charts tab.');
     });
 
@@ -681,7 +681,7 @@ describe('recently deleted', () => {
         // (The deletion the row showed: the gateway restores only that one.)
         expect(h.ops('charts.restore')[0].payload).toEqual({ id: 'a', deletedAt: T0 - 1000, revision: 2 });
         h.ops('charts.restore')[0].resolve({ id: 'a' });
-        expect(await p).toBe(true);
+        expect(await p).toEqual({ chart: null });
         expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['b']);
         expect(h.state.deleted!.restoring).toEqual([]);
         expect(h.said.toasts).toContain('"Kiln" was restored.');
@@ -696,7 +696,7 @@ describe('recently deleted', () => {
         const p = h.savedCharts.restore({ id: 'a', title: 'Kiln', deletedAt: T0 - 1000, revision: 2 });
         h.ops('charts.restore')[0].reject(Object.assign(new Error('This chart was deleted more than 30 days ago and can no longer be restored.'),
             { code: 'conflict' }));
-        expect(await p).toBe(false);
+        expect(await p).toBeNull();
         expect(h.said.toasts[h.said.toasts.length - 1]).toContain('was not restored: This chart was deleted more than 30 days ago');
         expect(h.state.deleted!.restoring).toEqual([]);
         expect(h.ops('charts.list')).toHaveLength(1);
@@ -721,26 +721,38 @@ describe('recently deleted', () => {
         expect(h.state.deleted!.loadingMore).toBe(false);
     });
 
-    test('a delete\'s toast undoes it: that deletion restored, the chart that was on screen opened again', async () => {
-        const h = harness();
-        h.state.saved = { ...h.savedOf('a', 3), title: 'Kiln' };
-        h.dialogs.openDelete();
-        const p = h.dialogs.submitDelete();
-        h.ops('charts.delete')[0].resolve({ id: 'a', revision: 3, deletedAt: T0 - 50 });
-        await p;
-        await settle();
-        const undo = h.said.actions[h.said.actions.length - 1];
-        expect(undo?.label).toBe('Undo');
-        undo!.run();
-        expect(h.ops('charts.restore')[0].payload).toEqual({ id: 'a', deletedAt: T0 - 50, revision: 3 });
-        h.ops('charts.restore')[0].resolve({ id: 'a' });
-        await settle();
-        expect(h.said.toasts).toContain('"Kiln" was restored.');
-        expect(h.said.opened).toEqual(['a']);
+    test('a delete\'s toast undoes it: that deletion restored, the copy on screen attached to it again, edits kept', async () => {
+        for (const edited of [false, true]) {
+            const h = harness();
+            const before = { ...h.savedOf('a', 3), title: 'Kiln' };
+            h.state.saved = before;
+            h.dialogs.openDelete();
+            const p = h.dialogs.submitDelete();
+            h.ops('charts.delete')[0].resolve({ id: 'a', revision: 3, deletedAt: T0 - 50 });
+            await p;
+            await settle();
+            expect(h.state.saved).toBeNull();
+            const undo = h.said.actions[h.said.actions.length - 1];
+            expect(undo?.label).toBe('Undo');
+            // (Changed on screen after the delete: kept, and shown as a change from the chart as saved.)
+            const onScreen = edited ? { ...h.state.chart, live: !h.state.chart.live } : h.state.chart;
+            h.state.chart = onScreen;
+            undo!.run();
+            expect(h.ops('charts.restore')[0].payload).toEqual({ id: 'a', deletedAt: T0 - 50, revision: 3 });
+            h.ops('charts.restore')[0].resolve({ id: 'a', chart: { ...record('a', 4, 'Kiln'), updatedAt: T0 } });
+            await settle();
+            expect(h.said.toasts).toContain('"Kiln" was restored.');
+            // Nothing asked for, nothing replaced: the chart on screen is the same, now saved chart a at its new revision.
+            expect(h.ops('charts.open').filter((o) => o.payload.shown)).toHaveLength(0);
+            expect(h.state.chart).toBe(onScreen);
+            expect(h.state.saved).toMatchObject({ id: 'a', revision: 4, title: 'Kiln' });
+            expect(h.state.saved!.state).toBe(before.state);
+            expect(h.said.nav[h.said.nav.length - 1]).toBe('a');
+        }
     });
 
-    test('Undo only restores once the copy on screen was edited or another chart was asked for', async () => {
-        for (const meanwhile of ['edited', 'asked'] as const) {
+    test('Undo only restores once another chart was asked for or shown, or the answer holds no chart', async () => {
+        for (const meanwhile of ['asked', 'shown', 'hidden'] as const) {
             const h = harness();
             h.state.saved = { ...h.savedOf('a', 3), title: 'Kiln' };
             h.dialogs.openDelete();
@@ -749,12 +761,13 @@ describe('recently deleted', () => {
             await p;
             await settle();
             const undo = h.said.actions[h.said.actions.length - 1];
-            if (meanwhile === 'edited') h.state.chart = { ...h.state.chart };
-            else h.ask();
+            if (meanwhile === 'asked') h.ask();
+            if (meanwhile === 'shown') h.show(null);
             undo!.run();
-            h.ops('charts.restore')[0].resolve({ id: 'a' });
+            h.ops('charts.restore')[0].resolve(meanwhile === 'hidden' ? { chart: { id: 'a', hidden: true } }
+                : { id: 'a', chart: { ...record('a', 4, 'Kiln'), updatedAt: T0 } });
             await settle();
-            expect(h.said.opened).toEqual([]);
+            expect(h.state.saved).toBeNull();
             expect(h.said.toasts[h.said.toasts.length - 1]).toBe('"Kiln" was restored: open it from the Charts tab.');
         }
     });
@@ -815,3 +828,31 @@ describe('recently deleted', () => {
         expect(h.state.deleted).toBeNull();
     });
 });
+
+describe('a saved chart left on screen', () => {
+    test('is counted as opened once a UTC day, not on the day it was opened or saved', async () => {
+        const h = harness();
+        const DAY = 86_400_000;
+        const day0 = Math.floor(T0 / DAY) * DAY;
+        const p = h.savedCharts.open('a');
+        h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
+        await p;
+        h.state.saved = h.savedOf('a');
+        h.savedCharts.daily(day0 + DAY - 1);
+        expect(h.ops('charts.open')).toHaveLength(1);
+        h.savedCharts.daily(day0 + DAY);
+        h.savedCharts.daily(day0 + DAY + 5_000);
+        expect(h.ops('charts.open').map((o) => o.payload)).toEqual([{ id: 'a', shown: true }, { id: 'a', shown: true }]);
+        // (Another chart attached without an open, a save: counted from the next day.)
+        h.state.saved = h.savedOf('b');
+        h.savedCharts.daily(day0 + DAY + 10_000);
+        expect(h.ops('charts.open')).toHaveLength(2);
+        h.savedCharts.daily(day0 + 2 * DAY);
+        expect(h.ops('charts.open')[2].payload).toEqual({ id: 'b', shown: true });
+        // (An unsaved chart on screen counts nothing.)
+        h.state.saved = null;
+        h.savedCharts.daily(day0 + 3 * DAY);
+        expect(h.ops('charts.open')).toHaveLength(3);
+    });
+});
+

@@ -833,6 +833,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             }}>Clear filters</button>}
                     </div>
                 )}
+                {p.isAdmin && all.length > 0 && !unusedOnly && unusedInfo.disabled && (
+                    <p className="pcu-muted pcu-small" data-testid="pcu-unused-why">{unusedInfo.title}</p>)}
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
                 {p.usageProblem && <p className="pcu-muted pcu-small" data-testid="pcu-usage-problem">{p.usageProblem}</p>}
                 {!p.charts && !p.chartsError && <div className="pcu-muted">Loading charts…</div>}
@@ -857,7 +859,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     )}
                 </div>}
                 {p.charts && (!unusedOnly || unusedItems) && body}
-                {p.charts && p.onDeleted && this.renderDeleted()}
+                {(p.charts || p.chartsError) && p.onDeleted && this.renderDeleted()}
             </div>
         );
     }

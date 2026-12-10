@@ -134,8 +134,6 @@ export interface DialogHost {
     scheduleUrl(): void;
     /** Says `text`, with a button (Undo) when `action` is given. */
     toast(text: string, action?: { label: string; run: () => void }): void;
-    /** Opens the saved chart `id` on screen (an Undo of the delete of the chart that was there). */
-    openChart(id: string): void;
     /** A component event (onChartSaved, onChartDeleted). */
     fire(event: string, payload: Record<string, unknown>): void;
     /** Where the keyboard focus goes once the saved chart `id` has drawn (Share). */
@@ -377,14 +375,15 @@ export class SavedChartDialogs {
         } else if (r.ok && !r.current) {
             // (Another chart was opened before the answer came: the delete said, with its Undo.)
             if (open) this.host.update({ dialog: null, dialogBusy: false });
-            this.host.toast(`"${target.title}" was deleted.`, this.undo(r.value, false));
+            this.host.toast(`"${target.title}" was deleted.`, this.undo(r.value, null));
             this.host.fire('onChartDeleted', { chartId: target.id });
             void this.host.savedCharts.load();
         } else if (r.ok) {
+            const was = this.host.state().saved;
             this.host.update({ saved: null, ...(open ? { dialog: null, dialogBusy: false } : {}) });
             this.host.navigate(null, false);
             this.host.scheduleUrl();
-            this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, true));
+            this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, was?.id === target.id ? was : null));
             this.host.fire('onChartDeleted', { chartId: target.id });
             void this.host.savedCharts.load();
         } else if (open) {
@@ -398,20 +397,20 @@ export class SavedChartDialogs {
     /**
      * A delete's Undo (none when the gateway did not say what it deleted, or the view is read-only): a
      * restore of that deletion, under the configuration it was made in only, and not once the view is
-     * read-only (asked when it is clicked). It only restores. `reopen`: the deleted chart was on screen, and
-     * it is opened again once restored only while what is on screen is still the unsaved copy the delete
-     * left, as it was (not edited, no other chart asked for or shown meanwhile); else the toast says where
-     * to find it.
+     * read-only (asked when it is clicked). It only restores: it asks for no chart and replaces nothing on
+     * screen. `was`: the saved chart that was on screen as the delete left it there as an unsaved copy;
+     * while that copy is still on screen (no other chart asked for or shown since, none attached), it is
+     * attached to the restored chart at the revision the restore made, as saved before the delete, so
+     * what was changed on screen before or after the delete stays and shows as Changed. Else the toast
+     * says where to find it.
      */
-    private undo(d: Deletion | null, reopen: boolean): { label: string; run: () => void } | undefined {
+    private undo(d: Deletion | null, was: SavedChart | null): { label: string; run: () => void } | undefined {
         if (!d || this.host.readOnly()) return undefined;
         const config = this.host.configGeneration();
         const generation = this.host.generation();
         const asked = this.host.askedGeneration();
-        const chart = this.host.state().chart;
-        const unchanged = () => reopen && this.host.mounted() && config === this.host.configGeneration()
-            && generation === this.host.generation() && asked === this.host.askedGeneration()
-            && !this.host.state().saved && this.host.state().chart === chart;
+        const copyStill = () => !!was && this.host.mounted() && config === this.host.configGeneration()
+            && generation === this.host.generation() && asked === this.host.askedGeneration() && !this.host.state().saved;
         return {
             label: 'Undo',
             run: () => void (async () => {
@@ -423,11 +422,17 @@ export class SavedChartDialogs {
                     this.host.toast(`"${d.title}" was not restored: the chart uses another configuration now.`);
                     return;
                 }
-                const ok = await this.host.savedCharts.restore(d, false);
-                if (!ok || !this.host.mounted()) return;
-                if (unchanged()) {
+                const r = await this.host.savedCharts.restore(d, false);
+                if (!r || !this.host.mounted()) return;
+                if (was && r.chart && copyStill()) {
+                    const c = r.chart;
+                    this.host.update({ saved: { ...was, title: c.title, tags: c.tags, visibility: c.visibility as SavedChart['visibility'],
+                        roles: c.roles, owner: c.owner, mine: c.mine, canEdit: c.canEdit, canShare: c.canShare ?? was.canShare,
+                        revision: c.revision!, state: was.state } });
+                    this.host.navigate(d.id, false);
+                    this.host.scheduleUrl();
                     this.host.toast(`"${d.title}" was restored.`);
-                    this.host.openChart(d.id);
+                    void this.host.savedCharts.check();
                 } else {
                     this.host.toast(`"${d.title}" was restored: open it from the Charts tab.`);
                 }
@@ -484,7 +489,7 @@ export class SavedChartDialogs {
         if (r.ok) {
             if (open) this.host.update({ dialog: null, dialogBusy: false });
             this.host.toast(`"${target.title}" was deleted.`,
-                listed.scope.config === this.host.configGeneration() ? this.undo(r.value, false) : undefined);
+                listed.scope.config === this.host.configGeneration() ? this.undo(r.value, null) : undefined);
             this.host.fire('onChartDeleted', { chartId: target.id });
             // (The chart on screen is another: if it was opened meanwhile, the list and a check say it is gone.)
             if (listed.scope.config === this.host.configGeneration() && this.host.state().saved?.id === target.id) {

@@ -235,6 +235,8 @@ export class SavedCharts {
     /** Star changes, one request at a time per chart, the last click winning (a queue per configuration). */
     private stars = this.starQueue();
     private checkedAt = 0;
+    /** The saved chart on screen and the UTC day it was last counted as opened on (see daily). */
+    private shownOn: { id: string; day: number } | null = null;
     /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
     private lists = new ReplyOrder();
     /** Moves on with every read of the deleted charts' list asked from its start: a "Show more" asked before it is dropped. */
@@ -323,6 +325,8 @@ export class SavedCharts {
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
                 this.host.update(() => ({ charts: null, favourites: null, chartsTruncated: false, chartsError: errorText(e) }));
+                // (Recently deleted is read on its own: a list that failed leaves it shown, and read again.)
+                if (this.host.state().deleted) void this.loadDeleted();
             }
         }
     }
@@ -443,34 +447,40 @@ export class SavedCharts {
     /**
      * Restores the deletion of a chart that the recently deleted list or a delete's Undo showed (its
      * `deletedAt` and `revision`: the gateway restores only that deletion, whole, a revision on); the lists
-     * are read again either way, and what happened is said.
+     * are read again either way, and what happened is said. Null when it was not restored, else the
+     * restored chart as the gateway shows it to this user (its `chart`: null when the answer holds only
+     * its id, the acknowledgement, or the user may not open it now).
      */
-    async restore(c: { id: string; title: string; deletedAt: number; revision: number }, sayDone = true): Promise<boolean> {
+    async restore(c: { id: string; title: string; deletedAt: number; revision: number },
+        sayDone = true): Promise<{ chart: ChartSummary | null } | null> {
         const generation = this.generation;
         const restoring = (on: boolean) => this.host.update((s) => s.deleted ? { deleted: { ...s.deleted,
             restoring: on ? [...s.deleted.restoring.filter((id) => id !== c.id), c.id] : s.deleted.restoring.filter((id) => id !== c.id) } } : null);
         restoring(true);
+        let chart: ChartSummary | null = null;
         try {
-            await this.host.request('charts.restore', { id: c.id, deletedAt: c.deletedAt, revision: c.revision });
+            const r = await this.host.request<{ chart?: ChartSummary & { hidden?: boolean } }>('charts.restore',
+                { id: c.id, deletedAt: c.deletedAt, revision: c.revision });
+            chart = r?.chart && !r.chart.hidden && r.chart.id === c.id && typeof r.chart.revision === 'number' ? r.chart : null;
         } catch (e) {
-            if (!this.host.mounted()) return false;
+            if (!this.host.mounted()) return null;
             this.host.toast(`"${c.title}" was not restored: ${errorText(e)}`);
             if (generation === this.generation) {
                 restoring(false);
                 void this.load();
             }
-            return false;
+            return null;
         }
-        if (!this.host.mounted()) return true;
+        if (!this.host.mounted()) return { chart };
         if (sayDone) this.host.toast(`"${c.title}" was restored.`);
         // (Answered after a switch of configuration: the lists shown are another configuration's.)
-        if (generation !== this.generation) return true;
+        if (generation !== this.generation) return { chart };
         this.host.update((s) => s.deleted ? { deleted: { ...s.deleted, items: s.deleted.items?.filter((x) => x.id !== c.id) ?? null,
             restoring: s.deleted.restoring.filter((id) => id !== c.id) } } : null);
         void this.load();
         // (The chart on screen is the one restored: it is there again.)
         if (this.host.state().saved?.id === c.id) void this.check();
-        return true;
+        return { chart };
     }
 
     // ----- the saved chart on screen -----
@@ -479,9 +489,9 @@ export class SavedCharts {
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
      * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
      * neither once a list asked after this check has said it already. One read of that chart,
-     * nothing else.
+     * nothing else; `shown`: counted as an open of it (daily), else not.
      */
-    async check(): Promise<void> {
+    async check(shown = false): Promise<void> {
         const saved = this.host.state().saved;
         if (!saved) return;
         this.checkedAt = Date.now();
@@ -489,7 +499,8 @@ export class SavedCharts {
         const accessKey = this.accessKey();
         const accessSeq = this.access.issue();
         try {
-            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open', { id: saved.id });
+            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open',
+                shown ? { id: saved.id, shown: true } : { id: saved.id });
             if (!this.host.mounted() || gen !== this.host.generation()) return;
             const lost = LOST_STATUSES.has(r.status);
             if (!lost && (r.status !== 'ok' || !r.chart)) return;
@@ -502,6 +513,25 @@ export class SavedCharts {
         } catch {
             // (Not reachable now: the next request says so.)
         }
+    }
+
+    /**
+     * The component's clock: a saved chart that stays on screen into another UTC day is counted as
+     * opened on that day too (once a day; the gateway counts a person's opens of a chart once a minute
+     * at most), so a display left open is never a chart nobody opens. A chart put on screen by an open
+     * was counted then; one attached otherwise (saved, restored) is counted from the next day.
+     */
+    daily(now: number): void {
+        const saved = this.host.state().saved;
+        if (!saved) return;
+        const day = Math.floor(now / 86_400_000);
+        if (this.shownOn?.id !== saved.id) {
+            this.shownOn = { id: saved.id, day };
+            return;
+        }
+        if (this.shownOn.day === day) return;
+        this.shownOn = { id: saved.id, day };
+        void this.check(true);
     }
 
     /** Back in the window: whether the saved chart on screen is still there (at most every 30 seconds; no polling meanwhile). */
@@ -540,6 +570,7 @@ export class SavedCharts {
             const r = await this.host.request<{ status: string; chart?: any }>('charts.open', { id, shown: true });
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
             if (r.status !== 'ok' || !r.chart) return { status: r.status };
+            this.shownOn = { id, day: Math.floor(now / 86_400_000) };
             return { chart: this.toSaved(r.chart, now), damaged: !!r.chart.damaged };
         } catch (error) {
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
