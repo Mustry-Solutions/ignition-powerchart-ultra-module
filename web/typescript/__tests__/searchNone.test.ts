@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ChartsNotAll } from '../component/SidePanel';
+import { BoundedRows, ChartsNotAll, cleanUpSection } from '../component/SidePanel';
+import { GROUP_ROWS } from '../chart/chartList';
 import { SearchNone } from '../component/TagTree';
 
 const say = (query: string, complete: boolean, roots: string[] = []) =>
@@ -29,5 +30,23 @@ describe('a chart list the gateway cut', () => {
         const text = renderToStaticMarkup(React.createElement(ChartsNotAll)).replace(/<[^>]+>/g, '');
         expect(text).toBe('Not every chart is listed: there are more than the list holds. The filter looks in the charts listed only. '
             + 'Open another chart by its link, and star it to keep it under Favourites.');
+    });
+});
+
+describe('the clean-up list', () => {
+    const chart = (i: number) => ({ id: `c${i}`, title: `Chart ${i}`, mine: false, owner: 'bob', visibility: 'everyone' }) as never;
+
+    test('draws its first rows in the gateway\'s order and the rest only on asking', () => {
+        const charts = Array.from({ length: 5000 }, (_, i) => chart(i));
+        const draw = (expanded: string[]) => renderToStaticMarkup(React.createElement(BoundedRows, {
+            section: cleanUpSection(charts), expanded,
+            item: (c: { id: string }) => React.createElement('li', { key: c.id }, c.id), onShowAll: () => undefined }));
+        const first = draw([]);
+        const rows = first.match(/<li>c\d+<\/li>/g)!;
+        expect(rows).toHaveLength(GROUP_ROWS);
+        // (In the order the gateway gave: least recently opened first, never sorted here.)
+        expect(rows.map((r) => r.replace(/<\/?li>/g, ''))).toEqual(charts.slice(0, GROUP_ROWS).map((c: { id: string }) => c.id));
+        expect(first.replace(/<[^>]+>/g, '')).toContain('Show all 5,000');
+        expect(draw(['unused']).match(/<li>/g)).toHaveLength(5000);
     });
 });

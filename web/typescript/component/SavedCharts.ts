@@ -268,6 +268,11 @@ export class SavedCharts {
     /** The read of the deleted charts' list from its start on its way, if any: "Show more" waits for it. */
     private deletedRefresh: Promise<void> | null = null;
     /**
+     * The charts restored here and the deleted list's version then: a page of it asked before a restore
+     * and answered after it leaves the restored chart out (the last few kept).
+     */
+    private restoredAt = new Map<string, number>();
+    /**
      * The order of what the gateway says the user may do with the saved chart on screen, from a list
      * and from a check alike: the newest asked wins (`accessKey`).
      */
@@ -520,7 +525,8 @@ export class SavedCharts {
             this.host.update((s) => {
                 if (!s.deleted?.items) return null;
                 const have = new Set(s.deleted.items.map((x) => x.id));
-                const added = (Array.isArray(r.items) ? r.items : []).filter((x) => !have.has(x.id));
+                const added = (Array.isArray(r.items) ? r.items : [])
+                    .filter((x) => !have.has(x.id) && (this.restoredAt.get(x.id) ?? 0) <= version);
                 return { deleted: { ...s.deleted, items: [...s.deleted.items, ...added], more: r.more === true, loadingMore: false } };
             });
         } catch (e) {
@@ -562,6 +568,13 @@ export class SavedCharts {
         if (sayDone) this.host.toast(`"${c.title}" was restored.`);
         // (Answered after a switch of configuration: the lists shown are another configuration's.)
         if (generation !== this.generation) return { chart };
+        // (A read of the list asked before the restore and still on its way can no longer bring its row back:
+        // the list's version moves on, so its answer is dropped, and a page asked before it leaves it out.)
+        const version = ++this.deletedVersion;
+        this.deletedTaken = version;
+        this.restoredAt.delete(c.id);
+        this.restoredAt.set(c.id, version);
+        if (this.restoredAt.size > 100) this.restoredAt.delete(this.restoredAt.keys().next().value as string);
         this.host.update((s) => s.deleted ? { deleted: { ...s.deleted, items: s.deleted.items?.filter((x) => x.id !== c.id) ?? null,
             restoring: s.deleted.restoring.filter((id) => id !== c.id) } } : null);
         void this.load();

@@ -246,6 +246,8 @@ const DEFAULT_MAX_RANGE = 366 * 24 * HOUR;
 const NO_PAGE = {};
 /** No periods yet (one object, so the drawn pens compare the same). */
 const NO_CAPSULES: never[] = [];
+/** No tags offered (one array, so the side panel's list, kept while its inputs are the same, holds). */
+const NO_TAGS: string[] = [];
 
 /**
  * PowerChart Ultra. The chart state (pens, range, view options) is the component's own
@@ -2758,7 +2760,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             currentChartId={s.saved?.id ?? null} generation={this.configLink.treeGeneration}
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             chartsTruncated={!!s.config?.savesCharts && s.chartsTruncated}
-                            usageProblem={s.config?.savesCharts ? s.usageProblem : null} chartTags={s.config?.chartTags ?? []} isAdmin={!!s.user.isAdmin}
+                            usageProblem={s.config?.savesCharts ? s.usageProblem : null} chartTags={s.config?.chartTags ?? NO_TAGS} isAdmin={!!s.user.isAdmin}
                             countingSince={s.countingSince ?? null} unused={s.unused ?? null}
                             onUnused={(on) => void this.savedCharts.loadUnused(!on)}
                             deleted={s.deleted ?? null}
@@ -3031,7 +3033,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const close = () => this.setState({ dialog: null, dialogBusy: false, dialogError: null });
         if (d.kind === 'save') {
             return <SaveDialog mode={d.mode} initial={d.initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare}
-                tagRules={{ offered: s.config?.chartTags ?? [], usersCreate: s.config?.usersCreateTags !== false }} usedTags={usedTags(s.charts ?? [])}
+                tagRules={{ offered: s.config?.chartTags ?? NO_TAGS, usersCreate: s.config?.usersCreateTags !== false }} usedTags={usedTags(s.charts ?? [])}
                 roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={(v) => void this.savedDialogs.submitSave(v)} onClose={close} />;
         }
         // (From the clean-up list while the gateway lost opens: the chart may have been opened, confirmed once more.)

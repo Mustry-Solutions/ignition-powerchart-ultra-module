@@ -733,6 +733,42 @@ describe('recently deleted', () => {
         expect(h.ops('charts.list')).toHaveLength(1);
     });
 
+    test('a read of the list asked before a restore and answered after it never brings the row back', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b')], more: true });
+        await settle();
+        // A read of the whole list and a page after it, both on their way when the restore is answered.
+        void h.savedCharts.loadDeleted();
+        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln', deletedAt: T0 - 1000, revision: 2 });
+        h.ops('charts.restore')[0].resolve({ id: 'a' });
+        await p;
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['b']);
+        // (Its answer, read before the restore, still holds the row: dropped.)
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('a'), deleted('b')], more: true });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['b']);
+        // The read the restore asked for answers as the gateway lists them now.
+        h.ops('charts.list')[0].resolve({ items: [] });
+        await settle();
+        const reads = h.ops('charts.deleted');
+        expect(reads).toHaveLength(3);
+        reads[2].resolve({ items: [deleted('b')], more: true });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['b']);
+        // A page asked before a restore (a delete's Undo) whose answer still holds the restored chart: left out.
+        void h.savedCharts.loadMoreDeleted();
+        await settle();
+        const more = h.ops('charts.deleted')[3];
+        expect(more.payload).toEqual({ after: { deletedAt: T0 - 1000, id: 'b' } });
+        const undo = h.savedCharts.restore({ id: 'z', title: 'Oven', deletedAt: T0 - 1500, revision: 4 }, false);
+        h.ops('charts.restore')[1].resolve({ id: 'z' });
+        await undo;
+        more.resolve({ items: [deleted('z', { deletedAt: T0 - 1500 }), deleted('c')], more: false });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['b', 'c']);
+    });
+
     test('a refused restore says why and reads the lists again', async () => {
         const h = harness();
         void h.savedCharts.loadDeleted();

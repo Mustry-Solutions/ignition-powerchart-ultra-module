@@ -827,22 +827,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     Show more groups ({shown.hiddenGroups.toLocaleString('en')} more)</button>}
             </>;
         };
-        // (A list of its own, My charts or All charts, the same: its first rows, the rest on asking.)
-        const rowsOf = (s: Section<ChartSummary>, where: string, tags?: boolean) => {
-            const { rows, hidden } = shownSections([s], 1, this.state.groupsExpanded).sections[0];
-            return <>
-                <ul className="pcu-charts">{rows.map((c) => item(c, where, tags))}</ul>
-                {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-all"
-                    onClick={() => this.setState({ groupsExpanded: [...this.state.groupsExpanded, s.key] })}>
-                    Show all {s.charts.length.toLocaleString('en')}</button>}
-            </>;
-        };
+        // (A list of its own, My charts, All charts or the clean-up, the same: its first rows, the rest on asking.)
+        const rowsOf = (s: Section<ChartSummary>, where: string, tags?: boolean) =>
+            <BoundedRows section={s} expanded={this.state.groupsExpanded} item={(c) => item(c, where, tags)}
+                onShowAll={() => this.setState({ groupsExpanded: [...this.state.groupsExpanded, s.key] })} />;
         const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
         let body: React.ReactNode;
         if (unusedOnly) {
             body = <div className="pcu-section" data-testid="pcu-charts-unused">
                 <h4 className="pcu-h">Nobody opened these</h4>
-                {list.length ? <ul className="pcu-charts">{list.map((c) => item(c, 'unused', true))}</ul>
+                {list.length ? rowsOf(cleanUpSection(list), 'unused', true)
                     : <p className="pcu-muted">{f.trim() || picked.length ? 'None match.' : 'None: every chart was opened or saved lately.'}</p>}
             </div>;
         } else if (group === 'person') {
@@ -1041,6 +1035,25 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             </aside>
         );
     }
+}
+
+/** The clean-up list as one section, in the gateway's order (least recently opened first), never sorted here. */
+export function cleanUpSection(charts: ChartSummary[]): Section<ChartSummary> {
+    return { key: 'unused', title: 'Nobody opened these', kind: 'all', charts };
+}
+
+/**
+ * A list of its own (My charts, All charts, the clean-up): its first `GROUP_ROWS` rows in the order given, the
+ * rest drawn once "Show all" is asked (its key in `expanded`), so a list of thousands stays quick to draw.
+ */
+export function BoundedRows({ section, expanded, item, onShowAll }: { section: Section<ChartSummary>;
+    expanded: readonly string[]; item: (c: ChartSummary) => React.ReactNode; onShowAll: () => void }) {
+    const { rows, hidden } = shownSections([section], 1, expanded).sections[0];
+    return <>
+        <ul className="pcu-charts">{rows.map(item)}</ul>
+        {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-all" onClick={onShowAll}>
+            Show all {section.charts.length.toLocaleString('en')}</button>}
+    </>;
 }
 
 /**
