@@ -1,4 +1,4 @@
-import { addTags, MAX_TAG, MAX_TAGS, removeLast, removeTag, suggestions, usedTags } from '../chart/tagInput';
+import { addTag, addTags, MAX_TAG, MAX_TAGS, removeLast, removeTag, startTags, suggestions, usedTags } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -25,6 +25,19 @@ describe('tagInput', () => {
 
     it('lets a tag the chart carries already come back whatever the rules', () => {
         expect(addTags([], 'old folder', { ...ONLY, carried: ['Old Folder'] })).toEqual({ tags: ['Old Folder'], rest: '' });
+    });
+
+    it('adds a tag picked whole, never split at a comma', () => {
+        // (A tag the chart carries from a folder may hold a comma: picked, it comes back as it is.)
+        expect(addTag([], 'Plant, east', { ...OPEN, carried: ['Plant, east'] })).toEqual({ tags: ['Plant, east'] });
+        expect(addTag([], 'energy', ONLY)).toEqual({ tags: ['Energy'] });
+        expect(addTag([], 'a, b', OPEN).refused).toBe('A tag has no comma: a comma separates tags.');
+        expect(addTag(Array.from({ length: MAX_TAGS }, (_, i) => `t${i}`), 'Kiln', OPEN).refused).toBe(`A chart has at most ${MAX_TAGS} tags.`);
+    });
+
+    it('starts a new chart with the tags the rules allow now, and says which were left out', () => {
+        expect(startTags(['Kiln', 'Mine', 'x'.repeat(MAX_TAG + 1)], ONLY)).toEqual({ tags: ['Kiln'], leftOut: ['Mine', 'x'.repeat(MAX_TAG + 1)] });
+        expect(startTags(['Kiln', 'Mine'], OPEN)).toEqual({ tags: ['Kiln', 'Mine'], leftOut: [] });
     });
 
     it('removes the last tag or one by its chip', () => {

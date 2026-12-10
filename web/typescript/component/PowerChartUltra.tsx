@@ -32,8 +32,8 @@ import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
 import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
-import { ChartSummary, ChartUsage, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
-import { DialogState, ListedDelete, SavedChartDialogs, SavedDialog } from './SavedChartDialogs';
+import { ChartSummary, ChartUsage, SavedChart, SavedCharts, SavedState, ShareRoles, UnusedCharts } from './SavedCharts';
+import { DialogState, ListedDelete, ListScope, SavedChartDialogs, SavedDialog } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
@@ -126,13 +126,17 @@ type Dialog =
     // (The note dialog, with the chart it was opened on.)
     | NoteDialog;
 
-/** The usage dialog of a saved chart: asked (`usage` and `error` null), answered, or failed. */
+/**
+ * The usage dialog of a saved chart: asked (`usage` and `error` null), answered, or failed; closed once
+ * another chart or configuration is on screen (`scope`, savedDialogs.changed).
+ */
 interface UsageView {
     kind: 'usage';
     id: string;
     title: string;
     usage: ChartUsage | null;
     error: string | null;
+    scope: ListScope;
 }
 
 const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
@@ -198,6 +202,10 @@ interface State {
     /** Why favourites are unavailable (the gateway could not create their table), if they are. */
     favouritesProblem: string | null;
     usageProblem?: string | null;
+    /** When the chart table started counting opens (the list's word). */
+    countingSince?: number | null;
+    /** The charts nobody opens, read on the gateway for an admin's clean-up (null: not asked). */
+    unused?: UnusedCharts | null;
     chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
@@ -2099,6 +2107,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         state: () => this.state,
         update: (patch) => this.setState(patch as Pick<State, keyof DialogState>),
         generation: () => this.gens.shown,
+        configGeneration: () => this.configLink.generation,
         mounted: () => this.mounted,
         savedCharts: this.savedCharts,
         adapted: (state) => this.adapted(state, 'saved'),
@@ -2193,7 +2202,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Opens the usage dialog of a saved chart and reads its weekly opens. */
     private openUsage = (id: string, title: string) => {
-        const d: UsageView = { kind: 'usage', id, title, usage: null, error: null };
+        const d: UsageView = { kind: 'usage', id, title, usage: null, error: null, scope: this.savedDialogs.listScope() };
         this.setState({ dialog: d, dialogBusy: false, dialogError: null });
         this.savedCharts.usage(id).then((usage) => {
             // (Only into the dialog that asked: closed or replaced meanwhile, the answer is dropped.)
@@ -2765,6 +2774,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             chartsTruncated={!!s.config?.savesCharts && s.chartsTruncated}
                             usageProblem={s.config?.savesCharts ? s.usageProblem : null} chartTags={s.config?.chartTags ?? []} isAdmin={!!s.user.isAdmin}
+                            countingSince={s.countingSince ?? null} unused={s.unused ?? null}
+                            onUnused={(on) => void this.savedCharts.loadUnused(!on)}
                             onDeleteChart={(c) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner)}
                             onUsage={(c) => this.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}

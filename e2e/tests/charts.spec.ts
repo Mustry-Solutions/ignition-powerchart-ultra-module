@@ -31,7 +31,7 @@ async function listed(page: Page, filter: string, id: string): Promise<void> {
     await openTab(page, 'charts');
     await page.getByLabel('Filter saved charts').fill(filter);
     await expect(async () => {
-        await page.getByRole('button', { name: 'Refresh the list' }).click();
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
         await expect(rowOf(page, id).first()).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 30_000 });
 }
@@ -68,6 +68,9 @@ test('grouped by person, each owner has one heading; two tags picked show the ch
 
     // Two tags picked: only the chart that carries both.
     const chip = (tag: string) => carol.page.locator(`[data-testid=pcu-tag-filter-chip][data-tag="${tag}"]`);
+    // (A gateway with many tags shows the first ones; the rest are behind "more".)
+    const more = carol.page.getByTestId('pcu-tag-filter-more');
+    if (await more.isVisible()) await more.click();
     await chip(kiln).click();
     await expect(chip(kiln)).toHaveAttribute('aria-pressed', 'true');
     await expect(rowOf(carol.page, onlyKiln)).toBeVisible();
@@ -104,7 +107,7 @@ test('opens are counted and shown per week', async ({ browser }) => {
     await listed(alice.page, title, id);
     const opens = rowOf(alice.page, id).getByTestId('pcu-chart-opens');
     await expect(async () => {
-        await alice.page.getByRole('button', { name: 'Refresh the list' }).click();
+        await alice.page.getByRole('button', { name: 'Refresh', exact: true }).click();
         await expect(opens).toHaveText(/^[1-9]/, { timeout: 2000 });
     }).toPass({ timeout: 30_000 });
     await expect(rowOf(alice.page, id).getByTestId('pcu-chart-usage')).toHaveAttribute('title', /by [1-9]\d* (person|people) in the last 30 days/);
@@ -115,6 +118,9 @@ test('opens are counted and shown per week', async ({ browser }) => {
     await expect(dialog.getByTestId('pcu-usage-opens')).toHaveText(/^[1-9]/);
     await expect(dialog.getByTestId('pcu-usage-viewers')).toHaveText(/^[1-9]/);
     await expect(dialog.getByTestId('pcu-usage-bars').locator('rect')).toHaveCount(26);
+    // Counts only: a person is a keyed code, and the dialog says since when it counts.
+    await expect(dialog.getByTestId('pcu-usage-note')).toContainText('A person is kept as a keyed code');
+    await expect(dialog.getByTestId('pcu-usage-since')).toContainText('Opens are counted since');
     await alice.page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     // The chart menu has it too, for the chart on screen.
@@ -138,11 +144,16 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     const admin = await sessionAs(browser, 'admin');
     await listed(admin.page, title, id);
     await expect(rowOf(admin.page, id).getByTestId('pcu-chart-item')).toHaveAttribute('title', /Private/);
-    // The admins' clean-up filter: a chart made just now is not unused.
-    await admin.page.getByTestId('pcu-chart-unused').click();
+    // The admins' clean-up filter, read on the gateway: a chart made just now is not unused.
+    const unused = admin.page.getByTestId('pcu-chart-unused');
+    await expect(unused).toHaveText(/^Not opened (in 90 days|since )/);
+    await unused.click();
+    await expect(unused).toHaveAttribute('aria-pressed', 'true');
+    await expect(admin.page.getByTestId('pcu-unused-loading')).toHaveCount(0, { timeout: 30_000 });
+    await expect(admin.page.getByTestId('pcu-unused-error')).toHaveCount(0);
     await expect(admin.page.getByTestId('pcu-chart-sort')).toHaveValue('leastUsed');
     await expect(rowOf(admin.page, id)).toHaveCount(0);
-    await admin.page.getByTestId('pcu-chart-unused').click();
+    await unused.click();
     await rowOf(admin.page, id).getByTestId('pcu-chart-delete').click();
     await expect(admin.page.getByTestId('pcu-confirm')).toContainText(title);
     await admin.page.getByTestId('pcu-dialog-ok').click();
@@ -152,4 +163,19 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     await carol.page.reload();
     await expect(carol.page.getByTestId('pcu-notice')).toContainText(/deleted/i, { timeout: 30_000 });
     for (const s of [carol, bob, admin]) await s.context.close();
+});
+
+test('a typed tag the rules refuse stops the save and says why', async ({ browser }) => {
+    const alice = await sessionAs(browser, 'alice');
+    const page = alice.page;
+    await page.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(unique('E2E refused tag'));
+    // (Typed but not added: 41 characters, one more than a tag has.)
+    await page.getByTestId('pcu-dialog-tags').fill('x'.repeat(41));
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-tag-refused')).toContainText('Not saved:');
+    await expect(page.getByTestId('pcu-dialog-ok')).toBeVisible();
+    await expect(page).not.toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    await page.keyboard.press('Escape');
+    await alice.context.close();
 });

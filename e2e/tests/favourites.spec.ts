@@ -106,7 +106,7 @@ test('star from the title and the list, the count across users, sort by it, unst
     expect(order.indexOf(id)).toBeLessThan(order.indexOf(quietId));
 
     // Alice sees the new count in her list and on her title bar after a refresh.
-    await alice.page.getByRole('button', { name: 'Refresh the list' }).click();
+    await alice.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(row(alice.page, 'pcu-charts-mine', id).getByTestId('pcu-chart-stars')).toHaveText('2');
     await alice.page.reload();
     await expect(alice.page.getByTestId('pcu-star-count')).toHaveText('2');
@@ -160,11 +160,11 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await remove(alice.page, doomedId, doomed);
     // Her own star went with it: no "removed" row for the one who deleted it.
     await openTab(alice.page, 'charts');
-    await alice.page.getByRole('button', { name: 'Refresh the list' }).click();
+    await alice.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(alice.page.getByTestId('pcu-favourites')).not.toContainText('Removed chart');
     await expect(alice.page.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`)).toHaveCount(0);
 
-    await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+    await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     const noAccess = bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`);
     await expect(noAccess).toHaveAttribute('data-status', 'noAccess');
     await expect(noAccess).toContainText('No access');
@@ -186,7 +186,7 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await openTab(check, 'charts');
     await expect(check.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`)).toBeVisible();
     await expect.poll(async () => {
-        await check.getByRole('button', { name: 'Refresh the list' }).click();
+        await check.getByRole('button', { name: 'Refresh', exact: true }).click();
         return check.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`).count();
     }).toBe(0);
     await check.close();
@@ -201,7 +201,7 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await alice.page.getByTestId('pcu-vis-everyone').check();
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-title')).toContainText('Shared with everyone');
-    await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+    await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(row(bob.page, 'pcu-favourites', id)).toContainText(secret);
     await row(bob.page, 'pcu-favourites', id).getByTestId('pcu-chart-star').click();
     await expect(row(bob.page, 'pcu-favourites', id)).toHaveCount(0);
@@ -241,7 +241,7 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     const gone = (id: string) => bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`);
     // (Once the gateway has both deletions.)
     await expect.poll(async () => {
-        await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+        await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
         return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]')
             .evaluateAll((els, ids) => els.filter((e) => ids.includes(e.getAttribute('data-id') ?? '')).length, [aId, bId]);
     }).toBe(2);
@@ -263,7 +263,7 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     await expect(gone(bId)).toHaveCount(0);
     await expect(gone(keptId)).toBeVisible();
     await expect.poll(async () => {
-        await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+        await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
         return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]').count();
     }).toBe(0);
     await expect(clear).toHaveCount(0);

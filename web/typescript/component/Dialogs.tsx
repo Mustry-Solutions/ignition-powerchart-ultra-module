@@ -8,8 +8,9 @@ import { EditorBox } from '../chart/editor';
 import { EditorSheet } from './Sheet';
 import { openerNow, traps } from './focusTrap';
 import { MonthCalendar } from './TimePicker';
-import { addTags } from '../chart/tagInput';
+import { addTags, startTags } from '../chart/tagInput';
 import { unavailable } from '../chart/favourites';
+import { notOpenedSince } from '../chart/chartList';
 import { TagsInput } from './TagsInput';
 import type { ChartUsage } from './SavedCharts';
 
@@ -140,6 +141,10 @@ interface SaveState {
     tags: string[];
     /** A tag being typed, not yet a chip (it counts when saving). */
     tagDraft: string;
+    /** Why Save did not save the tag typed: the dialog stays open and says so. */
+    tagRefused: string | null;
+    /** The tags of the chart copied that the rules now leave out of the new one, said in the dialog. */
+    tagsLeftOut: string[];
     visibility: SaveValues['visibility'];
     /** The chosen roles, shown as chips. */
     roles: string;
@@ -152,12 +157,15 @@ const TITLES: Record<SaveMode, string> = { save: 'Save chart', copy: 'Save a cop
 export class SaveDialog extends React.Component<SaveProps, SaveState> {
     constructor(props: SaveProps) {
         super(props);
+        // (A new chart, a copy too, carries no tags yet: those of the chart it copies only as the rules allow
+        // them, and those left out said.)
+        const start = props.mode === 'rename' ? { tags: props.initial.tags, leftOut: [] } : startTags(props.initial.tags, props.tagRules);
         this.state = {
             title: props.initial.title,
-            // (A new chart, a copy too, carries no tags yet: those of the chart it copies only as the rules allow them.)
-            tags: props.mode === 'rename' ? props.initial.tags
-                : props.initial.tags.filter((t) => !addTags([], t, { ...props.tagRules, carried: [] }).refused),
+            tags: start.tags,
             tagDraft: '',
+            tagRefused: null,
+            tagsLeftOut: start.leftOut,
             visibility: props.initial.visibility,
             roles: props.initial.roles.join(', '),
             draft: ''
@@ -180,13 +188,19 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         return { ...this.props.tagRules, carried: this.props.mode === 'rename' ? this.props.initial.tags : [] };
     }
 
-    /** The chosen tags plus one still being typed, when it may be added. */
-    private allTags(): string[] {
-        return this.state.tagDraft.trim() ? addTags(this.state.tags, this.state.tagDraft, this.tagRules()).tags : this.state.tags;
+    /** The chosen tags plus those still being typed, or why one of those typed may not be added. */
+    private allTags(): { tags: string[]; refused?: string } {
+        return this.state.tagDraft.trim() ? addTags(this.state.tags, this.state.tagDraft, this.tagRules()) : { tags: this.state.tags };
     }
 
     private submit = () => {
-        this.props.onSubmit({ title: this.state.title, tags: this.allTags(), visibility: this.state.visibility, roles: this.allRoles() });
+        const tags = this.allTags();
+        // (A tag typed that may not be added stops the save, with why: never saved without it unsaid.)
+        if (tags.refused) {
+            this.setState({ tagRefused: `Not saved: ${tags.refused}` });
+            return;
+        }
+        this.props.onSubmit({ title: this.state.title, tags: tags.tags, visibility: this.state.visibility, roles: this.allRoles() });
     };
 
     render() {
@@ -217,8 +231,11 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                                 <input className="pcu-input" value={s.title} maxLength={200} data-testid="pcu-dialog-title"
                                     onChange={(e) => this.setState({ title: e.target.value })} /></label>
                             <div className="pcu-form__row" role="group" aria-label="Tags">Tags
-                                <TagsInput tags={s.tags} draft={s.tagDraft} rules={this.tagRules()} used={this.props.usedTags}
-                                    onChange={(tags, tagDraft) => this.setState({ tags, tagDraft })} />
+                                <TagsInput tags={s.tags} draft={s.tagDraft} rules={this.tagRules()} used={this.props.usedTags} refused={s.tagRefused}
+                                    onChange={(tags, tagDraft) => this.setState({ tags, tagDraft, tagRefused: null })} />
+                                {s.tagsLeftOut.length > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tags-left-out" role="status">
+                                    Left out of the new chart, as this configuration does not allow {s.tagsLeftOut.length === 1 ? 'it' : 'them'} now:{' '}
+                                    {s.tagsLeftOut.join(', ')}.</p>}
                             </div>
                         </>
                     )}
@@ -276,6 +293,12 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
     }
 }
 
+/** What the usage dialog and the manual say of how opens are counted. */
+export const USAGE_NOTE = 'Opens are counted per day. A person is kept as a keyed code, so the count of people is known but not who '
+    + 'they are. Opening a chart again within a minute counts once; every anonymous session counts as one person.';
+
+const capitalised = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
 /**
  * How often a saved chart was opened: its opens per week over the last 26 weeks as bars (the
  * current week last), the opens and distinct viewers over them, when it was last opened, when it
@@ -323,7 +346,7 @@ export function UsageDialog(props: { title: string; usage: ChartUsage | null; er
                             <dl className="pcu-usage__facts">
                                 <dt>Opens, 26 weeks</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
                                 <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
-                                <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : 'Not in the last 400 days'}</dd>
+                                <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : capitalised(notOpenedSince(u.countingSince, props.tz, props.now))}</dd>
                             </dl>
                         </>
                     )}
@@ -331,7 +354,9 @@ export function UsageDialog(props: { title: string; usage: ChartUsage | null; er
                         <dt>Made</dt><dd>{u.createdAt ? formatBoxDate(u.createdAt, props.tz, props.now) : 'Not known'}</dd>
                         <dt>Owner</dt><dd>{u.owner}</dd>
                     </dl>
-                    <p className="pcu-muted pcu-small">A chart opened by the same person within a minute counts once. Who opened it is not kept.</p>
+                    <p className="pcu-muted pcu-small" data-testid="pcu-usage-note">{USAGE_NOTE}</p>
+                    {u.countingSince ? <p className="pcu-muted pcu-small" data-testid="pcu-usage-since">
+                        Opens are counted since {formatBoxDate(u.countingSince, props.tz, props.now)}.</p> : null}
                 </div>
             )}
         </Modal>

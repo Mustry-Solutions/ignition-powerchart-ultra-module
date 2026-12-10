@@ -576,3 +576,47 @@ describe('a save the browser stopped waiting for', () => {
         expect(h.ops('charts.list')).toHaveLength(1);
     });
 });
+
+describe('the charts nobody opens', () => {
+    test('are read on the gateway for an admin\'s clean-up, and a delete takes one off at once', async () => {
+        const h = harness();
+        void h.charts.loadUnused();
+        expect(h.ops('charts.list')[0].payload).toEqual({ unused: true });
+        expect(h.state.unused).toMatchObject({ items: null, error: null });
+        h.ops('charts.list')[0].resolve({ items: [summary('old'), summary('older')], unusedSince: T0 - 90 * 86_400_000,
+            countingSince: T0 - 400 * 86_400_000, truncated: true });
+        await settle();
+        expect(h.state.unused).toEqual({ items: [summary('old'), summary('older')], since: T0 - 90 * 86_400_000,
+            countingSince: T0 - 400 * 86_400_000, truncated: true, error: null });
+        const removed = h.charts.removeListed({ id: 'old', title: 'old', revision: 1 });
+        h.ops('charts.delete')[0].resolve({});
+        await removed;
+        expect(h.state.unused!.items!.map((c) => c.id)).toEqual(['older']);
+        void h.charts.loadUnused(true);
+        expect(h.state.unused).toBeNull();
+    });
+
+    test('a failure says why; an answer asked under another configuration is dropped, and the switch clears what the list said', async () => {
+        const h = harness();
+        void h.charts.loadUnused();
+        h.ops('charts.list')[0].reject(Object.assign(new Error('Usage counts are unavailable: no table'), { code: 'storage' }));
+        await settle();
+        expect(h.state.unused!.error).toContain('Usage counts are unavailable');
+        void h.charts.loadUnused();
+        Object.assign(h.state, { usageProblem: 'slow', countingSince: T0 });
+        h.switchTo('other');
+        h.ops('charts.list')[1].resolve({ items: [summary('x')] });
+        await settle();
+        expect(h.state.unused).toBeNull();
+        expect(h.state.usageProblem).toBeNull();
+        expect(h.state.countingSince).toBeNull();
+    });
+
+    test('the list keeps when counting started', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('a')], countingSince: T0 - 5 });
+        await settle();
+        expect(h.state.countingSince).toBe(T0 - 5);
+    });
+});

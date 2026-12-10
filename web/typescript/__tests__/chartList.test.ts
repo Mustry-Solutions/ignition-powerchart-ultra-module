@@ -1,5 +1,6 @@
 import {
-    groupCharts, hasTags, Listed, matchesText, opensText, readPrefs, sortCharts, tagChips, unused, UNUSED_DAYS
+    CHIPS_SHOWN, groupCharts, hasTags, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips,
+    unusedChip, unusedSince, UNUSED_DAYS
 } from '../chart/chartList';
 
 const DAY = 86_400_000;
@@ -14,6 +15,16 @@ describe('chartList', () => {
         const s = groupCharts(list, 'person', 'name');
         expect(s.map((x) => [x.kind, x.title, x.charts.map((c) => c.id)])).toEqual([
             ['mine', 'My charts', ['a']], ['owner', 'bob', ['b', 'd', 'e']], ['owner', 'carol', ['c']]]);
+    });
+
+    it('groups by the gateway\'s owner key, headed by the name of the owner\'s chart saved last', () => {
+        // (Two people called Sam stay apart; one person renamed shows the newest name.)
+        const list = [chart('a', { owner: 'Sam', ownerKey: 'k1', updatedAt: NOW - 3 * DAY }),
+            chart('b', { owner: 'Sam', ownerKey: 'k2' }),
+            chart('c', { owner: 'Sam Peeters', ownerKey: 'k1', updatedAt: NOW - DAY })];
+        const s = groupCharts(list, 'person', 'name').filter((x) => x.kind === 'owner');
+        expect(s.map((x) => [x.key, x.title, x.charts.map((c) => c.id)])).toEqual([
+            ['owner:k2', 'Sam', ['b']], ['owner:k1', 'Sam Peeters', ['a', 'c']]]);
     });
 
     it('keeps the user\'s own section when it is empty', () => {
@@ -72,18 +83,41 @@ describe('chartList', () => {
             { tag: 'b-tag', count: 2, offered: false }, { tag: 'a-tag', count: 1, offered: false }]);
     });
 
-    it('counts a chart unused once made more than 90 days ago and not opened since', () => {
+    it('keeps a picked tag as a chip while it is picked, also once no chart carries it', () => {
+        const chips = tagChips([chart('a', { tags: ['Kiln'] })], [], ['Gone', 'kiln']);
+        expect(chips).toEqual([{ tag: 'Kiln', count: 1, offered: false }, { tag: 'Gone', count: 0, offered: false }]);
+    });
+
+    it('shows the first chips and every picked one, the rest behind "more"', () => {
+        const chips = Array.from({ length: 20 }, (_, i) => ({ tag: `T${i}`, count: 20 - i, offered: false }));
+        expect(CHIPS_SHOWN).toBe(12);
+        const few = shownChips(chips, ['t18'], false);
+        expect(few.shown.map((c) => c.tag)).toEqual([...chips.slice(0, 12).map((c) => c.tag), 'T18']);
+        expect(few.hidden).toBe(7);
+        expect(shownChips(chips, [], true)).toEqual({ shown: chips, hidden: 0 });
+        expect(shownChips(chips.slice(0, 5), [], false).hidden).toBe(0);
+    });
+
+    it('judges unused charts from 90 days ago, or from when counting started when that is later', () => {
         expect(UNUSED_DAYS).toBe(90);
-        expect(unused(chart('a', { lastOpened: null }), NOW)).toBe(true);
-        expect(unused(chart('a', { lastOpened: NOW - 91 * DAY }), NOW)).toBe(true);
-        expect(unused(chart('a', { lastOpened: NOW - 10 * DAY }), NOW)).toBe(false);
-        expect(unused(chart('a', { lastOpened: null, createdAt: NOW - 10 * DAY }), NOW)).toBe(false);
+        expect(unusedSince(NOW - 400 * DAY, NOW)).toBe(NOW - 90 * DAY);
+        expect(unusedSince(NOW - 20 * DAY, NOW)).toBe(NOW - 20 * DAY);
+        expect(unusedSince(null, NOW)).toBeNull();
+        expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened in 90 days', disabled: false });
+        expect(unusedChip(NOW - 20 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Fri 20 Nov', disabled: false });
+        // Without counted opens no chart is called unused: the chip says why and does nothing.
+        expect(unusedChip(NOW - 400 * DAY, 'Usage counts are unavailable: no table', 'UTC', NOW))
+            .toEqual({ label: 'Not opened in 90 days', title: 'Unavailable: Usage counts are unavailable: no table', disabled: true });
+        expect(unusedChip(null, null, 'UTC', NOW).disabled).toBe(true);
     });
 
     it('says how often a chart was opened', () => {
         expect(opensText(chart('a'), 'UTC', NOW)).toBeNull();
-        expect(opensText(chart('a', { opens30: 0, lastOpened: null }), 'UTC', NOW))
-            .toBe('0 opens in the last 30 days, not opened in the last 400 days');
+        // (Not opened: since counting started, or the oldest day kept.)
+        expect(opensText(chart('a', { opens30: 0, lastOpened: null }), 'UTC', NOW, NOW - 20 * DAY))
+            .toBe('0 opens in the last 30 days, not opened since Fri 20 Nov');
+        expect(notOpenedSince(NOW - 900 * DAY, 'UTC', NOW)).toBe('not opened since Wed 5 Nov 2025');
+        expect(notOpenedSince(undefined, 'UTC', NOW)).toBe('not opened since Wed 5 Nov 2025');
         expect(opensText(chart('a', { opens30: 1, viewers30: 1, lastOpened: NOW - 3_600_000 }), 'UTC', NOW))
             .toMatch(/^1 open by 1 person in the last 30 days, last opened .+11:00/);
         expect(opensText(chart('a', { opens30: 12, viewers30: 3, lastOpened: NOW }), 'UTC', NOW)).toMatch(/^12 opens by 3 people/);

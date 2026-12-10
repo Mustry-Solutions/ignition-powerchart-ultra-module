@@ -1,12 +1,13 @@
 /**
  * The Charts tab's list: how saved charts are grouped (by person, by tag, or not), sorted (by name,
  * most viewed, most starred, least used), filtered (text over title, tags and owner; tag chips, all
- * of those picked), the tag chips themselves, which charts count as unused, and what a chart's
- * opens say. The gateway decides which charts are listed and counts their opens; this only orders
- * and words them. Pure.
+ * of those picked), the tag chips themselves, what the admins' unused chip says, and what a chart's
+ * opens say. The gateway decides which charts are listed, which are unused (an admin's clean-up is a
+ * read of its own, never a filter of this list) and counts their opens; this only orders and words
+ * them. Pure.
  */
 
-import { formatBoxTime } from './format';
+import { formatBoxDate, formatBoxTime } from './format';
 
 /** A chart as the list knows it (the gateway's summary). */
 export interface Listed {
@@ -14,6 +15,8 @@ export interface Listed {
     title: string;
     tags: string[];
     owner: string;
+    /** Who owns it, as the gateway's opaque key (charts of one owner share it); absent: by the name. */
+    ownerKey?: string;
     mine: boolean;
     /** How many people starred it: a shared chart only. */
     stars?: number | null;
@@ -33,8 +36,10 @@ export const SORTS: ListSort[] = ['name', 'viewed', 'starred', 'leastUsed'];
 export const GROUP_LABEL: Record<ChartGroup, string> = { person: 'Person', tag: 'Tag', none: 'None' };
 export const SORT_LABEL: Record<ListSort, string> = { name: 'Name', viewed: 'Most viewed', starred: 'Most starred', leastUsed: 'Least used' };
 
-/** How long a chart goes unopened before the admins' quick filter lists it. */
+/** How long a chart goes unopened before the admins' clean-up lists it (the gateway's `ChartUsage.UNUSED_DAYS`). */
 export const UNUSED_DAYS = 90;
+/** How long the gateway keeps a day's opens (its `ChartUsage.KEEP_DAYS`). */
+export const KEEP_DAYS = 400;
 const DAY = 86_400_000;
 
 const byTitle = (a: Listed, b: Listed) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
@@ -80,13 +85,36 @@ export function hasTags(c: Listed, picked: string[]): boolean {
 }
 
 /**
- * Whether a chart counts as unused: made more than `days` ago and not opened since then (opens are
- * counted from the version that counts them on).
+ * From when a chart nobody opened is unused, as the gateway judges it: `UNUSED_DAYS` days ago, or
+ * when the chart table started counting opens when that is later (before it nothing says whether a
+ * chart was opened). Null without a counting start (opens not counted).
  */
-export function unused(c: Listed, now: number, days = UNUSED_DAYS): boolean {
-    const since = now - days * DAY;
-    if ((c.createdAt ?? c.updatedAt) > since) return false;
-    return c.lastOpened == null || c.lastOpened < since;
+export function unusedSince(countingSince: number | null | undefined, now: number): number | null {
+    if (typeof countingSince !== 'number' || countingSince <= 0) return null;
+    return Math.max(countingSince, now - UNUSED_DAYS * DAY);
+}
+
+/**
+ * What the admins' unused chip says: "Not opened in 90 days", or while counting is younger than that,
+ * "Not opened since <its start>", and its tooltip. Disabled with why when the opens are not counted.
+ */
+export function unusedChip(countingSince: number | null | undefined, usageProblem: string | null | undefined, tz: string,
+    now: number): { label: string; title: string; disabled: boolean } {
+    if (usageProblem) {
+        return { label: `Not opened in ${UNUSED_DAYS} days`, title: `Unavailable: ${usageProblem}`, disabled: true };
+    }
+    const since = unusedSince(countingSince, now);
+    if (since === null) {
+        return { label: `Not opened in ${UNUSED_DAYS} days`, title: 'Unavailable: the gateway did not say since when it counts opens.', disabled: true };
+    }
+    const young = since > now - UNUSED_DAYS * DAY;
+    const when = formatBoxDate(since, tz, now);
+    return {
+        label: young ? `Not opened since ${when}` : `Not opened in ${UNUSED_DAYS} days`,
+        title: `Charts made before ${when} that nobody opened since, least recently opened first: a clean-up list read on the gateway`
+            + (young ? `. Opens are counted since ${when}.` : '.'),
+        disabled: false
+    };
 }
 
 /** A tag chip of the filter: the tag, how many listed charts carry it, and whether the configuration offers it. */
@@ -99,9 +127,10 @@ export interface TagChip {
 /**
  * The filter's tag chips: the configuration's tags first in its order (also one no chart carries yet),
  * then the others by how many charts carry them, the most first, then by name. Two spellings of one
- * tag are one chip, the configuration's spelling or the first seen.
+ * tag are one chip, the configuration's spelling or the first seen. A tag picked stays a chip while it
+ * is picked, also when no chart carries it any more (count 0), so it can be seen and taken off.
  */
-export function tagChips(charts: Listed[], offered: string[]): TagChip[] {
+export function tagChips(charts: Listed[], offered: string[], picked: string[] = []): TagChip[] {
     const chips = new Map<string, TagChip>();
     offered.forEach((t) => { if (!chips.has(lower(t))) chips.set(lower(t), { tag: t, count: 0, offered: true }); });
     charts.forEach((c) => new Set(c.tags.map(lower)).forEach((k) => {
@@ -109,9 +138,24 @@ export function tagChips(charts: Listed[], offered: string[]): TagChip[] {
         if (chip) chip.count++;
         else chips.set(k, { tag: c.tags.find((t) => lower(t) === k)!, count: 1, offered: false });
     }));
+    picked.forEach((t) => { if (!chips.has(lower(t))) chips.set(lower(t), { tag: t, count: 0, offered: false }); });
     const all = [...chips.values()];
     return [...all.filter((c) => c.offered),
         ...all.filter((c) => !c.offered).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }))];
+}
+
+/** Tag chips shown before "more": the rest stay a click away. */
+export const CHIPS_SHOWN = 12;
+
+/**
+ * The chips shown: all when `expanded`, else the first `CHIPS_SHOWN` and every picked one after them
+ * (a picked tag is never hidden); `hidden` how many are left for "more".
+ */
+export function shownChips(chips: TagChip[], picked: string[], expanded: boolean, max = CHIPS_SHOWN): { shown: TagChip[]; hidden: number } {
+    if (expanded || chips.length <= max) return { shown: chips, hidden: 0 };
+    const on = new Set(picked.map(lower));
+    const shown = chips.filter((c, i) => i < max || on.has(lower(c.tag)));
+    return { shown, hidden: chips.length - shown.length };
 }
 
 /** A heading of the list and its charts. */
@@ -124,45 +168,73 @@ export interface Section<T extends Listed> {
 }
 
 /**
- * The list's sections. By person: the user's own charts, then one heading per owner (each owner
- * once, by name), each sorted. By tag: a heading per tag (the configuration's first, in its order,
- * then the others by name), a chart under each of its tags, the untagged last. None: one list.
- * Empty sections are left out, but for the user's own.
+ * The list's sections. By person: the user's own charts, then one heading per owner (by the
+ * gateway's owner key, so two people of one name stay apart and one person's charts stay together;
+ * the heading the name of the owner's chart saved last), by name, each sorted. By tag: a heading per
+ * tag (the configuration's first, in its order, then the others by name), a chart under each of its
+ * tags, the untagged last, in one pass over the charts. None: one list. Empty sections are left out,
+ * but for the user's own.
  */
 export function groupCharts<T extends Listed>(items: T[], group: ChartGroup, sort: ListSort, offered: string[] = []): Section<T>[] {
     if (group === 'none') return [{ key: 'all', title: 'All charts', kind: 'all', charts: sortCharts(items, sort) }];
     if (group === 'person') {
-        const owners = new Map<string, { name: string; charts: T[] }>();
+        const owners = new Map<string, { name: string; at: number; charts: T[] }>();
         items.filter((c) => !c.mine).forEach((c) => {
-            const k = lower(c.owner);
-            if (!owners.has(k)) owners.set(k, { name: c.owner, charts: [] });
-            owners.get(k)!.charts.push(c);
+            const k = c.ownerKey ?? `name:${lower(c.owner)}`;
+            const o = owners.get(k);
+            if (!o) owners.set(k, { name: c.owner, at: c.updatedAt, charts: [c] });
+            else {
+                o.charts.push(c);
+                if (c.updatedAt > o.at) Object.assign(o, { name: c.owner, at: c.updatedAt });
+            }
         });
         return [
             { key: 'mine', title: 'My charts', kind: 'mine', charts: sortCharts(items.filter((c) => c.mine), sort) },
-            ...[...owners.entries()].sort(([a], [b]) => a.localeCompare(b))
+            ...[...owners.entries()].sort(([ka, a], [kb, b]) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || ka.localeCompare(kb))
                 .map(([k, o]) => ({ key: `owner:${k}`, title: o.name, kind: 'owner' as const, charts: sortCharts(o.charts, sort) }))
         ];
     }
-    const chips = tagChips(items, offered);
-    const order = [...chips.filter((c) => c.offered), ...chips.filter((c) => !c.offered)
-        .sort((a, b) => a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }))];
-    const sections: Section<T>[] = order.map((chip) => ({
-        key: `tag:${lower(chip.tag)}`, title: chip.tag, kind: 'tag' as const,
-        charts: sortCharts(items.filter((c) => c.tags.some((t) => lower(t) === lower(chip.tag))), sort)
-    })).filter((s) => s.charts.length > 0);
-    const untagged = items.filter((c) => c.tags.length === 0);
+    const byTag = new Map<string, { title: string; offered: boolean; charts: T[] }>();
+    offered.forEach((t) => { if (!byTag.has(lower(t))) byTag.set(lower(t), { title: t, offered: true, charts: [] }); });
+    const untagged: T[] = [];
+    items.forEach((c) => {
+        if (c.tags.length === 0) untagged.push(c);
+        new Set(c.tags.map(lower)).forEach((k) => {
+            const g = byTag.get(k);
+            if (g) g.charts.push(c);
+            else byTag.set(k, { title: c.tags.find((t) => lower(t) === k)!, offered: false, charts: [c] });
+        });
+    });
+    const groups = [...byTag.entries()];
+    const order = [...groups.filter(([, g]) => g.offered),
+        ...groups.filter(([, g]) => !g.offered).sort(([, a], [, b]) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))];
+    const sections: Section<T>[] = order.filter(([, g]) => g.charts.length > 0)
+        .map(([k, g]) => ({ key: `tag:${k}`, title: g.title, kind: 'tag' as const, charts: sortCharts(g.charts, sort) }));
     if (untagged.length) sections.push({ key: 'untagged', title: 'Untagged', kind: 'untagged', charts: sortCharts(untagged, sort) });
     return sections;
 }
 
-/** "12 opens by 3 people in the last 30 days, last opened Mon 7 Dec 10:12"; null when opens are not counted. */
-export function opensText(c: Listed, tz: string, now: number): string | null {
+/**
+ * "12 opens by 3 people in the last 30 days, last opened Mon 7 Dec 10:12"; null when opens are not
+ * counted (the list said why). Not opened in the days kept: "not opened since <date>", from when the
+ * chart table counts opens or the oldest day kept, whichever is later (`notOpenedSince`).
+ */
+export function opensText(c: Listed, tz: string, now: number, countingSince?: number | null): string | null {
     if (typeof c.opens30 !== 'number') return null;
     const opens = `${c.opens30.toLocaleString('en')} ${c.opens30 === 1 ? 'open' : 'opens'}`;
     const by = c.opens30 > 0 ? ` by ${(c.viewers30 ?? 0).toLocaleString('en')} ${c.viewers30 === 1 ? 'person' : 'people'}` : '';
-    const last = c.lastOpened ? `, last opened ${formatBoxTime(c.lastOpened, tz, now)}` : ', not opened in the last 400 days';
+    const last = c.lastOpened ? `, last opened ${formatBoxTime(c.lastOpened, tz, now)}` : `, ${notOpenedSince(countingSince, tz, now)}`;
     return `${opens}${by} in the last 30 days${last}`;
+}
+
+/**
+ * What is known of a chart no open was kept of: "not opened since <date>", from when the chart table
+ * started counting opens, or the oldest day the gateway keeps (`KEEP_DAYS`) when that is later.
+ */
+export function notOpenedSince(countingSince: number | null | undefined, tz: string, now: number): string {
+    const kept = now - KEEP_DAYS * DAY;
+    const since = typeof countingSince === 'number' && countingSince > kept ? countingSince : kept;
+    return `not opened since ${formatBoxDate(since, tz, now)}`;
 }
 
 /** The list's choices a browser keeps: how it groups and sorts. */

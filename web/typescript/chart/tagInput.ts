@@ -3,7 +3,9 @@
  * suggestion and Backspace do to a chart's tags, by the gateway's rules (`ChartTags`): each tag
  * trimmed with its runs of white space one space, 1 to 40 characters, at most 10, two that differ
  * only in case one, the configuration's spelling of a tag it offers. When users may not make tags,
- * only the configuration's tags (and those the chart carries already) can be added. Pure.
+ * only the configuration's tags (and those the chart carries already) can be added. A comma separates
+ * tags where they are typed, so a typed tag has none; a tag picked whole (a suggestion) is added as it
+ * is (`addTag`), and the configuration's tags have none (the gateway refuses one with a comma). Pure.
  */
 
 export const MAX_TAGS = 10;
@@ -33,22 +35,47 @@ export function squeeze(t: string): string {
  */
 export function addTags(current: string[], typed: string, rules: TagRules): { tags: string[]; refused?: string; rest: string } {
     const parts = typed.split(',');
-    const tags = [...current];
+    let tags = [...current];
     for (let i = 0; i < parts.length; i++) {
-        const t = squeeze(parts[i]);
-        if (!t || tags.some((x) => key(x) === key(t))) continue;
-        const offered = rules.offered.find((x) => key(x) === key(t));
-        const carried = rules.carried?.find((x) => key(x) === key(t));
-        const tag = offered ?? carried ?? t;
-        const rest = parts.slice(i).join(',').trim();
-        if (!offered && !carried) {
-            if (!rules.usersCreate) return { tags, refused: `"${t}" is not one of this configuration's tags.`, rest };
-            if (t.length > MAX_TAG) return { tags, refused: `A tag has at most ${MAX_TAG} characters.`, rest };
-        }
-        if (tags.length >= MAX_TAGS) return { tags, refused: `A chart has at most ${MAX_TAGS} tags.`, rest };
-        tags.push(tag);
+        const r = addTag(tags, parts[i], rules);
+        if (r.refused) return { tags, refused: r.refused, rest: parts.slice(i).join(',').trim() };
+        tags = r.tags;
     }
     return { tags, rest: '' };
+}
+
+/**
+ * The tags after the one tag `tag` was added whole (a suggestion picked: never split at a comma), in
+ * the configuration's or the chart's spelling when it has one; a tag there already left alone. Refused
+ * with why when it may not be added.
+ */
+export function addTag(current: string[], tag: string, rules: TagRules): { tags: string[]; refused?: string } {
+    const t = squeeze(tag);
+    if (!t || current.some((x) => key(x) === key(t))) return { tags: current };
+    const offered = rules.offered.find((x) => key(x) === key(t));
+    const carried = rules.carried?.find((x) => key(x) === key(t));
+    if (!offered && !carried) {
+        if (!rules.usersCreate) return { tags: current, refused: `"${t}" is not one of this configuration's tags.` };
+        if (t.length > MAX_TAG) return { tags: current, refused: `A tag has at most ${MAX_TAG} characters.` };
+        if (t.includes(',')) return { tags: current, refused: 'A tag has no comma: a comma separates tags.' };
+    }
+    if (current.length >= MAX_TAGS) return { tags: current, refused: `A chart has at most ${MAX_TAGS} tags.` };
+    return { tags: [...current, offered ?? carried ?? t] };
+}
+
+/**
+ * The tags a new chart (a copy too) starts with from `tags`, by the rules now: those that may be added,
+ * and those left out with why (no longer offered, too long, past the limit), so the dialog says so.
+ */
+export function startTags(tags: string[], rules: TagRules): { tags: string[]; leftOut: string[] } {
+    let kept: string[] = [];
+    const leftOut: string[] = [];
+    for (const t of tags) {
+        const r = addTag(kept, t, { ...rules, carried: [] });
+        if (r.refused) leftOut.push(t);
+        else kept = r.tags;
+    }
+    return { tags: kept, leftOut };
 }
 
 /** The tags without the last one (Backspace in an empty input). */

@@ -6,7 +6,7 @@
  * `chart/tagInput.ts`'.
  */
 import * as React from 'react';
-import { addTags, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
+import { addTag, addTags, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
 
 export interface TagsInputProps {
     tags: string[];
@@ -15,6 +15,8 @@ export interface TagsInputProps {
     used: string[];
     /** The text typed and not yet a tag (it is added when the dialog saves). */
     draft: string;
+    /** Why the dialog did not save the tag typed (said here until the text typed changes). */
+    refused?: string | null;
     onChange(tags: string[], draft: string): void;
 }
 
@@ -30,6 +32,13 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
         const r = addTags(this.props.tags, text, this.props.rules);
         this.setState({ refused: r.refused ?? null });
         this.props.onChange(r.tags, r.refused ? r.rest : '');
+    }
+
+    /** A suggestion picked: the tag whole, whatever it holds; what was typed goes. */
+    private pick(tag: string) {
+        const r = addTag(this.props.tags, tag, this.props.rules);
+        this.setState({ refused: r.refused ?? null });
+        this.props.onChange(r.tags, r.refused ? this.props.draft : '');
     }
 
     render() {
@@ -57,7 +66,8 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                             if (e.key === 'Enter' && p.draft.trim()) {
                                 e.preventDefault();
                                 // (Without tags of their own, Enter takes the first suggestion.)
-                                this.add(p.rules.usersCreate || !offered.length ? p.draft : offered[0]);
+                                if (p.rules.usersCreate || !offered.length) this.add(p.draft);
+                                else this.pick(offered[0]);
                             } else if (e.key === 'Backspace' && !p.draft && p.tags.length) {
                                 p.onChange(removeLast(p.tags), '');
                             }
@@ -68,11 +78,12 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         {offered.map((t) => (
                             // (A mouse press keeps the input's focus: the suggestion is added, the input stays.)
                             <button key={t} type="button" className="pcu-chip" data-testid="pcu-tag-suggestion"
-                                onMouseDown={(e) => e.preventDefault()} onClick={() => this.add(t)}>+ {t}</button>
+                                onMouseDown={(e) => e.preventDefault()} onClick={() => this.pick(t)}>+ {t}</button>
                         ))}
                     </div>
                 )}
-                {this.state.refused && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">{this.state.refused}</p>}
+                {(this.state.refused ?? p.refused) && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">
+                    {this.state.refused ?? p.refused}</p>}
                 {!p.rules.usersCreate && <p className="pcu-muted pcu-small" data-testid="pcu-tags-only-offered">
                     This configuration keeps charts to its own tags: pick from those.</p>}
             </div>

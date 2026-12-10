@@ -30,6 +30,7 @@ function harness() {
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[] };
     let gen = 0;
+    let config = 0;
     const request = <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
         sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
     });
@@ -43,6 +44,7 @@ function harness() {
         state: () => state,
         update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
         generation: () => gen,
+        configGeneration: () => config,
         mounted: () => true,
         savedCharts,
         adapted: (chart) => ({ chart, notice: null }),
@@ -60,6 +62,8 @@ function harness() {
         ops: (op: string) => sent.filter((s) => s.op === op),
         /** Another chart put on screen (opened, new, browser Back or Forward): a new chart generation. */
         show: (saved: SavedChart | null) => { gen++; Object.assign(state, { saved }); dialogs.changed(); },
+        /** The chart switched to another configuration. */
+        switchConfig: () => { config++; savedCharts.reset(); dialogs.changed(); },
         /** The saved chart on screen saved again (a Save that was on its way). */
         savedAgain: () => { Object.assign(state, { saved: { ...state.saved!, revision: state.saved!.revision + 1 } }); dialogs.changed(); }
     };
@@ -362,14 +366,12 @@ describe('a chart with more notes than a chart saves (Sol, round 30)', () => {
 });
 
 describe('Delete from the Charts list', () => {
-    test('deletes a chart that is not on screen at the revision the list showed, then reads the list again', async () => {
+    test('deletes the row\'s chart at the revision the list showed, then reads the list again', async () => {
         const h = harness();
         h.state.saved = h.savedOf('a');
         h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
-        expect(h.state.dialog).toEqual({ kind: 'deleteListed', target: { id: 'b', title: 'Kiln', revision: 4 }, owner: 'carol' });
-        // (Another chart on screen does not close it: it is about the list's chart.)
-        h.show(h.savedOf('c'));
-        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed' });
+        expect(h.state.dialog).toEqual({ kind: 'deleteListed', target: { id: 'b', title: 'Kiln', revision: 4 }, owner: 'carol',
+            scope: { gen: 0, config: 0 } });
         const p = h.dialogs.submitDeleteListed();
         expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4 });
         h.ops('charts.delete')[0].resolve({ ok: true });
@@ -379,7 +381,21 @@ describe('Delete from the Charts list', () => {
         expect(h.said.toasts).toContain('"Kiln" was deleted.');
         expect(h.said.events).toContain('onChartDeleted');
         expect(h.ops('charts.list')).toHaveLength(1);
-        expect(h.state.saved!.id).toBe('c');
+    });
+
+    test.each(['another chart', 'another configuration'] as const)('%s on screen closes it, and its submit deletes nothing', async (what) => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
+        const d = h.state.dialog;
+        if (what === 'another chart') h.show(h.savedOf('c'));
+        else h.switchConfig();
+        expect(h.state.dialog).toBeNull();
+        // (Submitted before the chart could close it: refused all the same.)
+        h.state.dialog = d;
+        await h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')).toHaveLength(0);
+        expect(h.state.dialog).toBeNull();
     });
 
     test('a refusal stays in the dialog with why', async () => {
@@ -393,10 +409,17 @@ describe('Delete from the Charts list', () => {
         expect(h.state.dialogError).toContain('saved again');
     });
 
-    test('the chart on screen goes through its own confirmation', () => {
+    test('the chart on screen is deleted by its row too: the row\'s title and revision, not the chart on screen\'s', async () => {
         const h = harness();
-        h.state.saved = h.savedOf('a', 3);
-        h.dialogs.openDeleteListed({ id: 'a', title: 'a', revision: 3 }, null);
-        expect(h.state.dialog).toMatchObject({ kind: 'delete', asked: { chart: { id: 'a', revision: 3 } } });
+        // (On screen at revision 3 with another title; the list showed revision 2, "Kiln".)
+        h.state.saved = { ...h.savedOf('a', 3), title: 'Kiln, renamed' };
+        h.dialogs.openDeleteListed({ id: 'a', title: 'Kiln', revision: 2 }, null);
+        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', target: { id: 'a', title: 'Kiln', revision: 2 } });
+        const p = h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 2 });
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('This chart was saved again since you asked to delete it.'), { code: 'conflict' }));
+        await p;
+        expect(h.state.dialogError).toContain('saved again');
+        expect(h.state.saved!.id).toBe('a');
     });
 });

@@ -32,14 +32,30 @@ export type SavedDialog =
     | { kind: 'revert'; asked: Asked & { chart: NonNullable<Asked['chart']> } };
 
 /**
- * The Delete confirmation of a chart in the Charts list that is not the one on screen (its owner's,
- * or any chart for an admin): about that chart at the revision the list showed.
+ * What a dialog opened from the Charts list belongs to: the chart generation and the configuration
+ * generation it was opened in. Once either moved on (another chart on screen, another configuration)
+ * it closes and a submit of it is refused: the list it came from is no longer the one shown.
+ */
+export interface ListScope {
+    gen: number;
+    config: number;
+}
+
+/**
+ * The Delete confirmation of a chart in the Charts list (its owner's, or any chart for an admin; the
+ * chart on screen too): about that row's chart, title and revision as the list showed them.
  */
 export interface ListedDelete {
     kind: 'deleteListed';
     target: SavedTarget;
     /** Whose it is, for the confirmation's words (null: the user's own). */
     owner: string | null;
+    scope: ListScope;
+}
+
+/** Whether a dialog belongs to the Charts list it was opened from (`ListScope`). */
+function hasScope(d: { kind: string } | null): d is { kind: string; scope: ListScope } {
+    return !!d && typeof (d as { scope?: unknown }).scope === 'object' && (d as { scope?: unknown }).scope !== null;
 }
 
 const KINDS = new Set(['save', 'delete', 'revert']);
@@ -68,6 +84,8 @@ export interface DialogHost {
     update(patch: Partial<DialogState>): void;
     /** Changes whenever another chart is put on screen (see `stillAsked`). */
     generation(): number;
+    /** Changes whenever the chart switches to another configuration. */
+    configGeneration(): number;
     mounted(): boolean;
     savedCharts: SavedCharts;
     /** A saved chart's state cut to what the configuration allows now, with what was cut said. */
@@ -113,9 +131,20 @@ export class SavedChartDialogs {
      */
     changed(): boolean {
         const d = this.host.state().dialog;
-        if (!isSavedDialog(d) || this.stillAsked(d)) return false;
+        const stale = isSavedDialog(d) ? !this.stillAsked(d) : hasScope(d) && !this.inScope(d.scope);
+        if (!stale) return false;
         this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
         return true;
+    }
+
+    /** The chart and configuration generations a dialog opened from the Charts list now belongs to. */
+    listScope(): ListScope {
+        return { gen: this.host.generation(), config: this.host.configGeneration() };
+    }
+
+    /** Whether a dialog opened in `scope` still belongs to the chart and configuration on screen. */
+    inScope(scope: ListScope): boolean {
+        return scope.gen === this.host.generation() && scope.config === this.host.configGeneration();
     }
 
     // ----- Save -----
@@ -297,22 +326,27 @@ export class SavedChartDialogs {
     }
 
     /**
-     * Delete from the Charts list: the chart on screen through its own confirmation (`openDelete`),
-     * any other through one about it at the revision the list showed.
+     * Delete from the Charts list: a confirmation about the row's own chart, title and revision as the
+     * list showed them, also when that chart is the one on screen (whose snapshot may be another
+     * revision, or a draft with another title): the delete is refused when the chart was saved since.
      */
     openDeleteListed(target: SavedTarget, owner: string | null): void {
-        if (this.host.state().saved?.id === target.id) {
-            this.openDelete();
-            return;
-        }
-        const d: ListedDelete = { kind: 'deleteListed', target: { id: target.id, title: target.title, revision: target.revision }, owner };
+        const d: ListedDelete = { kind: 'deleteListed', target: { id: target.id, title: target.title, revision: target.revision }, owner,
+            scope: this.listScope() };
         this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
     }
 
-    /** Deletes the chart the list's confirmation was about, at the revision it showed; the list is read again. */
+    /**
+     * Deletes the chart the list's confirmation was about, at the revision it showed; the list is read
+     * again. Refused, and the dialog closed, once another chart or configuration is on screen.
+     */
     async submitDeleteListed(): Promise<void> {
         const d = this.host.state().dialog;
         if (!d || d.kind !== 'deleteListed') return;
+        if (!this.inScope((d as ListedDelete).scope)) {
+            this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
+            return;
+        }
         const target = (d as ListedDelete).target;
         this.host.update({ dialogBusy: true, dialogError: null });
         const r = await this.host.savedCharts.removeListed(target);

@@ -26,6 +26,8 @@ export interface ChartSummary {
     visibility: string;
     roles: string[];
     owner: string;
+    /** Who owns it, as an opaque key the list groups by (the same for each chart of one owner). */
+    ownerKey?: string;
     mine: boolean;
     canEdit: boolean;
     /** The user may share it with others (else only make it private). */
@@ -92,11 +94,28 @@ export interface SavedState {
     favouritesProblem: string | null;
     /** Why how often charts were opened is not shown (the list's `usageProblem`). */
     usageProblem?: string | null;
+    /** When the chart table started counting opens (the list's `countingSince`; absent: not said). */
+    countingSince?: number | null;
+    /** The charts nobody opens, as an admin's clean-up reads them on the gateway (null: not asked). */
+    unused?: UnusedCharts | null;
     /** The gateway listed fewer charts than there are (the list's `truncated`). */
     chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
     saved: SavedChart | null;
+}
+
+/**
+ * The charts nobody opens (`charts.list` with `unused`), least recently opened first: those made
+ * before `since` and not opened since; `truncated` when the gateway has more. `items` null while it
+ * is read, `error` why it could not be.
+ */
+export interface UnusedCharts {
+    items: ChartSummary[] | null;
+    since: number | null;
+    countingSince: number | null;
+    truncated: boolean;
+    error: string | null;
 }
 
 /** How often a saved chart was opened (`charts.usage`): counts only. */
@@ -108,6 +127,8 @@ export interface ChartUsage {
     opens?: number;
     viewers?: number;
     lastOpened?: number | null;
+    /** When the chart table started counting opens. */
+    countingSince?: number;
     /** Why the counts could not be read. */
     problem?: string;
 }
@@ -223,7 +244,8 @@ export class SavedCharts {
         this.lists.reset();
         this.access.reset();
         this.checkedAt = 0;
-        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {} }));
+        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {},
+            usageProblem: null, countingSince: null, unused: null }));
     }
 
     // ----- the list -----
@@ -238,8 +260,8 @@ export class SavedCharts {
         const accessKey = this.accessKey();
         const accessSeq = this.access.issue();
         try {
-            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; usageProblem?: string; truncated?: boolean }>(
-                'charts.list', {});
+            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; usageProblem?: string;
+                countingSince?: number; truncated?: boolean }>('charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
             // The open chart's star and what the user may do with it follow the list, the gateway's word on
@@ -252,7 +274,8 @@ export class SavedCharts {
             const takes = (!!found || (!!gone && gone !== 'ask')) && this.takesAccess(accessKey, accessSeq);
             const item = found && takes ? found : undefined;
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
-                usageProblem: r.usageProblem ?? null, chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
+                usageProblem: r.usageProblem ?? null, countingSince: typeof r.countingSince === 'number' ? r.countingSince : null,
+                chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
             if (saved && gone && this.host.state().saved?.id === saved.id) {
                 if (gone === 'ask') void this.check();
                 else if (takes) this.host.lost(saved.id, gone, false);
@@ -260,6 +283,32 @@ export class SavedCharts {
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
                 this.host.update(() => ({ charts: null, favourites: null, chartsTruncated: false, chartsError: errorText(e) }));
+            }
+        }
+    }
+
+    /**
+     * The charts nobody opens, read on the gateway (an admin's clean-up: not only those among the newest
+     * the list holds), least recently opened first. `off`: the list is put away.
+     */
+    async loadUnused(off = false): Promise<void> {
+        const generation = this.generation;
+        const seq = this.lists.issue();
+        if (off) {
+            this.lists.accept('unused', seq);
+            this.host.update(() => ({ unused: null }));
+            return;
+        }
+        this.host.update((s) => ({ unused: { items: null, since: s.unused?.since ?? null, countingSince: s.unused?.countingSince ?? null, truncated: false, error: null } }));
+        try {
+            const r = await this.host.request<{ items: ChartSummary[]; unusedSince?: number; countingSince?: number; truncated?: boolean }>(
+                'charts.list', { unused: true });
+            if (!this.host.mounted() || generation !== this.generation || !this.lists.accept('unused', seq)) return;
+            this.host.update(() => ({ unused: { items: r.items ?? [], since: r.unusedSince ?? null, countingSince: r.countingSince ?? null,
+                truncated: r.truncated === true, error: null } }));
+        } catch (e) {
+            if (this.host.mounted() && generation === this.generation && this.lists.accept('unused', seq)) {
+                this.host.update(() => ({ unused: { items: null, since: null, countingSince: null, truncated: false, error: errorText(e) } }));
             }
         }
     }
@@ -414,6 +463,10 @@ export class SavedCharts {
      */
     async removeListed(target: SavedTarget): Promise<Outcome<void>> {
         const r = await this.remove(target);
+        if (r.ok) {
+            // (Gone from the clean-up list at once, as from the list read again.)
+            this.host.update((s) => (s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== target.id) } } : null));
+        }
         void this.load();
         return r;
     }
@@ -465,9 +518,11 @@ export class SavedCharts {
         this.host.update((s) => {
             const lists = applyStar(s.charts ?? [], s.favourites ?? [], id, starred, Date.now(), stars);
             const saved = s.saved;
+            const unused = s.unused?.items ? { ...s.unused, items: applyStar(s.unused.items, [], id, starred, Date.now(), stars).charts } : s.unused;
             return {
                 charts: s.charts ? lists.charts : null,
                 favourites: s.favourites ? lists.favourites : null,
+                unused,
                 saved: saved && saved.id === id ? { ...saved, starred,
                     stars: stars !== undefined ? stars : saved.stars == null || saved.starred === starred ? saved.stars
                         : Math.max(0, saved.stars + (starred ? 1 : -1)) } : saved
