@@ -6,7 +6,8 @@ description: Save charts with tags, find them by person or tag, see how often th
 ## Save a chart
 
 Click **Save** in the title bar. Give the chart a **Title**, optional **Tags** (type one and press
-Enter or a comma, or pick a suggestion; the configuration's tags come first), and pick **Who can open
+Enter or a comma, or pick a suggestion; the configuration's tags come first, then those other charts
+carry that a save would take), and pick **Who can open
 it** (see [Sharing and links](/guide/sharing/)). A chart has up to 10 tags. When the configuration
 offers only its own tags, the dialog says so and suggests those, and Enter picks the one you typed (else
 the first suggestion). A tag the configuration does not
@@ -37,7 +38,11 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
   the untagged last. Or **None**: one list. A lock means private; people mean shared with roles; a
   globe means shared with everyone.
 - **Sort** by **Name**, **Most viewed** (opens in the last 30 days), **Most starred** or **Least
-  used**. Your browser remembers the group and sort you picked.
+  used**. Your browser remembers the group and sort you picked. While the open counts cannot be read,
+  **Most viewed** and **Least used** are disabled (their tooltip says why) and the list is sorted by
+  name.
+- Grouped by person or tag, a group shows its first 20 charts with **Show all** for the rest, and
+  **Show more groups** shows 30 more groups at a time.
 - Click tags above the list, or a tag in a chart's row, to keep only the charts that carry **all**
   of them. A picked tag stays until you click it again, also when no chart listed carries it. Many
   tags: the first ones show (the tags of charts listed before those no chart carries), the rest
@@ -54,7 +59,9 @@ for its opens per week over the last 26 weeks (tap a week, or focus the weeks an
 keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
 keyed code, so the count of people is known but not who they are. A saved chart that stays on screen
-into another day, such as a display left open, counts as opened once on each such day. Opening a
+into another day, such as a display left open, counts as opened once on each such day, at a moment
+of that day's first hour (UTC); all anonymous displays together count such an open once a day. A
+chart opened in the Designer is never counted. Opening a
 chart again within a minute of the same day (UTC) counts once, and the first open of a new day always
 counts; all anonymous sessions together count as one person, though each session's
 minute is its own. Opens are counted since the version that brought them, and the
@@ -73,7 +80,8 @@ day and made before it, the least recently opened first, then the oldest, as one
 chart's owner, when it was last opened and when it was last saved. The cut-off is 90 days ago, or
 the day counting started when that is later: the list is offered once opens have been counted for
 30 days (before that a line under the filters says from when), and from 30 to 90 days it says **Not opened since** that
-day and lists the charts made before it. If the gateway could not count some opens since then
+day and lists the charts made before it; while the list is on, the chip says the cut-off it was read
+for. If the gateway could not count some opens since then
 (also before a restart), a warning says since when, and a delete from the list asks to be
 confirmed once more. Opening a chart, your own opens too, takes it off the list when the list is
 read again. A delete from the list is checked as far as the gateway can tell, with **Recently

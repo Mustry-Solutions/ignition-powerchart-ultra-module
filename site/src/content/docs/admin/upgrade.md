@@ -38,15 +38,22 @@ chart tables the first time the configuration is used after the restart (or at T
   deleted). It also gets the index `<prefix>chart_del` on `(deleted_at)`, except on SQLite, where the
   log says once that it is missing.
 - **A new table** `<prefix>chart_view` counts the opens of saved charts, with the indexes
-  `<prefix>view_day` and `<prefix>view_days` (not on SQLite). It starts counting when it is made, so
-  the clean-up list of charts nobody opens is offered 30 days later.
-- **Two files** under `data/config/local/com.mustrysolutions.powerchartultra/` on the gateway:
+  `<prefix>view_day` and `<prefix>view_days` (not on SQLite). Counting starts with the first open
+  counted after the upgrade, or the first chart list that reads the counts and writes that start,
+  whichever comes first (not when the table is made), and the clean-up list of charts nobody opens is
+  offered 30 days after that.
+- **Two files** under `data/config/local/com.mustrysolutions.powerchartultra/` on the gateway,
+  readable by the gateway's own user only (permissions 600, or an access list of that user alone):
   `viewer-key`, the key that turns a person into a keyed code in the opens table, and `opens-lost`,
-  the opens that could not be counted. Neither is in the chart database. Back them up with the
-  gateway's data folder; without `viewer-key` the people are counted afresh, the opens stay. On a
-  redundant pair each gateway has its own.
+  the opens that could not be counted, by a hash of where their table is (never a database URL or
+  password). Neither is in the chart database. Back them up with the gateway's data folder; without
+  `viewer-key` the people are counted afresh, the opens stay. On a redundant pair each gateway has its
+  own.
 
 Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
+Charts deleted under the version before in the last 30 days show under **Recently deleted** and can
+be restored with their stars (that version kept the whole row); who deleted them was not kept, so
+their owner reads "you or an admin".
 
 ## The rights the database account needs
 
@@ -57,10 +64,10 @@ The account of the configuration's database connection needs, on its tables:
 - `ALTER TABLE` while a column is missing (after an upgrade);
 - `CREATE INDEX` while an index is missing.
 
-Without the last three the charts keep working where they can: a missing favourites or opens table
-leaves favourites or open counts unavailable with why, a missing index is logged and the list works
-without it, and a column that cannot be added stops the configuration with the database's reason on
-the gateway page. Grant the right, or make the table, column or index yourself, then use Test
+Without `CREATE TABLE` or `CREATE INDEX` the charts keep working where they can: a missing favourites
+or opens table leaves favourites or open counts unavailable with why, and a missing index is logged
+and the list works without it. Without `ALTER TABLE` a column that cannot be added stops the
+configuration with the database's reason on the gateway page, and its saved charts do not load. Grant the right, or make the table, column or index yourself, then use Test
 Connection.
 
 ## Configurations in Git

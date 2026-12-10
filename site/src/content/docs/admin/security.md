@@ -81,6 +81,12 @@ only, never in the chart database: without the file, the codes in the table cann
 names. The key is one gateway's own, so a redundant pair's backup counts a person as another viewer
 after a failover. The lists and a chart's opens per week show counts only, never who.
 
+The opens that could not be counted are kept beside the key, in `opens-lost`, also readable by the
+gateway's own user only. Their chart table is named there, and in the gateway's memory and log, by a
+SHA-256 hash of where it is (the database URL brought to its scheme, hosts, ports and database name,
+the catalog, the schema and the table): never the URL itself, so a user or password in a connection's
+URL never reaches the file. A chart opened in the Designer is not counted.
+
 ## Chart tables
 
 Each configuration has tables of its own. A table prefix another configuration uses on the same

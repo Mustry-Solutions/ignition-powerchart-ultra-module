@@ -8,12 +8,18 @@ All notable changes to PowerChart Ultra. The format follows
 **Upgrade notes.** The first use of each configuration after the restart (or its Test Connection)
 adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table
 (not the index on SQLite), and makes the table `<prefix>chart_view` with its two indexes; nothing is
-dropped. The database account needs `CREATE TABLE`, `ALTER TABLE` and `CREATE INDEX` for that, and
-`DELETE` for the daily removal of old opens: without them charts keep working, and the gateway page
-or the Charts tab says what is missing. The gateway writes two files under
-`data/config/local/com.mustrysolutions.powerchartultra/`: `viewer-key` (the key of the keyed codes
-people are counted as) and `opens-lost`; keep them with the gateway's data. The clean-up list is
-offered 30 days after the opens table was made. See the manual's Upgrading page.
+dropped. The database account needs `ALTER TABLE` for the columns: without it the configuration
+stops with the database's reason on the gateway page and its saved charts do not load until the right
+is granted (or the columns are added by hand) and Test Connection is used. Without `CREATE TABLE` or
+`CREATE INDEX` for the opens table and its indexes, or `DELETE` for the daily removal of old opens,
+charts keep working and the gateway page or the Charts tab says what is missing. The gateway writes
+two files under `data/config/local/com.mustrysolutions.powerchartultra/`, readable by its own user
+only: `viewer-key` (the key of the keyed codes people are counted as) and `opens-lost`; keep them with
+the gateway's data. Opens are counted from the first open counted after the upgrade (or the first
+list that reads the counts and writes the start, whichever comes first), not from when the table was
+made, and the clean-up list is offered 30 days after that. Charts deleted under the version before
+in the last 30 days show under **Recently deleted** and can be restored, with their stars (who deleted
+them was not kept: their owner is told "you or an admin"). See the manual's Upgrading page.
 
 ### Added
 
@@ -26,7 +32,10 @@ offered 30 days after the opens table was made. See the manual's Upgrading page.
 - **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
   under one heading), **Tag** or none; sort by **Name**, **Most viewed**, **Most starred** or
   **Least used**; the browser keeps both. Click several tags to see the charts that carry them
-  all; the text filter looks in titles, tags and owners.
+  all; the text filter looks in titles, tags and owners, once typing pauses. A group shows its first
+  20 charts (**Show all**) and the first 30 groups show (**Show more groups**), so 5,000 charts with
+  10 tags each stay quick. While the open counts cannot be read, **Most viewed** and **Least used**
+  are disabled with why and the list is sorted by name. Tag suggestions offer only tags a save takes.
 - **How often a chart is opened.** Each row shows its opens in the last 30 days, with how many
   people and when it was last opened; its eye (or **Usage…** in the chart menu) shows its opens
   per week over 26 weeks. Opens are counted per day once the chart went to the browser; a person
@@ -35,18 +44,23 @@ offered 30 days after the opens table was made. See the manual's Upgrading page.
   sessions together count as one person, each session with its own minute (of each chart table: a
   chart of the same id in another table is another chart); a saved chart that
   stays on screen into another UTC day counts as opened once on each such day, so a display left
-  open is never a chart nobody opens (the day taken once the gateway answered, asked again after
-  the usual wait when it did not); the first open of a new UTC day always counts. Each database is
+  open is never a chart nobody opens (each session asking at a random moment of the day's first hour,
+  `daily: true`, all anonymous sessions' such opens counted once a chart and day; the day taken once
+  the gateway answered, asked again after the usual wait when it did not); the first open of a new UTC
+  day always counts. A chart opened in the Designer is never counted. Each database is
   counted in turn, one count at a time, with a queue of its own, so a chart database that is slow or
   hangs holds one counting thread at most and loses only its own opens, and the lists read their
   counts one database at a time; what the gateway keeps of the opens lost follows where the chart
-  table is (its database's URL, catalog and schema, and its name), not the configuration that owns it
-  nor the connection's name, so a connection renamed or made again to the same table keeps them
+  table is (a SHA-256 hash of its database's URL brought to scheme, hosts, ports and database name, its
+  catalog and schema, and its name: no URL or password is kept, and a changed connection option keeps
+  the key), not the configuration that owns it nor the connection's name, so a connection renamed or
+  made again to the same table keeps them; the file `opens-lost` is readable by the gateway's own user
+  only
   (table
   `<prefix>chart_view`, 400 days, pruned after an open is counted, made with its index by chart and
   day, and one by day for its daily removal).
   The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
-  chart and `countingSince`, and `charts.usage` reads a chart's weeks under the same checks as
+  chart and `countingSince` (also beside `usageProblem`: read on its own first, or as last read), and `charts.usage` reads a chart's weeks under the same checks as
   opening it.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
   tab (on a touch screen from the row's ⋯ menu); the chart on screen is deleted as the chart
@@ -56,7 +70,8 @@ offered 30 days after the opens table was made. See the manual's Upgrading page.
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
   list with each chart's owner, last open and last save. It is offered once opens have been
   counted for 30 days, on the gateway too, read from the database the connection reads now (before
-  that a line under the filters says from when). When opens could not be
+  that a line under the filters says from when); while it is on, its chip says the cut-off its answer
+  was read for (`unusedSince`). When opens could not be
   counted since then, also before a gateway restart, the answer says since when
   (`opensLostSince`), the list warns, and a delete from it is confirmed once more (`confirmed`). A
   delete from it names the time the list was read (`listedAt`) and is refused, best effort, when

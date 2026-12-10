@@ -497,7 +497,7 @@ from there each time, as the table holds it then: a table wiped or made again co
 again. Opens that could not be counted are remembered too: in two more rows without
 a chart, written by the next open counted, and in
 `data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written or
-its counting queue is full (on a thread of the module's own, never the one answering the chart: at
+its counting queue is full (readable by the gateway's own user only, as the viewer key; on a thread of the module's own, never the one answering the chart: at
 once, then at most once a second; an open lost is remembered at once, never waiting for that write)
 and at shutdown (which first gives the opens waiting to be counted
 2 s, then waits for the file 2 s at most: a write that hangs is logged and left), so the clean-up list
@@ -505,14 +505,18 @@ says so after a restart; what the gateway remembers of them is forgotten 91
 days after the last one, and past 1,000 tables only once the table's rows hold them; a start takes
 back every line the file holds. Opens are counted on four threads of the module's own, one count of a
 database at a time (a database as its connection's URL, catalog and schema name it, learned when the
-store checks its tables) and the databases in turn, each database with a queue of 250 (1,000 over the
+store checks its tables, and kept only as a SHA-256 hash, see below) and the databases in turn, each database with a queue of 250 (1,000 over the
 gateway): a chart database that is slow or hangs holds one counting thread at most and loses only the
 opens of its own tables, and the other databases keep counting. What the gateway knows of a table's
 opens beyond its rows (the opens lost, the counts waiting, its last removal, the minute an open is
-counted once in) is kept by where the chart table is: its database (the connection's URL, catalog and
-schema) and its name, prefix and all. So a configuration that takes the table over, or a connection
-renamed or made again to the same database, keeps the warning and the confirmation, and two tables
-of one name in two databases are kept apart. Until the gateway has reached the table (it does so on
+counted once in) is kept by where the chart table is: its database and its name, prefix and all, as a
+SHA-256 hash only. The database is its connection's URL brought to one form (the scheme, the hosts in
+lower case, each with its port, the driver's default written out where it is known, and the database
+name; never a user, a password or any other option), its catalog and its schema. So no password in a URL
+reaches the file or the log, a connection whose options change (an application name, a timeout) keeps
+the same key, a configuration that takes the table over, or a connection renamed or made again to the
+same database, keeps the warning and the confirmation, and two tables of one name in two databases are
+kept apart. Until the gateway has reached the table (it does so on
 the store's first use), it keeps them by the connection's name and table, and once it has, under both:
 that errs on the side of a warning. The viewer key and that file are
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
@@ -624,7 +628,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 
 - A chart carries up to 10 tags, set in the Save, Save a copy and Rename dialogs: type a tag
   and press Enter or a comma, or pick a suggestion (the configuration's Chart Tags first, then
-  the tags in use); Backspace takes the last one off. When the configuration does not let users
+  the tags in use, only those a save would take: a tag from before, too long or with a comma, stays
+  on its chart but is not suggested); Backspace takes the last one off. When the configuration does not let users
   create tags (**Users May Create Tags** off), only its own can be picked, and the dialog says so;
   Enter then picks the suggestion that is the tag typed (ignoring case and white space), else the
   first.
@@ -635,7 +640,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   owner once, headed by the name of their newest chart), by **Tag** (a heading per tag, the configuration's first, a chart
   under each of its tags, the untagged last) or not at all. **Sort** by **Name**, **Most viewed**
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
-  last opened). The browser keeps both choices.
+  last opened). The browser keeps both choices. While the open counts cannot be read (the list says
+  why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
+  Grouped by person or tag, a group shows its first 20 charts (**Show all** for the rest) and the
+  first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
+  stay quick; the list follows the text filter once typing pauses.
 - Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
   them; each tag counts the charts it would show picked (favourites the list does not hold too),
   within the text typed and the tags picked already. A picked tag stays (with 0) while no chart
@@ -654,8 +663,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   so the count of people is known but not who they are. An open is a chart opened by its link,
   from the list or by the view's `chartId`, counted once the chart has gone to the browser; a saved
   chart that stays on screen into another day (UTC), such as a display left open, counts as opened
-  once on each such day, so it is never a chart nobody opens (the browser takes the day as counted
-  once the gateway answered, and asks again after 10 s, then up to a minute, when it did not). The
+  once on each such day, so it is never a chart nobody opens (each session asks at a random moment of
+  the first hour of the day, so displays left open do not all ask at midnight; the browser takes the
+  day as counted once the gateway answered, and asks again after 10 s, then up to a minute, when it did
+  not). Such an open of all anonymous sessions together counts once a chart and day. A chart opened
+  in the Designer is never counted. The
   same person opening the same chart again within a minute of the same UTC day counts once (a chart of
   the same id in another configuration's table is another chart); the first open of a new day always
   counts. All anonymous sessions
@@ -705,7 +717,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   started) and when it was last saved; it is read again with the list, and after each delete.
   It is offered once opens have been counted for 30 days: before that it is unavailable and a line
   under the filters says from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
-  made before then. It cannot be turned on, with why, when the opens cannot be read; once on, it
+  made before then; while it is on, the chip says the cut-off the clean-up list was read for. It
+  cannot be turned on, with why, when the gateway cannot say since when it counts (the list's counts
+  failing alone do not keep it off: that start is read on its own first, or taken as last read); once on, it
   stays on (and its chip can turn it off) until the user turns it off, counting is too young or the
   role is gone, whatever a list says of its counts; a change of the configuration taken in place, or
   the side panel closed, puts it away too. A chart deleted from it, from whichever list, or with the
