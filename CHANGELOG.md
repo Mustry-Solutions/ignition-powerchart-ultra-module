@@ -24,8 +24,11 @@ All notable changes to PowerChart Ultra. The format follows
   chart database), so the count of people is known but not who they are, and all anonymous
   sessions together count as one person, each session with its own minute; a saved chart that
   stays on screen into another UTC day counts as opened once on each such day, so a display left
-  open is never a chart nobody opens. Each chart table is counted in turn with a queue of its own,
-  so a chart database that is slow or hangs loses only its own opens (table
+  open is never a chart nobody opens (the day taken once the gateway answered, asked again after
+  the usual wait when it did not); the first open of a new UTC day always counts. Each database is
+  counted in turn, one count at a time, with a queue of its own, so a chart database that is slow or
+  hangs holds one counting thread at most and loses only its own opens; what the gateway keeps of the
+  opens lost follows the chart table, not the configuration that owns it (table
   `<prefix>chart_view`, 400 days, pruned after an open is counted, made with its index by chart and
   day, and one by day for its daily removal).
   The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
@@ -46,11 +49,13 @@ All notable changes to PowerChart Ultra. The format follows
   someone else opened the chart since (the admin's own opens do not count), or as `unconfirmed`
   when opens since were lost and it was not confirmed; the list is then read again. Once on, it
   stays on until the user turns it off, counting is too young or the admin role is gone, also when a
-  list could not read its counts this time.
+  list could not read its counts this time; a change of the configuration taken in place and closing
+  the side panel put it away. Its 30 days are read from the opens table as it is then, so a table
+  wiped or made again counts them again; a table found gone is made again by a count a minute later.
 - **Recently deleted.** The Charts tab lists the charts deleted in the last 30 days (a user's own,
   every one for the admin role), also under the clean-up list, its count on its heading, 500 at a
   time with **Show more** (`charts.deleted {after}`, `more`; a list read again keeps as many as it
-  showed). Each row says who deleted it ("you" by identity provider and user name, kept in the new
+  shows when answered, a page Show more added meanwhile included). Each row says who deleted it ("you" by identity provider and user name, kept in the new
   column `deleted_by_key`; the user name to an admin, else "an admin", to the owner of a chart
   deleted before that column "you or an admin") and has **Restore**, which
   brings back the deletion it shows whole, stars included, as a new revision saved by the one who
@@ -60,8 +65,9 @@ All notable changes to PowerChart Ultra. The format follows
   made by the store's check of its tables in the first use after the upgrade. A delete keeps the
   chart's row and every star, and its toast has **Undo** (`charts.delete` answers with the `revision`
   and `deletedAt` of the deletion), also when another chart was opened before the answer: Undo
-  restores and replaces nothing on screen; while the deleted chart's copy is still on screen it
-  becomes that chart again, edits kept and marked Changed.
+  restores and replaces nothing on screen; while the deleted chart's copy is still on screen (deleted
+  from the chart menu or from its row) it becomes that chart again, edits kept and marked Changed.
+  **Restore** in the list does not do that: open the restored chart from the list.
 
 ### Changed
 

@@ -54,7 +54,8 @@ keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
 keyed code, so the count of people is known but not who they are. A saved chart that stays on screen
 into another day, such as a display left open, counts as opened once on each such day. Opening a
-chart again within a minute counts once; all anonymous sessions together count as one person, though each session's
+chart again within a minute of the same day (UTC) counts once, and the first open of a new day always
+counts; all anonymous sessions together count as one person, though each session's
 minute is its own. Opens are counted since the version that brought them, and the
 dialog says since when.
 
@@ -79,20 +80,22 @@ deleted** as the way back: when someone else opened the chart after the list was
 deleted ("This chart was opened since the list was read") and the list is read again; your own opens
 to look at it first do not count. **Recently deleted** stays under the list. Once on, the list
 stays on until you turn it off with its chip or **Clear filters**, also when the Charts tab could not
-read the opens this time; it goes only when counting is too young or you lose the admin role. Owners delete their own charts from the list the same way.
+read the opens this time; it goes when counting is too young or you lose the admin role, and when the
+configuration changes or the side panel closes. Owners delete their own charts from the list the same way.
 
 ## Restore a deleted chart
 
 The toast that says a chart was deleted has **Undo**, also when you opened another chart before the
 delete was answered. Undo restores the chart and replaces nothing on screen: when it was the one on
-screen and the unsaved copy left there is still on screen, that copy becomes the saved chart again,
-with any changes you made kept and marked **Changed**; otherwise it says to open it from the Charts
-tab. On a read-only view it is not offered, and is refused if the view turned read-only since.
+screen (deleted from the chart menu or from its row) and the unsaved copy left there is still on
+screen, that copy becomes the saved chart again, with any changes you made kept and marked
+**Changed**; otherwise it says to open it from the Charts tab. **Restore** in Recently deleted does not
+do that: open the restored chart from the list. On a read-only view it is not offered, and is refused if the view turned read-only since.
 
 **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30 days
 (your own; the admin role sees everyone's), the last deleted first; its heading says how many while
 it is closed ("Reading…" while it is read), and it stays there when the list of charts cannot be read. It shows 500 at a time, and **Show more** reads the next
-500; when the list is read again it keeps as many as it showed. Each row says when the chart was
+500; when the list is read again it keeps as many as it shows then, a page you just added included. Each row says when the chart was
 deleted and by whom: "you" for your own delete (by the same identity provider and user name), the user
 name to the admin role, and "an admin" to anyone else ("you or an admin" for your own chart deleted
 before who deleted it was kept). **Restore** brings a chart back as it was saved, with its tags, sharing and
