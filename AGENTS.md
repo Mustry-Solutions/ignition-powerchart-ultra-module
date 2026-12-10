@@ -338,8 +338,9 @@ Perspective session.
       `countingSince`: chart_id NULL, never pruned or counted, written by the first open counted or
       the first guarded read, never with the tables, the caller's step before each statement, the
       markers read in one and kept a minute, `MARKERS_MAX_AGE_MS`, never for the clean-up's gate,
-      `fresh`, which takes the value just read as it is, `replace`, so a table wiped counts its days
-      again); the database a table was reached on (`database`, `reachedOn`), its counting turn and
+      `freshMarkers`, which takes the value just read as it is, `replace`, so a table wiped counts its days
+      again, and hands its request the opens lost it read, `Read`, which the clean-up list and delete decide
+      on, never the table's kept `marked`, only ever widened, `widen`, so an older read never narrows it); the database a table was reached on (`database`, `reachedOn`), its counting turn and
       its lists' turn for counts (`countingLane`), where it is (`tableIdentity`: that database and
       the table, whatever the connection is called; null until reached); the index by chart and day and the
       one by day (`StoreSchema.viewIndex`, `dayIndex`) made with the table while it is new and
@@ -360,7 +361,8 @@ Perspective session.
       opened or saved since a time that were made before it, least recently opened first, in one
       statement (`unused`), each of these two with the caller's step once the connection is taken,
       right before its statement; the opens lost as its two marker rows hold them (`Lost`, `marked`,
-      `LOST_FIRST`, `LOST_LAST`, `keepLost`: both written in one transaction or neither; one read without
+      `LOST_FIRST`, `LOST_LAST`, `keepLost`: read and judged on the count's own connection, both written in
+      one transaction or neither; one read without
       the other errs safe, a lone first opens lost from it to now, a lone latest up to it from 1, `markersOn`; what they held before the 91 days kept never widens them, a
       first before them moved up to their start, both started again when the latest is before them too,
       `Lost.within`); the table's own id (the `viewer` of the `COUNTING_SINCE` marker: a random id written
@@ -375,9 +377,10 @@ Perspective session.
       own id once read, `carry`; erring safe, those of a name never carried (`carried`) asked of the table
       a running configuration reaches by that name alone, and of every table when none does
       (`namesInUse`, `Configurations.usageTables` through the hook), and while the file could not be
-      written, or not yet since, those no table's markers hold yet too, `unkept`; never 0 while
-      `lossesUnknown`: such losses held here only, or a file at the start that could not be read whole
-      until it is written again or `KEEP_MS` after the start, `loadProblem`),
+      written, or not yet since, those no table's markers hold yet too, `unkept`; the time asked from
+      itself, never the earliest loss it can read, while `lossesUnknown`: such losses held here only, or a
+      file at the start that could not be read whole until it is written again or `KEEP_MS` after the
+      start, `loadProblem`),
       forgotten `KEEP_MS` (91 days) after the newest (`forgetOld`), past
       `MAX_TABLES` only those its table's markers hold (`written`), and kept in a file beside the
       viewer key (`save`: taken under its monitor and written outside it, one save at a time, so no open
@@ -464,8 +467,9 @@ Perspective session.
       `turn`; at shutdown, `draining`, a database's turn makes all it can; a job that fails other than
       in its statement dropped as lost and the turn handed on all the same, `beforeJob` for tests), so a chart database that is
       slow or hangs holds one counting thread at most and loses only its own tables' opens, once per person
-      (an anonymous session: per session) and chart of a chart table a minute of a UTC day
-      (`SAME_OPEN_MS`, the table and the day in the key: the first open of a day always counts), a daily
+      (an anonymous session: per session) and chart of a chart table a minute of the clock (UTC, by the
+      time its answer went, `SAME_OPEN_MS`, the table, the day and the minute in the key, taken at once in
+      one step, `firstInMinute`, so two requests in either order are one: the first open of a day always counts), a daily
       open (`daily`: a chart that stayed on screen into another UTC day) of all anonymous sessions
       together once a chart, table and day, before the queue (`firstAnonymousDaily`: held while its count
       waits or once made, given back when it is not counted, `releaseAnonymousDaily`, `Count.daySlot`); what
@@ -893,7 +897,9 @@ Perspective session.
     moved on by every chart asked for (replies for the chart before dropped), `shown` only once
     another chart is on screen (the editors and dialogs belong to it, so one opened while a saved
     chart is on its way is the chart's still on screen).
-  - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
+  - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus, and where
+    the focus goes back to as a dialog closes (`focusBack`: its opener while there, else for one opened from
+    a row of the Charts list that row, else the list, never the toolbar; `Dialogs.tsx` `Modal`).
   - `layout.ts`: the pixel geometry of plots, lanes and axes, and a condition's row above the
     plots (`CONDITION_ROW`, `Geometry.conditions`).
   - `marks.ts`: bars and points at one spacing.
@@ -1030,8 +1036,8 @@ Perspective session.
     the newest asked of either winning, for that chart as its generation shows it, `accessKey`,
     a denial that the chart is there (`noAccess`, `removed`, `notFound`) as much as a confirmation;
     a write's answer the gateway says is hidden from the user read as its id only, `HiddenWrite`;
-    a chart's weekly opens, `usage`; a delete from the list, read again after (nothing of it once
-    the configuration switched), `removeListed`; the charts nobody opens read on the gateway for an
+    a chart's weekly opens, `usage`; a delete from the list, its row gone at once from the list and the
+    clean-up list and both read again after (nothing of it once the configuration switched), `removeListed`; the charts nobody opens read on the gateway for an
     admin, with since when opens were lost, `loadUnused`, read again with every list while shown (one
     that failed too), and on its own at once by Refresh (`refresh`, `load(false)`), as
     the list dropped while a star change is on its way, what it listed kept meanwhile; the charts
@@ -1063,7 +1069,8 @@ Perspective session.
     `submitDeleteListed`), one from the clean-up list while opens were lost made only once confirmed
     again (`opensLostSince`, `sure`, sent as `confirmed` with that `opensLostSince`; a refusal as
     `unconfirmed` reads the clean-up list again, `SavedCharts.cleanUpAgain`, and asks about what it says
-    now, or closes with why when it no longer lists the chart, `unconfirmed`), and so the toolbar's Delete of a chart the clean-up list on screen lists
+    now, from the refusal's `opensLostSince` when that list names no loss, says in the dialog why that
+    list could not be read, or closes with why when it no longer lists the chart, `unconfirmed`), and so the toolbar's Delete of a chart the clean-up list on screen lists
     (`openDelete` without a `cleanUp`, `SavedCharts.cleanUpOf`), one answered after a switch of
     configuration only said, either closed and
     refused once the view is read-only (`host.readOnly`); a delete's toast with **Undo** under the
@@ -1368,8 +1375,8 @@ Protocol:
   deadline or refused as stale), on the UTC day it went (a saved chart still on screen sends one more
   each UTC day it stays there, `SavedCharts.daily`, marked `daily: true`, at a random moment of the
   day's first hour per session; all anonymous sessions' such opens count once a chart and day), once
-  per person (an anonymous session: per session) and chart a minute of a UTC day (the first open of a
-  day always counts), never from the Designer (the browser sends no `shown` there, the gateway counts
+  per person (an anonymous session: per session) and chart a minute of the clock (UTC, by when its
+  answer went, whatever order requests come in; the first open of a day always counts), never from the Designer (the browser sends no `shown` there, the gateway counts
   none of a Designer's component), best effort (`charts/ChartViews`): one row per chart, day and viewer
   in `<prefix>chart_view`, the viewer an HMAC-SHA-256 of the identity under a key kept outside the
   chart database (`KeyedHash`), all anonymous sessions together one viewer (`anonymous`); rows past
@@ -1408,12 +1415,14 @@ Protocol:
   the chart by someone other than the deleting user at or after it was counted or still waits, or
   when that cannot be read; refused as `unconfirmed` (`LOST_SINCE_LISTED`) while the gateway knows
   of a loss in the list's window (from its `unusedSince`) that the list did not warn of, whenever it
-  was lost (`ChartService.unwarnedLoss`: `ChartViews.lostSince` over the markers read fresh and the
+  was lost (`ChartService.unwarnedLoss`: `ChartViews.lostSince` over the markers the delete read itself and the
   ledger, earlier than the `opensLostSince` confirmed or with none confirmed; while opens lost are held
   in memory only or the file there at the start could not be read, `ChartViews.lossesUnknown`, which
   also gives every clean-up list `opensLostSince`, it is the window's start, so the list's warning
-  covers it), asked again in the write's own check right before its statement; the browser then reads
-  the clean-up list again and asks about what it says now. This confirmation is a guard of the
+  covers it), asked again in the write's own check right before its statement; the refusal's `detail`
+  says from when (`{opensLostSince}`, the error's `detail` beside its `code` and `message`,
+  `ChartException.detail`); the browser then reads the clean-up list again and asks about what it says
+  now, from that time when the list names no loss. This confirmation is a guard of the
   clean-up flow (requests carrying `listedAt`), never a security boundary: a plain admin delete
   carries none of it and is decided by the grant alone. The list is refused whole (`stale` or `forbidden`) once
   the admin role is gone when the answer is put together or sent. A delete takes no star off, so a

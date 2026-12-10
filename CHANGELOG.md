@@ -44,8 +44,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - Each row in the Charts tab shows the chart's opens in the last 30 days, how many people opened it
     and when it was last opened. Its eye (or **Usage…** in the chart menu) shows its opens per week
     over 26 weeks.
-  - An open counts once the chart reached the browser. The same person opening the same chart within a
-    minute counts once; the first open of a new UTC day always counts. Opens in the Designer never count.
+  - An open counts once the chart reached the browser. The same person opening the same chart in the
+    same minute of the clock (UTC) counts once, whatever order the requests arrive in; the first open of a new UTC day always counts. Opens in the Designer never count.
   - A saved chart that stays on screen counts as opened once on each UTC day it is there, so a display
     left open is never taken for a chart nobody opens. All anonymous sessions together count as one person.
   - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
@@ -77,7 +77,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   (`opensLostSince`), the list warns, and a delete from it is confirmed once more (`confirmed`). A
   delete from it names the time the list was read (`listedAt`) and is refused, best effort, when
   someone else opened the chart since (the admin's own opens do not count), or as `unconfirmed`
-  when opens since were lost and it was not confirmed; as `stale` when the opens it was built from are
+  when opens since were lost and it was not confirmed (its `detail` says from when, `opensLostSince`); as `stale` when the opens it was built from are
   gone (the table counts afresh since it was read, wiped or made again); the list is then read again.
   The chart menu's **Delete** of a chart that the clean-up list on screen shows is checked the same
   way. Once on, it

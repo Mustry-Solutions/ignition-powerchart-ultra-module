@@ -668,7 +668,7 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   with the chart's tags and says which it left out (those the configuration no longer allows).
 - **Group** the list by **Person** (the default: Favourites, then **My charts**, then under
   **Shared with me** (for the admin role **Other people's charts**) one heading per owner, each
-  owner once, headed by the name of their newest chart), by **Tag** (a heading per tag, the configuration's first, a chart
+  owner once, headed by the owner's display name as stored with their most recently saved chart), by **Tag** (a heading per tag, the configuration's first, a chart
   under each of its tags, the untagged last) or not at all. **Sort** by **Name**, **Most viewed**
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices. While the open counts cannot be read (the list says
@@ -705,9 +705,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   counted, so another display counts it. The daily open also checks that the user may still open the
   chart: a display of a chart deleted or no longer shared with its user says so and keeps what it shows
   as an unsaved chart by the next UTC day at the latest. A chart opened in the Designer is never counted. The
-  same person opening the same chart again within a minute of the same UTC day counts once (a chart of
-  the same id in another configuration's table is another chart); the first open of a new day always
-  counts. All anonymous sessions
+  same person opening the same chart again in the same minute of the clock (UTC, by when its answer
+  went) counts once, whatever order the two requests reach the gateway in (a chart of the same id in
+  another configuration's table is another chart); the first open of a new day always counts. All anonymous sessions
   together count as one person, but each session's minute is its own: two anonymous sessions
   opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
   queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
@@ -718,7 +718,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   on screen stays as an unsaved chart. The dialog closes once another chart or configuration is on
   screen, or once the view turns read-only. Where a finger cannot hover, Delete is in the row's ⋯
   menu instead of a bin (from the keyboard, Enter or Space opens it on its first item, the arrow keys,
-  Home and End move, Escape closes it and gives the focus back to ⋯). The toast that says a chart was deleted has **Undo**, also when another
+  Home and End move, Escape closes it and gives the focus back to ⋯). When the confirmation closes,
+  cancelled or done, the focus goes back to that row's ⋯ (or bin), or to the row when that is gone, or
+  to the list when the row is gone too, never to the toolbar. The toast that says a chart was deleted has **Undo**, also when another
   chart was opened before the delete was answered. Undo restores that deletion and nothing more: it
   asks for no chart and replaces nothing on screen. When the deleted chart was on screen (deleted
   with the chart menu's Delete or from its row, at whatever revision the row showed) and the unsaved
@@ -776,8 +778,12 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   first, do not count), and while the gateway knows of opens lost since the list's cut-off that the
   list did not warn of (lost before the time its warning named, or with no warning shown: a loss another
   gateway wrote to the table after the list was read too), whenever they were lost, it reads the
-  clean-up list again and asks to be confirmed about what that list says now; a chart no longer in it
-  is not deleted. That confirmation guards the clean-up only, not who may delete: a delete from the
+  clean-up list again and asks to be confirmed about what that list says now (when that list names no
+  loss, the warning says the time the gateway refused for; when it cannot be read, the dialog says why
+  and stays as it was); a chart no longer in it is not deleted. The list and a delete from it each decide
+  on what they read of the table themselves, never on what another request read meanwhile. While the
+  gateway cannot tell when opens were lost (lost opens it could not yet keep in its file nor in the
+  table, or a file it could not read whole at its start), the warning starts at the list's cut-off. That confirmation guards the clean-up only, not who may delete: a delete from the
   list without the clean-up shown carries none, and the admin role alone decides. It is refused too when the opens the list was built from are gone ("Opens are counted
   afresh since the list was read": the opens table was wiped or made again since, so it counts from
   later than the list allowed); the list is then read again. The gateway refuses the list too while opens have been
