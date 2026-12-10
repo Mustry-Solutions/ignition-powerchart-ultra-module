@@ -3,6 +3,7 @@ package com.mustrysolutions.powerchartultra.gateway.charts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -205,6 +206,59 @@ class ChartUsageTest {
         }
     }
 
+    @Test
+    void aChartsWeeksQueuedPastTheBudgetAreNotReadOnceTheirTaskStarts() throws Exception {
+        TestDb db = TestDb.h2("weeksLate" + System.nanoTime());
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        count(s, c.id(), BOB);
+        // One usage thread, held by a read of another database: the weeks wait in the queue past the budget.
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(1);
+        try {
+            UsageThreads usage = new UsageThreads(pool);
+            java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.CountDownLatch ran = new java.util.concurrent.CountDownLatch(1);
+            usage.submit("another database", 1_000, () -> {
+                held.await();
+                return null;
+            });
+            AtomicInteger asked = new AtomicInteger();
+            ChartService.Usage late = s.usage(ALICE, c.id(), asked::incrementAndGet, usage);
+            assertEquals(ChartList.OVER_BUDGET, late.problem());
+            int before = asked.get();
+            // The thread free again: the task starts, finds it was given up and takes no connection; a read
+            // queued after it runs once it ended.
+            held.countDown();
+            usage.submit("another database", 5_000, () -> {
+                ran.countDown();
+                return null;
+            });
+            assertTrue(ran.await(5, java.util.concurrent.TimeUnit.SECONDS), "the queue went on past it");
+            assertEquals(before, asked.get(), "nothing of the weeks read, its scan never asked");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aFileOfTheOpensLostThatCannotBeWrittenIsSaidAndSaveWithinReportsIt() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempDirectory("pcu").resolve("opens-lost");
+        java.util.concurrent.ExecutorService saver = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            ChartViews views = new ChartViews(r -> {
+                throw new java.util.concurrent.RejectedExecutionException("full");
+            }, saver, KEY, file, (f, text) -> {
+                throw new java.io.IOException("Read-only file system");
+            });
+            assertNull(views.opensLostProblem());
+            views.opened(service(TestDb.h2("unwritable" + System.nanoTime())), "s1", ALICE, "c1", NOW);
+            assertFalse(views.saveWithin(5_000), "written in time, but not written");
+            assertTrue(views.opensLostProblem().contains("Read-only file system"), views.opensLostProblem());
+        } finally {
+            saver.shutdownNow();
+        }
+    }
+
     @ParameterizedTest
     @MethodSource("databases")
     void usageAsksForAccessBeforeItReadsTheCountsAndTheDeadlineAroundThem(TestDb db) throws Exception {
@@ -215,15 +269,16 @@ class ChartUsageTest {
         // Bob may not open it: refused by the chart alone, the counts never read.
         assertEquals(ReadStatus.NO_ACCESS, s.usage(BOB, mine.id(), asked::incrementAndGet).opened().status());
         assertEquals(0, asked.get());
-        // Alice may: asked before the one read of the counts and before the chart is read again.
+        // Alice may: asked as the read starts (before its connection is taken), before its one statement and
+        // before the chart is read again.
         ChartService.Usage u = s.usage(ALICE, mine.id(), asked::incrementAndGet);
         assertEquals(1, u.report().total().opens());
-        assertEquals(2, asked.get());
+        assertEquals(3, asked.get());
         // Past the deadline after the counts: the request times out, nothing told.
         AtomicInteger checks = new AtomicInteger();
         ChartException late = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
             () -> s.usage(ALICE, mine.id(), () -> {
-                if (checks.incrementAndGet() == 2) {
+                if (checks.incrementAndGet() == 3) {
                     throw new ChartException(ChartException.Code.TIMEOUT, "late");
                 }
             }));
@@ -231,7 +286,7 @@ class ChartUsageTest {
         // Made private to Bob meanwhile counts too: the chart read again after the counts decides.
         ChartRecord shared = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         ChartService.Usage hidden = s.usage(BOB, shared.id(), () -> {
-            if (asked.incrementAndGet() == 4) {
+            if (asked.incrementAndGet() == 6) {
                 Charts.update(s, ALICE, shared.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
             }
         });

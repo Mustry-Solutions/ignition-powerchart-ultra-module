@@ -131,6 +131,8 @@ public final class Configurations {
     private final Rewrites rewrites;
     private final TableOwnership ownership;
     private final ConfigurationChanges changes = new ConfigurationChanges();
+    /** What the gateway's own upkeep of chart opens says beside every chart store's status (null: nothing). */
+    private volatile Supplier<String> opensProblem = () -> null;
 
     public Configurations(GatewayContext context) {
         this.context = context;
@@ -142,6 +144,14 @@ public final class Configurations {
             .context(context)
             .onInitialOrUpdate(this::apply)
             .build();
+    }
+
+    /**
+     * What the gateway's own upkeep of chart opens (the file of the opens lost) says beside the status of
+     * every configuration that saves charts, as {@code problem} gives it (null: nothing).
+     */
+    public void opensProblem(Supplier<String> problem) {
+        this.opensProblem = problem == null ? () -> null : problem;
     }
 
     public NamedResourceHandler<ChartConfiguration> handler() {
@@ -690,7 +700,8 @@ public final class Configurations {
         }
         // (Saved charts work all the same: said beside the status, never instead of it.)
         String upkeep = act.charts().upkeepProblem();
-        String also = upkeep == null ? "" : " " + upkeep;
+        String lost = opensProblem.get();
+        String also = (upkeep == null ? "" : " " + upkeep) + (lost == null ? "" : " " + lost);
         if (p == null) {
             return act.problem() != null
                 ? ConfigurationStatus.faulted(act.problem(), Map.of(ConfigurationStatus.SAVES_CHARTS, true))

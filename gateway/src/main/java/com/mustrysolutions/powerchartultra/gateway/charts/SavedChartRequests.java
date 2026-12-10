@@ -610,11 +610,13 @@ public final class SavedChartRequests {
         JsonObject state = obj(p, "state");
         Grant g = authority.now();
         ChartStateRules.validate(g.maxPens(), g.rules(), state);
+        // (An older browser's folder, without tags: only a chart without tags takes it, ChartService.update.)
         ChartService.Patch patch = new ChartService.Patch(
             str(p, "title"), tagsOf(p),
             p.has("visibility") ? Visibility.parse(str(p, "visibility")) : null,
             p.has("roles") ? strings(p, "roles") : null,
-            state == null ? null : state.toString());
+            state == null ? null : state.toString(),
+            !(p.has("tags") && p.get("tags").isJsonArray()));
         // (Saved: acknowledged at once, before the connection is closed, and answered as saved from
         // here on, also when its star cannot be read in time. A user whose access changed meanwhile
         // is told so by the list and the chart on screen, not by a failure of this save.)

@@ -711,9 +711,13 @@ public final class ChartViews {
         saveWithin(SAVE_WAIT_MS);
     }
 
-    /** The file written on a thread of its own, waited for {@code waitMs} at most; whether it was. */
+    /**
+     * The file written on a thread of its own, waited for {@code waitMs} at most; whether it was: neither
+     * when the write failed ({@link OpenLedger#save}, logged there) nor when it did not end in time.
+     */
     boolean saveWithin(long waitMs) {
-        Thread t = new Thread(ledger::save, "powerchart-ultra-opens-lost");
+        AtomicBoolean saved = new AtomicBoolean();
+        Thread t = new Thread(() -> saved.set(ledger.save()), "powerchart-ultra-opens-lost");
         t.setDaemon(true);
         t.start();
         try {
@@ -726,7 +730,19 @@ public final class ChartViews {
                 waitMs);
             return false;
         }
-        return true;
+        if (!saved.get()) {
+            log.warnf("The opens lost were not kept for the next start: their file could not be written.");
+        }
+        return saved.get();
+    }
+
+    /**
+     * Why the opens lost could not be written to their file the last time (null: they were), for the
+     * status of every configuration that saves charts: a restart would forget those not in their tables'
+     * markers yet, and meanwhile every clean-up delete asks to be confirmed.
+     */
+    public String opensLostProblem() {
+        return ledger.saveProblem();
     }
 
     private void dropWaiting() {

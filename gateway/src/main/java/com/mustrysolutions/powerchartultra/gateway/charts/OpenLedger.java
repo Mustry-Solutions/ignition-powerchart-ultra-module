@@ -62,6 +62,15 @@ final class OpenLedger {
     private final Object writing = new Object();
     /** When the file was last written (epoch ms). */
     private long savedAt;
+    /** Why the file could not be written the last time (null: it was, or nothing asked it yet). */
+    private volatile String saveProblem;
+    /** Whether a failed write was logged at warn since the last one that went through. */
+    private boolean saveWarned;
+    /**
+     * The names (a chart table by its connection's name, {@link ChartViews#keyOf}) whose opens lost are
+     * carried to the table's own id ({@link #carry}); those of any other name are asked of every table.
+     */
+    private final Set<String> carried = ConcurrentHashMap.newKeySet();
 
     /** Writes the text of the file. */
     interface FileWriter {
@@ -143,6 +152,8 @@ final class OpenLedger {
         if (!l.equals(written.get(table))) {
             written.remove(table);
         }
+        // (Lost under a name after it was carried: carried again by the next ask of its table.)
+        carried.remove(table);
     }
 
     private boolean overLogged;
@@ -212,8 +223,12 @@ final class OpenLedger {
      * connection of another name to the same table sees them too. Those under {@code from} stay.
      */
     synchronized void carry(String from, String to) {
+        if (from.equals(to)) {
+            return;
+        }
+        carried.add(from);
         ChartOpens.Lost l = lost.get(from);
-        if (l == null || from.equals(to)) {
+        if (l == null) {
             return;
         }
         ChartOpens.Lost before = lost.get(to);
@@ -236,16 +251,40 @@ final class OpenLedger {
     /**
      * As above, of the opens lost under any of {@code tables} (keys of one chart table): each part from
      * {@code since} on only ({@link ChartOpens.Lost#within}), so opens lost before it, here or in the
-     * markers, never move the answer earlier than the first lost at or after it allows.
+     * markers, never move the answer earlier than the first lost at or after it allows. Erring safe, those
+     * of any table that may belong to this one count too: kept under a connection's name never carried to
+     * a table's own id (a connection renamed before its table was reached, {@link #carry}), and, while the
+     * file could not be written, those its table's markers do not hold yet either ({@link #unkept}), which a
+     * restart would forget.
      */
-    long lostSince(List<String> tables, ChartOpens.Lost marked, long since) {
+    synchronized long lostSince(List<String> tables, ChartOpens.Lost marked, long since) {
         ChartOpens.Lost l = marked == null ? null : marked.within(since);
-        for (String t : tables) {
-            ChartOpens.Lost part = lost.get(t);
-            ChartOpens.Lost in = part == null ? null : part.within(since);
+        boolean unkept = saveProblem != null;
+        for (Map.Entry<String, ChartOpens.Lost> e : lost.entrySet()) {
+            String t = e.getKey();
+            boolean asked = tables.contains(t)
+                || (!t.startsWith(ChartOpens.TABLE_ID_KEY) && !carried.contains(t))
+                || (unkept && !e.getValue().equals(written.get(t)));
+            ChartOpens.Lost in = asked ? e.getValue().within(since) : null;
             l = l == null ? in : l.with(in);
         }
         return l == null ? 0 : l.first();
+    }
+
+    /**
+     * Whether opens lost are held only here: the file could not be written, and some are not in their
+     * table's markers yet, so a restart now would forget them.
+     */
+    synchronized boolean unkept() {
+        return saveProblem != null && lost.entrySet().stream().anyMatch(e -> !e.getValue().equals(written.get(e.getKey())));
+    }
+
+    /**
+     * Why the file of the opens lost could not be written the last time (null: it was), for the
+     * configurations' status: opens lost since then are forgotten by a restart.
+     */
+    String saveProblem() {
+        return saveProblem;
     }
 
     /** Forgets the opens lost longer than {@link #KEEP_MS} before {@code now}. */
@@ -259,15 +298,17 @@ final class OpenLedger {
      * for the next start: at shutdown, and soon after an open was lost ({@link ChartViews}, on a thread of
      * its own, never a request's). What it writes is taken under this ledger's monitor and written outside
      * it, one save at a time, so an open lost meanwhile is remembered at once and the file never goes back
-     * to what an earlier save took. Best effort: a file that cannot be written is logged at debug.
+     * to what an earlier save took. A file that cannot be written is logged at warn once until one is
+     * written again, and said in the status of the configurations that save charts ({@link #saveProblem});
+     * meanwhile every clean-up delete asks for its confirmation ({@link #lostSince}). Whether it was written.
      */
-    void save() {
+    boolean save() {
         synchronized (writing) {
             StringBuilder text = new StringBuilder();
             synchronized (this) {
                 savedAt = System.currentTimeMillis();
                 if (file == null) {
-                    return;
+                    return true;
                 }
                 lost.forEach((t, l) -> text.append(l.first()).append(' ').append(l.last()).append(' ')
                     .append(URLEncoder.encode(t, StandardCharsets.UTF_8)).append('\n'));
@@ -275,8 +316,26 @@ final class OpenLedger {
             try {
                 writer.write(file, text.toString());
             } catch (IOException | RuntimeException e) {
-                log.debugf("The opens lost were not kept in %s: %s", file, e.toString());
+                String why = e.getMessage() == null ? e.toString() : e.getMessage();
+                synchronized (this) {
+                    saveProblem = "Opens that could not be counted were not written to " + file
+                        + ", so a restart would forget them and every clean-up delete asks to be confirmed until "
+                        + "it is written (check the gateway's disk and that its own user may write there): " + why;
+                    if (!saveWarned) {
+                        saveWarned = true;
+                        log.warnf("The opens lost could not be written to %s: %s", file, e.toString());
+                    }
+                }
+                return false;
             }
+            synchronized (this) {
+                if (saveWarned) {
+                    log.infof("The opens lost are written to %s again.", file);
+                }
+                saveWarned = false;
+                saveProblem = null;
+            }
+            return true;
         }
     }
 

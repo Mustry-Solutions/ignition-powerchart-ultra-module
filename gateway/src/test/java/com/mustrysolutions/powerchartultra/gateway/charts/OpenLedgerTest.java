@@ -11,40 +11,45 @@ import org.junit.jupiter.api.Test;
 class OpenLedgerTest {
 
     static final long NOW = ChartUsageTest.NOW;
+    /** Chart tables by the id each holds (a name never carried to one is asked of every table). */
+    static final String T = ChartOpens.TABLE_ID_KEY + "t";
+    static final String U = ChartOpens.TABLE_ID_KEY + "u";
+    static final String A = ChartOpens.TABLE_ID_KEY + "a";
+    static final String B = ChartOpens.TABLE_ID_KEY + "b";
 
     @Test
     void opensLostLongerAgoThanAnyCleanUpAsksAboutAreForgotten() {
         OpenLedger ledger = new OpenLedger(null);
-        ledger.lost("a", NOW, NOW);
-        ledger.lost("b", NOW + 1_000, NOW + 1_000);
-        assertEquals(NOW, ledger.lostSince("a", null, NOW - ChartUsage.DAY_MS));
+        ledger.lost(A, NOW, NOW);
+        ledger.lost(B, NOW + 1_000, NOW + 1_000);
+        assertEquals(NOW, ledger.lostSince(A, null, NOW - ChartUsage.DAY_MS));
         // A later loss of another table, past the time kept: the first is forgotten, its table's markers stay.
         long later = NOW + OpenLedger.KEEP_MS + 1;
-        ledger.lost("b", later, later);
-        assertNull(ledger.toKeep("a"));
-        assertEquals(0, ledger.lostSince("a", null, 0));
-        assertEquals(NOW + 1_000, ledger.toKeep("b").first(), "b lost since, kept");
-        assertEquals(NOW, ledger.lostSince("a", new ChartOpens.Lost(NOW, NOW), 0), "as its markers say");
+        ledger.lost(B, later, later);
+        assertNull(ledger.toKeep(A));
+        assertEquals(0, ledger.lostSince(A, null, 0));
+        assertEquals(NOW + 1_000, ledger.toKeep(B).first(), "b lost since, kept");
+        assertEquals(NOW, ledger.lostSince(A, new ChartOpens.Lost(NOW, NOW), 0), "as its markers say");
     }
 
     @Test
     void opensLostBeforeTheDaysKeptNeverWidenWhatIsSaidSince() {
         long day = ChartUsage.DAY_MS;
         OpenLedger ledger = new OpenLedger(null);
-        ledger.lost("t", NOW, NOW);
+        ledger.lost(T, NOW, NOW);
         // Markers of opens lost long before (both before the clean-up's days): the warning is from the new one.
         ChartOpens.Lost old = new ChartOpens.Lost(NOW - 200 * day, NOW - 150 * day);
-        assertEquals(NOW, ledger.lostSince("t", old, NOW - 90 * day));
+        assertEquals(NOW, ledger.lostSince(T, old, NOW - 90 * day));
         // One part within them: from their start, never before.
         ChartOpens.Lost across = new ChartOpens.Lost(NOW - 200 * day, NOW - 10 * day);
-        assertEquals(NOW - 90 * day, ledger.lostSince("t", across, NOW - 90 * day));
-        assertEquals(0, ledger.lostSince("u", old, NOW - 90 * day), "none lost since");
+        assertEquals(NOW - 90 * day, ledger.lostSince(T, across, NOW - 90 * day));
+        assertEquals(0, ledger.lostSince(U, old, NOW - 90 * day), "none lost since");
         // The ledger's own: a first before the days kept moves up to their start as more is lost.
         OpenLedger kept = new OpenLedger(null);
-        kept.lost("t", NOW - 95 * day, NOW - 95 * day);
-        kept.lost("t", NOW - 60 * day, NOW - 60 * day);
-        kept.lost("t", NOW, NOW);
-        assertEquals(new ChartOpens.Lost(NOW - OpenLedger.KEEP_MS, NOW), kept.toKeep("t"));
+        kept.lost(T, NOW - 95 * day, NOW - 95 * day);
+        kept.lost(T, NOW - 60 * day, NOW - 60 * day);
+        kept.lost(T, NOW, NOW);
+        assertEquals(new ChartOpens.Lost(NOW - OpenLedger.KEEP_MS, NOW), kept.toKeep(T));
     }
 
     @Test
@@ -66,16 +71,16 @@ class OpenLedgerTest {
     @Test
     void aCountWaitingIsTheListsTimeAndAnOpenOfSomeoneElseOnly() {
         OpenLedger ledger = new OpenLedger(null);
-        assertEquals(NOW, ledger.listedAt("t", NOW));
-        ledger.queued("t", "c1", "alice", NOW - 5);
-        ledger.queued("t", "c1", "bob", NOW - 3);
-        assertEquals(NOW - 5, ledger.listedAt("t", NOW));
-        assertTrue(ledger.waiting("t", "c1", "alice"), "bob's");
-        ledger.dequeued("t", "c1", "bob", NOW - 3);
-        assertFalse(ledger.waiting("t", "c1", "alice"), "only alice's own");
-        assertTrue(ledger.waiting("t", "c1", null));
-        ledger.dequeued("t", "c1", "alice", NOW - 5);
-        assertEquals(NOW, ledger.listedAt("t", NOW));
+        assertEquals(NOW, ledger.listedAt(T, NOW));
+        ledger.queued(T, "c1", "alice", NOW - 5);
+        ledger.queued(T, "c1", "bob", NOW - 3);
+        assertEquals(NOW - 5, ledger.listedAt(T, NOW));
+        assertTrue(ledger.waiting(T, "c1", "alice"), "bob's");
+        ledger.dequeued(T, "c1", "bob", NOW - 3);
+        assertFalse(ledger.waiting(T, "c1", "alice"), "only alice's own");
+        assertTrue(ledger.waiting(T, "c1", null));
+        ledger.dequeued(T, "c1", "alice", NOW - 5);
+        assertEquals(NOW, ledger.listedAt(T, NOW));
     }
 
     @Test
@@ -121,19 +126,19 @@ class OpenLedgerTest {
     @Test
     void aLossTakenBackLeavesWhatWasLostBeforeAndIsKeptWhenMoreWasLostSince() {
         OpenLedger ledger = new OpenLedger(null);
-        ledger.lost("t", NOW - 10, NOW);
-        OpenLedger.Change c = ledger.lostUnlessCounted("t", NOW, NOW);
-        assertEquals(NOW - 10, ledger.lostSince("t", null, 0));
+        ledger.lost(T, NOW - 10, NOW);
+        OpenLedger.Change c = ledger.lostUnlessCounted(T, NOW, NOW);
+        assertEquals(NOW - 10, ledger.lostSince(T, null, 0));
         ledger.takeBack(c);
-        assertEquals(new ChartOpens.Lost(NOW - 10, NOW - 10), ledger.toKeep(java.util.List.of("t")), "as before");
+        assertEquals(new ChartOpens.Lost(NOW - 10, NOW - 10), ledger.toKeep(java.util.List.of(T)), "as before");
         // One lost of a table with none before goes whole; once more was lost meanwhile, it stays.
-        OpenLedger.Change alone = ledger.lostUnlessCounted("u", NOW, NOW);
+        OpenLedger.Change alone = ledger.lostUnlessCounted(U, NOW, NOW);
         ledger.takeBack(alone);
-        assertEquals(0, ledger.lostSince("u", null, 0));
-        OpenLedger.Change kept = ledger.lostUnlessCounted("u", NOW, NOW);
-        ledger.lost("u", NOW + 5, NOW + 5);
+        assertEquals(0, ledger.lostSince(U, null, 0));
+        OpenLedger.Change kept = ledger.lostUnlessCounted(U, NOW, NOW);
+        ledger.lost(U, NOW + 5, NOW + 5);
         ledger.takeBack(kept);
-        assertEquals(NOW, ledger.lostSince("u", null, 0));
+        assertEquals(NOW, ledger.lostSince(U, null, 0));
     }
 
     @Test
@@ -144,5 +149,51 @@ class OpenLedgerTest {
         assertEquals(NOW, ledger.lostSince(java.util.List.of("db|pcu_chart_view", "renamed|pcu_chart_view"), null, 0),
             "a connection of another name to the same table");
         assertEquals(NOW, ledger.lostSince("plant|pcu_chart_view", null, 0), "kept under the name too");
+    }
+
+    @Test
+    void opensLostUnderANameNeverCarriedCountForEveryTableSoARenameBeforeTheCarryKeepsTheConfirmation() {
+        OpenLedger ledger = new OpenLedger(null);
+        // Lost under the connection's old name before its table was reached; then renamed, and reached.
+        ledger.lost("plant|pcu_chart_view", NOW, NOW);
+        assertEquals(NOW, ledger.lostSince(java.util.List.of(T, "renamed|pcu_chart_view"), null, 0),
+            "whichever table it was");
+        assertEquals(NOW, ledger.lostSince(U, null, 0), "another table too, erring safe");
+        // Carried once its table was reached under that name: only its own table asks it then.
+        ledger.carry("plant|pcu_chart_view", T);
+        assertEquals(NOW, ledger.lostSince(java.util.List.of(T, "renamed|pcu_chart_view"), null, 0));
+        assertEquals(0, ledger.lostSince(U, null, 0), "carried to another table's id");
+        // Lost again under that name after the carry: every table asks it until it is carried again.
+        ledger.lost("plant|pcu_chart_view", NOW + 5, NOW + 5);
+        assertEquals(NOW, ledger.lostSince(U, null, 0), "from its first, as kept under the name");
+    }
+
+    @Test
+    void aFileThatCannotBeWrittenIsSaidAndEveryTableAsksItsUnkeptLossesUntilItIs(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        boolean[] fail = {true};
+        OpenLedger ledger = new OpenLedger(dir.resolve("opens-lost"), (file, text) -> {
+            if (fail[0]) {
+                throw new java.io.IOException("No space left on device");
+            }
+            OpenLedger.writeFile(file, text);
+        });
+        ledger.lost(T, NOW, NOW);
+        assertEquals(0, ledger.lostSince(U, null, 0), "kept in the file: only its own table");
+        assertFalse(ledger.save());
+        assertTrue(ledger.saveProblem().contains("No space left on device"), ledger.saveProblem());
+        assertTrue(ledger.unkept());
+        assertEquals(NOW, ledger.lostSince(U, null, 0), "not kept anywhere a restart reads: every table");
+        // In its table's markers: a restart keeps it there, so only its own table asks it.
+        ledger.written(T, new ChartOpens.Lost(NOW, NOW));
+        assertFalse(ledger.unkept());
+        assertEquals(0, ledger.lostSince(U, null, 0));
+        ledger.lost(T, NOW + 5, NOW + 5);
+        assertEquals(NOW, ledger.lostSince(U, null, 0), "more lost since its markers");
+        // Written again: said no more.
+        fail[0] = false;
+        assertTrue(ledger.save());
+        assertNull(ledger.saveProblem());
+        assertEquals(0, ledger.lostSince(U, null, 0));
     }
 }

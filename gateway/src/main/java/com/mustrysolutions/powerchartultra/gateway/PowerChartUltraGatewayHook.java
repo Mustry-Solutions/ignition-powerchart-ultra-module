@@ -135,6 +135,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         usage = pool("powerchart-ultra-usage", UsageThreads.THREADS, UsageThreads.QUEUE);
         views = new ChartViews(counting, saving, new UsageThreads(usage),
             KeyedHash.fromFile(local.resolve("viewer-key")), local.resolve("opens-lost"));
+        configurations.opensProblem(views::opensLostProblem);
         Services services = new Services(context, configurations, requests, scheduler,
             reads, workQueues, lookups, queryThreads, views);
         componentRegistry = perspective.getComponentRegistry();

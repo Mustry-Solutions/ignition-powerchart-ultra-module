@@ -127,8 +127,16 @@ public final class ChartService {
         void check() throws ChartException;
     }
 
-    /** Changes to a chart; null leaves a field as it is. */
-    public record Patch(String title, List<String> tags, Visibility visibility, List<String> shareRoles, String state) {}
+    /**
+     * Changes to a chart; null leaves a field as it is. {@code tagsFromFolder}: the tags are an older
+     * browser's folder, which only gives a chart without tags its tag, never replaces those it has.
+     */
+    public record Patch(String title, List<String> tags, Visibility visibility, List<String> shareRoles, String state,
+            boolean tagsFromFolder) {
+        public Patch(String title, List<String> tags, Visibility visibility, List<String> shareRoles, String state) {
+            this(title, tags, visibility, shareRoles, state, false);
+        }
+    }
 
     private final ChartStore store;
     private final ChartPermissions permissions;
@@ -371,8 +379,10 @@ public final class ChartService {
         if (v == Visibility.ROLES && roles.isEmpty()) {
             throw new ChartException(Code.INVALID, "Pick at least one role to share with.");
         }
-        List<String> tags = patch.tags() == null ? current.tags()
-            : ChartTags.clean(patch.tags(), first.permissions().tags(), current.tags());
+        // (An older browser's folder never replaces the tags a chart has: it only gives one without tags its tag.)
+        List<String> asked = patch.tagsFromFolder() && !current.tags().isEmpty() ? null : patch.tags();
+        List<String> tags = asked == null ? current.tags()
+            : ChartTags.clean(asked, first.permissions().tags(), current.tags());
         ChartRecord next = new ChartRecord(current.id(), current.ownerSource(), current.ownerUser(),
             current.ownerName(),
             patch.title() == null ? current.title() : cleanTitle(patch.title()),
@@ -384,7 +394,7 @@ public final class ChartService {
             if (!store.update(next, current.revision(), () -> {
                 Rights n = sameUser(guard.now(), user);
                 mayUpdate(n, current, v, sharing);
-                if (patch.tags() != null) {
+                if (asked != null) {
                     ChartTags.clean(next.tags(), n.permissions().tags(), current.tags());
                 }
             }, () -> made.accept(next))) {
@@ -758,14 +768,25 @@ public final class ChartService {
         String problem = null;
         long since = 0;
         long until = clock.getAsLong() + ChartList.USAGE_BUDGET_MS;
+        // (As a list's counts: the budget, and the request's deadline and grant, asked when the task starts,
+        // before its connection is taken, and before each statement; never once this thread stopped waiting,
+        // so a task that waited past them does nothing.)
+        java.util.concurrent.atomic.AtomicBoolean given = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartStore.Check step = () -> {
+            if (given.get() || clock.getAsLong() >= until) {
+                throw new ChartException(Code.TIMEOUT, ChartList.OVER_BUDGET);
+            }
+            scan.check();
+        };
+        java.util.function.IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
         try {
             java.util.concurrent.Future<Weekly> read = usage.submit(store.opens().countingLane(),
                 Math.max(0, until - clock.getAsLong()), () -> {
-                    // (The scan asked once the connection is taken, right before the statement.)
-                    ChartUsage.Report r = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, scan::check);
+                    step.run();
+                    ChartUsage.Report r = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, step);
                     long s;
                     try {
-                        s = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
+                        s = store.opens().countingSince(step, step, left);
                     } catch (ChartException e) {
                         if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                             throw e;
@@ -792,12 +813,17 @@ public final class ChartService {
         } catch (java.util.concurrent.RejectedExecutionException e) {
             problem = ChartList.COUNTS_BUSY;
         } catch (ChartException e) {
-            if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
+            if (ChartList.OVER_BUDGET.equals(e.getMessage())) {
+                problem = ChartList.OVER_BUDGET;
+            } else if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;
+            } else {
+                problem = e.getMessage();
             }
-            problem = e.getMessage();
         } catch (Exception e) {
             problem = storage("read how often the chart was opened", e).getMessage();
+        } finally {
+            given.set(true);
         }
         scan.check();
         Opened o = open(user, own);

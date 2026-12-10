@@ -106,6 +106,29 @@ class ChartTagsTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void anOlderBrowsersFolderGivesAChartWithoutTagsItsTagAndNeverReplacesTheTagsItHas(TestDb db) throws Exception {
+        ChartService s = ChartServiceTest.open(db);
+        ChartRecord tagged = s.create(Charts.as(s, ALICE), "Tagged", List.of("Quality", "Line 1"), Visibility.PRIVATE,
+            List.of(), "{}");
+        // A rename from a browser from before tags, which still sends the chart's folder as it knew it.
+        JsonObject patch = json("{\"title\": \"Renamed\", \"folder\": \"Energy\"}");
+        Charts.update(s, ALICE, tagged.id(), new ChartService.Patch(com.mustrysolutions.powerchartultra.gateway.Json.str(patch, "title"),
+            SavedChartRequests.tagsOf(patch), null, null, null, true));
+        ChartRecord kept = s.open(ALICE, tagged.id()).chart();
+        assertEquals("Renamed", kept.title());
+        assertEquals(List.of("Quality", "Line 1"), kept.tags(), "its tags kept");
+        // A chart without tags takes the folder as its tag.
+        ChartRecord bare = s.create(Charts.as(s, ALICE), "Bare", List.of(), Visibility.PRIVATE, List.of(), "{}");
+        Charts.update(s, ALICE, bare.id(), new ChartService.Patch(null, SavedChartRequests.tagsOf(patch), null, null,
+            null, true));
+        assertEquals(List.of("Energy"), s.open(ALICE, bare.id()).chart().tags());
+        // A list of tags from a browser of now replaces them as before.
+        Charts.update(s, ALICE, tagged.id(), new ChartService.Patch(null, List.of("Other"), null, null, null, false));
+        assertEquals(List.of("Other"), s.open(ALICE, tagged.id()).chart().tags());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void whenUsersMayNotMakeTagsTheGatewayKeepsChartsToTheConfigurationsOwn(TestDb db) throws Exception {
         ChartService s = ChartServiceTest.service(db, new ChartPermissions("Administrator", List.of(), List.of(), List.of(),
             OFFERED));
