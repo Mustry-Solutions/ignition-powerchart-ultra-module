@@ -40,15 +40,21 @@ All notable changes to PowerChart Ultra. The format follows
   (`opensLostSince`), the list warns, and a delete from it is confirmed once more (`confirmed`). A
   delete from it names the time the list was read (`listedAt`) and is refused, best effort, when
   someone else opened the chart since (the admin's own opens do not count), or as `unconfirmed`
-  when opens since were lost and it was not confirmed; the list is then read again.
+  when opens since were lost and it was not confirmed; the list is then read again. Once on, it
+  stays on until the user turns it off, counting is too young or the admin role is gone, also when a
+  list could not read its counts this time.
 - **Recently deleted.** The Charts tab lists the charts deleted in the last 30 days (a user's own,
   every one for the admin role), also under the clean-up list, its count on its heading, 500 at a
-  time with **Show more** (`charts.deleted {after}`, `more`). Each row says who deleted it ("you",
-  the user name to an admin, else "an admin") and has **Restore**, which brings back the deletion it
-  shows whole, stars included, as a new revision saved by the one who restored it
-  (`charts.restore {id, deletedAt, revision}`, refused as a conflict when the chart was deleted again
-  or changed since). A delete keeps the chart's row and every star, and its toast has **Undo**
-  (`charts.delete` answers with the `revision` and `deletedAt` of the deletion).
+  time with **Show more** (`charts.deleted {after}`, `more`; a list read again keeps as many as it
+  showed). Each row says who deleted it ("you" by identity provider and user name, kept in the new
+  column `deleted_by_key`; the user name to an admin, else "an admin") and has **Restore**, which
+  brings back the deletion it shows whole, stars included, as a new revision saved by the one who
+  restored it (`charts.restore {id, deletedAt, revision}`, refused as a conflict when the chart was
+  deleted again or changed since, or once its 30 days ended before the write). The chart table gets
+  the index `<prefix>chart_deleted` on `(deleted_at)`. A delete keeps the chart's row and every star,
+  and its toast has **Undo** (`charts.delete` answers with the `revision` and `deletedAt` of the
+  deletion), also when another chart was opened before the answer: Undo restores, and opens the chart
+  again only while the unchanged copy is still on screen.
 
 ### Changed
 

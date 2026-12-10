@@ -76,19 +76,23 @@ confirmed once more. Opening a chart, your own opens too, takes it off the list 
 read again. A delete from the list is checked as far as the gateway can tell, with **Recently
 deleted** as the way back: when someone else opened the chart after the list was read, it is not
 deleted ("This chart was opened since the list was read") and the list is read again; your own opens
-to look at it first do not count. **Recently deleted** stays under the list. **Clear filters**
-leaves the list. Owners delete their own charts from the list the same way.
+to look at it first do not count. **Recently deleted** stays under the list. Once on, the list
+stays on until you turn it off with its chip or **Clear filters**, also when the Charts tab could not
+read the opens this time; it goes only when counting is too young or you lose the admin role. Owners delete their own charts from the list the same way.
 
 ## Restore a deleted chart
 
-The toast that says a chart was deleted has **Undo**: it restores the chart at once (and opens it
-again when it was the one on screen).
+The toast that says a chart was deleted has **Undo**, also when you opened another chart before the
+delete was answered. Undo restores the chart. It opens the chart again only when it was the one on
+screen and the unsaved copy left on screen is unchanged; otherwise it says to open it from the Charts
+tab. On a read-only view it is not offered, and is refused if the view turned read-only since.
 
 **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30 days
 (your own; the admin role sees everyone's), the last deleted first; its heading says how many while
-it is closed. It shows 500 at a time, and **Show more** reads the next 500. Each row says when the
-chart was deleted and by whom: "you" for your own delete, the user name to the admin role, and "an
-admin" to anyone else. **Restore** brings a chart back as it was saved, with its tags, sharing and
+it is closed ("Reading…" while it is read). It shows 500 at a time, and **Show more** reads the next
+500; when the list is read again it keeps as many as it showed. Each row says when the chart was
+deleted and by whom: "you" for your own delete (by the same identity provider and user name), the user
+name to the admin role, and "an admin" to anyone else. **Restore** brings a chart back as it was saved, with its tags, sharing and
 stars, under its old link, if it was not deleted again or changed since the list was read. A restore
 counts as a save, so the chart stays off the clean-up list for 90 days. Owners restore while they
 may save charts; the admin role restores any. After 30 days a deleted chart is no longer offered.
