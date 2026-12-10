@@ -161,6 +161,12 @@ test('opens are counted and shown per week', async ({ browser }) => {
     await expect(bars.last()).toHaveAttribute('aria-label', /^This week: [1-9]\d* opens? by /);
     await bars.last().focus();
     await expect(dialog.getByTestId('pcu-usage-week')).toHaveText(/^This week: [1-9]/);
+    // One tab stop for all the weeks: the arrow keys move between them.
+    await expect(dialog.locator('[data-testid=pcu-usage-week-bar][tabindex="0"]')).toHaveCount(1);
+    await alice.page.keyboard.press('ArrowLeft');
+    await expect(dialog.getByTestId('pcu-usage-week')).toHaveText(/^Week of /);
+    await expect(bars.nth(24)).toBeFocused();
+    await expect(dialog.locator('[data-testid=pcu-usage-week-bar][tabindex="0"]')).toHaveCount(1);
     // Counts only: a person is a keyed code, and the dialog says since when it counts.
     await expect(dialog.getByTestId('pcu-usage-note')).toContainText('A person is kept as a keyed code');
     await expect(dialog.getByTestId('pcu-usage-since')).toContainText('Opens are counted since');
@@ -218,6 +224,42 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     for (const s of [carol, bob, admin]) await s.context.close();
 });
 
+test('a row\'s tag filters the list; a deleted chart is restored whole from Recently deleted', async ({ browser }) => {
+    const title = unique('E2E restore');
+    const tag = unique('Restorable');
+    const alice = await sessionAs(browser, 'alice');
+    const id = await saveAs(alice.page, title, [tag]);
+    await listed(alice.page, title, id);
+    // A row's tag picks that tag in the filter.
+    await alice.page.getByLabel('Filter saved charts').fill('');
+    await rowOf(alice.page, id).first().getByTestId('pcu-chart-tag').click();
+    await expect(alice.page.locator(`[data-testid=pcu-tag-filter-chip][data-tag="${tag}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(alice.page.getByTestId('pcu-charts-mine').getByTestId('pcu-chart-row')).toHaveCount(1);
+    await alice.page.getByTestId('pcu-tag-filter-clear').click();
+    await alice.page.getByLabel('Filter saved charts').fill(title);
+    // Deleted (the chart on screen, from its row), the confirmation naming where to restore it.
+    await (await binOf(alice.page, id)).click();
+    await expect(alice.page.getByTestId('pcu-confirm')).toContainText('Recently deleted');
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(rowOf(alice.page, id)).toHaveCount(0, { timeout: 30_000 });
+    // Restored from Recently deleted.
+    await alice.page.getByTestId('pcu-deleted-toggle').click();
+    await expect(alice.page.getByTestId('pcu-deleted-toggle')).toHaveAttribute('aria-expanded', 'true');
+    const row = alice.page.locator(`[data-testid=pcu-deleted-row][data-id="${id}"]`);
+    await expect(row).toContainText(title, { timeout: 30_000 });
+    await expect(row.getByTestId('pcu-deleted-facts')).toContainText('Deleted ');
+    await row.getByTestId('pcu-deleted-restore').click();
+    await expect(alice.page.getByTestId('pcu-toast')).toContainText('was restored');
+    await expect(row).toHaveCount(0);
+    await expect(rowOf(alice.page, id).first()).toBeVisible({ timeout: 30_000 });
+    await expect(rowOf(alice.page, id).first().getByTestId('pcu-chart-tags')).toContainText(tag);
+    // Whole: it opens by its link, for others too.
+    const bob = await sessionAs(browser, 'bob', `/trends/${id}`);
+    await expect(bob.page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    expect(sql(`SELECT COUNT(*) FROM pcu_chart WHERE chart_id = '${id}' AND deleted_at = 0 AND chart_state IS NOT NULL`)).toBe('1');
+    for (const s of [alice, bob]) await s.context.close();
+});
+
 test('a chart opened after the clean-up list was read is not deleted from it, and the list is read again', async ({ browser }) => {
     const title = unique('E2E opened since');
     const carol = await sessionAs(browser, 'carol');
@@ -237,7 +279,7 @@ test('a chart opened after the clean-up list was read is not deleted from it, an
     await expect(bob.page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
     await (await binOf(admin.page, id)).click();
     await admin.page.getByTestId('pcu-dialog-ok').click();
-    await expect(admin.page.getByTestId('pcu-confirm').getByRole('alert')).toContainText('Opened since the list was read');
+    await expect(admin.page.getByTestId('pcu-confirm').getByRole('alert')).toContainText('opened since the list was read');
     await admin.page.keyboard.press('Escape');
     // Read again, the list no longer has it, and the chart is still there.
     await expect(rowOf(admin.page, id)).toHaveCount(0, { timeout: 30_000 });
