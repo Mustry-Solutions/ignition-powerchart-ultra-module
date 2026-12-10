@@ -508,16 +508,19 @@ database at a time (a database as its connection's URL, catalog and schema name 
 store checks its tables) and the databases in turn, each database with a queue of 250 (1,000 over the
 gateway): a chart database that is slow or hangs holds one counting thread at most and loses only the
 opens of its own tables, and the other databases keep counting. What the gateway knows of a table's
-opens beyond its rows (the opens lost, its last removal) is kept by the chart table (its database
-connection and prefix), never by the configuration that owns it, so a configuration that takes the
-table over keeps the warning and the confirmation, and two tables of one name in two databases are
-kept apart. The viewer key and that file are
+opens beyond its rows (the opens lost, the counts waiting, its last removal, the minute an open is
+counted once in) is kept by where the chart table is: its database (the connection's URL, catalog and
+schema) and its name, prefix and all. So a configuration that takes the table over, or a connection
+renamed or made again to the same database, keeps the warning and the confirmation, and two tables
+of one name in two databases are kept apart. Until the gateway has reached the table (it does so on
+the store's first use), it keeps them by the connection's name and table, and once it has, under both:
+that errs on the side of a warning. The viewer key and that file are
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
 counted as another viewer, and it knows only the opens it lost itself and those the table's rows
 hold. Each list reads its open counts on two threads of the module's own, at most one read of a
-chart table at a time: another list of that table waits its turn within the list's 5 s for counts,
-so a slow chart database leaves another configuration's counts alone and two lists of one table
-both get theirs. The
+database at a time (the database as the counting names it): another list of any chart table there
+waits its turn within the list's 5 s for counts, so a slow chart database holds one of these threads
+at most, leaves the other databases' counts alone, and two lists of one database both get theirs. The
 table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
 `<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
 with plain SQL in the same setup as the table, while it is new and empty. A table that exists
@@ -622,7 +625,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 - A chart carries up to 10 tags, set in the Save, Save a copy and Rename dialogs: type a tag
   and press Enter or a comma, or pick a suggestion (the configuration's Chart Tags first, then
   the tags in use); Backspace takes the last one off. When the configuration does not let users
-  create tags (**Users May Create Tags** off), only its own can be picked, and the dialog says so.
+  create tags (**Users May Create Tags** off), only its own can be picked, and the dialog says so;
+  Enter then picks the suggestion that is the tag typed (ignoring case and white space), else the
+  first.
   A typed tag the rules refuse stops the save, and the dialog says why. **Save a copy** starts
   with the chart's tags and says which it left out (those the configuration no longer allows).
 - **Group** the list by **Person** (the default: Favourites, then **My charts**, then under
@@ -651,8 +656,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   chart that stays on screen into another day (UTC), such as a display left open, counts as opened
   once on each such day, so it is never a chart nobody opens (the browser takes the day as counted
   once the gateway answered, and asks again after 10 s, then up to a minute, when it did not). The
-  same person opening the same chart again within a minute of the same UTC day counts once; the first
-  open of a new day always counts. All anonymous sessions
+  same person opening the same chart again within a minute of the same UTC day counts once (a chart of
+  the same id in another configuration's table is another chart); the first open of a new day always
+  counts. All anonymous sessions
   together count as one person, but each session's minute is its own: two anonymous sessions
   opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
   queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
@@ -677,8 +683,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   is opened before they came; it stays shown, and is read again, when the list of charts fails. It
   reads 500 at a time, with **Show more** for the next 500; a list read
   again (after a delete, a restore or the refresh button) reads as many as it shows when it is
-  answered, so a page **Show more** added meanwhile stays; of the two on their way together, the one
-  asked later wins. Each row says
+  answered, so a page **Show more** added meanwhile stays; **Show more** asked while the list is read
+  again waits for it, then reads on after the row it ends with, so a row that moved meanwhile is
+  neither skipped nor shown twice. A restore forgets who deleted the chart. Each row says
   when it was deleted and by whom: "you" for your own delete (the same identity provider and user
   name), the user name to the admin role, "an admin" to anyone else; to the owner of a chart deleted
   before who deleted it was kept, "you or an admin". **Restore**
@@ -701,7 +708,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   made before then. It cannot be turned on, with why, when the opens cannot be read; once on, it
   stays on (and its chip can turn it off) until the user turns it off, counting is too young or the
   role is gone, whatever a list says of its counts; a change of the configuration taken in place, or
-  the side panel closed, puts it away too. A chart deleted from it, from whichever list,
+  the side panel closed, puts it away too. A chart deleted from it, from whichever list, or with the
+  chart menu's **Delete** while the clean-up list shown lists it,
   carries the time the clean-up list was read for and its confirmation. When the gateway
   lost opens since that day (see above; also before a restart), a warning above the list says since
   when, and a delete from it asks to be confirmed once more: a chart listed may have been opened.
@@ -710,7 +718,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   refused when someone else opened the chart after the list was read (counted, or waiting to be
   counted: "This chart was opened since the list was read"; the admin's own opens, to look at it
   first, do not count), and when opens since the list was read were lost it asks to be confirmed
-  once more; the list is then read again. The gateway refuses the list too while opens have been
+  once more. It is refused too when the opens the list was built from are gone ("Opens are counted
+  afresh since the list was read": the opens table was wiped or made again since, so it counts from
+  later than the list allowed); the list is then read again. The gateway refuses the list too while opens have been
   counted for less than 30 days, and says from when it can be read.
 
 ### Favourites

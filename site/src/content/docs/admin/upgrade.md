@@ -28,6 +28,41 @@ Read the **Upgrade notes** at the top of each version in the [changelog](/projec
 - **The licence.** The module's EULA text does not change between versions, so Ignition does not ask
   for it again.
 
+## Upgrading to the version with tags and open counts
+
+The first version with chart tags, open counts and **Recently deleted** changes each configuration's
+chart tables the first time the configuration is used after the restart (or at Test Connection):
+
+- **The chart table** (`<prefix>chart`) gets two columns: `tags` (a chart's tags; a chart saved
+  before shows its folder as its one tag) and `deleted_by_key` (who deleted a chart, for Recently
+  deleted). It also gets the index `<prefix>chart_del` on `(deleted_at)`, except on SQLite, where the
+  log says once that it is missing.
+- **A new table** `<prefix>chart_view` counts the opens of saved charts, with the indexes
+  `<prefix>view_day` and `<prefix>view_days` (not on SQLite). It starts counting when it is made, so
+  the clean-up list of charts nobody opens is offered 30 days later.
+- **Two files** under `data/config/local/com.mustrysolutions.powerchartultra/` on the gateway:
+  `viewer-key`, the key that turns a person into a keyed code in the opens table, and `opens-lost`,
+  the opens that could not be counted. Neither is in the chart database. Back them up with the
+  gateway's data folder; without `viewer-key` the people are counted afresh, the opens stay. On a
+  redundant pair each gateway has its own.
+
+Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
+
+## The rights the database account needs
+
+The account of the configuration's database connection needs, on its tables:
+
+- `SELECT`, `INSERT`, `UPDATE` and `DELETE` (old opens are deleted once a day after 400 days);
+- `CREATE TABLE` while a table is missing (the chart, owner, favourite and opens tables);
+- `ALTER TABLE` while a column is missing (after an upgrade);
+- `CREATE INDEX` while an index is missing.
+
+Without the last three the charts keep working where they can: a missing favourites or opens table
+leaves favourites or open counts unavailable with why, a missing index is logged and the list works
+without it, and a column that cannot be added stops the configuration with the database's reason on
+the gateway page. Grant the right, or make the table, column or index yourself, then use Test
+Connection.
+
 ## Configurations in Git
 
 Configurations live under

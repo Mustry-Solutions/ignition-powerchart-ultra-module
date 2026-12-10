@@ -71,6 +71,16 @@ tags). Name a root under `[System]` to trend those.
 - A failure is answered with a plain message and a reference; its details are in the gateway log, not
   sent to the browser.
 
+## Open counts
+
+The opens of saved charts are counted per chart, day and viewer in `<prefix>chart_view`. A viewer is
+kept as a keyed code (HMAC-SHA-256 of the identity provider and user name), never the name; all
+anonymous sessions together are one viewer. The key is made at random on the gateway and kept in
+`data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, readable by the gateway's own user
+only, never in the chart database: without the file, the codes in the table cannot be matched to
+names. The key is one gateway's own, so a redundant pair's backup counts a person as another viewer
+after a failover. The lists and a chart's opens per week show counts only, never who.
+
 ## Chart tables
 
 Each configuration has tables of its own. A table prefix another configuration uses on the same

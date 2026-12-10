@@ -8,7 +8,8 @@ description: Save charts with tags, find them by person or tag, see how often th
 Click **Save** in the title bar. Give the chart a **Title**, optional **Tags** (type one and press
 Enter or a comma, or pick a suggestion; the configuration's tags come first), and pick **Who can open
 it** (see [Sharing and links](/guide/sharing/)). A chart has up to 10 tags. When the configuration
-offers only its own tags, the dialog says so and suggests those. A tag the configuration does not
+offers only its own tags, the dialog says so and suggests those, and Enter picks the one you typed (else
+the first suggestion). A tag the configuration does not
 allow keeps the chart from being saved, and the dialog says why. **Save a copy** starts with the
 chart's tags and says which it left out.
 
@@ -78,7 +79,10 @@ confirmed once more. Opening a chart, your own opens too, takes it off the list 
 read again. A delete from the list is checked as far as the gateway can tell, with **Recently
 deleted** as the way back: when someone else opened the chart after the list was read, it is not
 deleted ("This chart was opened since the list was read") and the list is read again; your own opens
-to look at it first do not count. **Recently deleted** stays under the list. Once on, the list
+to look at it first do not count. When the opens the list was built from are gone (the opens table
+was wiped or made again since), a delete says "Opens are counted afresh since the list was read":
+read the list again. ⋯ > **Delete** of a chart the list shows is checked the same way. **Recently
+deleted** stays under the list. Once on, the list
 stays on until you turn it off with its chip or **Clear filters**, also when the Charts tab could not
 read the opens this time; it goes when counting is too young or you lose the admin role, and when the
 configuration changes or the side panel closes. Owners delete their own charts from the list the same way.
@@ -95,7 +99,8 @@ do that: open the restored chart from the list. On a read-only view it is not of
 **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30 days
 (your own; the admin role sees everyone's), the last deleted first; its heading says how many while
 it is closed ("Reading…" while it is read), and it stays there when the list of charts cannot be read. It shows 500 at a time, and **Show more** reads the next
-500; when the list is read again it keeps as many as it shows then, a page you just added included. Each row says when the chart was
+500; when the list is read again it keeps as many as it shows then, a page you just added included,
+and **Show more** clicked while it is read again waits for it, so no row is skipped or shown twice. Each row says when the chart was
 deleted and by whom: "you" for your own delete (by the same identity provider and user name), the user
 name to the admin role, and "an admin" to anyone else ("you or an admin" for your own chart deleted
 before who deleted it was kept). **Restore** brings a chart back as it was saved, with its tags, sharing and
