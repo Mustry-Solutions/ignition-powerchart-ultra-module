@@ -83,10 +83,15 @@ public final class ChartUsage {
         return weekOf(dayOf(now)) - (WEEKS - 1);
     }
 
+    /** The last week {@code charts.usage} answers with: the week of {@code now}. */
+    public static long lastWeek(long now) {
+        return weekOf(dayOf(now));
+    }
+
     /** The weeks from {@code first} to the week of {@code now}, each with its counts or none. */
     public static List<Week> weeks(Map<Long, Counts> byWeek, long now) {
         List<Week> out = new ArrayList<>();
-        long last = weekOf(dayOf(now));
+        long last = lastWeek(now);
         for (long w = firstWeek(now); w <= last; w++) {
             Counts c = byWeek.getOrDefault(w, Counts.NONE);
             out.add(new Week(weekStart(w), c.opens(), c.viewers()));

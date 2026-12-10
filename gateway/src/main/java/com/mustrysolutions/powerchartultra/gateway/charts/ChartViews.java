@@ -229,6 +229,9 @@ public final class ChartViews {
         }
     }
 
+    /** Run in a database's turn before each job, inside its failure handling (tests: a failure injected). */
+    volatile Runnable beforeJob;
+
     /** {@code database}'s turn on the counting threads; refused (shut down), its counts waiting are lost. */
     private void turn(String database) {
         try {
@@ -261,10 +264,24 @@ public final class ChartViews {
             }
             Error error = null;
             try {
+                Runnable hook = beforeJob;
+                if (hook != null) {
+                    hook.run();
+                }
                 next.run();
             } catch (Error e) {
                 // (Thrown on once the database's turn is settled, so its other counts are not left waiting.)
                 error = e;
+            } catch (RuntimeException e) {
+                // (A failure of its bookkeeping, not of its statement, which a count handles itself: the turn
+                // is handed on all the same, and the job dropped, a count taken as lost, erring safe.)
+                log.warnf("A turn of the opens counted in a chart database failed; its job is dropped: %s", e.toString());
+                try {
+                    next.drop();
+                } catch (RuntimeException x) {
+                    log.debugf("Dropping it failed too: %s", x.toString());
+                }
+                saveSoon();
             }
             synchronized (lanes) {
                 ArrayDeque<Job> lane = lanes.get(database);
@@ -742,7 +759,26 @@ public final class ChartViews {
      * markers yet, and meanwhile every clean-up delete asks to be confirmed.
      */
     public String opensLostProblem() {
-        return ledger.saveProblem();
+        String load = ledger.loadProblem();
+        String save = ledger.saveProblem();
+        return load == null ? save : save == null ? load : load + " " + save;
+    }
+
+    /**
+     * Whether opens lost may be unknown to every clean-up ({@link OpenLedger#lossesUnknown}): a clean-up
+     * delete then asks to be confirmed whatever time its list was read for.
+     */
+    boolean lossesUnknown() {
+        return ledger.lossesUnknown();
+    }
+
+    /**
+     * The chart tables of the configurations that run now, by their connection's name and table
+     * ({@link ChartService#usageTable}), as {@code names} gives them: opens lost under such a name belong to
+     * that table alone, those under a name none runs with to every table ({@link OpenLedger#lostSince}).
+     */
+    public void namesInUse(java.util.function.Supplier<Set<String>> names) {
+        ledger.namesInUse(names);
     }
 
     private void dropWaiting() {

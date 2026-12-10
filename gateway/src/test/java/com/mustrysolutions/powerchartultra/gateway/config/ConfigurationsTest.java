@@ -138,6 +138,18 @@ class ConfigurationsTest {
             + "schema public. Saved charts work (2 saved charts).", r.message());
     }
 
+    @Test
+    void anOpensTableThatCannotBeCreatedFaultsTheStatusAsFavouritesDo() {
+        Configurations.TestResult r = Configurations.tablesResult(2, null,
+            "the table pcu_chart_view could not be created: permission denied for schema public");
+        assertFalse(r.ok());
+        assertEquals("Open counts are unavailable: the table pcu_chart_view could not be created: permission denied "
+            + "for schema public. Saved charts work (2 saved charts).", r.message());
+        Configurations.TestResult both = Configurations.tablesResult(1, "no favourites.", "no opens");
+        assertEquals("Favourites are unavailable: no favourites. Open counts are unavailable: no opens. "
+            + "Saved charts work (1 saved chart).", both.message());
+    }
+
     private static ChartConfiguration on(String connection, String prefix) {
         return new ChartConfiguration(connection, prefix, "", List.of(), List.of(), List.of(), List.of(), 5, 5, "", 5000, null);
     }

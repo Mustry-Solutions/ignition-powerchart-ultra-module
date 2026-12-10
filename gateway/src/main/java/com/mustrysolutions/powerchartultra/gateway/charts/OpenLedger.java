@@ -64,6 +64,23 @@ final class OpenLedger {
     private long savedAt;
     /** Why the file could not be written the last time (null: it was, or nothing asked it yet). */
     private volatile String saveProblem;
+    /**
+     * Why the file there at the start could not be read whole (null: it was, or there was none): opens lost
+     * before the start may then be unknown ({@link #lossesUnknown}) until the file is written again or
+     * {@link #KEEP_MS} after the start.
+     */
+    private volatile String loadProblem;
+    /** When {@link #loadProblem} was found (epoch ms). */
+    private volatile long loadFailedAt;
+    /** The time now (tests hold it). */
+    volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
+    /**
+     * The names (a chart table by its connection's name and table, {@link ChartViews#keyOf}) of the
+     * configurations that run now: opens lost under one of them that was never carried belong to that
+     * configuration's table; under any other name, to a table no running configuration names any more
+     * (its connection renamed), so every table asks them.
+     */
+    private volatile java.util.function.Supplier<Set<String>> namesInUse = Set::of;
     /** Whether a failed write was logged at warn since the last one that went through. */
     private boolean saveWarned;
     /**
@@ -152,11 +169,19 @@ final class OpenLedger {
         if (!l.equals(written.get(table))) {
             written.remove(table);
         }
+        changes++;
         // (Lost under a name after it was carried: carried again by the next ask of its table.)
         carried.remove(table);
     }
 
     private boolean overLogged;
+
+    /** Whether opens were lost since the file was last written (none without a file: tests). */
+    private boolean unsaved() {
+        return file != null && changes != savedChanges;
+    }
+    /** Losses recorded ({@link #lost}), and how many of them the file held when it was last written. */
+    private long changes, savedChanges;
 
     /** What {@link #lostUnlessCounted} changed of one table's opens lost, to take back ({@link #takeBack}). */
     record Change(String table, ChartOpens.Lost before, ChartOpens.Lost after, ChartOpens.Lost writtenBefore) {
@@ -253,30 +278,63 @@ final class OpenLedger {
      * {@code since} on only ({@link ChartOpens.Lost#within}), so opens lost before it, here or in the
      * markers, never move the answer earlier than the first lost at or after it allows. Erring safe, those
      * of any table that may belong to this one count too: kept under a connection's name never carried to
-     * a table's own id (a connection renamed before its table was reached, {@link #carry}), and, while the
-     * file could not be written, those its table's markers do not hold yet either ({@link #unkept}), which a
-     * restart would forget.
+     * a table's own id (a connection renamed before its table was reached, {@link #carry}) unless that name
+     * is a running configuration's ({@link #namesInUse}: then its own table asks for them), and, while the
+     * file does not hold them (it could not be written, or not yet), those its table's markers do not hold
+     * yet either ({@link #unkept}), which a restart would forget. While some are held only here, or the file
+     * there at the start could not be read ({@link #lossesUnknown}), the answer is never 0.
      */
     synchronized long lostSince(List<String> tables, ChartOpens.Lost marked, long since) {
         ChartOpens.Lost l = marked == null ? null : marked.within(since);
-        boolean unkept = saveProblem != null;
+        boolean unkept = saveProblem != null || unsaved();
+        Set<String> inUse = namesInUse();
         for (Map.Entry<String, ChartOpens.Lost> e : lost.entrySet()) {
             String t = e.getKey();
             boolean asked = tables.contains(t)
-                || (!t.startsWith(ChartOpens.TABLE_ID_KEY) && !carried.contains(t))
+                || (!t.startsWith(ChartOpens.TABLE_ID_KEY) && !carried.contains(t) && !inUse.contains(t))
                 || (unkept && !e.getValue().equals(written.get(t)));
             ChartOpens.Lost in = asked ? e.getValue().within(since) : null;
             l = l == null ? in : l.with(in);
         }
+        if (l == null && lossesUnknown()) {
+            // (Opens lost that no file or table holds, or a file that could not be read: when is unknown.)
+            return Math.max(1, since);
+        }
         return l == null ? 0 : l.first();
     }
 
+    /** The names of the configurations that run now ({@link #namesInUse}), given by {@code names}. */
+    void namesInUse(java.util.function.Supplier<Set<String>> names) {
+        this.namesInUse = names == null ? Set::of : names;
+    }
+
+    private Set<String> namesInUse() {
+        try {
+            Set<String> names = namesInUse.get();
+            return names == null ? Set.of() : names;
+        } catch (RuntimeException e) {
+            // (Not known now: every such name asked of every table, erring safe.)
+            return Set.of();
+        }
+    }
+
     /**
-     * Whether opens lost are held only here: the file could not be written, and some are not in their
-     * table's markers yet, so a restart now would forget them.
+     * Whether opens lost may be unknown to every clean-up: some are held only here, neither in the file nor
+     * in their table's markers ({@link #unkept}), or the file there at the start could not be read whole,
+     * until it is written again or {@link #KEEP_MS} after the start. A clean-up delete then asks to be
+     * confirmed, whatever time its list was read for.
+     */
+    boolean lossesUnknown() {
+        String load = loadProblem;
+        return unkept() || load != null && clock.getAsLong() < loadFailedAt + KEEP_MS;
+    }
+
+    /**
+     * Whether opens lost are held only here: the file could not be written, or not yet since they were
+     * lost, and some are not in their table's markers yet, so a restart now would forget them.
      */
     synchronized boolean unkept() {
-        return saveProblem != null && lost.entrySet().stream().anyMatch(e -> !e.getValue().equals(written.get(e.getKey())));
+        return (saveProblem != null || unsaved()) && lost.entrySet().stream().anyMatch(e -> !e.getValue().equals(written.get(e.getKey())));
     }
 
     /**
@@ -285,6 +343,12 @@ final class OpenLedger {
      */
     String saveProblem() {
         return saveProblem;
+    }
+
+    /** Why the file there at the start could not be read whole (null: it was, or it was written since). */
+    String loadProblem() {
+        String load = loadProblem;
+        return load != null && clock.getAsLong() < loadFailedAt + KEEP_MS ? load : null;
     }
 
     /** Forgets the opens lost longer than {@link #KEEP_MS} before {@code now}. */
@@ -305,9 +369,12 @@ final class OpenLedger {
     boolean save() {
         synchronized (writing) {
             StringBuilder text = new StringBuilder();
+            long taken;
             synchronized (this) {
                 savedAt = System.currentTimeMillis();
+                taken = changes;
                 if (file == null) {
+                    savedChanges = taken;
                     return true;
                 }
                 lost.forEach((t, l) -> text.append(l.first()).append(' ').append(l.last()).append(' ')
@@ -334,6 +401,9 @@ final class OpenLedger {
                 }
                 saveWarned = false;
                 saveProblem = null;
+                savedChanges = Math.max(savedChanges, taken);
+                // (Written again whole: what could not be read of it before is no longer there to read.)
+                loadProblem = null;
             }
             return true;
         }
@@ -423,27 +493,48 @@ final class OpenLedger {
             case OWNER_ONLY -> {
             }
         }
+        int unread = 0;
         try {
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-                String[] parts = line.split(" ", 3);
-                if (parts.length < 3) {
+                if (line.isBlank()) {
                     continue;
                 }
+                String[] parts = line.split(" ", 3);
                 try {
+                    if (parts.length < 3) {
+                        throw new IllegalArgumentException("too few fields");
+                    }
                     ChartOpens.Lost l = new ChartOpens.Lost(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
-                    if (l.first() > 0 && l.last() >= l.first()) {
-                        String table = URLDecoder.decode(parts[2], StandardCharsets.UTF_8);
-                        if (!earlierForm(table)) {
-                            lost.merge(table, l, ChartOpens.Lost::with);
-                        }
+                    if (l.first() <= 0 || l.last() < l.first()) {
+                        throw new IllegalArgumentException("times out of order");
+                    }
+                    String table = URLDecoder.decode(parts[2], StandardCharsets.UTF_8);
+                    if (!earlierForm(table)) {
+                        lost.merge(table, l, ChartOpens.Lost::with);
                     }
                 } catch (IllegalArgumentException e) {
-                    // (A line that is not ours.)
+                    unread++;
                 }
             }
         } catch (IOException | RuntimeException e) {
-            log.debugf("The opens lost could not be read from %s: %s", file, e.toString());
+            unreadable(e.getMessage() == null ? e.toString() : e.getMessage());
+            return;
         }
+        if (unread > 0) {
+            unreadable(unread + (unread == 1 ? " line is" : " lines are") + " not in the form the gateway writes");
+        }
+    }
+
+    /**
+     * The file there at the start could not be read whole ({@code why}): said once at warn and in the
+     * status of every configuration that saves charts, and opens lost before the start taken as unknown
+     * ({@link #lossesUnknown}), erring safe, until the file is written again or {@link #KEEP_MS} on.
+     */
+    private void unreadable(String why) {
+        loadFailedAt = clock.getAsLong();
+        loadProblem = "The opens that could not be counted before the gateway started could not be read from "
+            + file + ", so every clean-up delete asks to be confirmed until it is written again: " + why;
+        log.warnf("The opens lost could not be read from %s: %s", file, why);
     }
 
     /**

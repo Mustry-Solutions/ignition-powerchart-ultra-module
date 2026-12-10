@@ -232,6 +232,20 @@ public final class Configurations {
     }
 
     /** The running configuration with this name, ignoring case. */
+    /**
+     * The chart tables of the configurations running now by their connection's name and table
+     * ({@code ChartService.usageTable}), for the opens lost the gateway keeps by that name.
+     */
+    public Set<String> usageTables() {
+        Set<String> tables = new HashSet<>();
+        for (Active a : active.values()) {
+            if (a.charts() != null) {
+                tables.add(a.charts().usageTable());
+            }
+        }
+        return tables;
+    }
+
     public Optional<Active> find(String name) {
         if (name == null) {
             return Optional.empty();
@@ -785,22 +799,32 @@ public final class Configurations {
                     of = cleared;
                 }
             }
-            return new Checked(of, tablesResult(n, act.charts().favouritesProblem()));
+            return new Checked(of, tablesResult(n, act.charts().favouritesProblem(), act.charts().opensTableProblem()));
         } catch (Exception e) {
             return new Checked(act, new TestResult(false, databaseProblem(act.config().databaseConnection(), e), 0));
         }
     }
 
-    /**
-     * The tables' check: saved charts are in place; a favourite table that could not be created
-     * faults the status with the reason, while charts keep opening and saving.
-     */
     static TestResult tablesResult(int charts, String favouritesProblem) {
+        return tablesResult(charts, favouritesProblem, null);
+    }
+
+    /**
+     * The tables' check: saved charts are in place; a favourite table or an opens table that could not
+     * be created faults the status with the reason, while charts keep opening and saving.
+     */
+    static TestResult tablesResult(int charts, String favouritesProblem, String opensProblem) {
         String count = charts + (charts == 1 ? " saved chart." : " saved charts.");
-        return favouritesProblem == null ? new TestResult(true, "Tables are in place. " + count, charts)
-            : new TestResult(false, "Favourites are unavailable: " + favouritesProblem
-                + (favouritesProblem.endsWith(".") ? "" : ".") + " Saved charts work ("
-                + count.substring(0, count.length() - 1) + ").", charts);
+        if (favouritesProblem == null && opensProblem == null) {
+            return new TestResult(true, "Tables are in place. " + count, charts);
+        }
+        String why = (favouritesProblem == null ? "" : "Favourites are unavailable: " + sentence(favouritesProblem) + " ")
+            + (opensProblem == null ? "" : "Open counts are unavailable: " + sentence(opensProblem) + " ");
+        return new TestResult(false, why + "Saved charts work (" + count.substring(0, count.length() - 1) + ").", charts);
+    }
+
+    private static String sentence(String s) {
+        return s.endsWith(".") ? s : s + ".";
     }
 
     /** What went wrong with a database connection, naming it once. */

@@ -940,9 +940,12 @@ class ChartUsageTest {
         later.shutdown();
         assertEquals(NOW + 500, new ChartViews(Runnable::run, KEY, file).lostSince(s.opens(), NOW + 500),
             "the one lost after it, from the file");
-        // (A file of another kind leaves nothing lost.)
+        // (A file of another kind is said, and when opens were lost is then unknown: never none.)
         java.nio.file.Files.writeString(file, "nonsense\n1 x y\n");
-        assertEquals(0, new ChartViews(Runnable::run, KEY, file).lostSince(s.opens(), 0));
+        ChartViews unread = new ChartViews(Runnable::run, KEY, file);
+        assertTrue(unread.lostSince(s.opens(), NOW) > 0);
+        assertTrue(unread.opensLostProblem().contains("2 lines are not in the form the gateway writes"),
+            unread.opensLostProblem());
     }
 
     @ParameterizedTest
@@ -1331,6 +1334,113 @@ class ChartUsageTest {
         assertEquals(3, now.get("opens").getAsLong());
         assertEquals(2, now.get("viewers").getAsLong());
         assertEquals(NOW, u.get("lastOpened").getAsLong());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void opensOfAWeekAfterTheLastShownAreNotInTheTotal(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Weekly ahead", "", Visibility.EVERYONE, List.of(), "{}");
+        // An open of a week after now (a clock set back since, or a row written so): no bar shows it.
+        clock.set(NOW + 14 * DAY);
+        count(s, c.id(), BOB);
+        clock.set(NOW);
+        count(s, c.id(), ALICE);
+        JsonObject u = as(s, ALICE).handle("charts.usage", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
+        long sum = 0;
+        for (var w : u.getAsJsonArray("weeks")) {
+            sum += w.getAsJsonObject().get("opens").getAsLong();
+        }
+        assertEquals(1, sum);
+        assertEquals(sum, u.get("opens").getAsLong(), "the total is the bars' sum");
+        assertEquals(1, u.get("viewers").getAsLong());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void whileOpensLostAreNotInTheFileACleanUpDeleteIsConfirmedWhateverTimeItsListWasReadFor(TestDb db)
+            throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempDirectory("pcu").resolve("opens-lost");
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord a = Charts.create(s, BOB, "Its open was lost", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord b = Charts.create(s, BOB, "Listed after the loss", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        java.util.concurrent.atomic.AtomicBoolean fail = new java.util.concurrent.atomic.AtomicBoolean(true);
+        ChartViews views = new ChartViews(r -> {
+            throw new java.util.concurrent.RejectedExecutionException("full");
+        }, Runnable::run, KEY, file, (f, text) -> {
+            if (fail.get()) {
+                throw new java.io.IOException("No space left on device");
+            }
+            OpenLedger.writeFile(f, text);
+        });
+        // A: an open lost, and the file that keeps it cannot be written.
+        views.opened(s, "s1", ALICE, a.id(), NOW);
+        assertTrue(views.opensLostProblem().contains("No space left on device"), views.opensLostProblem());
+        // B: the clean-up read after that loss says so, and a delete from it asks to be confirmed all the same.
+        clock.set(NOW + 60_000);
+        JsonObject list = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        long listedAt = list.get("listedAt").getAsLong();
+        assertTrue(listedAt > NOW, "read after the loss");
+        assertTrue(list.has("opensLostSince"), list.toString());
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN, views).handle("charts.delete", deleteOf(b, listedAt)));
+        assertEquals(ChartException.Code.UNCONFIRMED, e.code());
+        assertEquals(ReadStatus.OK, s.open(BOB, b.id()).status());
+        // Written to the file at last: a loss before the list read is the list's to say, no longer asked again.
+        fail.set(false);
+        assertTrue(views.saveWithin(5_000));
+        assertNull(views.opensLostProblem());
+        as(s, ADMIN, views).handle("charts.delete", deleteOf(b, listedAt));
+        assertEquals(ReadStatus.REMOVED, s.open(BOB, b.id()).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aFileOfOpensLostThatCannotBeReadAtTheStartIsSaidAndEveryCleanUpDeleteIsConfirmed(TestDb db)
+            throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempDirectory("pcu").resolve("opens-lost");
+        java.nio.file.Files.writeString(file, "not a line the gateway writes\n");
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, BOB, "Never opened", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        ChartViews views = new ChartViews(Runnable::run, Runnable::run, KEY, file);
+        assertTrue(views.opensLostProblem().contains(file.toString()), views.opensLostProblem());
+        assertTrue(views.lossesUnknown());
+        JsonObject list = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        long listedAt = list.get("listedAt").getAsLong();
+        assertTrue(list.has("opensLostSince"), "when is unknown: the list says so");
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN, views).handle("charts.delete", deleteOf(c, listedAt)));
+        assertEquals(ChartException.Code.UNCONFIRMED, e.code());
+        JsonObject sure = deleteOf(c, listedAt);
+        sure.addProperty("confirmed", true);
+        as(s, ADMIN, views).handle("charts.delete", sure);
+        assertEquals(ReadStatus.REMOVED, s.open(BOB, c.id()).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aFailureInACountsBookkeepingLosesItsOpenAndTheDatabaseKeepsItsTurns(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Counted after a failure", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        ChartViews views = new ChartViews(Runnable::run, KEY);
+        java.util.concurrent.atomic.AtomicInteger jobs = new java.util.concurrent.atomic.AtomicInteger();
+        views.beforeJob = () -> {
+            if (jobs.incrementAndGet() == 1) {
+                throw new IllegalStateException("injected");
+            }
+        };
+        views.opened(s, "s1", BOB, c.id(), NOW);
+        assertEquals(0, opensRows(db), "the first is not counted");
+        assertEquals(NOW, views.lostSince(s.opens(), NOW - DAY), "but lost");
+        views.opened(s, "s2", ALICE, c.id(), NOW + 1_000);
+        assertEquals(1, opensRows(db), "its database's turn handed on: the next is counted");
     }
 
     @ParameterizedTest

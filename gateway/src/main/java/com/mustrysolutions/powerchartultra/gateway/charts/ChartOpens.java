@@ -908,8 +908,10 @@ final class ChartOpens {
         long added = 0;
         long viewers = 0;
         long last = 0;
-        // (The week a number of ours, written in.)
-        String recent = " FROM " + viewTable + " WHERE chart_id = ? AND view_week >= " + firstWeek;
+        // (The weeks numbers of ours, written in: from the first week shown to the last, the week of now, so
+        // the totals are the sum of the weeks shown, never of a week after it.)
+        String recent = " FROM " + viewTable + " WHERE chart_id = ? AND view_week >= " + firstWeek
+            + " AND view_week <= " + ChartUsage.lastWeek(now);
         String sql = "SELECT view_week, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at)" + recent
             + " GROUP BY view_week UNION ALL SELECT -1, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at)" + recent
             + " UNION ALL SELECT -2, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at) FROM " + viewTable

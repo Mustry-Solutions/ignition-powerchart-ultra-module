@@ -179,7 +179,8 @@ class OpenLedgerTest {
             OpenLedger.writeFile(file, text);
         });
         ledger.lost(T, NOW, NOW);
-        assertEquals(0, ledger.lostSince(U, null, 0), "kept in the file: only its own table");
+        assertTrue(ledger.unkept(), "not in the file yet");
+        assertEquals(NOW, ledger.lostSince(U, null, 0), "not in the file yet: every table");
         assertFalse(ledger.save());
         assertTrue(ledger.saveProblem().contains("No space left on device"), ledger.saveProblem());
         assertTrue(ledger.unkept());
@@ -194,6 +195,48 @@ class OpenLedgerTest {
         fail[0] = false;
         assertTrue(ledger.save());
         assertNull(ledger.saveProblem());
+        assertFalse(ledger.lossesUnknown());
         assertEquals(0, ledger.lostSince(U, null, 0));
+    }
+
+    @Test
+    void aFileThatCannotBeReadWholeAtTheStartMakesTheLossesUnknownUntilWrittenOrTheDaysKeptPass(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Path file = dir.resolve("opens-lost");
+        java.nio.file.Files.writeString(file, NOW + " " + NOW + " "
+            + java.net.URLEncoder.encode(T, java.nio.charset.StandardCharsets.UTF_8) + "\nnot ours\n5 3 x\n");
+        OpenLedger ledger = new OpenLedger(file);
+        assertEquals(NOW, ledger.toKeep(T).first(), "the lines it can read are kept");
+        assertTrue(ledger.loadProblem().contains(file.toString()), ledger.loadProblem());
+        assertTrue(ledger.loadProblem().contains("2 lines"), ledger.loadProblem());
+        assertTrue(ledger.lossesUnknown());
+        assertTrue(ledger.lostSince(U, null, NOW + 7) > 0, "any table, whatever time it is asked from");
+        // The days kept passed since the start: what it held is too old to matter.
+        long started = System.currentTimeMillis();
+        ledger.clock = () -> started + OpenLedger.KEEP_MS + 1;
+        assertFalse(ledger.lossesUnknown());
+        assertNull(ledger.loadProblem());
+        // Written again whole: said no more.
+        OpenLedger again = new OpenLedger(file);
+        assertTrue(again.lossesUnknown());
+        assertTrue(again.save());
+        assertNull(again.loadProblem());
+        assertFalse(again.lossesUnknown());
+        assertEquals(0, again.lostSince(U, null, 0));
+        assertNull(new OpenLedger(file).loadProblem(), "what it wrote reads whole");
+    }
+
+    @Test
+    void opensLostUnderTheNameOfARunningConfigurationAreAskedOnlyByItsTable() {
+        OpenLedger ledger = new OpenLedger(null);
+        ledger.lost("plant|pcu_chart_view", NOW, NOW);
+        ledger.lost("gone|pcu_chart_view", NOW + 5, NOW + 5);
+        ledger.namesInUse(() -> java.util.Set.of("plant|pcu_chart_view"));
+        assertEquals(NOW, ledger.lostSince(java.util.List.of(T, "plant|pcu_chart_view"), null, 0), "its own table");
+        assertEquals(NOW + 5, ledger.lostSince(U, null, 0), "another: only the name no configuration runs with");
+        ledger.namesInUse(() -> {
+            throw new IllegalStateException("not known now");
+        });
+        assertEquals(NOW, ledger.lostSince(U, null, 0), "unknown: every name, erring safe");
     }
 }

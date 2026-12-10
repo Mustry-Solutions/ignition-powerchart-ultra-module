@@ -171,6 +171,11 @@ public final class ChartService {
         return store.favouriteProblem();
     }
 
+    /** Why open counts are unavailable (their table could not be created), null when they work. */
+    public String opensTableProblem() {
+        return store.viewProblem();
+    }
+
     /** Number of saved charts that are not deleted. */
     public int countLive() throws Exception {
         return store.countLive();
@@ -509,7 +514,7 @@ public final class ChartService {
             if (opened) {
                 throw new ChartException(Code.CONFLICT, OPENED_SINCE_LISTED);
             }
-            if (!from.confirmed() && from.views() != null && from.views().lostSince(store.opens(), from.listedAt()) > 0) {
+            if (!from.confirmed() && lostSinceListed(from)) {
                 throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
             }
         }
@@ -517,8 +522,7 @@ public final class ChartService {
         // lost since the list was read once more, which the user confirmed or not.)
         ChartStore.Check check = () -> {
             mayEdit(sameUser(guard.now(), user), current);
-            if (from != null && from.listedAt() > 0 && !from.confirmed() && from.views() != null
-                    && from.views().lostSince(store.opens(), from.listedAt()) > 0) {
+            if (from != null && from.listedAt() > 0 && !from.confirmed() && lostSinceListed(from)) {
                 throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
             }
         };
@@ -732,6 +736,24 @@ public final class ChartService {
      * nothing): the opens past {@link ChartUsage#KEEP_DAYS} days could not be removed, and why
      * ({@link ChartOpens#pruneProblem}). Counting and the lists work all the same.
      */
+    /**
+     * Whether opens of this table may have been lost since a clean-up list was read: lost at or after its
+     * {@code listedAt}, or, whatever time it was read for, while the gateway's opens lost may be unknown
+     * ({@link ChartViews#lossesUnknown}: held only in memory, or a file at the start it could not read).
+     */
+    private boolean lostSinceListed(CleanUp from) {
+        return from.views() != null
+            && (from.views().lossesUnknown() || from.views().lostSince(store.opens(), from.listedAt()) > 0);
+    }
+
+    /**
+     * This chart table by its connection's name and table ({@link ChartOpens#usageTable}), for the opens
+     * lost the gateway keeps by that name.
+     */
+    public String usageTable() {
+        return store.opens().usageTable();
+    }
+
     public String upkeepProblem() {
         return store.opens().pruneProblem();
     }
