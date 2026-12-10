@@ -2076,6 +2076,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Saved charts and stars: their requests and the order of their answers, written into this state. */
     private savedCharts: SavedCharts = new SavedCharts({
         request: (op, payload) => this.request(op, payload),
+        // (A chart opened in the Designer is no one's use of it.)
+        countsOpens: () => !this.isDesigner(),
         state: () => this.state,
         update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof SavedState> | null),
         generation: () => this.gens.asked,

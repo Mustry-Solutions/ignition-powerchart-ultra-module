@@ -182,7 +182,12 @@ export interface SavedHost {
     lost(id: string, status: string, reload: boolean): void;
     /** The tab's session storage; null where there is none (private mode). */
     storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+    /** Whether opening a saved chart counts as an open of it: not in the Designer (absent: it does). */
+    countsOpens?(): boolean;
 }
+
+/** How far into a UTC day a session's daily open of the chart on screen may wait: the first hour. */
+export const DAILY_SPREAD_MS = 3_600_000;
 
 /** How opening a saved chart went: the chart, a status that says why not (no access, removed, not found), or an error. */
 export type OpenOutcome =
@@ -226,7 +231,16 @@ export interface Deletion {
 }
 
 export class SavedCharts {
-    constructor(private host: SavedHost) {}
+    /**
+     * `dailyDelay`: how long into each UTC day this session waits before it counts the chart on screen as
+     * opened that day, at random within the first hour, so the displays left open do not all ask at midnight.
+     */
+    constructor(private host: SavedHost, private dailyDelay = Math.floor(Math.random() * DAILY_SPREAD_MS)) {}
+
+    /** Whether an open is counted here (not in the Designer). */
+    private counts(): boolean {
+        return this.host.countsOpens?.() ?? true;
+    }
 
     /** Counts the configurations the chart switched to: an answer asked under an earlier one is dropped (see reset). */
     private generation = 0;
@@ -550,6 +564,7 @@ export class SavedCharts {
      * (the gateway answered, an `ok` counted as an open when `shown`), else `failed` (not reachable now).
      */
     async check(shown = false): Promise<'answered' | 'failed'> {
+        shown = shown && this.counts();
         const saved = this.host.state().saved;
         if (!saved) return 'answered';
         this.checkedAt = Date.now();
@@ -558,7 +573,7 @@ export class SavedCharts {
         const accessSeq = this.access.issue();
         try {
             const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open',
-                shown ? { id: saved.id, shown: true } : { id: saved.id });
+                shown ? { id: saved.id, shown: true, daily: true } : { id: saved.id });
             if (!this.host.mounted() || gen !== this.host.generation()) return 'answered';
             const lost = LOST_STATUSES.has(r.status);
             if (!lost && (r.status !== 'ok' || !r.chart)) return 'answered';
@@ -581,11 +596,13 @@ export class SavedCharts {
      * of a UTC day at most, so the first of a day always counts), so a display left open is never a chart
      * nobody opens. A chart put on screen by an open was counted then; one attached otherwise (saved,
      * restored) is counted from the next day. The day is taken as counted only once the gateway answered;
-     * one that did not come through is asked again after the backoff all loaders share.
+     * one that did not come through is asked again after the backoff all loaders share. Each session asks
+     * `dailyDelay` into the day (within its first hour), marked `daily` (the gateway counts all anonymous
+     * sessions' once a chart and day); never in the Designer.
      */
     daily(now: number): void {
         const saved = this.host.state().saved;
-        if (!saved) return;
+        if (!saved || !this.counts()) return;
         const day = Math.floor(now / 86_400_000);
         if (this.shownOn?.id !== saved.id) {
             this.shownOn = { id: saved.id, day };
@@ -593,7 +610,7 @@ export class SavedCharts {
             this.dailyRetryAt = 0;
             return;
         }
-        if (this.shownOn.day === day || this.dailyAsked || now < this.dailyRetryAt) return;
+        if (this.shownOn.day === day || this.dailyAsked || now < this.dailyRetryAt || now - day * 86_400_000 < this.dailyDelay) return;
         const id = saved.id;
         this.dailyAsked = true;
         void this.check(true).then((came) => {
@@ -656,7 +673,7 @@ export class SavedCharts {
         const now = Date.now();
         try {
             // (Opened to be shown: the gateway counts it as an open. A check that it is still there is not.)
-            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', { id, shown: true });
+            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', this.counts() ? { id, shown: true } : { id });
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
             if (r.status !== 'ok' || !r.chart) return { status: r.status };
             this.shownOn = { id, day: Math.floor(now / 86_400_000) };

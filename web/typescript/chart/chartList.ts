@@ -37,6 +37,19 @@ export const SORTS: ListSort[] = ['name', 'viewed', 'starred', 'leastUsed'];
 export const GROUP_LABEL: Record<ChartGroup, string> = { person: 'Person', tag: 'Tag', none: 'None' };
 export const SORT_LABEL: Record<ListSort, string> = { name: 'Name', viewed: 'Most viewed', starred: 'Most starred', leastUsed: 'Least used' };
 
+/**
+ * Why a sort cannot be used now: Most viewed and Least used order by the open counts, which a list that says
+ * `usageProblem` does not have (the clean-up chip is disabled for the same reason). Null when it can.
+ */
+export function sortUnavailable(sort: ListSort, usageProblem: string | null | undefined): string | null {
+    return usageProblem && (sort === 'viewed' || sort === 'leastUsed') ? `Unavailable: ${usageProblem}` : null;
+}
+
+/** The sort the list uses: the one chosen, or by name while it cannot be used (the choice is kept for later). */
+export function sortInUse(sort: ListSort, usageProblem: string | null | undefined): ListSort {
+    return sortUnavailable(sort, usageProblem) ? 'name' : sort;
+}
+
 /** How long a chart goes unopened before the admins' clean-up lists it (the gateway's `ChartUsage.UNUSED_DAYS`). */
 export const UNUSED_DAYS = 90;
 /** How long opens are counted before the clean-up is offered: a chart nobody opened in less says little. */
@@ -45,7 +58,13 @@ export const UNUSED_FROM_DAYS = 30;
 export const KEEP_DAYS = 400;
 const DAY = 86_400_000;
 
-const byTitle = (a: Listed, b: Listed) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
+/**
+ * The orders of names and of ids, made once: `localeCompare` with options makes a collator on every call, which
+ * thousands of charts with many tags each feel.
+ */
+const BY_NAME = new Intl.Collator(undefined, { sensitivity: 'base' }).compare;
+const BY_TEXT = new Intl.Collator().compare;
+const byTitle = (a: Listed, b: Listed) => BY_NAME(a.title, b.title) || BY_TEXT(a.id, b.id);
 const lower = (s: string) => s.toLowerCase();
 /** A tag as tags are compared, as the gateway's `ChartTags.key`: its white space squeezed, ignoring case. */
 export const tagKey = (t: string) => lower(squeeze(t));
@@ -112,11 +131,6 @@ export function unusedSince(countingSince: number | null | undefined, now: numbe
 }
 
 /**
- * What the admins' unused chip says: "Not opened in 90 days", or while counting is younger than that,
- * "Not opened since <its start>", and its tooltip. Disabled with why when the opens are not counted, and
- * until they have been counted `UNUSED_FROM_DAYS` days ("Available from <date>").
- */
-/**
  * Whether opens have been counted too short a time for the clean-up (fewer than `UNUSED_FROM_DAYS` days, as
  * the gateway judges it); false when it is not known, a list that could not read its counts this time.
  */
@@ -124,9 +138,21 @@ export function countingTooYoung(countingSince: number | null | undefined, now: 
     return typeof countingSince === 'number' && countingSince + UNUSED_FROM_DAYS * DAY > now;
 }
 
+/**
+ * What the admins' unused chip says: "Not opened in 90 days", or while counting is younger than that,
+ * "Not opened since <its start>", and its tooltip. Disabled with why when the opens are not counted, and
+ * until they have been counted `UNUSED_FROM_DAYS` days ("Available from <date>"). While a clean-up list is
+ * shown, `shown` (its answer's cut-off) decides the words, whatever the regular list's counts say.
+ */
 export function unusedChip(countingSince: number | null | undefined, usageProblem: string | null | undefined, tz: string,
-    now: number): { label: string; title: string; disabled: boolean } {
-    if (usageProblem) {
+    now: number, shown?: CleanUpBasis | null): { label: string; title: string; disabled: boolean } {
+    if (shown && typeof shown.since === 'number') {
+        // (The clean-up on screen says what it was read for: the cut-off the gateway used, never the list's.)
+        return cleanUpWords(shown.since, shown.since === shown.countingSince, tz, now);
+    }
+    // (The counts of the list failed: the clean-up is read on its own, so only a counting start not known
+    // keeps it off.)
+    if (usageProblem && !(typeof countingSince === 'number' && countingSince > 0)) {
         return { label: `Not opened in ${UNUSED_DAYS} days`, title: `Unavailable: ${usageProblem}`, disabled: true };
     }
     const since = unusedSince(countingSince, now);
@@ -137,7 +163,17 @@ export function unusedChip(countingSince: number | null | undefined, usageProble
         return { label: `Not opened in ${UNUSED_DAYS} days`, disabled: true,
             title: `Available from ${formatBoxDate(countingSince! + UNUSED_FROM_DAYS * DAY, tz, now)}: opens are counted since ${formatBoxDate(countingSince!, tz, now)}.` };
     }
-    const young = since > now - UNUSED_DAYS * DAY;
+    return cleanUpWords(since, since > now - UNUSED_DAYS * DAY, tz, now);
+}
+
+/** What a clean-up list answered for: the cut-off the gateway used (`unusedSince`) and its `countingSince`. */
+export interface CleanUpBasis {
+    since: number | null;
+    countingSince: number | null;
+}
+
+/** The chip's words for a cut-off `since`: `young` when it is the counting start (counted fewer than 90 days). */
+function cleanUpWords(since: number, young: boolean, tz: string, now: number): { label: string; title: string; disabled: boolean } {
     const when = formatBoxDate(since, tz, now);
     return {
         label: young ? `Not opened since ${when}` : `Not opened in ${UNUSED_DAYS} days`,
@@ -175,7 +211,7 @@ export function tagChips(charts: Listed[], offered: string[], picked: string[] =
     // (The configuration's own first, in its order, then the others, the most used first; and every tag no
     // chart shown carries after those that some do, so the first chips are of charts there.)
     const ordered = (cs: TagChip[]) => [...cs.filter((c) => c.offered),
-        ...cs.filter((c) => !c.offered).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, undefined, { sensitivity: 'base' }))];
+        ...cs.filter((c) => !c.offered).sort((a, b) => b.count - a.count || BY_NAME(a.tag, b.tag))];
     return [...ordered(all.filter((c) => c.count > 0)), ...ordered(all.filter((c) => c.count === 0))];
 }
 
@@ -225,7 +261,7 @@ export function groupCharts<T extends Listed>(items: T[], group: ChartGroup, sor
         });
         return [
             { key: 'mine', title: 'My charts', kind: 'mine', charts: sortCharts(items.filter((c) => c.mine), sort) },
-            ...[...owners.entries()].sort(([ka, a], [kb, b]) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || ka.localeCompare(kb))
+            ...[...owners.entries()].sort(([ka, a], [kb, b]) => BY_NAME(a.name, b.name) || BY_TEXT(ka, kb))
                 .map(([k, o]) => ({ key: `owner:${k}`, title: o.name, kind: 'owner' as const, charts: sortCharts(o.charts, sort) }))
         ];
     }
@@ -242,11 +278,36 @@ export function groupCharts<T extends Listed>(items: T[], group: ChartGroup, sor
     });
     const groups = [...byTag.entries()];
     const order = [...groups.filter(([, g]) => g.offered),
-        ...groups.filter(([, g]) => !g.offered).sort(([, a], [, b]) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))];
+        ...groups.filter(([, g]) => !g.offered).sort(([, a], [, b]) => BY_NAME(a.title, b.title))];
     const sections: Section<T>[] = order.filter(([, g]) => g.charts.length > 0)
         .map(([k, g]) => ({ key: `tag:${k}`, title: g.title, kind: 'tag' as const, charts: sortCharts(g.charts, sort) }));
     if (untagged.length) sections.push({ key: 'untagged', title: 'Untagged', kind: 'untagged', charts: sortCharts(untagged, sort) });
     return sections;
+}
+
+/** Rows a group shows until its "Show all"; groups shown until "Show more groups" (grouped by person or tag). */
+export const GROUP_ROWS = 20;
+export const GROUPS_SHOWN = 30;
+
+/** A group as drawn: its first rows, and how many it holds beyond them. */
+export interface ShownSection<T extends Listed> {
+    section: Section<T>;
+    rows: T[];
+    hidden: number;
+}
+
+/**
+ * The groups drawn of `sections`: the first `groups` of them, each with its first `GROUP_ROWS` rows unless its
+ * key is `expanded`, so a list of thousands of charts with many tags draws a bounded number of rows; with how
+ * many groups are left out.
+ */
+export function shownSections<T extends Listed>(sections: Section<T>[], groups: number, expanded: readonly string[]): { sections: ShownSection<T>[]; hiddenGroups: number } {
+    const shown = sections.slice(0, Math.max(0, groups)).map((section) => {
+        const all = expanded.includes(section.key);
+        const rows = all ? section.charts : section.charts.slice(0, GROUP_ROWS);
+        return { section, rows, hidden: section.charts.length - rows.length };
+    });
+    return { sections: shown, hiddenGroups: Math.max(0, sections.length - shown.length) };
 }
 
 /**

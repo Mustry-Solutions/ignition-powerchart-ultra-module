@@ -1,5 +1,5 @@
 import {
-    CHIPS_SHOWN, deletedFacts, groupCharts, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips, togglePicked,
+    CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, unusedSince, UNUSED_DAYS, UNUSED_FROM_DAYS
 } from '../chart/chartList';
 
@@ -116,9 +116,23 @@ describe('chartList', () => {
         expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened in 90 days', disabled: false });
         expect(unusedChip(NOW - 40 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Sat 31 Oct', disabled: false });
         // Without counted opens no chart is called unused: the chip says why and does nothing.
-        expect(unusedChip(NOW - 400 * DAY, 'Usage counts are unavailable: no table', 'UTC', NOW))
+        expect(unusedChip(null, 'Usage counts are unavailable: no table', 'UTC', NOW))
             .toEqual({ label: 'Not opened in 90 days', title: 'Unavailable: Usage counts are unavailable: no table', disabled: true });
+        // (The counts failed, but the gateway said since when it counts: the clean-up is read on its own.)
+        expect(unusedChip(NOW - 400 * DAY, 'Usage counts are unavailable: busy', 'UTC', NOW).disabled).toBe(false);
         expect(unusedChip(null, null, 'UTC', NOW).disabled).toBe(true);
+    });
+
+    it('says the cut-off the clean-up on screen was read for, whatever the list\'s counts say', () => {
+        // (The list's counts failed this time, or say another start: the clean-up's own answer decides.)
+        const shown = { since: NOW - 40 * DAY, countingSince: NOW - 40 * DAY };
+        expect(unusedChip(null, 'Usage counts are unavailable: busy', 'UTC', NOW, shown))
+            .toMatchObject({ label: 'Not opened since Sat 31 Oct', disabled: false });
+        expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW, shown).label).toBe('Not opened since Sat 31 Oct');
+        expect(unusedChip(NOW - 40 * DAY, null, 'UTC', NOW, { since: NOW - 90 * DAY, countingSince: NOW - 400 * DAY }).label)
+            .toBe('Not opened in 90 days');
+        // (Not answered yet: the list's words.)
+        expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW, { since: null, countingSince: null }).label).toBe('Not opened in 90 days');
     });
 
     it('offers the clean-up only once opens have been counted 30 days, saying from when before', () => {
@@ -199,5 +213,34 @@ describe('chartList', () => {
         expect(never[1]).toBe(`Never opened since ${notOpenedSince(NOW - 300 * DAY, 'UTC', NOW).replace('not opened since ', '')}`);
         // (Counting older than the days kept: since the oldest day kept.)
         expect(unusedFacts(chart('a'), NOW - 900 * DAY, 'UTC', NOW)[1]).toBe('Never opened since Wed 5 Nov 2025');
+    });
+
+    it('draws a bounded number of rows grouped by tag, at 5,000 charts with 10 tags each, quickly', () => {
+        for (const distinct of [200, 50_000]) {
+            const list = Array.from({ length: 5_000 }, (_, i) =>
+                chart(`c${i}`, { tags: Array.from({ length: 10 }, (_, j) => `Tag ${(i * 10 + j) % distinct}`) }));
+            const started = Date.now();
+            const sections = groupCharts(list, 'tag', 'name');
+            const shown = shownSections(sections, GROUPS_SHOWN, []);
+            expect(Date.now() - started).toBeLessThan(5_000);
+            const rows = shown.sections.reduce((n, x) => n + x.rows.length, 0);
+            expect(shown.sections.length).toBeLessThanOrEqual(GROUPS_SHOWN);
+            expect(rows).toBeLessThanOrEqual(GROUPS_SHOWN * GROUP_ROWS);
+            expect(shown.hiddenGroups).toBe(sections.length - shown.sections.length);
+            // ("Show all" of one group draws it whole; the others stay bounded.)
+            const one = shownSections(sections, GROUPS_SHOWN, [sections[0].key]);
+            expect(one.sections[0].rows).toHaveLength(sections[0].charts.length);
+            expect(one.sections[1].hidden).toBe(Math.max(0, sections[1].charts.length - GROUP_ROWS));
+        }
+    });
+
+    it('takes Most viewed and Least used away while the open counts are unavailable, saying why', () => {
+        expect(sortUnavailable('viewed', 'Usage counts are unavailable: busy')).toBe('Unavailable: Usage counts are unavailable: busy');
+        expect(sortUnavailable('leastUsed', 'x')).not.toBeNull();
+        expect(sortUnavailable('starred', 'x')).toBeNull();
+        expect(sortUnavailable('viewed', null)).toBeNull();
+        expect(sortInUse('viewed', 'x')).toBe('name');
+        expect(sortInUse('starred', 'x')).toBe('starred');
+        expect(sortInUse('leastUsed', null)).toBe('leastUsed');
     });
 });

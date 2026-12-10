@@ -20,7 +20,7 @@ const record = (id: string, revision = 1, title = id) => ({ id, title, tags: ['L
  * generation moved on by `show` (another chart on screen), as the component counts it. Every
  * state change is followed by `changed`, as the component's componentDidUpdate does.
  */
-function harness() {
+function harness(opts: { dailyDelay?: number; designer?: boolean } = {}) {
     const state: DialogState & SavedState = {
         user: { authenticated: true, canStar: true, canShare: true, userName: 'bob', source: 'default' },
         chart: defaultState(T0, 3_600_000), saved: null, dialog: null, dialogBusy: false, dialogError: null, notice: null,
@@ -41,8 +41,9 @@ function harness() {
         request, state: () => state, update: (fn) => { const p = fn(state); if (p) Object.assign(state, p); },
         generation: () => gen, mounted: () => true, configName: () => 'default',
         chartState: (_raw, now): ChartState => defaultState(now, 3_600_000), toast: (t) => said.toasts.push(t),
-        lost: (id, status, reload) => dialogs.lost(id, status, reload), storage: () => null
-    });
+        lost: (id, status, reload) => dialogs.lost(id, status, reload), storage: () => null,
+        countsOpens: () => !opts.designer
+    }, opts.dailyDelay ?? 0);
     const dialogs: SavedChartDialogs = new SavedChartDialogs({
         state: () => state,
         update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
@@ -926,7 +927,7 @@ describe('a saved chart left on screen', () => {
         expect(h.ops('charts.open')).toHaveLength(1);
         h.savedCharts.daily(day0 + DAY);
         h.savedCharts.daily(day0 + DAY + 5_000);
-        expect(h.ops('charts.open').map((o) => o.payload)).toEqual([{ id: 'a', shown: true }, { id: 'a', shown: true }]);
+        expect(h.ops('charts.open').map((o) => o.payload)).toEqual([{ id: 'a', shown: true }, { id: 'a', shown: true, daily: true }]);
         h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a') });
         await settle();
         h.savedCharts.daily(day0 + DAY + 6_000);
@@ -936,11 +937,39 @@ describe('a saved chart left on screen', () => {
         h.savedCharts.daily(day0 + DAY + 10_000);
         expect(h.ops('charts.open')).toHaveLength(2);
         h.savedCharts.daily(day0 + 2 * DAY);
-        expect(h.ops('charts.open')[2].payload).toEqual({ id: 'b', shown: true });
+        expect(h.ops('charts.open')[2].payload).toEqual({ id: 'b', shown: true, daily: true });
         // (An unsaved chart on screen counts nothing.)
         h.state.saved = null;
         h.savedCharts.daily(day0 + 3 * DAY);
         expect(h.ops('charts.open')).toHaveLength(3);
+    });
+
+    test('is counted at its session\'s own time within the first hour of the day', async () => {
+        const h = harness({ dailyDelay: 1_234_000 });
+        const DAY = 86_400_000;
+        const day1 = (Math.floor(T0 / DAY) + 1) * DAY;
+        const p = h.savedCharts.open('a');
+        h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
+        await p;
+        h.state.saved = h.savedOf('a');
+        h.savedCharts.daily(day1);
+        h.savedCharts.daily(day1 + 1_233_999);
+        expect(h.ops('charts.open')).toHaveLength(1);
+        h.savedCharts.daily(day1 + 1_234_000);
+        expect(h.ops('charts.open')[1].payload).toEqual({ id: 'a', shown: true, daily: true });
+    });
+
+    test('is never counted in the Designer, nor is its open', async () => {
+        const h = harness({ designer: true });
+        const DAY = 86_400_000;
+        const p = h.savedCharts.open('a');
+        expect(h.ops('charts.open')[0].payload).toEqual({ id: 'a' });
+        h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
+        await p;
+        h.state.saved = h.savedOf('a');
+        h.savedCharts.daily(T0 + 2 * DAY);
+        h.savedCharts.daily(T0 + 3 * DAY);
+        expect(h.ops('charts.open')).toHaveLength(1);
     });
 });
 
@@ -960,7 +989,7 @@ describe('a daily open that did not come through', () => {
         expect(h.ops('charts.open')).toHaveLength(1);
         h.savedCharts.daily(day0 + DAY + 10_001);
         expect(h.ops('charts.open')).toHaveLength(2);
-        expect(h.ops('charts.open')[1].payload).toEqual({ id: 'a', shown: true });
+        expect(h.ops('charts.open')[1].payload).toEqual({ id: 'a', shown: true, daily: true });
         h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a') });
         await settle();
         h.savedCharts.daily(day0 + DAY + 60_000);

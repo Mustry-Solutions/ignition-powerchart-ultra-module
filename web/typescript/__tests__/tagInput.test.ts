@@ -46,6 +46,15 @@ describe('tagInput', () => {
         expect(removeTag(['Kiln', 'b'], 'kiln')).toEqual(['b']);
     });
 
+    it('suggests a tag of another chart only when a save would take it', () => {
+        const legacy = ['Line 1, Line 2', 'x'.repeat(MAX_TAG + 1), '  ', 'Kiln area'];
+        expect(suggestions([], '', { offered: [], usersCreate: true }, legacy)).toEqual(['Kiln area']);
+        expect(suggestions([], 'line', { offered: [], usersCreate: true }, legacy)).toEqual([]);
+        // (The configuration's own and the chart's carried tags are offered as they are.)
+        expect(suggestions([], '', { offered: ['Kiln'], usersCreate: false, carried: ['Old, folder'] }, legacy))
+            .toEqual(['Kiln', 'Old, folder']);
+    });
+
     it('suggests the configuration\'s tags first, then those used, matching what is typed', () => {
         expect(suggestions([], '', OPEN, ['Shift', 'kiln'])).toEqual(['Kiln', 'Energy', 'Shift']);
         expect(suggestions(['Kiln'], 'i', OPEN, ['Shift', 'Pilot'])).toEqual(['Shift', 'Pilot']);

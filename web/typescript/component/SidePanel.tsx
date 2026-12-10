@@ -13,7 +13,8 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    countingTooYoung, type DeletedChart, deletedFacts, Section, shownChips, SORT_LABEL, SORTS, sortCharts, tagChips, togglePicked, unusedChip, unusedFacts
+    countingTooYoung, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
+    sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
 import { textMeasurer } from './measure';
@@ -148,6 +149,11 @@ interface State {
     /** Counts the changes of the tag tree and search (TagTreeLoader), so the panel draws them. */
     tagTree: number;
     chartFilter: string;
+    /** The filter text the list applies: `chartFilter` once typing pauses (`FILTER_PAUSE_MS`). */
+    filterApplied: string;
+    /** How many groups are drawn (`GROUPS_SHOWN` more each "Show more groups"), and the groups drawn whole. */
+    groupsShown: number;
+    groupsExpanded: string[];
     chartGroup: ChartGroup;
     chartSort: ListSort;
     /** The tags picked in the filter: a chart must carry them all. */
@@ -164,6 +170,11 @@ interface State {
     deletedOpen?: boolean;
 }
 
+/** How long typing in the charts filter pauses before the list applies it. */
+const FILTER_PAUSE_MS = 150;
+/** One empty list, so what the list is worked out from stays the same while nothing is there. */
+const NONE: never[] = [];
+
 const VIS_SVG = { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true } as const;
 const VIS_ICON: Record<string, React.ReactElement> = {
     private: <svg {...VIS_SVG}><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M5.3 7V5a2.7 2.7 0 015.4 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>,
@@ -176,7 +187,8 @@ const VIS_ICON: Record<string, React.ReactElement> = {
  * It keeps the tag tree and search while it is open, whichever tab shows.
  */
 export class SidePanel extends React.Component<SidePanelProps, State> {
-    state: State = { tagTree: 0, chartFilter: '', pickedTags: [], chipsExpanded: false,
+    state: State = { tagTree: 0, chartFilter: '', filterApplied: '', groupsShown: GROUPS_SHOWN, groupsExpanded: [],
+        pickedTags: [], chipsExpanded: false,
         listW: 0, addOpen: false, ...SidePanel.keptPrefs() };
 
     /** How this browser last grouped and sorted the list. */
@@ -267,7 +279,28 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         this.setState({ pickedTags: togglePicked(this.state.pickedTags, tag) });
     }
 
+    /** The filter text typed waits for typing to pause before the list applies it. */
+    private filterTimer: number | null = null;
+    /** The list, its groups and chips as last worked out, and what they were worked out from. */
+    private listMemo: { inputs: unknown[]; list: ChartSummary[]; sections: Section<ChartSummary>[]; chips: TagChip[] } | null = null;
+
+    private typeFilter(text: string) {
+        this.setState({ chartFilter: text });
+        if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
+        this.filterTimer = window.setTimeout(() => {
+            this.filterTimer = null;
+            if (this.mounted) this.setState({ filterApplied: text });
+        }, FILTER_PAUSE_MS);
+    }
+
+    private setFilter(text: string) {
+        if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
+        this.filterTimer = null;
+        this.setState({ chartFilter: text, filterApplied: text });
+    }
+
     componentWillUnmount(): void {
+        if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
         // (The clean-up list is the component's: put away with the panel, so it is not read on with every list.)
         if (this.props.unused) this.props.onUnused?.(false);
         if (this.props.deleted) this.props.onDeleted?.(false);
@@ -590,23 +623,37 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     private renderCharts() {
         const p = this.props;
-        const f = this.state.chartFilter;
+        const f = this.state.filterApplied;
         const now = Date.now();
         // (The admins' clean-up: never without counted opens, so no chart is called unused without them.)
-        const unusedInfo = unusedChip(p.countingSince, p.usageProblem, p.tz, now);
         // (Shown while the component holds it: one place, put away by a configuration change, a switch, the panel's
         // close, the user and the admin role gone or counting too young; never by a list that could not read its
         // counts this time, which only keeps the chip from being turned on.)
         const unusedOnly = !!p.unused && !!p.isAdmin;
+        const unusedInfo = unusedChip(p.countingSince, p.usageProblem, p.tz, now, unusedOnly ? p.unused : null);
         // (The clean-up is one flat list in the gateway's order: least recently opened first.)
-        const sort: ListSort = this.state.chartSort;
+        // (Without open counts, Most viewed and Least used cannot order anything: by name meanwhile, the choice kept.)
+        const sort: ListSort = sortInUse(this.state.chartSort, p.usageProblem);
         const group = this.state.chartGroup;
         const picked = this.state.pickedTags;
-        const offered = p.chartTags ?? [];
-        const all = p.charts ?? [];
+        const offered = p.chartTags ?? NONE;
+        const all = p.charts ?? NONE;
         const unusedItems = unusedOnly ? p.unused?.items ?? null : null;
         const matches = (c: ChartSummary) => matchesText(c, f) && hasTags(c, picked);
-        const list = (unusedOnly ? unusedItems ?? [] : all).filter(matches);
+        // (Worked out again only when what they come from changed: not on every keystroke, star or hover.)
+        const inputs = [all, unusedItems, unusedOnly, f, picked, group, sort, offered, p.favourites];
+        let memo = this.listMemo;
+        if (!memo || memo.inputs.length !== inputs.length || memo.inputs.some((x, i) => x !== inputs[i])) {
+            const list = (unusedOnly ? unusedItems ?? [] : all).filter(matches);
+            const listed = new Set(all.map((c) => c.id));
+            // (Each chip counts the charts the other filters leave: those it would show picked, a favourite the
+            // list does not hold too, as it is shown under Favourites.)
+            const favOnly = unusedOnly ? [] : (p.favourites ?? []).map((x) => x.chart)
+                .filter((c): c is ChartSummary => !!c && !listed.has(c.id) && matches(c));
+            memo = this.listMemo = { inputs, list, sections: unusedOnly ? [] : groupCharts(list, group, sort, offered),
+                chips: tagChips([...list, ...favOnly], offered, picked) };
+        }
+        const list = memo.list;
         const filtering = !!f.trim() || picked.length > 0 || unusedOnly;
         const canStar = !!p.canStar;
         // The star of a row: what a click does in its tooltip, with the count of a shared chart.
@@ -723,15 +770,29 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </li>
             );
         };
-        const sections = groupCharts(list, group, sort, offered);
-        const group_ = (s: Section<ChartSummary>, icon: React.ReactNode) => (
+        const sections = memo.sections;
+        // (A group draws its first rows, and the groups drawn are bounded, so thousands of charts with many tags
+        // each stay quick to draw: "Show all" and "Show more groups" draw more.)
+        const group_ = ({ section: s, rows, hidden }: ShownSection<ChartSummary>, icon: React.ReactNode) => (
             <div key={s.key} className="pcu-folder" data-testid="pcu-chart-group" data-kind={s.kind}>
                 <div className="pcu-folder__name pcu-folder__name--owner" data-testid={s.kind === 'owner' ? 'pcu-chart-owner-head' : 'pcu-chart-tag-head'}>
                     {icon}<span>{s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
                 </div>
-                <ul className="pcu-charts pcu-charts--nested">{s.charts.map((c) => item(c, s.key, s.kind !== 'owner'))}</ul>
+                <ul className="pcu-charts pcu-charts--nested">{rows.map((c) => item(c, s.key, s.kind !== 'owner'))}</ul>
+                {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-all"
+                    onClick={() => this.setState({ groupsExpanded: [...this.state.groupsExpanded, s.key] })}>
+                    Show all {s.charts.length.toLocaleString('en')}</button>}
             </div>
         );
+        const groupList = (of: Section<ChartSummary>[], icon: React.ReactNode) => {
+            const shown = shownSections(of, this.state.groupsShown, this.state.groupsExpanded);
+            return <>
+                {shown.sections.map((x) => group_(x, icon))}
+                {shown.hiddenGroups > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-groups-more"
+                    onClick={() => this.setState({ groupsShown: this.state.groupsShown + GROUPS_SHOWN })}>
+                    Show more groups ({shown.hiddenGroups.toLocaleString('en')} more)</button>}
+            </>;
+        };
         const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
         let body: React.ReactNode;
         if (unusedOnly) {
@@ -750,13 +811,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </div>
                 <div className="pcu-section" data-testid="pcu-charts-shared">
                     <h4 className="pcu-h">{p.isAdmin ? 'Other people\'s charts' : 'Shared with me'}</h4>
-                    {others.length ? others.map((s) => group_(s, ICONS.person)) : none}
+                    {others.length ? groupList(others, ICONS.person) : none}
                 </div>
             </>;
         } else if (group === 'tag') {
             body = <div className="pcu-section" data-testid="pcu-charts-bytag">
                 <h4 className="pcu-h">By tag</h4>
-                {sections.length ? sections.map((s) => group_(s, ICONS.tag)) : none}
+                {sections.length ? groupList(sections, ICONS.tag) : none}
             </div>;
         } else {
             body = <div className="pcu-section" data-testid="pcu-charts-all">
@@ -766,22 +827,19 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         }
         const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
         const clear = clearable(p.favourites ?? []);
-        // (Each chip counts the charts the other filters leave: those it would show picked, a favourite the
-        // list does not hold too, as it is shown under Favourites.)
-        const listed = new Set(all.map((c) => c.id));
-        const favOnly = unusedOnly ? [] : (p.favourites ?? []).map((x) => x.chart)
-            .filter((c): c is ChartSummary => !!c && !listed.has(c.id) && matches(c));
-        const chips = tagChips([...list, ...favOnly], offered, picked);
+        const chips = memo.chips;
         const { shown: chipsShown, hidden: chipsHidden } = shownChips(chips, picked, this.state.chipsExpanded);
         const setPrefs = (next: Partial<ListPrefs>) => {
             const prefs = { group: this.state.chartGroup, sort: this.state.chartSort, ...next };
-            this.setState({ chartGroup: prefs.group, chartSort: prefs.sort });
+            const regroup = prefs.group !== this.state.chartGroup;
+            this.setState({ chartGroup: prefs.group, chartSort: prefs.sort,
+                groupsShown: regroup ? GROUPS_SHOWN : this.state.groupsShown, groupsExpanded: regroup ? [] : this.state.groupsExpanded });
             this.keepPrefs(prefs);
         };
         return (
             <div className="pcu-panel__body">
                 <input type="search" className="pcu-input pcu-search" placeholder="Filter by title, tag or owner" value={this.state.chartFilter}
-                    aria-label="Filter saved charts" onChange={(e) => this.setState({ chartFilter: e.target.value })} />
+                    aria-label="Filter saved charts" onChange={(e) => this.typeFilter(e.target.value)} />
                 <div className="pcu-chartbar">
                     {all.length > 0 && <>
                         <label className="pcu-chartbar__pick">Group
@@ -794,7 +852,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             <select className="pcu-select" value={sort} data-testid="pcu-chart-sort" aria-label="Sort the charts" disabled={unusedOnly}
                                 title={unusedOnly ? 'The charts nobody opens are listed least recently opened first' : undefined}
                                 onChange={(e) => setPrefs({ sort: e.target.value as ListSort })}>
-                                {SORTS.map((k) => <option key={k} value={k}>{SORT_LABEL[k]}</option>)}
+                                {SORTS.map((k) => {
+                                    const why = sortUnavailable(k, p.usageProblem);
+                                    return <option key={k} value={k} disabled={!!why} title={why ?? undefined}>{SORT_LABEL[k]}</option>;
+                                })}
                             </select></label>
                     </>}
                     <div className="pcu-spacer" />
@@ -826,7 +887,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 onClick={() => this.setState({ chipsExpanded: false })}>Fewer</button>)}
                         {filtering && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-clear"
                             onClick={() => {
-                                this.setState({ pickedTags: [], chartFilter: '' });
+                                this.setState({ pickedTags: [] });
+                                this.setFilter('');
                                 if (p.unused) p.onUnused?.(false);
                             }}>Clear filters</button>}
                     </div>

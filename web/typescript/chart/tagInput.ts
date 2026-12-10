@@ -97,14 +97,16 @@ export function removeTag(current: string[], tag: string): string[] {
 /**
  * What to offer under the input: the configuration's tags first, then the tags already used in the
  * list (by how often), none the chart carries, those holding the typed text (ignoring case; those
- * starting with it first), at most `MAX_SUGGESTIONS`. When users may not make tags, the
- * configuration's tags only (and the chart's own).
+ * starting with it first), at most `MAX_SUGGESTIONS`; a used tag only when a save would take it as a new
+ * one (`savable`). When users may not make tags, the configuration's tags only (and the chart's own).
  */
 export function suggestions(current: string[], typed: string, rules: TagRules, used: string[]): string[] {
     const t = key(squeeze(typed));
     const seen = new Set(current.map(key));
     const out: string[] = [];
-    const pool = rules.usersCreate ? [...rules.offered, ...used] : [...rules.offered, ...(rules.carried ?? [])];
+    // (A tag of another chart only as a save would take it: one from before the rules, too long or with a
+    // comma, stays on its chart but is not offered for this one.)
+    const pool = rules.usersCreate ? [...rules.offered, ...used.filter(savable)] : [...rules.offered, ...(rules.carried ?? [])];
     for (const s of pool) {
         if (seen.has(key(s)) || (t && !key(s).includes(t))) continue;
         seen.add(key(s));
@@ -114,6 +116,12 @@ export function suggestions(current: string[], typed: string, rules: TagRules, u
     // within each half.)
     const ranked = t ? out.sort((a, b) => Number(!key(a).startsWith(t)) - Number(!key(b).startsWith(t))) : out;
     return ranked.slice(0, MAX_SUGGESTIONS);
+}
+
+/** Whether a save takes `tag` as a tag a user makes (the gateway's `ChartTags.clean`): not empty, not too long, no comma. */
+export function savable(tag: string): boolean {
+    const t = squeeze(tag);
+    return t.length > 0 && t.length <= MAX_TAG && !t.includes(',');
 }
 
 /**
