@@ -8,6 +8,7 @@
  */
 
 import { formatBoxDate, formatBoxTime } from './format';
+import { squeeze } from './tagInput';
 
 /** A chart as the list knows it (the gateway's summary). */
 export interface Listed {
@@ -46,6 +47,8 @@ const DAY = 86_400_000;
 
 const byTitle = (a: Listed, b: Listed) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
 const lower = (s: string) => s.toLowerCase();
+/** A tag as tags are compared, as the gateway's `ChartTags.key`: its white space squeezed, ignoring case. */
+const tagKey = (t: string) => lower(squeeze(t));
 
 /**
  * The charts in this order: by name; the most opened in 30 days first (then by name); the most
@@ -82,8 +85,8 @@ export function matchesText(c: Listed, filter: string): boolean {
 
 /** Whether the chart carries every one of these tags (ignoring case); none picked: every chart. */
 export function hasTags(c: Listed, picked: string[]): boolean {
-    const own = new Set(c.tags.map(lower));
-    return picked.every((t) => own.has(lower(t)));
+    const own = new Set(c.tags.map(tagKey));
+    return picked.every((t) => own.has(tagKey(t)));
 }
 
 /**
@@ -101,6 +104,14 @@ export function unusedSince(countingSince: number | null | undefined, now: numbe
  * "Not opened since <its start>", and its tooltip. Disabled with why when the opens are not counted, and
  * until they have been counted `UNUSED_FROM_DAYS` days ("Available from <date>").
  */
+/**
+ * Whether opens have been counted too short a time for the clean-up (fewer than `UNUSED_FROM_DAYS` days, as
+ * the gateway judges it); false when it is not known, a list that could not read its counts this time.
+ */
+export function countingTooYoung(countingSince: number | null | undefined, now: number): boolean {
+    return typeof countingSince === 'number' && countingSince + UNUSED_FROM_DAYS * DAY > now;
+}
+
 export function unusedChip(countingSince: number | null | undefined, usageProblem: string | null | undefined, tz: string,
     now: number): { label: string; title: string; disabled: boolean } {
     if (usageProblem) {
@@ -141,13 +152,13 @@ export interface TagChip {
  */
 export function tagChips(charts: Listed[], offered: string[], picked: string[] = []): TagChip[] {
     const chips = new Map<string, TagChip>();
-    offered.forEach((t) => { if (!chips.has(lower(t))) chips.set(lower(t), { tag: t, count: 0, offered: true }); });
-    charts.forEach((c) => new Set(c.tags.map(lower)).forEach((k) => {
+    offered.forEach((t) => { if (!chips.has(tagKey(t))) chips.set(tagKey(t), { tag: t, count: 0, offered: true }); });
+    charts.forEach((c) => new Set(c.tags.map(tagKey)).forEach((k) => {
         const chip = chips.get(k);
         if (chip) chip.count++;
-        else chips.set(k, { tag: c.tags.find((t) => lower(t) === k)!, count: 1, offered: false });
+        else chips.set(k, { tag: c.tags.find((t) => tagKey(t) === k)!, count: 1, offered: false });
     }));
-    picked.forEach((t) => { if (!chips.has(lower(t))) chips.set(lower(t), { tag: t, count: 0, offered: false }); });
+    picked.forEach((t) => { if (!chips.has(tagKey(t))) chips.set(tagKey(t), { tag: t, count: 0, offered: false }); });
     const all = [...chips.values()];
     // (The configuration's own first, in its order, then the others, the most used first; and every tag no
     // chart shown carries after those that some do, so the first chips are of charts there.)
@@ -166,7 +177,7 @@ export const CHIPS_SHOWN = 12;
 export function shownChips(chips: TagChip[], picked: string[], expanded: boolean, max = CHIPS_SHOWN): { shown: TagChip[]; hidden: number } {
     if (expanded || chips.length <= max) return { shown: chips, hidden: 0 };
     const on = new Set(picked.map(lower));
-    const shown = chips.filter((c, i) => i < max || on.has(lower(c.tag)));
+    const shown = chips.filter((c, i) => i < max || on.has(tagKey(c.tag)));
     return { shown, hidden: chips.length - shown.length };
 }
 
@@ -207,14 +218,14 @@ export function groupCharts<T extends Listed>(items: T[], group: ChartGroup, sor
         ];
     }
     const byTag = new Map<string, { title: string; offered: boolean; charts: T[] }>();
-    offered.forEach((t) => { if (!byTag.has(lower(t))) byTag.set(lower(t), { title: t, offered: true, charts: [] }); });
+    offered.forEach((t) => { if (!byTag.has(tagKey(t))) byTag.set(tagKey(t), { title: t, offered: true, charts: [] }); });
     const untagged: T[] = [];
     items.forEach((c) => {
         if (c.tags.length === 0) untagged.push(c);
-        new Set(c.tags.map(lower)).forEach((k) => {
+        new Set(c.tags.map(tagKey)).forEach((k) => {
             const g = byTag.get(k);
             if (g) g.charts.push(c);
-            else byTag.set(k, { title: c.tags.find((t) => lower(t) === k)!, offered: false, charts: [c] });
+            else byTag.set(k, { title: c.tags.find((t) => tagKey(t) === k)!, offered: false, charts: [c] });
         });
     });
     const groups = [...byTag.entries()];
@@ -271,9 +282,19 @@ export interface DeletedChart {
     tags: string[];
     owner: string;
     mine: boolean;
+    /** The revision it was deleted at: a restore names it with `deletedAt`, the deletion the user saw. */
+    revision: number;
     deletedAt: number;
-    deletedBy: string | null;
+    /** Whether the user deleted it. */
+    deletedByYou?: boolean;
+    /** Who deleted it, told to an admin only (anyone else: an admin did, when it was not them). */
+    deletedBy?: string | null;
     canRestore: boolean;
+}
+
+/** Who deleted a chart, in words: "you", the login name an admin is told, else "an admin". */
+export function deletedByText(c: DeletedChart): string {
+    return c.deletedByYou ? 'you' : c.deletedBy ? c.deletedBy : 'an admin';
 }
 
 /**
@@ -281,8 +302,7 @@ export interface DeletedChart {
  * when it was deleted and by whom, and until when it can be restored.
  */
 export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, now: number): string[] {
-    const by = c.deletedBy ? ` by ${c.deletedBy}` : '';
-    return [...(c.mine ? [] : [c.owner]), `Deleted ${formatBoxTime(c.deletedAt, tz, now)}${by}`,
+    return [...(c.mine ? [] : [c.owner]), `Deleted ${formatBoxTime(c.deletedAt, tz, now)} by ${deletedByText(c)}`,
         `Restorable until ${formatBoxDate(c.deletedAt + restoreDays * 86_400_000, tz, now)}`];
 }
 

@@ -28,7 +28,8 @@ function harness() {
         charts: [], chartsError: null, favourites: [], favouritesProblem: null, chartsTruncated: false, starStatus: {}
     };
     const sent: Sent[] = [];
-    const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[] };
+    const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[],
+        actions: [] as Array<{ label: string; run: () => void } | undefined>, opened: [] as string[] };
     let gen = 0;
     let config = 0;
     let readOnly = false;
@@ -52,7 +53,8 @@ function harness() {
         suggestedTitle: () => 'Flow',
         navigate: (id) => said.nav.push(id),
         scheduleUrl: () => undefined,
-        toast: (t) => said.toasts.push(t),
+        toast: (t, action) => { said.toasts.push(t); said.actions.push(action); },
+        openChart: (id) => said.opened.push(id),
         fire: (event) => said.events.push(event),
         focusIntent: () => undefined,
         listsCharts: () => true,
@@ -635,12 +637,12 @@ describe('the usage dialog', () => {
 
 describe('recently deleted', () => {
     const deleted = (id: string, over: Record<string, unknown> = {}) => ({ id, title: id, tags: [], owner: 'bob', mine: true,
-        deletedAt: T0 - 1000, deletedBy: 'bob', canRestore: true, ...over });
+        revision: 2, deletedAt: T0 - 1000, deletedByYou: true, canRestore: true, ...over });
 
-    test('is read while its list is open, again with every list, and put away', async () => {
+    test('is read while the Charts tab shows, again with every list, and put away', async () => {
         const h = harness();
         void h.savedCharts.loadDeleted();
-        expect(h.state.deleted).toEqual({ items: null, restoreDays: 30, error: null, restoring: [] });
+        expect(h.state.deleted).toEqual({ items: null, more: false, restoreDays: 30, error: null, restoring: [] });
         h.ops('charts.deleted')[0].resolve({ items: [deleted('a')], restoreDays: 30 });
         await settle();
         expect(h.state.deleted!.items).toHaveLength(1);
@@ -661,9 +663,10 @@ describe('recently deleted', () => {
         void h.savedCharts.loadDeleted();
         h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b')], restoreDays: 30 });
         await settle();
-        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln' });
+        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln', deletedAt: T0 - 1000, revision: 2 });
         expect(h.state.deleted!.restoring).toEqual(['a']);
-        expect(h.ops('charts.restore')[0].payload).toEqual({ id: 'a' });
+        // (The deletion the row showed: the gateway restores only that one.)
+        expect(h.ops('charts.restore')[0].payload).toEqual({ id: 'a', deletedAt: T0 - 1000, revision: 2 });
         h.ops('charts.restore')[0].resolve({ id: 'a' });
         expect(await p).toBe(true);
         expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['b']);
@@ -677,13 +680,60 @@ describe('recently deleted', () => {
         void h.savedCharts.loadDeleted();
         h.ops('charts.deleted')[0].resolve({ items: [deleted('a')] });
         await settle();
-        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln' });
+        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln', deletedAt: T0 - 1000, revision: 2 });
         h.ops('charts.restore')[0].reject(Object.assign(new Error('This chart was deleted more than 30 days ago and can no longer be restored.'),
             { code: 'conflict' }));
         expect(await p).toBe(false);
         expect(h.said.toasts[h.said.toasts.length - 1]).toContain('was not restored: This chart was deleted more than 30 days ago');
         expect(h.state.deleted!.restoring).toEqual([]);
         expect(h.ops('charts.list')).toHaveLength(1);
+    });
+
+    test('"Show more" adds the next page after the last row shown', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
+        await settle();
+        expect(h.state.deleted!.more).toBe(true);
+        void h.savedCharts.loadMoreDeleted();
+        expect(h.state.deleted!.loadingMore).toBe(true);
+        // (A second click while it is on its way asks nothing.)
+        void h.savedCharts.loadMoreDeleted();
+        expect(h.ops('charts.deleted')).toHaveLength(2);
+        expect(h.ops('charts.deleted')[1].payload).toEqual({ after: { deletedAt: T0 - 2000, id: 'b' } });
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('b'), deleted('c')], more: false });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+        expect(h.state.deleted!.more).toBe(false);
+        expect(h.state.deleted!.loadingMore).toBe(false);
+    });
+
+    test('a delete\'s toast undoes it: that deletion restored, the chart that was on screen opened again', async () => {
+        const h = harness();
+        h.state.saved = { ...h.savedOf('a', 3), title: 'Kiln' };
+        h.dialogs.openDelete();
+        const p = h.dialogs.submitDelete();
+        h.ops('charts.delete')[0].resolve({ id: 'a', revision: 3, deletedAt: T0 - 50 });
+        await p;
+        await settle();
+        const undo = h.said.actions[h.said.actions.length - 1];
+        expect(undo?.label).toBe('Undo');
+        undo!.run();
+        expect(h.ops('charts.restore')[0].payload).toEqual({ id: 'a', deletedAt: T0 - 50, revision: 3 });
+        h.ops('charts.restore')[0].resolve({ id: 'a' });
+        await settle();
+        expect(h.said.toasts).toContain('"Kiln" was restored.');
+        expect(h.said.opened).toEqual(['a']);
+    });
+
+    test('a delete answered without the deletion offers no Undo', async () => {
+        const h = harness();
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, null);
+        const p = h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].resolve({ id: 'b' });
+        await p;
+        expect(h.said.toasts).toContain('"Kiln" was deleted.');
+        expect(h.said.actions[h.said.actions.length - 1]).toBeUndefined();
     });
 
     test('a switch of configuration puts it away', () => {

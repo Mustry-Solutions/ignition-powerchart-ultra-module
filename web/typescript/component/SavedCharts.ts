@@ -99,7 +99,7 @@ export interface SavedState {
     countingSince?: number | null;
     /** The charts nobody opens, as an admin's clean-up reads them on the gateway (null: not asked). */
     unused?: UnusedCharts | null;
-    /** The charts deleted lately that the user may see, while the list of them is open (null: closed). */
+    /** The charts deleted lately that the user may see, while the Charts tab shows (null: not read). */
     deleted?: DeletedCharts | null;
     /** The gateway listed fewer charts than there are (the list's `truncated`). */
     chartsTruncated: boolean;
@@ -132,6 +132,10 @@ export interface UnusedCharts {
  */
 export interface DeletedCharts {
     items: DeletedChart[] | null;
+    /** Whether more were deleted than `items` holds: "Show more" reads the next page. */
+    more: boolean;
+    /** Whether the next page is on its way. */
+    loadingMore?: boolean;
     restoreDays: number;
     error: string | null;
     restoring: string[];
@@ -212,6 +216,14 @@ export const CHECK_EVERY_MS = 30_000;
 
 /** How many days a deleted chart can be restored, until the gateway says (`ChartUsage.RESTORE_DAYS`). */
 export const RESTORE_DAYS = 30;
+
+/** A deletion as the gateway made it: what a restore names (the chart's revision and when it was deleted). */
+export interface Deletion {
+    id: string;
+    title: string;
+    revision: number;
+    deletedAt: number;
+}
 
 export class SavedCharts {
     constructor(private host: SavedHost) {}
@@ -349,8 +361,8 @@ export class SavedCharts {
     // ----- recently deleted -----
 
     /**
-     * The charts deleted lately, read on the gateway while their list is open (and again with every list
-     * read meanwhile); `off`: the list is put away.
+     * The charts deleted lately, read on the gateway while the Charts tab shows (and again with every list
+     * read meanwhile), their first page; `off`: put away.
      */
     async loadDeleted(off = false): Promise<void> {
         const generation = this.generation;
@@ -362,32 +374,62 @@ export class SavedCharts {
         }
         // (Read again: what it listed stays until the answer comes.)
         this.host.update((s) => ({ deleted: s.deleted ? { ...s.deleted, error: null }
-            : { items: null, restoreDays: RESTORE_DAYS, error: null, restoring: [] } }));
+            : { items: null, more: false, restoreDays: RESTORE_DAYS, error: null, restoring: [] } }));
         try {
-            const r = await this.host.request<{ items?: DeletedChart[]; restoreDays?: number }>('charts.deleted', {});
+            const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean; restoreDays?: number }>('charts.deleted', {});
             if (!this.host.mounted() || generation !== this.generation) return;
             if (!this.lists.accept('deleted', seq) || !this.host.state().deleted) return;
-            this.host.update((s) => ({ deleted: { items: Array.isArray(r.items) ? r.items : [],
+            this.host.update((s) => ({ deleted: { items: Array.isArray(r.items) ? r.items : [], more: r.more === true,
                 restoreDays: typeof r.restoreDays === 'number' ? r.restoreDays : RESTORE_DAYS, error: null, restoring: s.deleted?.restoring ?? [] } }));
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('deleted', seq) && this.host.state().deleted) {
-                this.host.update((s) => ({ deleted: { items: null, restoreDays: s.deleted?.restoreDays ?? RESTORE_DAYS, error: errorText(e),
+                this.host.update((s) => ({ deleted: { items: null, more: false, restoreDays: s.deleted?.restoreDays ?? RESTORE_DAYS, error: errorText(e),
                     restoring: s.deleted?.restoring ?? [] } }));
             }
         }
     }
 
     /**
-     * Restores a chart of the recently deleted list (the gateway brings it back whole, a revision on);
-     * the lists are read again either way, and what happened is said.
+     * The next page of the charts deleted lately, after the last one shown (`charts.deleted {after}`),
+     * added below them. A list read again meanwhile (which starts from the first page) wins.
      */
-    async restore(c: { id: string; title: string }): Promise<boolean> {
+    async loadMoreDeleted(): Promise<void> {
+        const d = this.host.state().deleted;
+        const last = d?.items?.[d.items.length - 1];
+        if (!d || !last || !d.more || d.loadingMore) return;
+        const generation = this.generation;
+        const seq = this.lists.issue();
+        this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
+        try {
+            const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean }>('charts.deleted',
+                { after: { deletedAt: last.deletedAt, id: last.id } });
+            if (!this.host.mounted() || generation !== this.generation || !this.lists.accept('deleted', seq)) return;
+            this.host.update((s) => {
+                if (!s.deleted?.items) return null;
+                const have = new Set(s.deleted.items.map((x) => x.id));
+                const added = (Array.isArray(r.items) ? r.items : []).filter((x) => !have.has(x.id));
+                return { deleted: { ...s.deleted, items: [...s.deleted.items, ...added], more: r.more === true, loadingMore: false } };
+            });
+        } catch (e) {
+            if (this.host.mounted() && generation === this.generation && this.lists.accept('deleted', seq)) {
+                this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: false } } : null));
+                this.host.toast(`More deleted charts could not be listed: ${errorText(e)}`);
+            }
+        }
+    }
+
+    /**
+     * Restores the deletion of a chart that the recently deleted list or a delete's Undo showed (its
+     * `deletedAt` and `revision`: the gateway restores only that deletion, whole, a revision on); the lists
+     * are read again either way, and what happened is said.
+     */
+    async restore(c: { id: string; title: string; deletedAt: number; revision: number }): Promise<boolean> {
         const generation = this.generation;
         const restoring = (on: boolean) => this.host.update((s) => s.deleted ? { deleted: { ...s.deleted,
             restoring: on ? [...s.deleted.restoring.filter((id) => id !== c.id), c.id] : s.deleted.restoring.filter((id) => id !== c.id) } } : null);
         restoring(true);
         try {
-            await this.host.request('charts.restore', { id: c.id });
+            await this.host.request('charts.restore', { id: c.id, deletedAt: c.deletedAt, revision: c.revision });
         } catch (e) {
             if (!this.host.mounted()) return false;
             this.host.toast(`"${c.title}" was not restored: ${errorText(e)}`);
@@ -543,10 +585,12 @@ export class SavedCharts {
      * when the chart was saved since. From the clean-up list (`listedAt`, the time it was read for): also
      * when someone else opened the chart since, and while opens since were lost unless `confirmed`.
      */
-    remove(target: SavedTarget, listedAt: number | null = null, confirmed = false): Promise<Outcome<void>> {
+    remove(target: SavedTarget, listedAt: number | null = null, confirmed = false): Promise<Outcome<Deletion | null>> {
         return this.about(target.id, async () => {
-            await this.host.request('charts.delete', { id: target.id, revision: target.revision,
-                ...(listedAt ? { listedAt, ...(confirmed ? { confirmed: true } : {}) } : {}) });
+            const r = await this.host.request<{ id?: unknown; revision?: unknown; deletedAt?: unknown }>('charts.delete', {
+                id: target.id, revision: target.revision, ...(listedAt ? { listedAt, ...(confirmed ? { confirmed: true } : {}) } : {}) });
+            return typeof r?.deletedAt === 'number' && typeof r.revision === 'number'
+                ? { id: target.id, title: target.title, revision: r.revision, deletedAt: r.deletedAt } : null;
         });
     }
 
@@ -560,7 +604,7 @@ export class SavedCharts {
      * reads the list again (and the clean-up list while it is shown, a refused delete too: one opened since
      * the clean-up list was read, `listedAt`, leaves it).
      */
-    async removeListed(target: SavedTarget, listedAt: number | null = null, confirmed = false): Promise<Outcome<void>> {
+    async removeListed(target: SavedTarget, listedAt: number | null = null, confirmed = false): Promise<Outcome<Deletion | null>> {
         const generation = this.generation;
         const r = await this.remove(target, listedAt, confirmed);
         // (Answered after a switch of configuration: the list shown is another configuration's.)

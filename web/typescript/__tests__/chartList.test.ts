@@ -163,11 +163,21 @@ describe('chartList', () => {
         ]);
     });
 
+    it('takes a tag with other white space for the same tag, as the gateway does', () => {
+        const a = chart('a', { tags: ['Line  1'] });
+        const b = chart('b', { tags: ['Line\u00a01'] });
+        expect(hasTags(a, ['line 1'])).toBe(true);
+        expect(tagChips([a, b], [], []).map((c) => [c.tag, c.count])).toEqual([['Line  1', 2]]);
+    });
+
     it('says of a recently deleted row whose it is, when and by whom it was deleted, and until when it can be restored', () => {
-        const row = { id: 'a', title: 'A', tags: [], owner: 'Bob', mine: false, deletedAt: NOW - 2 * DAY, deletedBy: 'root', canRestore: true };
+        const row = { id: 'a', title: 'A', tags: [], owner: 'Bob', mine: false, revision: 3, deletedAt: NOW - 2 * DAY, deletedBy: 'root',
+            canRestore: true };
+        // (An admin is told who; the owner is told "you" for their own delete and "an admin" for anyone else's.)
         expect(deletedFacts(row, 30, 'UTC', NOW)).toEqual(['Bob', expect.stringMatching(/^Deleted .* by root$/),
             expect.stringMatching(/^Restorable until /)]);
-        expect(deletedFacts({ ...row, mine: true, deletedBy: null }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted /);
+        expect(deletedFacts({ ...row, mine: true, deletedBy: null, deletedByYou: true }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted .* by you$/);
+        expect(deletedFacts({ ...row, mine: true, deletedBy: undefined }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted .* by an admin$/);
     });
 
     it('says of a clean-up row whose it is, when it was last opened or never since counting started, and when saved', () => {

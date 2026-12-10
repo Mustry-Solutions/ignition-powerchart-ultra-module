@@ -14,7 +14,7 @@ import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
 import { codeOf, errorText } from './errors';
-import { ChartUsage, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
+import { ChartUsage, Deletion, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
 
 /**
  * What the chart says of a write that was made but whose chart this user can no longer open (the
@@ -130,7 +130,10 @@ export interface DialogHost {
     navigate(id: string | null, push: boolean): void;
     /** The chart's state in the address, written soon. */
     scheduleUrl(): void;
-    toast(text: string): void;
+    /** Says `text`, with a button (Undo) when `action` is given. */
+    toast(text: string, action?: { label: string; run: () => void }): void;
+    /** Opens the saved chart `id` on screen (an Undo of the delete of the chart that was there). */
+    openChart(id: string): void;
     /** A component event (onChartSaved, onChartDeleted). */
     fire(event: string, payload: Record<string, unknown>): void;
     /** Where the keyboard focus goes once the saved chart `id` has drawn (Share). */
@@ -376,7 +379,7 @@ export class SavedChartDialogs {
             this.host.update({ saved: null, ...(open ? { dialog: null, dialogBusy: false } : {}) });
             this.host.navigate(null, false);
             this.host.scheduleUrl();
-            this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
+            this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, true));
             this.host.fire('onChartDeleted', { chartId: target.id });
             void this.host.savedCharts.load();
         } else if (open) {
@@ -385,6 +388,28 @@ export class SavedChartDialogs {
         } else {
             this.host.toast(`Not deleted: ${errorText(r.error)}`);
         }
+    }
+
+    /**
+     * A delete's Undo (none when the gateway did not say what it deleted): a restore of that deletion,
+     * under the configuration it was made in only. `reopen`: it was the chart on screen, opened again once
+     * restored while what is on screen is still the unsaved copy the delete left.
+     */
+    private undo(d: Deletion | null, reopen: boolean): { label: string; run: () => void } | undefined {
+        if (!d || this.host.readOnly()) return undefined;
+        const config = this.host.configGeneration();
+        const generation = this.host.generation();
+        return {
+            label: 'Undo',
+            run: () => void (async () => {
+                if (config !== this.host.configGeneration()) return;
+                const ok = await this.host.savedCharts.restore(d);
+                if (ok && reopen && this.host.mounted() && config === this.host.configGeneration()
+                        && generation === this.host.generation() && !this.host.state().saved) {
+                    this.host.openChart(d.id);
+                }
+            })()
+        };
     }
 
     /**
@@ -435,7 +460,8 @@ export class SavedChartDialogs {
         if (!r.ok && open && this.unconfirmed(listed, r.error)) return;
         if (r.ok) {
             if (open) this.host.update({ dialog: null, dialogBusy: false });
-            this.host.toast(`"${target.title}" was deleted.`);
+            this.host.toast(`"${target.title}" was deleted.`,
+                listed.scope.config === this.host.configGeneration() ? this.undo(r.value, false) : undefined);
             this.host.fire('onChartDeleted', { chartId: target.id });
             // (The chart on screen is another: if it was opened meanwhile, the list and a check say it is gone.)
             if (listed.scope.config === this.host.configGeneration() && this.host.state().saved?.id === target.id) {

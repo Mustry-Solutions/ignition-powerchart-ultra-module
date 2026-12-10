@@ -2105,7 +2105,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         suggestedTitle: () => this.suggestedTitle(),
         navigate: (id, push) => this.address.navigate(id, push),
         scheduleUrl: () => this.address.scheduleUrl(),
-        toast: (text) => this.toast(text),
+        toast: (text, action) => this.toast(text, action),
+        openChart: (id) => void this.openChart(id, true),
         fire: (event, payload) => this.props.componentEvents.fireComponentEvent(event, payload),
         focusIntent: (id) => this.focusIntent(id),
         listsCharts: () => this.listsCharts(),
@@ -2758,6 +2759,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onUnused={(on) => void this.savedCharts.loadUnused(!on)}
                             deleted={s.deleted ?? null}
                             onDeleted={s.config?.savesCharts && s.user.authenticated ? (on) => void this.savedCharts.loadDeleted(!on) : undefined}
+                            onMoreDeleted={() => void this.savedCharts.loadMoreDeleted()}
                             onRestore={(c) => void this.savedCharts.restore(c)}
                             onDeleteChart={(c, unused) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner,
                                 unused && s.unused ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}

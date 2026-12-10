@@ -13,7 +13,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    type DeletedChart, deletedFacts, Section, shownChips, SORT_LABEL, SORTS, sortCharts, tagChips, unusedChip, unusedFacts
+    countingTooYoung, type DeletedChart, deletedFacts, Section, shownChips, SORT_LABEL, SORTS, sortCharts, tagChips, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
 import { textMeasurer } from './measure';
@@ -64,10 +64,15 @@ export interface SidePanelProps {
     unused?: UnusedCharts | null;
     /** Reads the charts nobody opens on the gateway (`on`), or puts that list away. */
     onUnused?(on: boolean): void;
-    /** The charts deleted lately that the user may see, while that list is open (null: closed). */
+    /** The charts deleted lately that the user may see, read while the Charts tab shows (null: not read). */
     deleted?: DeletedCharts | null;
-    /** Opens (`on`, read on the gateway) or closes the recently deleted list; absent: the user has none (not signed in). */
+    /**
+     * Reads the recently deleted list (`on`, on the gateway, and again with every list) or puts it away;
+     * absent: the user has none (not signed in, or no chart database).
+     */
     onDeleted?(on: boolean): void;
+    /** Reads the next page of the recently deleted list. */
+    onMoreDeleted?(): void;
     /** Restores a chart of the recently deleted list. */
     onRestore?(c: DeletedChart): void;
     /** The configuration's tags, offered first. */
@@ -155,6 +160,8 @@ interface State {
     addOpen: boolean;
     /** The chart whose row menu (⋯, where a pointer cannot hover) is open. */
     rowMenu?: string | null;
+    /** Recently deleted is open under its heading (its count shows while it is closed). */
+    deletedOpen?: boolean;
 }
 
 const VIS_SVG = { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true } as const;
@@ -205,6 +212,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         this.unwatch = watchCover(() => this.aside.current, () => this.aside.current);
         this.readWidth();
         document.addEventListener('pointerdown', this.outsideRowMenu, true);
+        this.askDeleted();
     }
 
     /** A row's menu closes at a tap or click anywhere but in it. */
@@ -236,7 +244,22 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // (The clean-up held while its chip cannot be pressed, no longer an admin's or without counted opens:
         // put away, so it is not read on with every list nor shown again once the chip comes back.)
         const p = this.props;
-        if (p.unused && (!p.isAdmin || unusedChip(p.countingSince, p.usageProblem, p.tz, Date.now()).disabled)) p.onUnused?.(false);
+        if (p.unused && (!p.isAdmin || countingTooYoung(p.countingSince, Date.now()))) p.onUnused?.(false);
+        this.askDeleted();
+    }
+
+    /** The configuration generation Recently deleted was last asked for: asked once for each. */
+    private deletedAskedFor: number | null = null;
+
+    /**
+     * Recently deleted read once the Charts tab shows, so its heading says how many there are while it is
+     * closed; the chart reads it again with every list from then on.
+     */
+    private askDeleted() {
+        const p = this.props;
+        if (p.tab !== 'charts' || !p.onDeleted || p.deleted || this.deletedAskedFor === (p.generation ?? 0)) return;
+        this.deletedAskedFor = p.generation ?? 0;
+        p.onDeleted(true);
     }
 
     /** Picks a tag in the filter, or takes it off when it is picked (a chip above the list, or in a row). */
@@ -832,23 +855,31 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     )}
                 </div>}
                 {p.charts && (!unusedOnly || unusedItems) && body}
-                {p.charts && !unusedOnly && p.onDeleted && this.renderDeleted()}
+                {p.charts && p.onDeleted && this.renderDeleted()}
             </div>
         );
     }
 
-    /** The charts deleted lately, under a heading that opens and closes the list, each with Restore. */
+    /**
+     * The charts deleted lately (also under the clean-up list, where a delete is made), under a heading
+     * that opens and closes them and says how many there are, each with Restore; "Show more" for the next
+     * page.
+     */
     private renderDeleted() {
         const p = this.props;
-        const d = p.deleted;
+        const open = !!this.state.deletedOpen;
+        const d = open ? p.deleted : null;
         const now = Date.now();
-        const days = d?.restoreDays ?? RESTORE_DAYS;
+        const days = p.deleted?.restoreDays ?? RESTORE_DAYS;
+        const items = p.deleted?.items;
+        const count = items ? ` (${items.length}${p.deleted?.more ? '+' : ''})` : '';
         return (
             <div className="pcu-section pcu-deleted" data-testid="pcu-charts-deleted">
                 <h4 className="pcu-h">
-                    <button type="button" className="pcu-disclosure" aria-expanded={!!d} data-testid="pcu-deleted-toggle"
-                        onClick={() => p.onDeleted!(!d)}>
-                        <span className="pcu-disclosure__mark" aria-hidden="true">{d ? '▾' : '▸'}</span>Recently deleted</button>
+                    <button type="button" className="pcu-disclosure" aria-expanded={open} data-testid="pcu-deleted-toggle"
+                        onClick={() => this.setState({ deletedOpen: !open })}>
+                        <span className="pcu-disclosure__mark" aria-hidden="true">{open ? '▾' : '▸'}</span>Recently deleted
+                        <span data-testid="pcu-deleted-count">{count}</span></button>
                 </h4>
                 {d && d.error && <div className="pcu-error pcu-small" data-testid="pcu-deleted-error">{d.error}</div>}
                 {d && !d.error && !d.items && <p className="pcu-muted pcu-small">Reading the charts deleted lately…</p>}
@@ -872,6 +903,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             </li>
                         );
                     })}</ul>)}
+                {d?.items && d.more && <button type="button" className="pcu-btn pcu-deleted__more" data-testid="pcu-deleted-more"
+                    disabled={!!d.loadingMore} aria-busy={d.loadingMore || undefined} onClick={() => p.onMoreDeleted?.()}>
+                    {d.loadingMore ? 'Reading more…' : 'Show more'}</button>}
                 {d && <p className="pcu-muted pcu-small">A deleted chart can be restored for {days} days, as it was saved.</p>}
             </div>
         );
