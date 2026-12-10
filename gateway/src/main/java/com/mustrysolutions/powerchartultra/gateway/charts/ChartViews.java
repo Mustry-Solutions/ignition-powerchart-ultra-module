@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,11 +27,11 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * {@link #MAX_WAITING_PER_DATABASE}, {@link #MAX_WAITING} over the gateway) and one count at a time, the
  * databases taking turns, so a chart database that is slow or hangs holds one counting thread at most and
  * loses only the opens of its own tables. A count that cannot be made (its
- * queue full, the write failed) is logged at debug, remembered as lost for its chart table
- * ({@link OpenLedger#lost}), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
+ * queue full, the write failed) is logged at debug, remembered as lost for its chart table where it is
+ * ({@link #keyOf}, {@link OpenLedger#lost}: so a connection of another name to it sees it too), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
  * request's, at once and then once a second at most) and takes no minute: the next open of that chart by
  * that person is counted; an {@link Error} while counting too. Once
- * per person, chart and minute of a UTC day ({@link #SAME_OPEN_MS}; an anonymous session: per session): a
+ * per person, chart of a chart table ({@link #keyOf}) and minute of a UTC day ({@link #SAME_OPEN_MS}; an anonymous session: per session): a
  * page loaded again, or a chart opened twice in a row, is one open; the first open of a new day always
  * counts. A person is kept as a keyed code
  * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
@@ -78,7 +79,7 @@ public final class ChartViews {
     private final KeyedHash viewers;
     /** When each person's (or anonymous session's) chart was last counted, the oldest first. */
     private final LinkedHashMap<String, Long> counted = new LinkedHashMap<>();
-    /** The UTC day each chart table's opens were last pruned on, by {@link ChartOpens#usageTable}. */
+    /** The UTC day each chart table's opens were last pruned on, by {@link #keyOf}. */
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
     /** The counting thread when it is the hook's (null in tests): drained at {@link #shutdown}. */
     private final ExecutorService own;
@@ -151,13 +152,15 @@ public final class ChartViews {
         }
         String viewer = viewerOf(user);
         String once = ANONYMOUS.equals(viewer) ? "s\u0000" + session : "u\u0000" + viewer;
-        // (Within its UTC day: the first open of a new day is counted, however soon after the last.)
-        String key = once + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
+        ChartOpens opens = charts.opens();
+        String table = keyOf(opens);
+        // (Of its chart table, where it is: a chart of one id in two tables is two charts. Within its UTC
+        // day: the first open of a new day is counted, however soon after the last.)
+        String key = once + "\u0000" + table + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
         if (!firstInMinute(key, at)) {
             return;
         }
-        Count count = new Count(charts.opens(), chartId, viewer, key, at);
-        String table = count.table();
+        Count count = new Count(opens, table, chartId, viewer, key, at);
         String database = count.lane;
         ledger.queued(table, chartId, viewer, at);
         boolean refused;
@@ -295,6 +298,8 @@ public final class ChartViews {
     /** One open to count on the counting thread; while it waits, a delete from the clean-up list is refused. */
     private final class Count implements Runnable {
         private final ChartOpens opens;
+        /** Its chart table as it was known when it was asked ({@link #keyOf}): its wait is kept under it. */
+        private final String table;
         private final String chartId;
         private final String viewer;
         private final String key;
@@ -302,9 +307,10 @@ public final class ChartViews {
         /** The database it is counted in turn with ({@link ChartOpens#countingLane}), as known when it was asked. */
         final String lane;
 
-        Count(ChartOpens opens, String chartId, String viewer, String key, long at) {
+        Count(ChartOpens opens, String table, String chartId, String viewer, String key, long at) {
             this.lane = opens.countingLane();
             this.opens = opens;
+            this.table = table;
             this.chartId = chartId;
             this.viewer = viewer;
             this.key = key;
@@ -312,16 +318,18 @@ public final class ChartViews {
         }
 
         String table() {
-            return opens.usageTable();
+            return table;
         }
 
         @Override
         public void run() {
             running.add(this);
-            ChartOpens.Lost keep = ledger.toKeep(table());
+            ChartOpens.Lost keep = ledger.toKeep(keysOf(opens));
             try {
                 if (opens.countOpen(chartId, viewer, at, keep)) {
-                    ledger.written(table(), keep);
+                    for (String k : keysOf(opens)) {
+                        ledger.written(k, keep);
+                    }
                 }
             } catch (Throwable e) {
                 // (An Error too: the open is lost and its minute given back, then the Error goes on.)
@@ -347,9 +355,9 @@ public final class ChartViews {
         }
     }
 
-    /** An open not counted: remembered for its table, and its minute given back. */
+    /** An open not counted: remembered for its table (where it is, once known), and its minute given back. */
     private void lost(Count c) {
-        ledger.lost(c.table(), c.at, c.at);
+        ledger.lost(keyOf(c.opens), c.at, c.at);
         synchronized (this) {
             counted.remove(c.key, c.at);
         }
@@ -362,7 +370,7 @@ public final class ChartViews {
      * of the earliest count still waiting when that is earlier.
      */
     long listedAt(ChartOpens opens, long now) {
-        return ledger.listedAt(opens.usageTable(), now);
+        return ledger.listedAt(keysOf(opens), now);
     }
 
     /**
@@ -373,7 +381,7 @@ public final class ChartViews {
     boolean openedSince(ChartOpens opens, String chartId, long since, ChartUser except, ChartStore.Check step)
             throws Exception {
         String viewer = except == null ? null : viewerOf(except);
-        return ledger.waiting(opens.usageTable(), chartId, viewer) || opens.openedSince(chartId, since, viewer, step);
+        return ledger.waiting(keysOf(opens), chartId, viewer) || opens.openedSince(chartId, since, viewer, step);
     }
 
     /**
@@ -381,13 +389,37 @@ public final class ChartViews {
      * those lost on this gateway and those its markers hold.
      */
     long lostSince(ChartOpens opens, long since) {
-        return ledger.lostSince(opens.usageTable(), opens.marked(), since);
+        return ledger.lostSince(keysOf(opens), opens.marked(), since);
+    }
+
+    /**
+     * What the opens of {@code opens}' table are kept under: where the table is
+     * ({@link ChartOpens#tableIdentity}: its database and name, whatever the connection to it is called),
+     * or, until that is known, the table by its connection's name ({@link ChartOpens#usageTable}).
+     */
+    static String keyOf(ChartOpens opens) {
+        String id = opens.tableIdentity();
+        return id != null ? id : opens.usageTable();
+    }
+
+    /**
+     * Every key the opens of {@code opens}' table may be kept under: where it is, once known, and its
+     * connection's name, under which what was kept before that is known stays. What the name holds is
+     * carried to where the table is as well, so a connection of another name to it sees it too.
+     */
+    private List<String> keysOf(ChartOpens opens) {
+        String id = opens.tableIdentity();
+        if (id == null) {
+            return List.of(opens.usageTable());
+        }
+        ledger.carry(opens.usageTable(), id);
+        return List.of(id, opens.usageTable());
     }
 
     /** The opens past {@link ChartUsage#KEEP_DAYS} days removed from {@code charts}' table, once a day. */
     private void prune(ChartOpens opens, long at) {
         long day = ChartUsage.dayOf(at);
-        if (!pruneDue(opens.usageTable(), day)) {
+        if (!pruneDue(keyOf(opens), day)) {
             return;
         }
         try {
@@ -463,7 +495,7 @@ public final class ChartViews {
             }
         }
         for (Count c : running) {
-            ledger.lost(c.table(), c.at, c.at);
+            ledger.lost(keyOf(c.opens), c.at, c.at);
         }
         saveWithin(SAVE_WAIT_MS);
     }
@@ -488,9 +520,9 @@ public final class ChartViews {
 
     private void dropWaiting() {
         own.shutdownNow();
-        java.util.List<String> tables;
+        List<String> tables;
         synchronized (lanes) {
-            tables = java.util.List.copyOf(lanes.keySet());
+            tables = List.copyOf(lanes.keySet());
         }
         tables.forEach(this::dropLane);
         try {

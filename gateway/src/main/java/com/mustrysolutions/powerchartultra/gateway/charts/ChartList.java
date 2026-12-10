@@ -50,7 +50,7 @@ final class ChartList {
 
     /**
      * What a list says when the reads of open counts waiting for their threads fill the queue
-     * ({@link UsageThreads#QUEUE}). Waiting for its chart table's turn ({@link UsageThreads#PER_TABLE}) is
+     * ({@link UsageThreads#QUEUE}). Waiting for its database's turn ({@link UsageThreads#PER_DATABASE}) is
      * part of the budget: past it the list says {@link #OVER_BUDGET}.
      */
     static final String COUNTS_BUSY = "The gateway is reading many open counts at once, so the list shows none this time.";
@@ -197,8 +197,8 @@ final class ChartList {
                 }
                 Future<Counted> read;
                 try {
-                    // (Its table's turn waited for within the budget: another list of it reads first.)
-                    read = usage.submit(store.opens().usageTable(), wait, () -> {
+                    // (Its database's turn waited for within the budget: another list of it reads first.)
+                    read = usage.submit(store.opens().countingLane(), wait, () -> {
                         long since = store.opens().countingSince(budget, step, left);
                         return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
                     });

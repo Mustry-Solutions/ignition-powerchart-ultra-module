@@ -109,18 +109,29 @@ final class ChartOpens {
     }
 
     /**
-     * What {@link ChartViews} keeps this table's last prune, its lost opens and its counts waiting under:
-     * the configuration that owns it (its key, else its name) and the table, the same for a configuration
-     * made again.
+     * This chart table by the name its configuration reaches it under: the connection's name and the
+     * table, the same for every configuration of that connection and prefix. {@link ChartViews} keeps the
+     * opens of a table under it only until it knows {@link #tableIdentity}.
      */
     String usageTable() {
         return usageTable;
     }
 
     /**
-     * What {@link ChartViews} counts this table's opens under, one at a time: its database
-     * ({@link #databaseOf}) once a connection to it was taken, so the tables of one database share it;
-     * before that (never once the store was used) this table's own {@link #usageTable}.
+     * This chart table where it is: its database ({@link #databaseOf}: the connection's URL, catalog and
+     * schema) and the table, the same for every connection to it whatever its name; null until a
+     * connection to it was taken (the store's check of its tables, or a count).
+     */
+    String tableIdentity() {
+        String db = database;
+        return db == null ? null : "db\u0000" + db + "\u0000" + viewTable;
+    }
+
+    /**
+     * What {@link ChartViews} counts this table's opens under, one at a time, and {@link UsageThreads} reads
+     * its open counts under: its database ({@link #databaseOf}) once a connection to it was taken, so the
+     * tables of one database share it; before that (never once the store was used) this table's own
+     * {@link #usageTable}.
      */
     String countingLane() {
         String db = database;

@@ -16,12 +16,14 @@ import java.util.concurrent.TimeoutException;
  * the gateway hook's own pool, shut down with the module: so a list waits for its counts
  * {@link ChartList#USAGE_BUDGET_MS} at most whatever holds them (its turn, a connection the pool is slow to
  * give, the chart table's ownership read, a statement), and a read past that budget is left to end on its
- * own (its statements stop at their timeout). One chart table holds at most {@link #PER_TABLE} of them at a
- * time (queued or running on the threads, by {@link ChartOpens#usageTable}): a further read of it waits for
- * its turn on the list's own thread within the time it is given, so one slow chart database never takes the
- * threads of every other configuration's lists, and lists of one table at once each get their counts in turn.
- * A turn is a semaphore per table kept while any read holds or waits for it and dropped with the last
- * ({@link Turn#users}), so none is left behind nor two kept for one table.
+ * own (its statements stop at their timeout). One database holds at most {@link #PER_DATABASE} of them at a
+ * time (queued or running on the threads, by {@link ChartOpens#countingLane}: the database a chart table was
+ * reached on, its connection's URL, catalog and schema, as the counting threads take turns): a further read
+ * of it, of any chart table there, waits for its turn on the list's own thread within the time it is given,
+ * so one slow chart database holds one of these threads at most and never takes those of every other
+ * configuration's lists, and lists of one database at once each get their counts in turn. A turn is a
+ * semaphore per database kept while any read holds or waits for it and dropped with the last
+ * ({@link Turn#users}), so none is left behind nor two kept for one database.
  */
 public final class UsageThreads {
 
@@ -29,16 +31,16 @@ public final class UsageThreads {
     public static final int THREADS = 2;
     /** Reads that wait for them, over the gateway; past it a list goes without counts. */
     public static final int QUEUE = 16;
-    /** Reads of one chart table's counts on the threads at a time, queued or running there. */
-    static final int PER_TABLE = 1;
+    /** Reads of one database's counts on the threads at a time, queued or running there. */
+    static final int PER_DATABASE = 1;
 
     private final ExecutorService executor;
-    /** Each table's turn while any read holds or waits for it. */
+    /** Each database's turn while any read holds or waits for it. */
     private final Map<String, Turn> turns = new ConcurrentHashMap<>();
 
-    /** One table's turn: its permits, and how many reads hold or wait for it (changed only in the map's compute). */
+    /** One database's turn: its permits, and how many reads hold or wait for it (changed only in the map's compute). */
     private static final class Turn {
-        final Semaphore permits = new Semaphore(PER_TABLE, true);
+        final Semaphore permits = new Semaphore(PER_DATABASE, true);
         int users;
     }
 
@@ -48,7 +50,8 @@ public final class UsageThreads {
     }
 
     /**
-     * {@code read} of {@code table}'s counts on these threads once it is the table's turn, waited for on the
+     * {@code read} of counts in database {@code table} ({@link ChartOpens#countingLane}) on these threads once
+     * it is that database's turn, waited for on the
      * caller's thread {@code waitMs} at most. Throws {@link TimeoutException} when the turn did not come in
      * that time, {@link RejectedExecutionException} when the queue is full, {@link InterruptedException} when
      * the caller was interrupted while it waited. The turn is given back when the read ends, whether it ran,

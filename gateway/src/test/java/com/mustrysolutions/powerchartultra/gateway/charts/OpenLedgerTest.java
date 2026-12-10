@@ -41,4 +41,39 @@ class OpenLedgerTest {
         ledger.dequeued("t", "c1", "alice", NOW - 5);
         assertEquals(NOW, ledger.listedAt("t", NOW));
     }
+
+    @Test
+    void theFileIsReplacedWhereItCannotBeMovedInOneStepAndNoFileIsLeftBesideIt() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("pcu-ledger");
+        java.nio.file.Path file = dir.resolve("opens-lost");
+        java.util.List<String> moves = new java.util.ArrayList<>();
+        OpenLedger.writeFile(file, "1 2 t\n", (from, to, options) -> {
+            if (java.util.Arrays.asList(options).contains(java.nio.file.StandardCopyOption.ATOMIC_MOVE)) {
+                moves.add("atomic");
+                throw new java.nio.file.AtomicMoveNotSupportedException(from.toString(), to.toString(), "not here");
+            }
+            moves.add("plain");
+            java.nio.file.Files.move(from, to, options);
+        });
+        assertEquals(java.util.List.of("atomic", "plain"), moves);
+        assertEquals("1 2 t\n", java.nio.file.Files.readString(file));
+        assertFalse(java.nio.file.Files.exists(dir.resolve("opens-lost.new")));
+        // A move that fails leaves no file beside it, and the file as it was.
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class, () -> OpenLedger.writeFile(file,
+            "3 4 t\n", (from, to, options) -> {
+                throw new java.io.IOException("disk full");
+            }));
+        assertFalse(java.nio.file.Files.exists(dir.resolve("opens-lost.new")));
+        assertEquals("1 2 t\n", java.nio.file.Files.readString(file));
+    }
+
+    @Test
+    void opensLostUnderAConnectionsNameAreCarriedToWhereTheTableIs() {
+        OpenLedger ledger = new OpenLedger(null);
+        ledger.lost("plant|pcu_chart_view", NOW, NOW);
+        ledger.carry("plant|pcu_chart_view", "db|pcu_chart_view");
+        assertEquals(NOW, ledger.lostSince(java.util.List.of("db|pcu_chart_view", "renamed|pcu_chart_view"), null, 0),
+            "a connection of another name to the same table");
+        assertEquals(NOW, ledger.lostSince("plant|pcu_chart_view", null, 0), "kept under the name too");
+    }
 }

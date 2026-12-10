@@ -4,10 +4,13 @@ import java.io.IOException;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -19,7 +22,8 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 /**
  * What the gateway knows of the opens of each chart table beyond its rows ({@link ChartOpens}): the
  * opens that could not be counted (lost) and the counts still waiting for the counting thread, by chart
- * table ({@link ChartOpens#usageTable}). Held by {@link ChartViews}, one for the gateway. The opens lost
+ * table: where it is once known, else by its connection's name ({@link ChartViews#keyOf}), a table asked
+ * by all its keys. Held by {@link ChartViews}, one for the gateway. The opens lost
  * are kept over a restart in a file of the gateway's own ({@link #save}, {@link #load}), and those older
  * than any clean-up asks about are forgotten ({@link #KEEP_MS}). Past {@link #MAX_TABLES} tables only those
  * already written to their table's markers are forgotten ({@link #written}): an open lost that no marker
@@ -145,13 +149,46 @@ final class OpenLedger {
         return lost.get(table);
     }
 
+    /** The opens lost under any of {@code tables} (keys of one chart table), together (null: none). */
+    ChartOpens.Lost toKeep(List<String> tables) {
+        ChartOpens.Lost all = null;
+        for (String t : tables) {
+            ChartOpens.Lost l = lost.get(t);
+            all = all == null ? l : all.with(l);
+        }
+        return all;
+    }
+
+    /**
+     * The opens lost under {@code from} (a chart table by its connection's name, kept so while where it is
+     * was not known) kept under {@code to} (where it is, {@link ChartOpens#tableIdentity}) as well, so a
+     * connection of another name to the same table sees them too. Those under {@code from} stay.
+     */
+    synchronized void carry(String from, String to) {
+        ChartOpens.Lost l = lost.get(from);
+        if (l == null || from.equals(to)) {
+            return;
+        }
+        ChartOpens.Lost before = lost.get(to);
+        ChartOpens.Lost now = before == null ? l : before.with(l);
+        if (!now.equals(before)) {
+            lost.put(to, now);
+            written.remove(to);
+        }
+    }
+
     /**
      * Since when opens of {@code table} after {@code since} may be missing (epoch ms): the later of
      * {@code since} and the first open lost, when one was lost at or after {@code since}; else 0. Of the
      * opens lost remembered here and those its markers hold ({@code marked}, as last read).
      */
     long lostSince(String table, ChartOpens.Lost marked, long since) {
-        ChartOpens.Lost l = lost.get(table);
+        return lostSince(List.of(table), marked, since);
+    }
+
+    /** As above, of the opens lost under any of {@code tables} (keys of one chart table). */
+    long lostSince(List<String> tables, ChartOpens.Lost marked, long since) {
+        ChartOpens.Lost l = toKeep(tables);
         l = l == null ? marked : l.with(marked);
         return l == null || l.last() < since ? 0 : Math.max(since, l.first());
     }
@@ -188,13 +225,49 @@ final class OpenLedger {
         }
     }
 
-    /** The file written whole or not at all: a file beside it, then moved over it. */
-    private static void writeFile(Path file, String text) throws IOException {
+    /**
+     * The file written whole or not at all: a file beside it ({@code opens-lost.new}), then moved over it;
+     * where the file system cannot move it so in one step, it replaces the file all the same (said once at
+     * warn: a gateway stopped in that moment may find the file empty or gone, and only the opens lost before
+     * are no longer known). The file beside it is removed when the write fails.
+     */
+    static void writeFile(Path file, String text) throws IOException {
+        writeFile(file, text, Files::move);
+    }
+
+    /** How a file is moved over another ({@link Files#move}; tests hold it). */
+    interface Mover {
+        void move(Path from, Path to, CopyOption... options) throws IOException;
+    }
+
+    /** As above, moved by {@code mover} (tests). */
+    static void writeFile(Path file, String text, Mover mover) throws IOException {
         Files.createDirectories(file.getParent());
         Path made = file.resolveSibling(file.getFileName() + ".new");
-        Files.writeString(made, text, StandardCharsets.UTF_8);
-        Files.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        try {
+            Files.writeString(made, text, StandardCharsets.UTF_8);
+            try {
+                mover.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                if (!atomicMoveLogged) {
+                    atomicMoveLogged = true;
+                    log.warnf("The file system of %s cannot replace a file in one step: the opens lost are written "
+                        + "over it instead, so a gateway stopped while it is written may lose them.", file);
+                }
+                mover.move(made, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException e) {
+            try {
+                Files.deleteIfExists(made);
+            } catch (IOException | RuntimeException x) {
+                e.addSuppressed(x);
+            }
+            throw e;
+        }
     }
+
+    /** Whether a file system without a move in one step was said (once a run). */
+    private static volatile boolean atomicMoveLogged;
 
     /** How often the file is written at most while opens keep being lost. */
     static final long SAVE_EVERY_MS = 1_000;
@@ -269,13 +342,32 @@ final class OpenLedger {
      * was, is at or after it.
      */
     long listedAt(String table, long now) {
-        Waiting w = waiting.get(table);
-        return w == null ? now : w.earliest(now);
+        return listedAt(List.of(table), now);
+    }
+
+    /** As above, of the counts waiting under any of {@code tables} (keys of one chart table). */
+    long listedAt(List<String> tables, long now) {
+        long at = now;
+        for (String t : tables) {
+            Waiting w = waiting.get(t);
+            at = w == null ? at : w.earliest(at);
+        }
+        return at;
     }
 
     /** Whether a count of an open of {@code chartId} by anyone but {@code exceptViewer} still waits. */
     boolean waiting(String table, String chartId, String exceptViewer) {
-        Waiting w = waiting.get(table);
-        return w != null && w.has(chartId, exceptViewer);
+        return waiting(List.of(table), chartId, exceptViewer);
+    }
+
+    /** As above, under any of {@code tables} (keys of one chart table). */
+    boolean waiting(List<String> tables, String chartId, String exceptViewer) {
+        for (String t : tables) {
+            Waiting w = waiting.get(t);
+            if (w != null && w.has(chartId, exceptViewer)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -744,14 +744,15 @@ public final class ChartStore {
     /**
      * Restores a deleted chart while it is still the one the restore was allowed on: deleted at
      * {@code deletedAt} and at {@code expectedRevision}, {@code check} passed right before. It is not
-     * deleted again, its revision {@code revision} (one more), saved now by {@code by}: everything else as
-     * it was when it was deleted. Only while that deletion is at or after {@code restorableSince}, read right
+     * deleted again (who deleted it no longer kept), its revision {@code revision} (one more), saved now by
+     * {@code by}: everything else as it was when it was deleted. Only while that deletion is at or after {@code restorableSince}, read right
      * after {@code check} passed and held by the statement itself. False when it was restored or changed
      * meanwhile, or was deleted before then. {@code made} runs the moment it is restored.
      */
     public boolean restore(String id, long deletedAt, long expectedRevision, long revision, long now, String by,
             Check check, LongSupplier restorableSince, Runnable made) throws Exception {
-        String sql = "UPDATE " + table + " SET deleted_at = 0, updated_at = ?, updated_by = ?, revision = ? "
+        String sql = "UPDATE " + table + " SET deleted_at = 0, deleted_by_key = NULL, updated_at = ?, updated_by = ?, "
+            + "revision = ? "
             + "WHERE chart_id = ? AND deleted_at = ? AND deleted_at >= ? AND (revision = ? OR revision IS NULL)";
         try (Writing w = new Writing()) {
             PreparedStatement ps = w.prepare(sql);

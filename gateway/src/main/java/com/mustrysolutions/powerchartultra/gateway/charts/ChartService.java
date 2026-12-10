@@ -432,7 +432,9 @@ public final class ChartService {
 
     /**
      * As above, for a chart deleted from the list of the charts nobody opens ({@code from}; null: from
-     * elsewhere). Best effort, since Restore is what undoes a delete: refused as a conflict when someone
+     * elsewhere). Best effort, since Restore is what undoes a delete: refused as {@code STALE} when the
+     * opens the list was built from are gone (the table counts from later than the list allowed,
+     * {@link ChartUsage#unusedFrom} after {@code listedAt}: wiped or made again since); as a conflict when someone
      * other than the user opened the chart since the list was read (an open counted at or after
      * {@code listedAt}, or one still waiting to be counted; the user's own opens, to look at it before
      * deleting it, are no use), or when that cannot be read; and, unless {@code confirmed}, when opens
@@ -459,6 +461,25 @@ public final class ChartService {
                 + "was deleted. Open it again to see that version.");
         }
         if (from != null && from.listedAt() > 0) {
+            // (The list's basis first: the opens it was built from are still the table's.)
+            long since;
+            try {
+                since = store.opens().countingSince(() -> guard.now(), () -> guard.now(),
+                    () -> ChartStore.QUERY_TIMEOUT_S, true);
+            } catch (ChartException e) {
+                if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
+                    throw e;
+                }
+                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
+                    + "cannot be told, so nothing was deleted: " + e.getMessage());
+            } catch (Exception e) {
+                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
+                    + "cannot be told, so nothing was deleted: "
+                    + storage("read when counting started", e).getMessage());
+            }
+            if (ChartUsage.unusedFrom(since) > from.listedAt()) {
+                throw new ChartException(Code.STALE, COUNTED_AGAIN_SINCE_LISTED);
+            }
             boolean opened;
             try {
                 opened = from.views() == null
@@ -533,6 +554,13 @@ public final class ChartService {
     /** What a delete from the clean-up list is refused with when the chart was opened since the list was read. */
     public static final String OPENED_SINCE_LISTED = "This chart was opened since the list was read, so it is in use: "
         + "nothing was deleted.";
+
+    /**
+     * What a delete from the clean-up list is refused with when the opens the list was built from are no
+     * longer the table's: it counts from later than the list allowed (wiped, or made again).
+     */
+    public static final String COUNTED_AGAIN_SINCE_LISTED = "Opens are counted afresh since the list was read, so "
+        + "what it was built from is gone: nothing was deleted. Read the list again.";
 
     /** What a delete from the clean-up list is refused with when opens since the list was read were lost. */
     public static final String LOST_SINCE_LISTED = "Some opens since the list was read could not be recorded, so this "
@@ -757,7 +785,8 @@ public final class ChartService {
         try {
             // (Read from the database the list is read from now: never a start kept from another.)
             countingSince = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S, true);
-            if (ChartUsage.unusedFrom(countingSince) > clock.getAsLong()) {
+            // (From the time it answers for, as a delete from it is judged: ChartService.delete.)
+            if (ChartUsage.unusedFrom(countingSince) > listedAt) {
                 throw new ChartException(Code.CONFLICT, "Opens are counted since " + day(countingSince)
                     + " (UTC), too short to tell which charts nobody opens: they can be listed from "
                     + day(ChartUsage.unusedFrom(countingSince)) + ".");
