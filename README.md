@@ -473,18 +473,24 @@ text without case.
 
 `<prefix>chart_view` counts how often charts are opened: one row per chart, day (UTC) and
 viewer, with that day's opens and the last one's time. A viewer is a keyed code (HMAC-SHA-256)
-of the identity provider and user name, never the name itself; every anonymous session is one
-viewer, `anonymous`. The key is made at random on the gateway's first start with this version and
+of the identity provider and user name, never the name itself; all anonymous sessions together are
+one viewer, `anonymous`. The key is made at random on the gateway's first start with this version and
 kept in `data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, outside the chart
 database, so the codes in the table cannot be matched to names without the gateway's own file
 (lose it and the people are counted afresh; the opens stay). Rows older than 400 days are
 removed at most once a day per table, after an open was counted: a table nobody opens charts of
 keeps its older rows until the next open. One row without a chart records when the table started
 counting, written by the first open counted or the first read that needs it, so a chart is not
-called unused for days nobody counted. The table has an index on `(chart_id, view_day)`, made with
-plain SQL after an open was counted, where the database lists none of that name, outside the
-store's table checks so no chart action waits for it (on PostgreSQL with a 2 s lock timeout; a
-failure is logged once, tried again an hour later, and the counts work without it). Like the favourites, the table is made
+called unused for days nobody counted. Opens that could not be counted are remembered too: in two
+more rows without a chart, written by the next open counted, and in
+`data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written
+and at shutdown (which first gives the opens waiting to be counted 2 s), so the clean-up list says
+so after a restart. The table has an index on `(chart_id, view_day)`, made with plain SQL in the
+same setup as the table, while it is new and empty. A table that exists without it gets it after an
+open was counted, outside the store's table checks so no chart action waits for it (on PostgreSQL
+with a 2 s lock timeout; a failure is logged once, tried again an hour later, and the counts work
+without it), except on SQLite, where building it would hold every chart write: there the log says
+once that it is missing. Like the favourites, the table is made
 when the store's tables are first checked (the first use, or Test Connection); if it cannot be,
 charts work as before, the Charts tab says why it shows no counts, and it is tried again on a use
 a minute later.
@@ -599,9 +605,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   was last opened, made and by whom. Each week's bar can be focused or tapped for its counts. Opens are counted per day. A person is kept as a keyed code,
   so the count of people is known but not who they are. An open is a chart opened by its link,
   from the list or by the view's `chartId`, counted once the chart has gone to the browser; the
-  same person opening the same chart again within a minute counts once. Every anonymous session
-  counts as one person, but its minute is its own: two anonymous sessions opening a chart in the
-  same minute count two opens by one person. An open that could not be counted (the counting
+  same person opening the same chart again within a minute counts once. All anonymous sessions
+  together count as one person, but each session's minute is its own: two anonymous sessions
+  opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
   queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
   counted from this version on, and the Charts tab says since when.
 - The owner of a chart and the admin role delete it from its row, after a confirmation naming
@@ -616,11 +622,13 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   5,000; it says when there are more). It is one list in that order, without favourites or groups,
   each row with its owner, when it was last opened (or "Never opened since" the day counting
   started) and when it was last saved; it is read again with the list, and after each delete.
-  While opens have been counted for less than 90 days it reads **Not opened since** the day
-  counting started, and charts made before then. It is unavailable, with why, when the opens
-  cannot be read. When the gateway lost opens since that day (see above), a warning above the list
-  says since when, and a delete from it asks to be confirmed once more: a chart listed may have been
-  opened.
+  It is offered once opens have been counted for 30 days: before that it is unavailable and says
+  from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
+  made before then. It is unavailable, with why, when the opens cannot be read. When the gateway
+  lost opens since that day (see above; also before a restart), a warning above the list says since
+  when, and a delete from it asks to be confirmed once more: a chart listed may have been opened. A
+  delete from it is refused when the chart was opened after the list was read ("Opened since the
+  list was read"), and the list is read again.
 
 ### Favourites
 

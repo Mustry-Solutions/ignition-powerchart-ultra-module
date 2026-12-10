@@ -51,8 +51,8 @@ how many people and when it was last opened. Click it (or ⋯ > **Usage…** for
 for its opens per week over the last 26 weeks (focus or tap a week for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
 keyed code, so the count of people is known but not who they are. Opening a chart again within a
-minute counts once; every anonymous session counts as one person, though each session's minute is
-its own. Opens are counted since the version that brought them, and the
+minute counts once; all anonymous sessions together count as one person, though each session's
+minute is its own. Opens are counted since the version that brought them, and the
 dialog says since when.
 
 ![A chart's opens per week](../../../assets/chart-usage.png)
@@ -65,10 +65,12 @@ row (on a touch screen from the row's ⋯ menu), after a confirmation that names
 on screen is deleted as ⋯ > **Delete** does, and what is on screen stays as an unsaved chart.
 **Not opened in 90 days** asks the gateway for the charts made more than 90 days ago that nobody
 opened or saved since, the least recently opened first, then the oldest, as one list with each
-chart's owner, when it was last opened and when it was last saved. While opens have been counted
-for less than 90 days it says **Not opened since** the day counting started instead. If the
-gateway could not count some opens since then, a warning says since when, and a delete from the
-list asks to be confirmed once more. **Clear filters** leaves the list. Owners delete their own
+chart's owner, when it was last opened and when it was last saved. It is offered once opens have
+been counted for 30 days; before that it says from when. From 30 to 90 days it says **Not opened
+since** the day counting started instead. If the gateway could not count some opens since then
+(also before a restart), a warning says since when, and a delete from the list asks to be
+confirmed once more. A chart opened after the list was read is not deleted: the delete says
+"Opened since the list was read" and the list is read again. **Clear filters** leaves the list. Owners delete their own
 charts from the list the same way.
 
 Click a chart to open it. The address bar then holds its link (such as `/trends/<chart id>`).

@@ -21,9 +21,10 @@ All notable changes to PowerChart Ultra. The format follows
   people and when it was last opened; its eye (or **Usage…** in the chart menu) shows its opens
   per week over 26 weeks. Opens are counted per day once the chart went to the browser; a person
   is kept as a keyed code (HMAC-SHA-256 under a key in the gateway's local data, never in the
-  chart database), so the count of people is known but not who they are, and every anonymous
-  session counts as one person, each session with its own minute (table `<prefix>chart_view`,
-  400 days, pruned after an open is counted, indexed by chart and day).
+  chart database), so the count of people is known but not who they are, and all anonymous
+  sessions together count as one person, each session with its own minute (table
+  `<prefix>chart_view`, 400 days, pruned after an open is counted, made with its index by chart and
+  day).
   The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
   chart and `countingSince`, and `charts.usage` reads a chart's weeks under the same checks as
   opening it.
@@ -33,15 +34,19 @@ All notable changes to PowerChart Ultra. The format follows
   charts**.
 - **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
-  list with each chart's owner, last open and last save. When opens could not be counted since
-  then, the answer says since when (`opensLostSince`), the list warns, and a delete from it is
-  confirmed once more.
+  list with each chart's owner, last open and last save. It is offered once opens have been
+  counted for 30 days (before that it says from when). When opens could not be counted since
+  then, also before a gateway restart, the answer says since when (`opensLostSince`), the list
+  warns, and a delete from it is confirmed once more. A delete from it names the time the list
+  was read (`listedAt`) and is refused when the chart was opened since ("Opened since the list
+  was read"); the list is then read again.
 
 ### Changed
 
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a
-  chart's summary sends `tags` instead of `folder` (a request that still sends `folder` saves it
-  as a tag).
+  chart's summary sends `tags` instead of `folder`. A stored folder always shows as a tag; a
+  request from an older browser that still sends `folder` saves it as a tag only if it passes the
+  tag rules (at most 40 characters, no comma), else the save is refused with why.
 
 ## [1.3.0] - 2026-12-10
 

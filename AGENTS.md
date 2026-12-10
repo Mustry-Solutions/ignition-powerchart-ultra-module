@@ -285,23 +285,32 @@ Perspective session.
       `ChartOpens` (`opens`); each write's `made` run the moment its statement succeeded,
       before its statement and connection close, a failure closing them then logged, never thrown
       (`Writing`).
-    - `ChartOpens`: the opens table of a chart store, handed its `SideTable`: an open counted for a
+    - `ChartOpens` (package-private: reached through `ChartService` and `ChartViews` only): the opens
+      table of a chart store, handed its `SideTable`: an open counted for a
       chart, UTC day and viewer at the time its answer went (`countOpen`, an update, else an insert;
       the marker written first when there is none), rows past `ChartUsage.KEEP_DAYS` removed
       (`pruneOpens`); the marker row of when the table started counting (`COUNTING_SINCE`,
       `countingSince`: chart_id NULL, never pruned or counted, written by the first open counted or
-      the first guarded read, never with the tables, each statement behind the caller's checks);
-      the index by chart and day made on the counting thread after an open was counted, outside the
-      store's table checks, with plain SQL where the database lists none of that name (a 10 s
-      statement timeout, on PostgreSQL a 2 s lock timeout; a failure, an `AbstractMethodError` too,
-      logged once and tried again an hour later, `ensureIndex`, `viewIndex`); the opens of given
+      the first guarded read, never with the tables, the caller's step before each statement, the
+      markers read in one and kept a minute, `MARKERS_MAX_AGE_MS`); the index by chart and day made with the table while it is new and
+      empty (`made`, from `SideTable`), for a table that exists without it on the counting thread
+      after an open was counted, outside the store's table checks, never on SQLite (said once),
+      with plain SQL where the database lists none of that name for exactly that table in the
+      connection's own catalog and schema (`hasIndex`; a 10 s statement timeout, on PostgreSQL a 2 s
+      lock timeout; a failure, an `AbstractMethodError` too, logged once and tried again an hour
+      later, `ensureIndex`, `viewIndex`); the opens of given
       charts since a day and when each was last opened (`openCounts`: two statements per batch, the
       day in the WHERE written as a number so a batch binds only its ids; a budget check before the
       connection and after the last statement, the caller's step before each, each statement given
-      what is left of the budget); a chart's opens per week (`weeklyOpens`); the charts nobody
-      opened or saved since a time that were made before it, least recently opened first, in one
-      statement (`unused`); and the opens lost (the counting queue full, or a write failed) per
-      table in memory, the first and the newest (`lost`, `lostSince`).
+      what is left of the budget); a chart's opens per week and their total in one statement
+      (`weeklyOpens`); the charts nobody opened or saved since a time that were made before it,
+      least recently opened first, in one statement (`unused`); the opens lost (the counting queue
+      full, a write failed, dropped at shutdown) per table, the first and the newest (`lost`,
+      `lostSince`), kept in two marker rows written by the next count that goes through (`LOST_FIRST`,
+      `LOST_LAST`, `keepLost`) and in a file beside the viewer key (`saveLost`, `loadLost`); the counts
+      still waiting per table and chart (`queued`, `dequeued`), so a clean-up list answers for the
+      open of the earliest of them (`listedAt`) and a delete from it is refused when the chart was
+      opened since (`openedSince`).
     - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
@@ -331,13 +340,16 @@ Perspective session.
       the day it went, on a thread of its own (a queue of 1,000, refused past it), once per person
       (an anonymous session: per session) and chart a minute (`SAME_OPEN_MS`), an open that could not
       be counted (refused by the queue, or its write failed) given back its minute and remembered as
-      lost (`ChartOpens.lost`); a viewer as a keyed code of its identity, every anonymous session one
-      viewer, `ANONYMOUS` (`viewerOf`); each chart table's old opens pruned once a day after an open
-      was counted, remembered by the table (`pruneDue`, `ChartOpens.usageTable`), so a configuration
-      made again does not prune again.
+      lost (`ChartOpens.lost`, the file `opens-lost` beside the viewer key written when a write failed
+      and at shutdown, which gives the counts waiting `DRAIN_MS`, 2 s, and drops the rest as lost); a
+      viewer as a keyed code of its identity, all anonymous sessions together one viewer, `ANONYMOUS`
+      (`viewerOf`); each chart table's old opens pruned once a day after an open was counted,
+      remembered by the table (`pruneDue`, `ChartOpens.usageTable`), so a configuration made again
+      does not prune again.
     - `KeyedHash`: an HMAC-SHA-256 under a secret key: the viewers' key made once at random and kept
       in `data/config/local/<module id>/viewer-key` (`fromFile`, made with its owner-only permission
-      at once where the file system has them, an empty one written again; never in a chart database;
+      at once where the file system has them, an empty one or one that is no key written again, the
+      latter logged at warn; never in a chart database;
       lost, only the people counted start again), the owner keys' made at random each run (`random`).
     - `ChartPermissions`: the pure part (who may save, share, edit, note; the tags offered,
       `tags`), unit tested.
@@ -1087,7 +1099,7 @@ Protocol:
 - **Chart table.** `charts/ChartService` is the one boundary to the chart table: a list reads
   the user's stars, then the candidates newest first in pages of 500 (`ChartList.LIST_PAGE`)
   until one more chart the user may open than it lists, or none are left, keeping only those,
-  then the star counts of those and the starred charts only, then their opens (`ChartStore.openCounts`:
+  then the star counts of those and the starred charts only, then their opens (`ChartOpens.openCounts`:
   in the last 30 days, by how many viewers, the last open; a failure is `usageProblem`, the list
   goes on), then the rows of those same charts
   read again, each once, the rows its answer is built from (`ChartService.listing`, read by
@@ -1130,19 +1142,24 @@ Protocol:
   deadline or refused as stale), on the UTC day it went, once per person (an anonymous session: per
   session) and chart a minute, best effort (`charts/ChartViews`): one row per chart, day and viewer
   in `<prefix>chart_view`, the viewer an HMAC-SHA-256 of the identity under a key kept outside the
-  chart database (`KeyedHash`), every anonymous session one viewer (`anonymous`); rows past 400
-  days removed once a day per table after an open was counted; an index on `(chart_id, view_day)`,
-  made after an open was counted, never with the tables; a marker row says when the table started
-  counting. An open that could not be counted (the queue full, a write failed) takes no minute and
-  is remembered per table in memory. Each listed chart carries `tags`, `createdAt`, `ownerKey`, `opens30`,
+  chart database (`KeyedHash`), all anonymous sessions together one viewer (`anonymous`); rows past
+  400 days removed once a day per table after an open was counted; an index on `(chart_id,
+  view_day)`, made with the table while it is new and empty (for a table without it, after an open
+  was counted, never on SQLite); a marker row says when the table started counting. An open that
+  could not be counted (the queue full, a write failed, dropped at shutdown) takes no minute and is
+  remembered per table, over a restart too (two marker rows, and a file beside the viewer key). Each listed chart carries `tags`, `createdAt`, `ownerKey`, `opens30`,
   `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince`;
   without the table, or past the counts' 5 s budget, the list says `usageProblem` and has no counts.
   `charts.list {unused: true}` (an admin only, else `forbidden`) answers `{items, unused: true,
-  unusedSince, countingSince, opensLostSince?, truncated?}`: the charts made and last saved before
+  unusedSince, countingSince, listedAt, opensLostSince?, truncated?}` (the browser offers it once
+  counting has run 30 days, `chartList.UNUSED_FROM_DAYS`): the charts made and last saved before
   `unusedSince` (90 days ago, or `countingSince` when later) and not opened since, least recently
   opened first, then the oldest made, at most 5,000, each as its row read last (one deleted or
   saved meanwhile left out); `opensLostSince` when opens after `unusedSince` were lost, from when;
-  refused with why when the opens cannot be read, and refused whole (`stale` or `forbidden`) once
+  `listedAt`, the time it answers for (the gateway's now, or the open of the earliest count still
+  waiting), which a `charts.delete` from it names: refused as a conflict ("Opened since the list was
+  read", `ChartService.OPENED_SINCE_LISTED`) when an open of the chart at or after it was counted or
+  still waits, or when that cannot be read; refused with why when the opens cannot be read, and refused whole (`stale` or `forbidden`) once
   the admin role is gone when the answer is put together or sent. `charts.usage {id}` is a read
   under the checks of `charts.open` (its `status` and nothing more unless `ok`; the counts read only
   after the chart allowed it, the deadline and grant asked between its statements, the chart read
