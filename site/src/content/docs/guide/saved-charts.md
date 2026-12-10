@@ -52,8 +52,9 @@ how many people and when it was last opened. Click it (or ⋯ > **Usage…** for
 for its opens per week over the last 26 weeks (tap a week, or focus the weeks and use the arrow
 keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
-keyed code, so the count of people is known but not who they are. Opening a chart again within a
-minute counts once; all anonymous sessions together count as one person, though each session's
+keyed code, so the count of people is known but not who they are. A saved chart that stays on screen
+into another day, such as a display left open, counts as opened once on each such day. Opening a
+chart again within a minute counts once; all anonymous sessions together count as one person, though each session's
 minute is its own. Opens are counted since the version that brought them, and the
 dialog says since when.
 
@@ -69,7 +70,7 @@ on screen is deleted as ⋯ > **Delete** does, and what is on screen stays as an
 day and made before it, the least recently opened first, then the oldest, as one list with each
 chart's owner, when it was last opened and when it was last saved. The cut-off is 90 days ago, or
 the day counting started when that is later: the list is offered once opens have been counted for
-30 days (before that it says from when), and from 30 to 90 days it says **Not opened since** that
+30 days (before that a line under the filters says from when), and from 30 to 90 days it says **Not opened since** that
 day and lists the charts made before it. If the gateway could not count some opens since then
 (also before a restart), a warning says since when, and a delete from the list asks to be
 confirmed once more. Opening a chart, your own opens too, takes it off the list when the list is
@@ -83,16 +84,18 @@ read the opens this time; it goes only when counting is too young or you lose th
 ## Restore a deleted chart
 
 The toast that says a chart was deleted has **Undo**, also when you opened another chart before the
-delete was answered. Undo restores the chart. It opens the chart again only when it was the one on
-screen and the unsaved copy left on screen is unchanged; otherwise it says to open it from the Charts
+delete was answered. Undo restores the chart and replaces nothing on screen: when it was the one on
+screen and the unsaved copy left there is still on screen, that copy becomes the saved chart again,
+with any changes you made kept and marked **Changed**; otherwise it says to open it from the Charts
 tab. On a read-only view it is not offered, and is refused if the view turned read-only since.
 
 **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30 days
 (your own; the admin role sees everyone's), the last deleted first; its heading says how many while
-it is closed ("Reading…" while it is read). It shows 500 at a time, and **Show more** reads the next
+it is closed ("Reading…" while it is read), and it stays there when the list of charts cannot be read. It shows 500 at a time, and **Show more** reads the next
 500; when the list is read again it keeps as many as it showed. Each row says when the chart was
 deleted and by whom: "you" for your own delete (by the same identity provider and user name), the user
-name to the admin role, and "an admin" to anyone else. **Restore** brings a chart back as it was saved, with its tags, sharing and
+name to the admin role, and "an admin" to anyone else ("you or an admin" for your own chart deleted
+before who deleted it was kept). **Restore** brings a chart back as it was saved, with its tags, sharing and
 stars, under its old link, if it was not deleted again or changed since the list was read. A restore
 counts as a save, so the chart stays off the clean-up list for 90 days. Owners restore while they
 may save charts; the admin role restores any. After 30 days a deleted chart is no longer offered.

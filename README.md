@@ -457,9 +457,12 @@ name), title, folder (charts saved before tags; see below), visibility (`private
 updated times, the last editor, a revision, a deletion time, its tags (a JSON array of
 text) and who deleted it (`deleted_by_key`: a SHA-256 of the identity provider and user name, so
 "deleted by you" matches both; empty on a chart deleted before it). Its index
-`<prefix>chart_deleted` on `(deleted_at)` serves **Recently deleted**: made with a new table, and
-for a table from before after an open was counted, as the opens table's indexes are (not on
-SQLite). A chart without tags (saved before tags came) shows its folder as its one tag; once
+`<prefix>chart_del` on `(deleted_at)` serves **Recently deleted**: made with a new table, and for a
+table from before by the store's own check of its tables (its first use after the upgrade, or Test
+Connection), with plain SQL given up after 10 s (on PostgreSQL its lock after 2 s); not on SQLite,
+where the log says once that it is missing. A failure is logged once, naming the index, and tried
+again at the next check; the list works without it. Every table and index name fits 30 bytes with
+the longest prefix (20 characters), as an Oracle before 12.2 needs. A chart without tags (saved before tags came) shows its folder as its one tag; once
 it is saved again its tags are written and its folder is left as it was. Deleted charts stay as tombstones so a
 link to one says "deleted". Columns are only ever added on upgrade (through
 Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
@@ -481,18 +484,27 @@ of the identity provider and user name, never the name itself; all anonymous ses
 one viewer, `anonymous`. The key is made at random on the gateway's first start with this version and
 kept in `data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, outside the chart
 database, so the codes in the table cannot be matched to names without the gateway's own file
-(lose it and the people are counted afresh; the opens stay). Rows older than 400 days are
+(lose it and the people are counted afresh; the opens stay). The file is readable by the gateway's
+own user only: with POSIX permissions where the file system has them, else (Windows) an access list
+of its owner alone, nothing inherited from its folder; where neither can be set, the log says so. Rows older than 400 days are
 removed at most once a day per table, after an open was counted: a table nobody opens charts of
 keeps its older rows until the next open. One row without a chart records when the table started
 counting, written by the first open counted or the first read that needs it, and never later than
 an open counted (an open from before a read wrote it moves it back), so a chart is not called unused
-for days nobody counted. Opens that could not be counted are remembered too: in two more rows without
+for days nobody counted. Its start is the one of the database the connection reads now: a connection
+of the same name set to another database counts from that database's start, and the clean-up reads it
+from there each time. Opens that could not be counted are remembered too: in two more rows without
 a chart, written by the next open counted, and in
 `data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written or
-the counting queue is full (on a thread of the module's own, never the one answering the chart: at
-once, then at most once a second) and at shutdown (which first gives the opens waiting to be counted
+its counting queue is full (on a thread of the module's own, never the one answering the chart: at
+once, then at most once a second; an open lost is remembered at once, never waiting for that write)
+and at shutdown (which first gives the opens waiting to be counted
 2 s), so the clean-up list says so after a restart; what the gateway remembers of them is forgotten 91
-days after the last one, and past 1,000 tables only once the table's rows hold them. They are kept by
+days after the last one, and past 1,000 tables only once the table's rows hold them; a start takes
+back every line the file holds. Opens are counted on four threads of the module's own, one count of a
+chart table at a time and the tables in turn, each table with a queue of 250 (1,000 over the gateway):
+a chart database that is slow or hangs loses only the opens of its own table, and the other tables
+keep counting. They are kept by
 the chart table (its database connection and prefix), so two tables of one name in two databases
 are kept apart. The viewer key and that file are
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
@@ -504,11 +516,11 @@ both get theirs. The
 table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
 `<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
 with plain SQL in the same setup as the table, while it is new and empty. A table that exists
-without them gets them after an open was counted, on the counting thread and outside the store's
+without them gets them after an open was counted, on a counting thread and outside the store's
 table checks, so no chart action waits for them; the counts do wait while one is built (on
 PostgreSQL `CREATE INDEX` holds writes to the table while it builds: a lock waited for 2 s at most,
-the statement given up after 10 s). A failure is logged once and tried again an hour later, and the
-counts work without them. On SQLite, where building one would hold every chart write, they are not
+the statement given up after 10 s). A failure is logged once, naming the index that failed, and tried
+again an hour later, and the counts work without them. On SQLite, where building one would hold every chart write, they are not
 built: the log says once that they are missing. Like the favourites, the table is made
 when the store's tables are first checked (the first use, or Test Connection); if it cannot be,
 charts work as before, the Charts tab says why it shows no counts, and it is tried again when an
@@ -622,12 +634,15 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   reads the list again. A tag typed with a no-break space or another kind of white space is the
   same tag as one typed with a space.
 - Each row shows its tags and, beside an eye, how often the chart was opened in the last 30 days
-  (its tooltip says by how many people and when it was last opened). Click it, or **Usage…** in
+  (its tooltip says by how many people and when it was last opened, read for each chart from its
+  newest day of opens). Click it, or **Usage…** in
   the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
   was last opened, made and by whom. Tap a week's bar for its counts, or focus the weeks (one tab
   stop) and move between them with the arrow keys, Home and End. Opens are counted per day. A person is kept as a keyed code,
   so the count of people is known but not who they are. An open is a chart opened by its link,
-  from the list or by the view's `chartId`, counted once the chart has gone to the browser; the
+  from the list or by the view's `chartId`, counted once the chart has gone to the browser; a saved
+  chart that stays on screen into another day (UTC), such as a display left open, counts as opened
+  once on each such day, so it is never a chart nobody opens. The
   same person opening the same chart again within a minute counts once. All anonymous sessions
   together count as one person, but each session's minute is its own: two anonymous sessions
   opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
@@ -640,16 +655,20 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   screen, or once the view turns read-only. Where a finger cannot hover, Delete is in the row's ⋯
   menu instead of a bin. The toast that says a chart was deleted has **Undo**, also when another
   chart was opened before the delete was answered. Undo restores that deletion and nothing more: it
-  opens the chart again only when it was the one on screen and what is on screen is still the
-  unsaved copy the delete left, unchanged, with no other chart asked for; otherwise it says to open
-  it from the Charts tab. It is not offered, or refused when clicked, once the view is read-only.
+  asks for no chart and replaces nothing on screen. When the deleted chart was on screen and the
+  unsaved copy the delete left is still there (no other chart asked for or shown), that copy becomes
+  the restored chart again, edits made before or after the delete kept, marked Changed when they
+  differ from it as saved; otherwise it says to open it from the Charts tab. It is not offered, or
+  refused when clicked, once the view is read-only.
 - **Recently deleted**, at the bottom of the Charts tab (also under the admins' clean-up list),
   lists the charts deleted in the last 30 days (a user's own; every one for the admin role), the
   last deleted first; its heading says how many there are while it is closed, and "Reading…" when it
-  is opened before they came. It reads 500 at a time, with **Show more** for the next 500; a list read
+  is opened before they came; it stays shown, and is read again, when the list of charts fails. It
+  reads 500 at a time, with **Show more** for the next 500; a list read
   again (after a delete, a restore or the refresh button) keeps as many as it showed. Each row says
   when it was deleted and by whom: "you" for your own delete (the same identity provider and user
-  name), the user name to the admin role, "an admin" to anyone else. **Restore**
+  name), the user name to the admin role, "an admin" to anyone else; to the owner of a chart deleted
+  before who deleted it was kept, "you or an admin". **Restore**
   brings back the deletion the row shows (a chart deleted again or changed since is not restored)
   whole: its state, tags, sharing and stars, a new revision (so a dialog still open on the old one is
   refused). A restore counts as a save: the chart is saved then by the one who restored it, which
@@ -664,8 +683,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   5,000; it says when there are more). It is one list in that order, without favourites or groups,
   each row with its owner, when it was last opened (or "Never opened since" the day counting
   started) and when it was last saved; it is read again with the list, and after each delete.
-  It is offered once opens have been counted for 30 days: before that it is unavailable and says
-  from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
+  It is offered once opens have been counted for 30 days: before that it is unavailable and a line
+  under the filters says from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
   made before then. It cannot be turned on, with why, when the opens cannot be read; once on, it
   stays on (and its chip can turn it off) until the user turns it off, counting is too young or the
   role is gone, whatever a list says of its counts. A chart deleted from it, from whichever list,

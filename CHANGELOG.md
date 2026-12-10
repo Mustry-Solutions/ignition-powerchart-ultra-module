@@ -22,7 +22,10 @@ All notable changes to PowerChart Ultra. The format follows
   per week over 26 weeks. Opens are counted per day once the chart went to the browser; a person
   is kept as a keyed code (HMAC-SHA-256 under a key in the gateway's local data, never in the
   chart database), so the count of people is known but not who they are, and all anonymous
-  sessions together count as one person, each session with its own minute (table
+  sessions together count as one person, each session with its own minute; a saved chart that
+  stays on screen into another UTC day counts as opened once on each such day, so a display left
+  open is never a chart nobody opens. Each chart table is counted in turn with a queue of its own,
+  so a chart database that is slow or hangs loses only its own opens (table
   `<prefix>chart_view`, 400 days, pruned after an open is counted, made with its index by chart and
   day, and one by day for its daily removal).
   The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
@@ -35,7 +38,8 @@ All notable changes to PowerChart Ultra. The format follows
 - **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
   list with each chart's owner, last open and last save. It is offered once opens have been
-  counted for 30 days, on the gateway too (before that it says from when). When opens could not be
+  counted for 30 days, on the gateway too, read from the database the connection reads now (before
+  that a line under the filters says from when). When opens could not be
   counted since then, also before a gateway restart, the answer says since when
   (`opensLostSince`), the list warns, and a delete from it is confirmed once more (`confirmed`). A
   delete from it names the time the list was read (`listedAt`) and is refused, best effort, when
@@ -47,14 +51,17 @@ All notable changes to PowerChart Ultra. The format follows
   every one for the admin role), also under the clean-up list, its count on its heading, 500 at a
   time with **Show more** (`charts.deleted {after}`, `more`; a list read again keeps as many as it
   showed). Each row says who deleted it ("you" by identity provider and user name, kept in the new
-  column `deleted_by_key`; the user name to an admin, else "an admin") and has **Restore**, which
+  column `deleted_by_key`; the user name to an admin, else "an admin", to the owner of a chart
+  deleted before that column "you or an admin") and has **Restore**, which
   brings back the deletion it shows whole, stars included, as a new revision saved by the one who
   restored it (`charts.restore {id, deletedAt, revision}`, refused as a conflict when the chart was
-  deleted again or changed since, or once its 30 days ended before the write). The chart table gets
-  the index `<prefix>chart_deleted` on `(deleted_at)`. A delete keeps the chart's row and every star,
-  and its toast has **Undo** (`charts.delete` answers with the `revision` and `deletedAt` of the
-  deletion), also when another chart was opened before the answer: Undo restores, and opens the chart
-  again only while the unchanged copy is still on screen.
+  deleted again or changed since, or once its 30 days ended before the write). It stays shown when
+  the list of charts fails. The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
+  made by the store's check of its tables in the first use after the upgrade. A delete keeps the
+  chart's row and every star, and its toast has **Undo** (`charts.delete` answers with the `revision`
+  and `deletedAt` of the deletion), also when another chart was opened before the answer: Undo
+  restores and replaces nothing on screen; while the deleted chart's copy is still on screen it
+  becomes that chart again, edits kept and marked Changed.
 
 ### Changed
 
