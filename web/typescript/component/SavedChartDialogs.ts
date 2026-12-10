@@ -336,13 +336,16 @@ export class SavedChartDialogs {
 
     /**
      * Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and
-     * revision): the toolbar's Delete, and the Charts list's for the chart on screen.
+     * revision): the toolbar's Delete, and the Charts list's for the chart on screen. `cleanUp` is the
+     * clean-up list it was deleted from (null: none); not given (the toolbar's), the clean-up list on
+     * screen when it lists the chart, so that delete is checked as one from its row (`SavedCharts.cleanUpOf`).
      */
-    openDelete(cleanUp: CleanUpRead | null = null): void {
+    openDelete(cleanUp?: CleanUpRead | null): void {
         const asked = this.asked();
         if (!asked.chart) return;
-        const d: SavedDialog = { kind: 'delete', asked: { ...asked, chart: asked.chart }, opensLostSince: cleanUp?.opensLostSince ?? null,
-            listedAt: cleanUp?.listedAt ?? null };
+        const from = cleanUp === undefined ? this.host.savedCharts.cleanUpOf(asked.chart.id) : cleanUp;
+        const d: SavedDialog = { kind: 'delete', asked: { ...asked, chart: asked.chart }, opensLostSince: from?.opensLostSince ?? null,
+            listedAt: from?.listedAt ?? null };
         this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
     }
 

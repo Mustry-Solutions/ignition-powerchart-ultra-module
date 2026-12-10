@@ -116,6 +116,15 @@ export function suggestions(current: string[], typed: string, rules: TagRules, u
     return ranked.slice(0, MAX_SUGGESTIONS);
 }
 
+/**
+ * What Enter adds from the suggestions when users may not make tags: the one that is what was typed (as
+ * tags are compared: white space squeezed, ignoring case), else the first; none without suggestions.
+ */
+export function enterPick(typed: string, offered: string[]): string | undefined {
+    const t = key(squeeze(typed));
+    return offered.find((s) => key(squeeze(s)) === t) ?? offered[0];
+}
+
 /** The tags used in the list, the most used first (then by name), each once in its first spelling. */
 export function usedTags(charts: Array<{ tags: string[] }>): string[] {
     const counts = new Map<string, { tag: string; n: number }>();

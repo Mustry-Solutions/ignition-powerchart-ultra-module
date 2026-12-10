@@ -1,4 +1,4 @@
-import { addTag, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
+import { addTag, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -58,6 +58,14 @@ describe('tagInput', () => {
         const ranked = suggestions([], 'kil', { offered: [], usersCreate: true }, [...holding, 'Kiln 9']);
         expect(ranked).toHaveLength(MAX_SUGGESTIONS);
         expect(ranked[0]).toBe('Kiln 9');
+    });
+
+    it('takes on Enter the suggestion that is what was typed, else the first', () => {
+        const offered = suggestions([], 'line 1', { offered: ['Line 10', 'Line 1', 'Line 11'], usersCreate: false }, []);
+        expect(offered[0]).toBe('Line 10');
+        expect(enterPick('line\u00a01 ', offered)).toBe('Line 1');
+        expect(enterPick('line', offered)).toBe('Line 10');
+        expect(enterPick('line 1', [])).toBeUndefined();
     });
 
     it('lists the tags in use, the most used first', () => {

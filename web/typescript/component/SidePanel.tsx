@@ -12,8 +12,8 @@ import { watchCover } from './pageCover';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
-    ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    countingTooYoung, type DeletedChart, deletedFacts, Section, shownChips, SORT_LABEL, SORTS, sortCharts, tagChips, unusedChip, unusedFacts
+    ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
+    countingTooYoung, type DeletedChart, deletedFacts, Section, shownChips, SORT_LABEL, SORTS, sortCharts, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
 import { textMeasurer } from './measure';
@@ -264,9 +264,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     /** Picks a tag in the filter, or takes it off when it is picked (a chip above the list, or in a row). */
     private togglePicked(tag: string) {
-        const picked = this.state.pickedTags;
-        const on = picked.some((t) => t.toLowerCase() === tag.toLowerCase());
-        this.setState({ pickedTags: on ? picked.filter((t) => t.toLowerCase() !== tag.toLowerCase()) : [...picked, tag] });
+        this.setState({ pickedTags: togglePicked(this.state.pickedTags, tag) });
     }
 
     componentWillUnmount(): void {
@@ -701,7 +699,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {/* (A row's tags under its title, each a click away from showing the charts that carry it.) */}
                     {c.tags.length > 0 && <span className="pcu-chart__tags pcu-chartrow__tags" data-testid="pcu-chart-tags">
                         {c.tags.map((t) => {
-                            const on = picked.some((x) => x.toLowerCase() === t.toLowerCase());
+                            const on = isPicked(picked, t);
                             return <button key={t} type="button" className={`pcu-tagchip pcu-tagchip--row${on ? ' pcu-tagchip--on' : ''}`}
                                 data-testid="pcu-chart-tag" data-tag={t} aria-pressed={on}
                                 title={on ? `Showing the charts tagged ${t}: click to show them all again` : `Show the charts tagged ${t}`}
@@ -812,7 +810,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 onClick={() => p.onUnused?.(!unusedOnly)}>{unusedInfo.label}</button>
                         )}
                         {chipsShown.map((c) => {
-                            const on = picked.some((t) => t.toLowerCase() === c.tag.toLowerCase());
+                            const on = isPicked(picked, c.tag);
                             return (
                                 <button key={c.tag} type="button" className={`pcu-tagchip pcu-tagchip--filter${on ? ' pcu-tagchip--on' : ''}${c.offered ? ' pcu-tagchip--offered' : ''}`}
                                     aria-pressed={on} data-testid="pcu-tag-filter-chip" data-tag={c.tag}

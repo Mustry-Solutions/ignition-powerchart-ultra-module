@@ -251,6 +251,8 @@ export class SavedCharts {
     private deletedVersion = 0;
     /** The version of the deleted charts' read last taken on screen. */
     private deletedTaken = 0;
+    /** The read of the deleted charts' list from its start on its way, if any: "Show more" waits for it. */
+    private deletedRefresh: Promise<void> | null = null;
     /**
      * The order of what the gateway says the user may do with the saved chart on screen, from a list
      * and from a check alike: the newest asked wins (`accessKey`).
@@ -342,6 +344,17 @@ export class SavedCharts {
     }
 
     /**
+     * What the clean-up list on screen says of the chart `id` when it lists it (the time it was read for
+     * and since when opens were lost), so a delete of it from anywhere is judged as one from that list;
+     * null when it is not listed there.
+     */
+    cleanUpOf(id: string): { opensLostSince: number | null; listedAt: number | null } | null {
+        const u = this.host.state().unused;
+        if (!u?.items?.some((c) => c.id === id)) return null;
+        return { opensLostSince: u.opensLostSince ?? null, listedAt: u.listedAt ?? null };
+    }
+
+    /**
      * The charts nobody opens, read on the gateway (an admin's clean-up: not only those among the newest
      * the list holds), least recently opened first. `off`: the list is put away.
      */
@@ -381,7 +394,18 @@ export class SavedCharts {
      * read meanwhile), as many as it lists then (the pages "Show more" added read again too, a page at a
      * time); `off`: put away.
      */
-    async loadDeleted(off = false): Promise<void> {
+    loadDeleted(off = false): Promise<void> {
+        const read = this.readDeleted(off);
+        if (off) return read;
+        this.deletedRefresh = read;
+        const done = () => {
+            if (this.deletedRefresh === read) this.deletedRefresh = null;
+        };
+        read.then(done, done);
+        return read;
+    }
+
+    private async readDeleted(off: boolean): Promise<void> {
         const generation = this.generation;
         const seq = this.lists.issue();
         const version = ++this.deletedVersion;
@@ -430,18 +454,31 @@ export class SavedCharts {
 
     /**
      * The next page of the charts deleted lately, after the last one shown (`charts.deleted {after}`),
-     * added below them. A read of the whole list asked before it and answered after it keeps its pages
-     * (it reads as many as are listed when it is answered, a page at a time); one asked after it whose
-     * answer came first wins, and this page is then added only while that list still ends with the chart
-     * it read on from (`deletedTaken`).
+     * added below them. While a read of the whole list is on its way it waits for it, then reads on after
+     * the last row that read shows, so rows that moved meanwhile are neither skipped nor shown twice. A read
+     * of the whole list asked after it and answered before it keeps its page (it reads as many as are
+     * listed when it is answered, a page at a time); one asked after it whose answer came first wins, and
+     * this page is then added only while that list still ends with the chart it read on from
+     * (`deletedTaken`).
      */
     async loadMoreDeleted(): Promise<void> {
+        const first = this.host.state().deleted;
+        if (!first?.items?.length || !first.more || first.loadingMore) return;
+        const generation = this.generation;
+        this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
+        // (A read of the whole list on its way first: this page follows the rows it shows.)
+        while (this.deletedRefresh) {
+            await this.deletedRefresh.catch(() => undefined);
+        }
+        if (!this.host.mounted() || generation !== this.generation) return;
         const d = this.host.state().deleted;
         const last = d?.items?.[d.items.length - 1];
-        if (!d || !last || !d.more || d.loadingMore) return;
-        const generation = this.generation;
+        if (!d || !last || !d.more) {
+            this.host.update((s) => (s.deleted?.loadingMore ? { deleted: { ...s.deleted, loadingMore: false } } : null));
+            return;
+        }
         const version = ++this.deletedVersion;
-        this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
+        if (!d.loadingMore) this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
         try {
             const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean }>('charts.deleted',
                 { after: { deletedAt: last.deletedAt, id: last.id } });

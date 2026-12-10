@@ -1,5 +1,5 @@
 import {
-    CHIPS_SHOWN, deletedFacts, groupCharts, hasTags, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips,
+    CHIPS_SHOWN, deletedFacts, groupCharts, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, unusedSince, UNUSED_DAYS, UNUSED_FROM_DAYS
 } from '../chart/chartList';
 
@@ -87,6 +87,15 @@ describe('chartList', () => {
     it('keeps a picked tag as a chip while it is picked, also once no chart carries it', () => {
         const chips = tagChips([chart('a', { tags: ['Kiln'] })], [], ['Gone', 'kiln']);
         expect(chips).toEqual([{ tag: 'Kiln', count: 1, offered: false }, { tag: 'Gone', count: 0, offered: false }]);
+    });
+
+    it('compares the tags picked as tags are compared: white space squeezed, ignoring case', () => {
+        expect(isPicked(['Line\u00a01'], ' line  1')).toBe(true);
+        expect(togglePicked(['Line 1'], 'LINE\u00a01')).toEqual([]);
+        expect(togglePicked(['Line 1'], 'Kiln')).toEqual(['Line 1', 'Kiln']);
+        const chips = Array.from({ length: CHIPS_SHOWN + 2 }, (_, i) => ({ tag: `Area ${i}`, count: 1, offered: false }));
+        expect(shownChips(chips, ['area\u00a0' + (CHIPS_SHOWN + 1)], false).shown.map((c) => c.tag))
+            .toContain(`Area ${CHIPS_SHOWN + 1}`);
     });
 
     it('shows the first chips and every picked one, the rest behind "more"', () => {

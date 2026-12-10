@@ -48,7 +48,19 @@ const DAY = 86_400_000;
 const byTitle = (a: Listed, b: Listed) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
 const lower = (s: string) => s.toLowerCase();
 /** A tag as tags are compared, as the gateway's `ChartTags.key`: its white space squeezed, ignoring case. */
-const tagKey = (t: string) => lower(squeeze(t));
+export const tagKey = (t: string) => lower(squeeze(t));
+
+/** Whether `tag` is one of those picked, as tags are compared (`tagKey`). */
+export function isPicked(picked: string[], tag: string): boolean {
+    const k = tagKey(tag);
+    return picked.some((t) => tagKey(t) === k);
+}
+
+/** The tags picked once `tag` is picked, or taken off when it is (in any spelling of it, `tagKey`). */
+export function togglePicked(picked: string[], tag: string): string[] {
+    const k = tagKey(tag);
+    return isPicked(picked, tag) ? picked.filter((t) => tagKey(t) !== k) : [...picked, tag];
+}
 
 /**
  * The charts in this order: by name; the most opened in 30 days first (then by name); the most
@@ -176,7 +188,7 @@ export const CHIPS_SHOWN = 12;
  */
 export function shownChips(chips: TagChip[], picked: string[], expanded: boolean, max = CHIPS_SHOWN): { shown: TagChip[]; hidden: number } {
     if (expanded || chips.length <= max) return { shown: chips, hidden: 0 };
-    const on = new Set(picked.map(lower));
+    const on = new Set(picked.map(tagKey));
     const shown = chips.filter((c, i) => i < max || on.has(tagKey(c.tag)));
     return { shown, hidden: chips.length - shown.length };
 }

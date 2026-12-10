@@ -494,6 +494,27 @@ describe('Delete from the Charts list', () => {
         expect(h.ops('charts.delete')[2].payload).toEqual({ id: 'c', revision: 2 });
     });
 
+    test('the toolbar\'s Delete of a chart the clean-up list on screen lists is checked as one from its row', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.state.unused = { items: [record('a') as any], since: T0, countingSince: T0, truncated: false, error: null,
+            listedAt: T0 - 5, opensLostSince: T0 - 50 };
+        h.dialogs.openDelete();
+        expect(h.state.dialog).toMatchObject({ kind: 'delete', listedAt: T0 - 5, opensLostSince: T0 - 50 });
+        // (Opens were lost since: made only once confirmed again, as from the row.)
+        void h.dialogs.submitDelete();
+        expect(h.ops('charts.delete')).toHaveLength(0);
+        void h.dialogs.submitDelete(true);
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1, listedAt: T0 - 5, confirmed: true });
+        // A chart the clean-up list does not list: a plain delete.
+        const k = harness();
+        k.state.saved = k.savedOf('a');
+        k.state.unused = { items: [record('b') as any], since: T0, countingSince: T0, truncated: false, error: null, listedAt: T0 - 5 };
+        k.dialogs.openDelete();
+        void k.dialogs.submitDelete();
+        expect(k.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1 });
+    });
+
     test('a delete the view turned read-only since is closed and never made', async () => {
         const h = harness();
         h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
@@ -810,29 +831,38 @@ describe('recently deleted', () => {
         expect(h.state.deleted!.loadingMore).toBe(false);
     });
 
-    test('a read again asked before "Show more" and answered after it leaves its page: the later asked wins', async () => {
+    test('"Show more" asked while the list is read again waits for it and reads on after the row it ends with', async () => {
         const h = harness();
         void h.savedCharts.loadDeleted();
         h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
         await settle();
+        // Read again, then "Show more" before it is answered: nothing more is asked meanwhile.
         void h.savedCharts.loadDeleted();
         void h.savedCharts.loadMoreDeleted();
-        expect(h.ops('charts.deleted')[2].payload).toEqual({ after: { deletedAt: T0 - 2000, id: 'b' } });
-        h.ops('charts.deleted')[2].resolve({ items: [deleted('c', { deletedAt: T0 - 3000 })], more: false });
         await settle();
-        h.ops('charts.deleted')[1].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
+        expect(h.ops('charts.deleted')).toHaveLength(2);
+        expect(h.state.deleted!.loadingMore).toBe(true);
+        // The rows moved meanwhile: a chart deleted since comes first, and b is now on the next page.
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('n', { deletedAt: T0 - 500 }), deleted('a')], more: true });
         await settle();
-        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+        expect(h.ops('charts.deleted')).toHaveLength(3);
+        expect(h.ops('charts.deleted')[2].payload).toEqual({ after: { deletedAt: T0 - 1000, id: 'a' } });
+        expect(h.state.deleted!.loadingMore).toBe(true);
+        h.ops('charts.deleted')[2].resolve({ items: [deleted('b', { deletedAt: T0 - 2000 }), deleted('c', { deletedAt: T0 - 3000 })],
+            more: false });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['n', 'a', 'b', 'c']);
         expect(h.state.deleted!.more).toBe(false);
-        // A "Show more" asked after a read again answered first is added while the list still ends where it read on.
-        void h.savedCharts.loadDeleted();
+        expect(h.state.deleted!.loadingMore).toBe(false);
+        // A read again that ends the list: "Show more" waiting for it asks nothing.
         h.state.deleted = { ...h.state.deleted!, more: true };
+        void h.savedCharts.loadDeleted();
         void h.savedCharts.loadMoreDeleted();
-        h.ops('charts.deleted')[3].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 }), deleted('c', { deletedAt: T0 - 3000 })], more: true });
+        h.ops('charts.deleted')[3].resolve({ items: [deleted('n', { deletedAt: T0 - 500 }), deleted('a')], more: false });
         await settle();
-        h.ops('charts.deleted')[4].resolve({ items: [deleted('d', { deletedAt: T0 - 4000 })], more: false });
-        await settle();
-        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c', 'd']);
+        expect(h.ops('charts.deleted')).toHaveLength(4);
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['n', 'a']);
+        expect(h.state.deleted!.loadingMore).toBe(false);
     });
 
     test('Undo of a row\'s delete of the chart on screen at another revision attaches the copy to the restored chart as stored', async () => {

@@ -6,7 +6,7 @@
  * `chart/tagInput.ts`'.
  */
 import * as React from 'react';
-import { addTag, addTags, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
+import { addTag, addTags, enterPick, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
 
 export interface TagsInputProps {
     tags: string[];
@@ -65,9 +65,10 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         onKeyDown={(e) => {
                             if (e.key === 'Enter' && p.draft.trim()) {
                                 e.preventDefault();
-                                // (Without tags of their own, Enter takes the first suggestion.)
-                                if (p.rules.usersCreate || !offered.length) this.add(p.draft);
-                                else this.pick(offered[0]);
+                                // (Without tags of their own, Enter takes the suggestion typed, else the first.)
+                                const pick = p.rules.usersCreate ? undefined : enterPick(p.draft, offered);
+                                if (pick === undefined) this.add(p.draft);
+                                else this.pick(pick);
                             } else if (e.key === 'Backspace' && !p.draft && p.tags.length) {
                                 p.onChange(removeLast(p.tags), '');
                             }
