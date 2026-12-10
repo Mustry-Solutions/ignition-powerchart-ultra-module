@@ -126,7 +126,9 @@ export interface TagChip {
 
 /**
  * The filter's tag chips: the configuration's tags first in its order (also one no chart carries yet),
- * then the others by how many charts carry them, the most first, then by name. Two spellings of one
+ * then the others by how many charts carry them, the most first, then by name. `charts` are those the
+ * other filters leave (the text typed, the clean-up, the tags picked), so a chip counts the charts it
+ * would show picked; a chip no such chart carries goes, but for the configuration's and those picked. Two spellings of one
  * tag are one chip, the configuration's spelling or the first seen. A tag picked stays a chip while it
  * is picked, also when no chart carries it any more (count 0), so it can be seen and taken off.
  */
@@ -232,9 +234,24 @@ export function opensText(c: Listed, tz: string, now: number, countingSince?: nu
  * started counting opens, or the oldest day the gateway keeps (`KEEP_DAYS`) when that is later.
  */
 export function notOpenedSince(countingSince: number | null | undefined, tz: string, now: number): string {
+    return `not opened since ${formatBoxDate(knownFrom(countingSince, now), tz, now)}`;
+}
+
+/** From when the gateway's opens say whether a chart was opened: its counting start, or the oldest day kept when later. */
+function knownFrom(countingSince: number | null | undefined, now: number): number {
     const kept = now - KEEP_DAYS * DAY;
-    const since = typeof countingSince === 'number' && countingSince > kept ? countingSince : kept;
-    return `not opened since ${formatBoxDate(since, tz, now)}`;
+    return typeof countingSince === 'number' && countingSince > kept ? countingSince : kept;
+}
+
+/**
+ * What a row of the admins' clean-up list says beside its title: whose it is, when it was last opened
+ * ("Never opened since <date>": from when the chart table counts opens, or the oldest day kept when
+ * that is later), and when it was last saved.
+ */
+export function unusedFacts(c: Listed, countingSince: number | null | undefined, tz: string, now: number): string[] {
+    const opened = c.lastOpened ? `Last opened ${formatBoxTime(c.lastOpened, tz, now)}`
+        : `Never opened since ${formatBoxDate(knownFrom(countingSince, now), tz, now)}`;
+    return [c.owner, opened, `Last saved ${formatBoxTime(c.updatedAt, tz, now)}`];
 }
 
 /** The list's choices a browser keeps: how it groups and sorts. */

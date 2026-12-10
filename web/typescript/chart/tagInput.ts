@@ -1,7 +1,7 @@
 /**
  * The tags input of the Save, Save a copy and Rename dialogs: what typing, a comma or Enter, a
  * suggestion and Backspace do to a chart's tags, by the gateway's rules (`ChartTags`): each tag
- * trimmed with its runs of white space one space, 1 to 40 characters, at most 10, two that differ
+ * trimmed with its runs of white space one space (`squeeze`), 1 to 40 characters, at most 10, two that differ
  * only in case one, the configuration's spelling of a tag it offers. When users may not make tags,
  * only the configuration's tags (and those the chart carries already) can be added. A comma separates
  * tags where they are typed, so a typed tag has none; a tag picked whole (a suggestion) is added as it
@@ -23,9 +23,15 @@ export interface TagRules {
 
 const key = (t: string) => t.toLocaleLowerCase();
 
-/** Trimmed, each run of white space one space. */
+/**
+ * Each run of white space one space, then trimmed: white space as the gateway's `ChartTags.squeeze`
+ * reads it (Unicode's, a no-break space too, and the zero-width no-break space), so a tag typed with
+ * a no-break space is the same tag as one typed with a space.
+ */
+export const SPACE = /[\s\u0085]+/g;
+
 export function squeeze(t: string): string {
-    return t.trim().replace(/\s+/g, ' ');
+    return t.replace(SPACE, ' ').trim();
 }
 
 /**

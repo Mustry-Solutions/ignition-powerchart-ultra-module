@@ -1,6 +1,6 @@
 import {
     CHIPS_SHOWN, groupCharts, hasTags, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips,
-    unusedChip, unusedSince, UNUSED_DAYS
+    unusedChip, unusedFacts, unusedSince, UNUSED_DAYS
 } from '../chart/chartList';
 
 const DAY = 86_400_000;
@@ -128,5 +128,25 @@ describe('chartList', () => {
         expect(readPrefs('{"group":"tag","sort":"viewed"}')).toEqual({ group: 'tag', sort: 'viewed' });
         expect(readPrefs('{"group":"folder","sort":"stars"}')).toEqual({ group: 'person', sort: 'name' });
         expect(readPrefs('not json')).toEqual({ group: 'person', sort: 'name' });
+    });
+    it('counts each tag chip within what the other filters leave, keeping the configuration\'s and the picked ones', () => {
+        const all = [chart('a', { title: 'Kiln', tags: ['Line 1', 'Energy'] }), chart('b', { title: 'Kiln 2', tags: ['Line 1'] }),
+            chart('c', { title: 'Boiler', tags: ['Line 1', 'Energy', 'Water'] })];
+        const picked = ['Energy'];
+        const shown = all.filter((c) => matchesText(c, 'kiln') && hasTags(c, picked));
+        expect(tagChips(shown, ['Quality'], picked)).toEqual([
+            { tag: 'Quality', count: 0, offered: true },
+            { tag: 'Energy', count: 1, offered: false },
+            { tag: 'Line 1', count: 1, offered: false }
+        ]);
+    });
+
+    it('says of a clean-up row whose it is, when it was last opened or never since counting started, and when saved', () => {
+        expect(unusedFacts(chart('a', { owner: 'Bob', lastOpened: NOW - 100 * DAY, updatedAt: NOW - 120 * DAY }), NOW - 300 * DAY, 'UTC', NOW))
+            .toEqual(['Bob', expect.stringMatching(/^Last opened /), expect.stringMatching(/^Last saved /)]);
+        const never = unusedFacts(chart('a', { lastOpened: null }), NOW - 300 * DAY, 'UTC', NOW);
+        expect(never[1]).toBe(`Never opened since ${notOpenedSince(NOW - 300 * DAY, 'UTC', NOW).replace('not opened since ', '')}`);
+        // (Counting older than the days kept: since the oldest day kept.)
+        expect(unusedFacts(chart('a'), NOW - 900 * DAY, 'UTC', NOW)[1]).toBe('Never opened since Wed 5 Nov 2025');
     });
 });

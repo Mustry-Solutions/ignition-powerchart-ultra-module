@@ -1,4 +1,4 @@
-import { addTag, addTags, MAX_TAG, MAX_TAGS, removeLast, removeTag, startTags, suggestions, usedTags } from '../chart/tagInput';
+import { addTag, addTags, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -57,5 +57,10 @@ describe('tagInput', () => {
 
     it('lists the tags in use, the most used first', () => {
         expect(usedTags([{ tags: ['b', 'A'] }, { tags: ['a'] }, { tags: [] }])).toEqual(['A', 'b']);
+    });
+    it('reads white space as the gateway does: a no-break space is a space', () => {
+        expect(squeeze('\u00a0Line\u202f\u00a0 1\ufeff\u0085')).toBe('Line 1');
+        expect(addTag([], 'Line\u00a01', { offered: ['Line 1'], usersCreate: false })).toEqual({ tags: ['Line 1'] });
+        expect(addTag(['Line 1'], 'line\u00a01', { offered: [], usersCreate: true })).toEqual({ tags: ['Line 1'] });
     });
 });

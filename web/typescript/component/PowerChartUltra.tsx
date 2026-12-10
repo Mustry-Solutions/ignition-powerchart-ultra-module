@@ -15,7 +15,7 @@ import {
     compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     parseCompareTimes, shiftTo
 } from '../chart/compare';
-import { browserTimeZone, formatInput, formatLong, formatNumber, validTimeZone } from '../chart/format';
+import { browserTimeZone, formatBoxTime, formatInput, formatLong, formatNumber, validTimeZone } from '../chart/format';
 import { Geometry, xOf } from '../chart/layout';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
@@ -32,8 +32,8 @@ import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
 import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
-import { ChartSummary, ChartUsage, SavedChart, SavedCharts, SavedState, ShareRoles, UnusedCharts } from './SavedCharts';
-import { DialogState, ListedDelete, ListScope, SavedChartDialogs, SavedDialog } from './SavedChartDialogs';
+import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles, UnusedCharts } from './SavedCharts';
+import { DialogState, ListedDelete, SavedChartDialogs, SavedDialog, UsageView } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
@@ -125,19 +125,6 @@ type Dialog =
     | UsageView
     // (The note dialog, with the chart it was opened on.)
     | NoteDialog;
-
-/**
- * The usage dialog of a saved chart: asked (`usage` and `error` null), answered, or failed; closed once
- * another chart or configuration is on screen (`scope`, savedDialogs.changed).
- */
-interface UsageView {
-    kind: 'usage';
-    id: string;
-    title: string;
-    usage: ChartUsage | null;
-    error: string | null;
-    scope: ListScope;
-}
 
 const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
 const isEditor = (d: Dialog | null): d is Editor => !!d && EDITORS.has(d.kind);
@@ -2200,18 +2187,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.afterChartChange(chart, nav);
     }
 
-    /** Opens the usage dialog of a saved chart and reads its weekly opens. */
-    private openUsage = (id: string, title: string) => {
-        const d: UsageView = { kind: 'usage', id, title, usage: null, error: null, scope: this.savedDialogs.listScope() };
-        this.setState({ dialog: d, dialogBusy: false, dialogError: null });
-        this.savedCharts.usage(id).then((usage) => {
-            // (Only into the dialog that asked: closed or replaced meanwhile, the answer is dropped.)
-            if (this.mounted && this.state.dialog === d) this.setState({ dialog: { ...d, usage } });
-        }, (e: unknown) => {
-            if (this.mounted && this.state.dialog === d) this.setState({ dialog: { ...d, error: errorText(e) } });
-        });
-    };
-
     /**
      * The saved chart whose Share button takes the keyboard focus once it has drawn (focusIntent):
      * read from the session once (undefined until then), null when there is none.
@@ -2745,7 +2720,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onRename={() => this.savedDialogs.openSave('rename')}
                     onShare={() => this.savedDialogs.openSave('share')}
                     onRevert={() => this.savedDialogs.openRevert()} onDelete={() => this.savedDialogs.openDelete()}
-                    onUsage={s.saved ? () => s.saved && this.openUsage(s.saved.id, s.saved.title) : undefined} /></div>}
+                    onUsage={s.saved ? () => s.saved && this.savedDialogs.openUsage(s.saved.id, s.saved.title) : undefined} /></div>}
                 {editor && box.placement === 'takeover' && editor}
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
@@ -2776,8 +2751,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             usageProblem={s.config?.savesCharts ? s.usageProblem : null} chartTags={s.config?.chartTags ?? []} isAdmin={!!s.user.isAdmin}
                             countingSince={s.countingSince ?? null} unused={s.unused ?? null}
                             onUnused={(on) => void this.savedCharts.loadUnused(!on)}
-                            onDeleteChart={(c) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner)}
-                            onUsage={(c) => this.openUsage(c.id, c.title)}
+                            onDeleteChart={(c, unused) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner,
+                                unused ? s.unused?.opensLostSince ?? null : null)}
+                            onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
                             onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false))}
@@ -3042,14 +3018,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 tagRules={{ offered: s.config?.chartTags ?? [], usersCreate: s.config?.usersCreateTags !== false }} usedTags={usedTags(s.charts ?? [])}
                 roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={(v) => void this.savedDialogs.submitSave(v)} onClose={close} />;
         }
+        // (From the clean-up list while the gateway lost opens: the chart may have been opened, confirmed once more.)
+        const lostCheck = (since: number | null | undefined) => since
+            ? `Some opens since ${formatBoxTime(since, this.tz, Date.now())} could not be recorded, so this chart may have been opened. Delete it anyway.`
+            : undefined;
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted.`}
-                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDelete()} onClose={close} />;
+                check={lostCheck(d.opensLostSince)}
+                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDelete(sure)} onClose={close} />;
         }
         if (d.kind === 'deleteListed') {
             const whose = d.owner ? ` by ${d.owner}` : '';
             return <ConfirmDialog title="Delete chart" text={`Delete "${d.target.title}"${whose}? Links to it will say it was deleted.`}
-                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDeleteListed()} onClose={close} />;
+                check={lostCheck(d.opensLostSince)}
+                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDeleteListed(sure)} onClose={close} />;
         }
         if (d.kind === 'usage') {
             return <UsageDialog title={d.title} usage={d.usage} error={d.error} tz={this.tz} now={Date.now()} onClose={close} />;

@@ -106,9 +106,10 @@ export interface SavedState {
 }
 
 /**
- * The charts nobody opens (`charts.list` with `unused`), least recently opened first: those made
- * before `since` and not opened since; `truncated` when the gateway has more. `items` null while it
- * is read, `error` why it could not be.
+ * The charts nobody opens (`charts.list` with `unused`), least recently opened first: those made and
+ * last saved before `since` and not opened since; `truncated` when the gateway has more;
+ * `opensLostSince` when the gateway could not count some opens after `since` (from that time on, so a
+ * chart listed may have been opened). `items` null until first read, `error` why it could not be.
  */
 export interface UnusedCharts {
     items: ChartSummary[] | null;
@@ -116,6 +117,7 @@ export interface UnusedCharts {
     countingSince: number | null;
     truncated: boolean;
     error: string | null;
+    opensLostSince?: number | null;
 }
 
 /** How often a saved chart was opened (`charts.usage`): counts only. */
@@ -276,6 +278,9 @@ export class SavedCharts {
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
                 usageProblem: r.usageProblem ?? null, countingSince: typeof r.countingSince === 'number' ? r.countingSince : null,
                 chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
+            // (The clean-up list, while it is shown, is read again with the list: a chart saved, opened or
+            // deleted since is no longer listed.)
+            if (this.host.state().unused) void this.loadUnused();
             if (saved && gone && this.host.state().saved?.id === saved.id) {
                 if (gone === 'ask') void this.check();
                 else if (takes) this.host.lost(saved.id, gone, false);
@@ -299,15 +304,21 @@ export class SavedCharts {
             this.host.update(() => ({ unused: null }));
             return;
         }
-        this.host.update((s) => ({ unused: { items: null, since: s.unused?.since ?? null, countingSince: s.unused?.countingSince ?? null, truncated: false, error: null } }));
+        // (Read again: what it listed stays until the answer comes.)
+        this.host.update((s) => ({ unused: s.unused ? { ...s.unused, error: null }
+            : { items: null, since: null, countingSince: null, truncated: false, error: null } }));
+        // (As the list: one read while a star change was on its way, or before one, is not shown; the list
+        // read again once the change is answered reads this again.)
+        const rev = this.stars.revision;
         try {
-            const r = await this.host.request<{ items: ChartSummary[]; unusedSince?: number; countingSince?: number; truncated?: boolean }>(
-                'charts.list', { unused: true });
-            if (!this.host.mounted() || generation !== this.generation || !this.lists.accept('unused', seq)) return;
+            const r = await this.host.request<{ items: ChartSummary[]; unusedSince?: number; countingSince?: number; truncated?: boolean;
+                opensLostSince?: number }>('charts.list', { unused: true });
+            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
+            if (!this.lists.accept('unused', seq) || !this.host.state().unused) return;
             this.host.update(() => ({ unused: { items: r.items ?? [], since: r.unusedSince ?? null, countingSince: r.countingSince ?? null,
-                truncated: r.truncated === true, error: null } }));
+                truncated: r.truncated === true, error: null, opensLostSince: typeof r.opensLostSince === 'number' ? r.opensLostSince : null } }));
         } catch (e) {
-            if (this.host.mounted() && generation === this.generation && this.lists.accept('unused', seq)) {
+            if (this.host.mounted() && generation === this.generation && this.lists.accept('unused', seq) && this.host.state().unused) {
                 this.host.update(() => ({ unused: { items: null, since: null, countingSince: null, truncated: false, error: errorText(e) } }));
             }
         }
@@ -459,10 +470,13 @@ export class SavedCharts {
 
     /**
      * Deletes a chart from the list (not the one on screen) at the revision the list showed, then
-     * reads the list again.
+     * reads the list again (and the clean-up list while it is shown, a refused delete too).
      */
     async removeListed(target: SavedTarget): Promise<Outcome<void>> {
+        const generation = this.generation;
         const r = await this.remove(target);
+        // (Answered after a switch of configuration: the list shown is another configuration's.)
+        if (generation !== this.generation) return r;
         if (r.ok) {
             // (Gone from the clean-up list at once, as from the list read again.)
             this.host.update((s) => (s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== target.id) } } : null));

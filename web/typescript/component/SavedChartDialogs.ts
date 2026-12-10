@@ -14,7 +14,7 @@ import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
 import { errorText } from './errors';
-import { isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
+import { ChartUsage, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
 
 /**
  * What the chart says of a write that was made but whose chart this user can no longer open (the
@@ -28,7 +28,8 @@ export function hiddenWrite(done: string): string {
 export type SavedDialog =
     // (`initial`: the dialog's fields as they were when it opened.)
     | { kind: 'save'; mode: SaveMode; asked: Asked; initial: SaveValues }
-    | { kind: 'delete'; asked: Asked & { chart: NonNullable<Asked['chart']> } }
+    // (`opensLostSince`: opened from the clean-up list while some opens could not be counted, see ListedDelete.)
+    | { kind: 'delete'; asked: Asked & { chart: NonNullable<Asked['chart']> }; opensLostSince?: number | null }
     | { kind: 'revert'; asked: Asked & { chart: NonNullable<Asked['chart']> } };
 
 /**
@@ -51,11 +52,31 @@ export interface ListedDelete {
     /** Whose it is, for the confirmation's words (null: the user's own). */
     owner: string | null;
     scope: ListScope;
+    /**
+     * From the admins' clean-up list while the gateway lost opens since this time (`UnusedCharts.opensLostSince`):
+     * the chart may have been opened, so the delete asks to be confirmed once more (`submitDeleteListed`).
+     */
+    opensLostSince?: number | null;
 }
 
-/** Whether a dialog belongs to the Charts list it was opened from (`ListScope`). */
-function hasScope(d: { kind: string } | null): d is { kind: string; scope: ListScope } {
-    return !!d && typeof (d as { scope?: unknown }).scope === 'object' && (d as { scope?: unknown }).scope !== null;
+/**
+ * The usage dialog of a saved chart (its opens per week): asked (`usage` and `error` null), answered, or
+ * failed; closed once another chart or configuration is on screen (`scope`, `changed`).
+ */
+export interface UsageView {
+    kind: 'usage';
+    id: string;
+    title: string;
+    usage: ChartUsage | null;
+    error: string | null;
+    scope: ListScope;
+}
+
+/** The dialogs opened from the Charts list, each with the list it was opened from (`ListScope`). */
+type ListDialog = ListedDelete | UsageView;
+
+function isListDialog(d: { kind: string } | null): d is ListDialog {
+    return !!d && (d.kind === 'deleteListed' || d.kind === 'usage');
 }
 
 const KINDS = new Set(['save', 'delete', 'revert']);
@@ -70,7 +91,7 @@ export interface DialogState {
     user: { canShare: boolean };
     chart: ChartState;
     saved: SavedChart | null;
-    dialog: { kind: string } | ListedDelete | null;
+    dialog: { kind: string } | ListedDelete | UsageView | null;
     dialogBusy: boolean;
     dialogError: string | null;
     notice: { kind: 'error' | 'info'; text: string } | null;
@@ -131,7 +152,7 @@ export class SavedChartDialogs {
      */
     changed(): boolean {
         const d = this.host.state().dialog;
-        const stale = isSavedDialog(d) ? !this.stillAsked(d) : hasScope(d) && !this.inScope(d.scope);
+        const stale = isSavedDialog(d) ? !this.stillAsked(d) : isListDialog(d) && !this.inScope(d.scope);
         if (!stale) return false;
         this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
         return true;
@@ -290,24 +311,37 @@ export class SavedChartDialogs {
 
     // ----- Delete and Revert -----
 
-    /** Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and revision). */
-    openDelete(): void {
+    /**
+     * Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and
+     * revision): the toolbar's Delete, and the Charts list's for the chart on screen.
+     */
+    openDelete(opensLostSince: number | null = null): void {
         const asked = this.asked();
         if (!asked.chart) return;
-        const d: SavedDialog = { kind: 'delete', asked: { ...asked, chart: asked.chart } };
-        this.host.update({ dialog: d, dialogError: null });
+        const d: SavedDialog = { kind: 'delete', asked: { ...asked, chart: asked.chart }, opensLostSince };
+        this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
     }
 
-    /** Deletes the saved chart the confirmation was about, at the revision it showed. */
-    async submitDelete(): Promise<void> {
+    /**
+     * Deletes the saved chart the confirmation was about, at the revision it showed. One opened from
+     * the clean-up list while opens were lost (`opensLostSince`) is made only once `sure` confirms it.
+     */
+    async submitDelete(sure = false): Promise<void> {
         const d = this.current();
-        if (!d || d.kind !== 'delete') return;
+        if (!d || d.kind !== 'delete' || (d.opensLostSince && !sure)) return;
         const target = d.asked.chart;
+        const config = this.host.configGeneration();
         this.host.update({ dialogBusy: true, dialogError: null });
         const r = await this.host.savedCharts.remove(target);
         if (!this.host.mounted()) return;
         const open = this.host.state().dialog === d;
-        if (r.ok && !r.current) {
+        if (r.ok && config !== this.host.configGeneration()) {
+            // (Made under the configuration before: what the list and the chart on screen show now are
+            // another configuration's, so only the delete itself is said.)
+            if (open) this.host.update({ dialog: null, dialogBusy: false });
+            this.host.toast(`"${target.title}" was deleted.`);
+            this.host.fire('onChartDeleted', { chartId: target.id });
+        } else if (r.ok && !r.current) {
             if (open) this.host.update({ dialog: null, dialogBusy: false });
             void this.host.savedCharts.load();
         } else if (r.ok) {
@@ -326,28 +360,38 @@ export class SavedChartDialogs {
     }
 
     /**
-     * Delete from the Charts list: a confirmation about the row's own chart, title and revision as the
-     * list showed them, also when that chart is the one on screen (whose snapshot may be another
-     * revision, or a draft with another title): the delete is refused when the chart was saved since.
+     * Delete from the Charts list: for the saved chart on screen, the toolbar's Delete (`openDelete`: its
+     * words, and what is on screen kept as an unsaved chart); for any other, a confirmation about the
+     * row's own chart, title and revision as the list showed them: the delete is refused when the chart
+     * was saved since. From the clean-up list while opens were lost (`opensLostSince`), confirmed once more.
      */
-    openDeleteListed(target: SavedTarget, owner: string | null): void {
+    openDeleteListed(target: SavedTarget, owner: string | null, opensLostSince: number | null = null): void {
+        if (this.host.state().saved?.id === target.id) {
+            this.openDelete(opensLostSince);
+            return;
+        }
         const d: ListedDelete = { kind: 'deleteListed', target: { id: target.id, title: target.title, revision: target.revision }, owner,
-            scope: this.listScope() };
+            scope: this.listScope(), opensLostSince };
         this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
     }
 
     /**
      * Deletes the chart the list's confirmation was about, at the revision it showed; the list is read
-     * again. Refused, and the dialog closed, once another chart or configuration is on screen.
+     * again. Refused, and the dialog closed, once another chart or configuration is on screen; one asked
+     * while opens were lost (`opensLostSince`) is made only once `sure` confirms it. An answer that
+     * comes after a switch of configuration says the delete and nothing more: the list and the chart
+     * on screen are another configuration's by then.
      */
-    async submitDeleteListed(): Promise<void> {
+    async submitDeleteListed(sure = false): Promise<void> {
         const d = this.host.state().dialog;
         if (!d || d.kind !== 'deleteListed') return;
-        if (!this.inScope((d as ListedDelete).scope)) {
+        const listed = d as ListedDelete;
+        if (!this.inScope(listed.scope)) {
             this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
             return;
         }
-        const target = (d as ListedDelete).target;
+        if (listed.opensLostSince && !sure) return;
+        const target = listed.target;
         this.host.update({ dialogBusy: true, dialogError: null });
         const r = await this.host.savedCharts.removeListed(target);
         if (!this.host.mounted()) return;
@@ -357,12 +401,38 @@ export class SavedChartDialogs {
             this.host.toast(`"${target.title}" was deleted.`);
             this.host.fire('onChartDeleted', { chartId: target.id });
             // (The chart on screen is another: if it was opened meanwhile, the list and a check say it is gone.)
-            if (this.host.state().saved?.id === target.id) this.lost(target.id, 'removed', false);
+            if (listed.scope.config === this.host.configGeneration() && this.host.state().saved?.id === target.id) {
+                this.lost(target.id, 'removed', false);
+            }
         } else if (open) {
             this.host.update({ dialogBusy: false, dialogError: errorText(r.error) });
         } else {
             this.host.toast(`Not deleted: ${errorText(r.error)}`);
         }
+    }
+
+    // ----- usage -----
+
+    /** Counts the usage dialogs opened: an answer goes only into the dialog that asked, still open. */
+    private usageAsked = 0;
+
+    /**
+     * Opens the usage dialog of a saved chart and reads its opens per week; the answer, or why it did
+     * not come, goes into that dialog only while it is still the one open (closed, replaced, or closed
+     * by a switch of chart or configuration: dropped).
+     */
+    openUsage(id: string, title: string): void {
+        const ask = ++this.usageAsked;
+        const d: UsageView = { kind: 'usage', id, title, usage: null, error: null, scope: this.listScope() };
+        this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
+        const into = (patch: Partial<UsageView>) => {
+            const now = this.host.state().dialog;
+            if (this.host.mounted() && ask === this.usageAsked && now?.kind === 'usage' && (now as UsageView).id === id
+                && this.inScope(d.scope)) {
+                this.host.update({ dialog: { ...(now as UsageView), ...patch } });
+            }
+        };
+        this.host.savedCharts.usage(id).then((usage) => into({ usage }), (e: unknown) => into({ error: errorText(e) }));
     }
 
     /** Opens the Revert to saved confirmation about the saved chart on screen. */

@@ -521,17 +521,33 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 @media (hover: hover) {
     .pcu-chartrow .pcu-chart__delete:not(:focus-visible) { opacity: 0; }
     .pcu-chartrow:hover .pcu-chart__delete { opacity: 1; }
+    // (A pointer that hovers has the bin beside the title.)
+    .pcu-chart__more { display: none; }
 }
+// (A finger: Delete in the row's menu, away from the star a tap is meant for.)
+@media (hover: none) {
+    .pcu-chart__delete { display: none; }
+}
+.pcu-chart__more { flex: 0 0 auto; }
+.pcu-chart__facts { white-space: normal; }
+.pcu-confirm__check { margin-top: 10px; align-items: flex-start !important; }
+.pcu-warning { margin: 4px 0; padding: 6px 8px; border: 1px solid var(--pcu-warning-line); border-radius: 5px;
+    background: var(--pcu-warning-soft); color: var(--pcu-warning-ink); }
 .pcu-usage { display: grid; gap: 12px; }
 .pcu-usage__bars { display: block; width: 100%; height: 64px; }
 .pcu-usage__bar { fill: var(--pcu-accent); opacity: 0.55; &--now { opacity: 1; } }
 .pcu-usage__base { stroke: var(--pcu-line); vector-effect: non-scaling-stroke; }
+.pcu-usage__hit { fill: transparent; }
+.pcu-usage__week { cursor: pointer; outline: none;
+    &:focus-visible .pcu-usage__hit, &--on .pcu-usage__hit { fill: var(--pcu-surface-2); }
+    &:focus-visible .pcu-usage__hit { stroke: var(--pcu-accent); stroke-width: 2px; vector-effect: non-scaling-stroke; } }
+.pcu-usage__week-text { margin: -6px 0 0; color: var(--pcu-ink-2); min-height: 1.4em; font-variant-numeric: tabular-nums; }
 .pcu-usage__axis { display: flex; justify-content: space-between; margin-top: -8px; color: var(--pcu-ink-3); font-size: 11px; }
 .pcu-usage__facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; font-size: 13px;
     dt { color: var(--pcu-ink-2); } dd { margin: 0; font-variant-numeric: tabular-nums; } }
 @media (pointer: coarse) {
     // (A finger's target: 44 px, the row as tall.)
-    .pcu-star, .pcu-opens, .pcu-chart__delete { min-width: 44px; height: 44px; }
+    .pcu-star, .pcu-opens, .pcu-chart__delete, .pcu-chart__more > .pcu-icon { min-width: 44px; height: 44px; }
 }
 
 .pcu-plot-area { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }

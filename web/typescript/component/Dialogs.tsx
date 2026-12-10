@@ -304,77 +304,128 @@ const capitalised = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
  * current week last), the opens and distinct viewers over them, when it was last opened, when it
  * was made and by whom. Counts only, never who opened it.
  */
-export function UsageDialog(props: { title: string; usage: ChartUsage | null; error: string | null; tz: string; now: number;
-    onClose(): void }) {
-    const u = props.usage;
-    const weeks = u?.weeks ?? [];
-    const max = Math.max(1, ...weeks.map((w) => w.opens));
-    const W = 260;
-    const H = 56;
-    const step = weeks.length ? W / weeks.length : W;
-    const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
-    return (
-        <Modal title={`Usage: ${props.title}`} onClose={props.onClose} testId="pcu-usage"
-            returnFocus='[data-testid="pcu-chart-usage"], [data-testid="pcu-chart-menu"]'
-            footer={<button type="button" className="pcu-btn" onClick={props.onClose}>Close</button>}>
-            {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
-            {!u && !props.error && <p className="pcu-muted">Reading how often it was opened…</p>}
-            {u && u.status !== 'ok' && <p className="pcu-error" role="alert" data-testid="pcu-usage-unavailable">
-                {`${unavailable(u.status).title}: ${unavailable(u.status).why}`}</p>}
-            {u && u.status === 'ok' && (
-                <div className="pcu-usage">
-                    {u.problem ? <p className="pcu-error pcu-small">{u.problem}</p> : (
-                        <>
-                            <svg className="pcu-usage__bars" width={W} height={H + 2} viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" role="img"
-                                data-testid="pcu-usage-bars"
-                                aria-label={`Opens per week over the last ${weeks.length} weeks, ${plural(u.opens ?? 0, 'open', 'opens')} in all`}>
-                                <line x1={0} x2={W} y1={H + 0.5} y2={H + 0.5} className="pcu-usage__base" />
-                                {weeks.map((w, i) => {
-                                    const h = w.opens ? Math.max(2, Math.round((w.opens / max) * (H - 4))) : 0;
-                                    return (
-                                        <rect key={w.start} x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx={1}
-                                            className={`pcu-usage__bar${i === weeks.length - 1 ? ' pcu-usage__bar--now' : ''}`}>
-                                            <title>{`Week of ${formatBoxDate(w.start, 'UTC', props.now)}: ${plural(w.opens, 'open', 'opens')} by ${plural(w.viewers, 'person', 'people')}`}</title>
-                                        </rect>
-                                    );
-                                })}
-                            </svg>
-                            {/* (Under the bars as text: the bars stretch to the dialog's width, their labels do not.) */}
-                            <div className="pcu-usage__axis" aria-hidden="true">
-                                <span>{weeks.length > 0 ? `Week of ${formatBoxDate(weeks[0].start, 'UTC', props.now)}` : ''}</span><span>This week</span>
-                            </div>
-                            <dl className="pcu-usage__facts">
-                                <dt>Opens, 26 weeks</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
-                                <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
-                                <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : capitalised(notOpenedSince(u.countingSince, props.tz, props.now))}</dd>
-                            </dl>
-                        </>
-                    )}
-                    <dl className="pcu-usage__facts">
-                        <dt>Made</dt><dd>{u.createdAt ? formatBoxDate(u.createdAt, props.tz, props.now) : 'Not known'}</dd>
-                        <dt>Owner</dt><dd>{u.owner}</dd>
-                    </dl>
-                    <p className="pcu-muted pcu-small" data-testid="pcu-usage-note">{USAGE_NOTE}</p>
-                    {u.countingSince ? <p className="pcu-muted pcu-small" data-testid="pcu-usage-since">
-                        Opens are counted since {formatBoxDate(u.countingSince, props.tz, props.now)}.</p> : null}
-                </div>
-            )}
-        </Modal>
-    );
+interface UsageProps {
+    title: string;
+    usage: ChartUsage | null;
+    error: string | null;
+    tz: string;
+    now: number;
+    onClose(): void;
 }
 
-export function ConfirmDialog(props: { title: string; text: string; ok: string; busy: boolean; error: string | null;
-    onOk(): void; onClose(): void }) {
-    return (
-        <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" closeOnBackdrop footer={<>
-            <button type="button" className="pcu-btn" onClick={props.onClose}>Cancel</button>
-            <button type="button" className="pcu-btn pcu-btn--danger" disabled={props.busy} data-testid="pcu-dialog-ok"
-                onClick={props.onOk}>{props.ok}</button>
-        </>}>
-            <p>{props.text}</p>
-            {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
-        </Modal>
-    );
+/**
+ * A saved chart's opens per week: a bar per week, each focusable with its week's counts as its name,
+ * and the week focused, tapped or pointed at said under the bars, so a keyboard and a finger reach
+ * what a tooltip says to a mouse.
+ */
+export class UsageDialog extends React.Component<UsageProps, { week: number | null }> {
+    state = { week: null as number | null };
+
+    render() {
+        const props = this.props;
+        const u = props.usage;
+        const weeks = u?.weeks ?? [];
+        const max = Math.max(1, ...weeks.map((w) => w.opens));
+        const W = 260;
+        const H = 56;
+        const step = weeks.length ? W / weeks.length : W;
+        const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+        const weekText = (i: number) => {
+            const w = weeks[i];
+            const when = i === weeks.length - 1 ? 'This week' : `Week of ${formatBoxDate(w.start, 'UTC', props.now)}`;
+            return `${when}: ${plural(w.opens, 'open', 'opens')} by ${plural(w.viewers, 'person', 'people')}`;
+        };
+        const picked = this.state.week !== null && this.state.week < weeks.length ? this.state.week : null;
+        return (
+            <Modal title={`Usage: ${props.title}`} onClose={props.onClose} testId="pcu-usage"
+                returnFocus='[data-testid="pcu-chart-usage"], [data-testid="pcu-chart-menu"]'
+                footer={<button type="button" className="pcu-btn" onClick={props.onClose}>Close</button>}>
+                {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
+                {!u && !props.error && <p className="pcu-muted">Reading how often it was opened…</p>}
+                {u && u.status !== 'ok' && <p className="pcu-error" role="alert" data-testid="pcu-usage-unavailable">
+                    {`${unavailable(u.status).title}: ${unavailable(u.status).why}`}</p>}
+                {u && u.status === 'ok' && (
+                    <div className="pcu-usage">
+                        {u.problem ? <p className="pcu-error pcu-small">{u.problem}</p> : (
+                            <>
+                                <svg className="pcu-usage__bars" width={W} height={H + 2} viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" role="group"
+                                    data-testid="pcu-usage-bars"
+                                    aria-label={`Opens per week over the last ${weeks.length} weeks, ${plural(u.opens ?? 0, 'open', 'opens')} in all`}>
+                                    <line x1={0} x2={W} y1={H + 0.5} y2={H + 0.5} className="pcu-usage__base" />
+                                    {weeks.map((w, i) => {
+                                        const h = w.opens ? Math.max(2, Math.round((w.opens / max) * (H - 4))) : 0;
+                                        return (
+                                            // (The whole height of its week takes a tap or a pointer, also a week of no opens.)
+                                            <g key={w.start} tabIndex={0} role="img" aria-label={weekText(i)} data-testid="pcu-usage-week-bar"
+                                                className={`pcu-usage__week${picked === i ? ' pcu-usage__week--on' : ''}`}
+                                                onFocus={() => this.setState({ week: i })} onClick={() => this.setState({ week: i })}
+                                                onMouseEnter={() => this.setState({ week: i })}>
+                                                <rect x={i * step} y={0} width={step} height={H} className="pcu-usage__hit" />
+                                                <rect x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx={1}
+                                                    className={`pcu-usage__bar${i === weeks.length - 1 ? ' pcu-usage__bar--now' : ''}`} />
+                                            </g>
+                                        );
+                                    })}
+                                </svg>
+                                {/* (Under the bars as text: the bars stretch to the dialog's width, their labels do not.) */}
+                                <div className="pcu-usage__axis" aria-hidden="true">
+                                    <span>{weeks.length > 0 ? `Week of ${formatBoxDate(weeks[0].start, 'UTC', props.now)}` : ''}</span><span>This week</span>
+                                </div>
+                                <p className="pcu-small pcu-usage__week-text" data-testid="pcu-usage-week" aria-live="polite">
+                                    {picked !== null ? weekText(picked) : 'Tap or focus a week for its opens.'}</p>
+                                <dl className="pcu-usage__facts">
+                                    <dt>Opens, 26 weeks</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
+                                    <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
+                                    <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : capitalised(notOpenedSince(u.countingSince, props.tz, props.now))}</dd>
+                                </dl>
+                            </>
+                        )}
+                        <dl className="pcu-usage__facts">
+                            <dt>Made</dt><dd>{u.createdAt ? formatBoxDate(u.createdAt, props.tz, props.now) : 'Not known'}</dd>
+                            <dt>Owner</dt><dd>{u.owner}</dd>
+                        </dl>
+                        <p className="pcu-muted pcu-small" data-testid="pcu-usage-note">{USAGE_NOTE}</p>
+                        {u.countingSince ? <p className="pcu-muted pcu-small" data-testid="pcu-usage-since">
+                            Opens are counted since {formatBoxDate(u.countingSince, props.tz, props.now)}.</p> : null}
+                    </div>
+                )}
+            </Modal>
+        );
+    }
+}
+
+interface ConfirmProps {
+    title: string;
+    text: string;
+    ok: string;
+    busy: boolean;
+    error: string | null;
+    /** A second confirmation: OK stays off until this box is ticked (its words), and `onOk` is told it was. */
+    check?: string;
+    onOk(sure: boolean): void;
+    onClose(): void;
+}
+
+export class ConfirmDialog extends React.Component<ConfirmProps, { sure: boolean }> {
+    state = { sure: false };
+
+    render() {
+        const props = this.props;
+        const sure = this.state.sure;
+        return (
+            <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" closeOnBackdrop footer={<>
+                <button type="button" className="pcu-btn" onClick={props.onClose}>Cancel</button>
+                <button type="button" className="pcu-btn pcu-btn--danger" disabled={props.busy || (!!props.check && !sure)} data-testid="pcu-dialog-ok"
+                    onClick={() => props.onOk(sure)}>{props.ok}</button>
+            </>}>
+                <p>{props.text}</p>
+                {props.check && <label className="pcu-check pcu-confirm__check" data-testid="pcu-confirm-check">
+                    <input type="checkbox" checked={sure} onChange={(e) => this.setState({ sure: e.target.checked })} />
+                    <span>{props.check}</span></label>}
+                {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
+            </Modal>
+        );
+    }
 }
 
 export interface NotePen {
