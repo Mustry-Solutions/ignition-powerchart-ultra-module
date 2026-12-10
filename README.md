@@ -509,7 +509,11 @@ and at shutdown (which first gives the opens waiting to be counted
 waits for the file 2 s at most: a write that hangs is logged and left), so the clean-up list
 says so after a restart; what the gateway remembers of them is forgotten 91
 days after the last one, and past 1,000 tables only once the table's rows hold them; a start takes
-back every line the file holds. Opens are counted on four threads of the module's own, one count of a
+back every line the file holds. That is the limit of what a restart keeps: opens lost while the file
+could not be written (a full disk, a folder the gateway's user may not write) and not yet in their
+table's rows are forgotten by a restart then. Such a failure is logged at warn once, until the file is
+written again, and said in the status of every configuration that saves charts; meanwhile every
+clean-up delete on that gateway asks to be confirmed, whichever table lost them. Opens are counted on four threads of the module's own, one count of a
 database at a time (a database as its connection's URL, brought to one form (the scheme, the hosts in
 lower case with their ports, the database; never a user, password or other option), catalog and schema
 name it, learned when the store checks its tables, and kept only as a SHA-256 hash: for fairness only, a
@@ -525,6 +529,10 @@ database, or another table of the same name, has another id. A table wiped or ma
 one. Nothing derived from a connection's URL is kept for it, so no password reaches the file or the
 log. Until the gateway has read the id (on the table's first open counted or list read), it keeps them
 by the connection's name and table, and once it has, under both: that errs on the side of a warning.
+Opens lost under a connection's name that was never carried to a table's id (a connection renamed
+before its table was reached again, so no table answers to that name any more) count for every
+table's clean-up: each warns and asks to be confirmed until the name is reached again or the loss is
+forgotten.
 The minute an open is counted once in is kept by the connection's name and table. The viewer key and that file are
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
 counted as another viewer, and it knows only the opens it lost itself and those the table's rows
@@ -650,8 +658,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices. While the open counts cannot be read (the list says
   why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
-  A group shows its first 20 charts (**Show all** for the rest), **My charts** and the ungrouped list
-  too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
+  A group shows its first 20 charts (**Show all** for the rest), **My charts**, the ungrouped list and
+  the admins' clean-up list (in the gateway's order) too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
   stay quick; the list follows the text filter once typing pauses.
 - Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
   them; each tag counts the charts it would show picked (favourites the list does not hold too),
@@ -668,8 +676,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
   was last opened, made and by whom. Tap a week's bar for its counts, or focus the weeks (one tab
   stop) and move between them with the arrow keys, Home and End. Opens are counted per day. A person is kept as a keyed code,
-  so the count of people is known but not who they are. An open is a chart opened by its link,
-  from the list or by the view's `chartId`, counted once the chart has gone to the browser; a saved
+  so the count of people is known but not who they are. An open is each time a saved chart is put
+  on screen from the gateway: from the Charts tab, by its link, by browser Back and Forward or by the
+  view's `chartId`, counted once the chart has gone to the browser, at most once a minute per person
+  and chart. **Revert to saved** is not an open: it puts back the saved state the browser holds already,
+  of a chart counted when it was opened, and asks the gateway nothing. A saved
   chart that stays on screen into another day (UTC), such as a display left open, counts as opened
   once on each such day, so it is never a chart nobody opens (each session asks at a random moment of
   the first hour of the day, so displays left open do not all ask at midnight; the browser takes the

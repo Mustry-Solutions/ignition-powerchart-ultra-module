@@ -49,10 +49,13 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
     data, never in the chart database.
   - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
-    after opens are counted; when that fails, the configuration's status on the gateway page says why.
+    after opens are counted; when that fails, the configuration's status on the gateway page says why,
+    as it does when the gateway cannot write down the opens it could not count (until then every
+    clean-up delete asks to be confirmed).
   - Counting never slows a chart down: a chart database that is slow or down loses only its own opens,
     and the clean-up list warns when opens may be missing.
-  - **My charts** and the ungrouped list show their first 20 charts with **Show all**, as a group does.
+  - **My charts**, the ungrouped list and the clean-up list show their first 20 charts with **Show all**,
+    as a group does.
   - For integrators: the list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and
     `tags` per chart and `countingSince`; `charts.usage` reads a chart's weeks under the same checks as
     opening it.
@@ -108,7 +111,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   chart's summary sends `tags` instead of `folder`. A chart saved before tags shows its folder as
   its one tag until it is saved with tags; a request from an older browser that still sends
   `folder` saves it as a tag only if it passes the tag rules (at most 40 characters, no comma),
-  else the save is refused with why, and an empty `folder` leaves the tags as they are.
+  else the save is refused with why. An empty `folder` leaves the tags as they are, and a change
+  that sends a `folder` without `tags` never replaces the tags a chart has: it only gives a chart
+  without tags its tag.
 
 ## [1.3.0] - 2026-12-10
 
