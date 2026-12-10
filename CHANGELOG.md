@@ -22,14 +22,20 @@ All notable changes to PowerChart Ultra. The format follows
   per week over 26 weeks. Opens are counted per day once the chart went to the browser; a person
   is kept as a keyed code (HMAC-SHA-256 under a key in the gateway's local data, never in the
   chart database), so the count of people is known but not who they are, and every anonymous
-  session counts as one person (table `<prefix>chart_view`, 400 days, indexed by chart and day).
+  session counts as one person, each session with its own minute (table `<prefix>chart_view`,
+  400 days, pruned after an open is counted, indexed by chart and day).
   The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
   chart and `countingSince`, and `charts.usage` reads a chart's weeks under the same checks as
   opening it.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
-  tab. The admin role sees everyone's charts there, private ones too, and a **Not opened in 90
-  days** filter reads the charts nobody opens from the gateway (`charts.list {unused: true}`), the
-  least recently opened first, to clean up with.
+  tab (on a touch screen from the row's ⋯ menu); the chart on screen is deleted as the chart
+  menu's Delete does. For the admin role the list's second section is headed **Other people's
+  charts**.
+- **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
+  since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
+  list with each chart's owner, last open and last save. When opens could not be counted since
+  then, the answer says since when (`opensLostSince`), the list warns, and a delete from it is
+  confirmed once more.
 
 ### Changed
 

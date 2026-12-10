@@ -478,10 +478,13 @@ viewer, `anonymous`. The key is made at random on the gateway's first start with
 kept in `data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, outside the chart
 database, so the codes in the table cannot be matched to names without the gateway's own file
 (lose it and the people are counted afresh; the opens stay). Rows older than 400 days are
-removed, at most once a day per table. One row without a chart records when the table started
-counting, so a chart is not called unused for days nobody counted. The table has an index on
-`(chart_id, view_day)`, made with plain SQL where the database lists none of that name (a
-failure is logged once and the counts work without it). Like the favourites, the table is made
+removed at most once a day per table, after an open was counted: a table nobody opens charts of
+keeps its older rows until the next open. One row without a chart records when the table started
+counting, written by the first open counted or the first read that needs it, so a chart is not
+called unused for days nobody counted. The table has an index on `(chart_id, view_day)`, made with
+plain SQL after an open was counted, where the database lists none of that name, outside the
+store's table checks so no chart action waits for it (on PostgreSQL with a 2 s lock timeout; a
+failure is logged once, tried again an hour later, and the counts work without it). Like the favourites, the table is made
 when the store's tables are first checked (the first use, or Test Connection); if it cannot be,
 charts work as before, the Charts tab says why it shows no counts, and it is tried again on a use
 a minute later.
@@ -583,29 +586,41 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   under each of its tags, the untagged last) or not at all. **Sort** by **Name**, **Most viewed**
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices.
-- Click tags above the list to show only the charts that carry all of them; a picked tag stays
-  (with 0) while no chart listed carries it, so it can be taken off again. The first 12 tags show,
-  the rest behind **more**. The text filter looks in titles, tags and owners. The refresh button
-  beside it reads the list again.
+- Click tags above the list to show only the charts that carry all of them; each tag counts the
+  charts it would show picked, within the text typed and the tags picked already. A picked tag
+  stays (with 0) while no chart listed carries it, so it can be taken off again. The first 12 tags
+  show, the rest behind **more**. The text filter looks in titles, tags and owners; **Clear
+  filters** takes off the tags, the text and the admins' clean-up. The refresh button beside it
+  reads the list again. A tag typed with a no-break space or another kind of white space is the
+  same tag as one typed with a space.
 - Each row shows its tags and, beside an eye, how often the chart was opened in the last 30 days
   (its tooltip says by how many people and when it was last opened). Click it, or **Usage…** in
-  the chart menu, for its opens per week over the last 26 weeks, the people who opened it, when it
-  was last opened, made and by whom. Opens are counted per day. A person is kept as a keyed code,
+  the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
+  was last opened, made and by whom. Each week's bar can be focused or tapped for its counts. Opens are counted per day. A person is kept as a keyed code,
   so the count of people is known but not who they are. An open is a chart opened by its link,
   from the list or by the view's `chartId`, counted once the chart has gone to the browser; the
-  same person (an anonymous session: the same session) opening the same chart again within a
-  minute counts once, and every anonymous session counts as one person. Opens are counted from
-  this version on, and the Charts tab says since when.
+  same person opening the same chart again within a minute counts once. Every anonymous session
+  counts as one person, but its minute is its own: two anonymous sessions opening a chart in the
+  same minute count two opens by one person. An open that could not be counted (the counting
+  queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
+  counted from this version on, and the Charts tab says since when.
 - The owner of a chart and the admin role delete it from its row, after a confirmation naming
-  that row's chart (at the revision the list showed: a chart saved since is not deleted). The
-  dialog closes once another chart or configuration is on screen.
+  that row's chart (at the revision the list showed: a chart saved since is not deleted); the
+  chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
+  on screen stays as an unsaved chart. The dialog closes once another chart or configuration is on
+  screen. Where a finger cannot hover, Delete is in the row's ⋯ menu instead of a bin.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
   holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not
   opened in 90 days** filter reads from the gateway the charts made more than 90 days ago that
-  nobody opened since, the least recently opened first, then the oldest made (at most 5,000; it
-  says when there are more). While opens have been counted for less than 90 days it reads **Not
-  opened since** the day counting started, and charts made before then. It is unavailable, with
-  why, when the opens cannot be read.
+  nobody opened or saved since, the least recently opened first, then the oldest made (at most
+  5,000; it says when there are more). It is one list in that order, without favourites or groups,
+  each row with its owner, when it was last opened (or "Never opened since" the day counting
+  started) and when it was last saved; it is read again with the list, and after each delete.
+  While opens have been counted for less than 90 days it reads **Not opened since** the day
+  counting started, and charts made before then. It is unavailable, with why, when the opens
+  cannot be read. When the gateway lost opens since that day (see above), a warning above the list
+  says since when, and a delete from it asks to be confirmed once more: a chart listed may have been
+  opened.
 
 ### Favourites
 
