@@ -400,9 +400,10 @@ export class SavedChartDialogs {
      * read-only (asked when it is clicked). It only restores: it asks for no chart and replaces nothing on
      * screen. `was`: the saved chart that was on screen as the delete left it there as an unsaved copy;
      * while that copy is still on screen (no other chart asked for or shown since, none attached), it is
-     * attached to the restored chart at the revision the restore made, as saved before the delete, so
-     * what was changed on screen before or after the delete stays and shows as Changed. Else the toast
-     * says where to find it.
+     * attached to the restored chart at the revision the restore made, as stored (the copy's own saved
+     * state when the delete was of its revision; else, deleted from a row at another revision, the stored
+     * state read without opening anything, `storedState`), so what was changed on screen before or after
+     * the delete stays and shows as Changed where it differs. Else the toast says where to find it.
      */
     private undo(d: Deletion | null, was: SavedChart | null): { label: string; run: () => void } | undefined {
         if (!d || this.host.readOnly()) return undefined;
@@ -424,11 +425,14 @@ export class SavedChartDialogs {
                 }
                 const r = await this.host.savedCharts.restore(d, false);
                 if (!r || !this.host.mounted()) return;
-                if (was && r.chart && copyStill()) {
-                    const c = r.chart;
+                const c = r.chart;
+                const stored = was && c && copyStill()
+                    ? (was.revision === d.revision ? was.state : await this.host.savedCharts.storedState(d.id, c.revision!))
+                    : null;
+                if (was && c && stored && copyStill()) {
                     this.host.update({ saved: { ...was, title: c.title, tags: c.tags, visibility: c.visibility as SavedChart['visibility'],
                         roles: c.roles, owner: c.owner, mine: c.mine, canEdit: c.canEdit, canShare: c.canShare ?? was.canShare,
-                        revision: c.revision!, state: was.state } });
+                        revision: c.revision!, state: stored } });
                     this.host.navigate(d.id, false);
                     this.host.scheduleUrl();
                     this.host.toast(`"${d.title}" was restored.`);
@@ -488,13 +492,19 @@ export class SavedChartDialogs {
         if (!r.ok && open && this.unconfirmed(listed, r.error)) return;
         if (r.ok) {
             if (open) this.host.update({ dialog: null, dialogBusy: false });
-            this.host.toast(`"${target.title}" was deleted.`,
-                listed.scope.config === this.host.configGeneration() ? this.undo(r.value, null) : undefined);
-            this.host.fire('onChartDeleted', { chartId: target.id });
-            // (The chart on screen is another: if it was opened meanwhile, the list and a check say it is gone.)
-            if (listed.scope.config === this.host.configGeneration() && this.host.state().saved?.id === target.id) {
-                this.lost(target.id, 'removed', false);
+            const here = listed.scope.config === this.host.configGeneration();
+            const was = here ? this.host.state().saved : null;
+            if (was?.id === target.id) {
+                // (The chart on screen, at another revision than the row's, or opened meanwhile: kept as an
+                // unsaved chart, as the toolbar's Delete keeps it, and its Undo attaches it again.)
+                this.host.update({ saved: null });
+                this.host.navigate(null, false);
+                this.host.scheduleUrl();
+                this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, was));
+            } else {
+                this.host.toast(`"${target.title}" was deleted.`, here ? this.undo(r.value, null) : undefined);
             }
+            this.host.fire('onChartDeleted', { chartId: target.id });
         } else if (open) {
             this.host.update({ dialogBusy: false, dialogError: errorText(r.error) });
         } else {

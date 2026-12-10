@@ -787,28 +787,82 @@ describe('recently deleted', () => {
         expect(h.said.toasts[h.said.toasts.length - 1]).toBe('"Kiln" was not restored: the chart is read-only now.');
     });
 
-    test('a list read again keeps the pages "Show more" added, and drops a "Show more" asked before it', async () => {
+    test('a list read again after "Show more" keeps its page: it reads as many as are listed when it is answered', async () => {
         const h = harness();
         void h.savedCharts.loadDeleted();
         h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
         await settle();
+        // "Show more", then the list read again (a list read meanwhile) before either is answered.
         void h.savedCharts.loadMoreDeleted();
+        void h.savedCharts.loadDeleted();
+        expect(h.ops('charts.deleted')).toHaveLength(3);
         h.ops('charts.deleted')[1].resolve({ items: [deleted('c', { deletedAt: T0 - 3000 })], more: true });
         await settle();
-        // Read again: as many as it lists, a page at a time.
-        void h.savedCharts.loadDeleted();
-        // A "Show more" asked now, before that answer, is dropped.
-        void h.savedCharts.loadMoreDeleted();
-        expect(h.ops('charts.deleted')).toHaveLength(4);
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+        // The read again: its first page, then the next, as many as are listed now.
         h.ops('charts.deleted')[2].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
         await settle();
-        expect(h.ops('charts.deleted')[4].payload).toEqual({ after: { deletedAt: T0 - 2000, id: 'b' } });
-        h.ops('charts.deleted')[3].resolve({ items: [deleted('z', { deletedAt: T0 - 9000 })], more: false });
-        h.ops('charts.deleted')[4].resolve({ items: [deleted('c', { deletedAt: T0 - 3000 })], more: true });
+        expect(h.ops('charts.deleted')[3].payload).toEqual({ after: { deletedAt: T0 - 2000, id: 'b' } });
+        h.ops('charts.deleted')[3].resolve({ items: [deleted('c', { deletedAt: T0 - 3000 })], more: true });
         await settle();
         expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c']);
         expect(h.state.deleted!.more).toBe(true);
         expect(h.state.deleted!.loadingMore).toBe(false);
+    });
+
+    test('a read again asked before "Show more" and answered after it leaves its page: the later asked wins', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
+        await settle();
+        void h.savedCharts.loadDeleted();
+        void h.savedCharts.loadMoreDeleted();
+        expect(h.ops('charts.deleted')[2].payload).toEqual({ after: { deletedAt: T0 - 2000, id: 'b' } });
+        h.ops('charts.deleted')[2].resolve({ items: [deleted('c', { deletedAt: T0 - 3000 })], more: false });
+        await settle();
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+        expect(h.state.deleted!.more).toBe(false);
+        // A "Show more" asked after a read again answered first is added while the list still ends where it read on.
+        void h.savedCharts.loadDeleted();
+        h.state.deleted = { ...h.state.deleted!, more: true };
+        void h.savedCharts.loadMoreDeleted();
+        h.ops('charts.deleted')[3].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 }), deleted('c', { deletedAt: T0 - 3000 })], more: true });
+        await settle();
+        h.ops('charts.deleted')[4].resolve({ items: [deleted('d', { deletedAt: T0 - 4000 })], more: false });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c', 'd']);
+    });
+
+    test('Undo of a row\'s delete of the chart on screen at another revision attaches the copy to the restored chart as stored', async () => {
+        const h = harness();
+        // On screen at revision 2; the list shows revision 3, saved since by someone else.
+        const before = { ...h.savedOf('a', 2), title: 'Kiln' };
+        h.state.saved = before;
+        h.dialogs.openDeleteListed({ id: 'a', title: 'Kiln', revision: 3 }, 'carol');
+        const p = h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].resolve({ id: 'a', revision: 3, deletedAt: T0 - 50 });
+        await p;
+        await settle();
+        expect(h.state.saved).toBeNull();
+        expect(h.said.toasts).toContain('Chart deleted. What is on screen is kept as an unsaved chart.');
+        const onScreen = h.state.chart;
+        const undo = h.said.actions[h.said.actions.length - 1];
+        expect(undo?.label).toBe('Undo');
+        undo!.run();
+        h.ops('charts.restore')[0].resolve({ id: 'a', chart: { ...record('a', 4, 'Kiln'), updatedAt: T0 } });
+        await settle();
+        // The stored state read, not opened: nothing counted, nothing on screen replaced.
+        const reads = h.ops('charts.open');
+        expect(reads.map((o) => o.payload)).toEqual([{ id: 'a' }]);
+        reads[0].resolve({ status: 'ok', chart: record('a', 4, 'Kiln') });
+        await settle();
+        expect(h.state.chart).toBe(onScreen);
+        expect(h.state.saved).toMatchObject({ id: 'a', revision: 4, title: 'Kiln' });
+        expect(h.state.saved!.state).not.toBe(before.state);
+        expect(h.said.nav[h.said.nav.length - 1]).toBe('a');
+        expect(h.said.toasts).toContain('"Kiln" was restored.');
     });
 
     test('a delete answered without the deletion offers no Undo', async () => {
@@ -843,6 +897,10 @@ describe('a saved chart left on screen', () => {
         h.savedCharts.daily(day0 + DAY);
         h.savedCharts.daily(day0 + DAY + 5_000);
         expect(h.ops('charts.open').map((o) => o.payload)).toEqual([{ id: 'a', shown: true }, { id: 'a', shown: true }]);
+        h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a') });
+        await settle();
+        h.savedCharts.daily(day0 + DAY + 6_000);
+        expect(h.ops('charts.open')).toHaveLength(2);
         // (Another chart attached without an open, a save: counted from the next day.)
         h.state.saved = h.savedOf('b');
         h.savedCharts.daily(day0 + DAY + 10_000);
@@ -856,3 +914,26 @@ describe('a saved chart left on screen', () => {
     });
 });
 
+describe('a daily open that did not come through', () => {
+    test('is asked again after the backoff, and the day taken only once the gateway answered', async () => {
+        const h = harness();
+        const DAY = 86_400_000;
+        const day0 = Math.floor(T0 / DAY) * DAY;
+        h.state.saved = h.savedOf('a');
+        h.savedCharts.daily(day0);
+        h.savedCharts.daily(day0 + DAY);
+        expect(h.ops('charts.open')).toHaveLength(1);
+        h.ops('charts.open')[0].reject(Object.assign(new Error('Not reachable'), { code: 'timeout' }));
+        await settle();
+        // Within the backoff nothing more is asked; after it, the same day once more.
+        h.savedCharts.daily(day0 + DAY + 5_000);
+        expect(h.ops('charts.open')).toHaveLength(1);
+        h.savedCharts.daily(day0 + DAY + 10_001);
+        expect(h.ops('charts.open')).toHaveLength(2);
+        expect(h.ops('charts.open')[1].payload).toEqual({ id: 'a', shown: true });
+        h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a') });
+        await settle();
+        h.savedCharts.daily(day0 + DAY + 60_000);
+        expect(h.ops('charts.open')).toHaveLength(2);
+    });
+});
