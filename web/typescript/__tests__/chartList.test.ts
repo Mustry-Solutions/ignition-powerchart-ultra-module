@@ -234,6 +234,18 @@ describe('chartList', () => {
         }
     });
 
+    it('draws My charts and All charts a group\'s first rows too, the rest on asking', () => {
+        const list = Array.from({ length: 5_000 }, (_, i) => chart(`c${i}`, { mine: true }));
+        for (const group of ['person', 'none'] as const) {
+            const own = groupCharts(list, group, 'name')[0];
+            expect(own.charts).toHaveLength(5_000);
+            const shown = shownSections([own], 1, []).sections[0];
+            expect(shown.rows).toHaveLength(GROUP_ROWS);
+            expect(shown.hidden).toBe(5_000 - GROUP_ROWS);
+            expect(shownSections([own], 1, [own.key]).sections[0].rows).toHaveLength(5_000);
+        }
+    });
+
     it('takes Most viewed and Least used away while the open counts are unavailable, saying why', () => {
         expect(sortUnavailable('viewed', 'Usage counts are unavailable: busy')).toBe('Unavailable: Usage counts are unavailable: busy');
         expect(sortUnavailable('leastUsed', 'x')).not.toBeNull();

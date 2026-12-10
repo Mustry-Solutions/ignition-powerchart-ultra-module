@@ -2794,7 +2794,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onNoteOpen={this.openNoteById}
                             onNoteRemove={(id) => this.setState({ chart: { ...real, notes: real.notes.filter((n) => n.id !== id) } })}
                             onOpenChart={(id) => { this.openChart(id, true); if (narrow) this.setState({ panelOpen: false }); }}
-                            onRefreshCharts={() => void this.savedCharts.load()} onClose={() => this.setState({ panelOpen: false })} />
+                            onRefreshCharts={() => this.savedCharts.refresh()} onClose={() => this.setState({ panelOpen: false })} />
                     )}
                     <div className="pcu-plot-area" ref={this.setArea}>
                         {/* (A strip of its own above the chart: on the chart it covered the flags a note is placed by.) */}

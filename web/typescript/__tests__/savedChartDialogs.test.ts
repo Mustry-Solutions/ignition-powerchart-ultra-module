@@ -618,6 +618,29 @@ describe('the clean-up list is read again', () => {
         expect(unusedReads(h)).toHaveLength(2);
     });
 
+    test('a list that fails reads it again, and Refresh reads it on its own at once', async () => {
+        const h = harness();
+        unusedShown(h);
+        const lists = () => h.ops('charts.list').filter((x) => !x.payload.unused);
+        void h.savedCharts.load();
+        lists()[0].reject(new Error('The chart database is down.'));
+        await settle();
+        expect(h.state.chartsError).toContain('down');
+        expect(unusedReads(h)).toHaveLength(1);
+        unusedReads(h)[0].resolve({ items: [record('b')], unusedSince: T0, countingSince: T0 });
+        await settle();
+        expect(h.state.unused!.items).toHaveLength(1);
+        // Refresh: read before the list answers, and not once more after it.
+        h.savedCharts.refresh();
+        expect(unusedReads(h)).toHaveLength(2);
+        lists()[1].reject(new Error('The chart database is down.'));
+        await settle();
+        expect(unusedReads(h)).toHaveLength(2);
+        unusedReads(h)[1].resolve({ items: [] });
+        await settle();
+        expect(h.state.unused!.items).toEqual([]);
+    });
+
     test('an answer read while a star change was on its way is not shown', async () => {
         const h = harness();
         unusedShown(h);

@@ -793,6 +793,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     Show more groups ({shown.hiddenGroups.toLocaleString('en')} more)</button>}
             </>;
         };
+        // (A list of its own, My charts or All charts, the same: its first rows, the rest on asking.)
+        const rowsOf = (s: Section<ChartSummary>, where: string, tags?: boolean) => {
+            const { rows, hidden } = shownSections([s], 1, this.state.groupsExpanded).sections[0];
+            return <>
+                <ul className="pcu-charts">{rows.map((c) => item(c, where, tags))}</ul>
+                {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-all"
+                    onClick={() => this.setState({ groupsExpanded: [...this.state.groupsExpanded, s.key] })}>
+                    Show all {s.charts.length.toLocaleString('en')}</button>}
+            </>;
+        };
         const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
         let body: React.ReactNode;
         if (unusedOnly) {
@@ -807,7 +817,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             body = <>
                 <div className="pcu-section" data-testid="pcu-charts-mine">
                     <h4 className="pcu-h">My charts</h4>
-                    {mine.charts.length ? <ul className="pcu-charts">{mine.charts.map((c) => item(c, 'mine'))}</ul> : none}
+                    {mine.charts.length ? rowsOf(mine, 'mine') : none}
                 </div>
                 <div className="pcu-section" data-testid="pcu-charts-shared">
                     <h4 className="pcu-h">{p.isAdmin ? 'Other people\'s charts' : 'Shared with me'}</h4>
@@ -822,7 +832,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         } else {
             body = <div className="pcu-section" data-testid="pcu-charts-all">
                 <h4 className="pcu-h">All charts</h4>
-                {sections[0].charts.length ? <ul className="pcu-charts">{sections[0].charts.map((c) => item(c, 'all', true))}</ul> : none}
+                {sections[0].charts.length ? rowsOf(sections[0], 'all', true) : none}
             </div>;
         }
         const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
@@ -862,9 +872,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <button type="button" className="pcu-icon pcu-chartbar__refresh" data-testid="pcu-charts-refresh" title="Refresh" aria-label="Refresh"
                         onClick={() => p.onRefreshCharts()}>↻</button>
                 </div>
-                {(chips.length > 0 || filtering || (p.isAdmin && all.length > 0)) && (
+                {(chips.length > 0 || filtering || (p.isAdmin && (all.length > 0 || unusedOnly))) && (
                     <div className="pcu-tagfilter" role="group" aria-label="Show the charts with these tags" data-testid="pcu-tag-filter">
-                        {p.isAdmin && all.length > 0 && (
+                        {p.isAdmin && (all.length > 0 || unusedOnly) && (
                             <button type="button" className={`pcu-tagchip pcu-tagchip--filter pcu-tagchip--unused${unusedOnly ? ' pcu-tagchip--on' : ''}`}
                                 aria-pressed={unusedOnly} data-testid="pcu-chart-unused" disabled={unusedInfo.disabled && !unusedOnly}
                                 title={unusedOnly && unusedInfo.disabled ? 'Show every chart again' : unusedInfo.title}
@@ -897,7 +907,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <p className="pcu-muted pcu-small" data-testid="pcu-unused-why">{unusedInfo.title}</p>)}
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
                 {p.usageProblem && <p className="pcu-muted pcu-small" data-testid="pcu-usage-problem">{p.usageProblem}</p>}
-                {!p.charts && !p.chartsError && <div className="pcu-muted">Loading charts…</div>}
+                {!p.charts && !p.chartsError && !unusedOnly && <div className="pcu-muted">Loading charts…</div>}
                 {p.charts && p.chartsTruncated && !unusedOnly && <ChartsNotAll />}
                 {unusedOnly && p.unused?.error && <div className="pcu-error" data-testid="pcu-unused-error">{p.unused.error}</div>}
                 {unusedOnly && !p.unused?.error && !unusedItems && <div className="pcu-muted" data-testid="pcu-unused-loading">Reading the charts nobody opens…</div>}
@@ -918,7 +928,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             onClick={() => p.onClearRemoved!(clear)}>Clear removed ({clear.length})</button>
                     )}
                 </div>}
-                {p.charts && (!unusedOnly || unusedItems) && body}
+                {/* (The clean-up from its own answer: a list or favourites that failed does not hide it.) */}
+                {(unusedOnly ? !!unusedItems : !!p.charts) && body}
                 {(p.charts || p.chartsError) && p.onDeleted && this.renderDeleted()}
             </div>
         );

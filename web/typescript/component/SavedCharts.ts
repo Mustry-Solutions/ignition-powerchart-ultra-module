@@ -314,8 +314,12 @@ export class SavedCharts {
 
     // ----- the list -----
 
-    /** The user's charts and favourites, read again. */
-    async load(): Promise<void> {
+    /**
+     * The user's charts and favourites, read again, and with them the clean-up list and Recently deleted
+     * while they are shown, also when the list fails (each is read on its own). `withUnused` false: the
+     * clean-up list is read by the caller itself (`refresh`).
+     */
+    async load(withUnused = true): Promise<void> {
         // (A list read while a star change was on its way, or before one, may show an older star:
         // it is left out, and the list is read again once the change is answered.)
         const rev = this.stars.revision;
@@ -342,7 +346,7 @@ export class SavedCharts {
                 chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
             // (The clean-up list, while it is shown, is read again with the list: a chart saved, opened or
             // deleted since is no longer listed.)
-            if (this.host.state().unused) void this.loadUnused();
+            if (withUnused && this.host.state().unused) void this.loadUnused();
             if (this.host.state().deleted) void this.loadDeleted();
             if (saved && gone && this.host.state().saved?.id === saved.id) {
                 if (gone === 'ask') void this.check();
@@ -351,10 +355,22 @@ export class SavedCharts {
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
                 this.host.update(() => ({ charts: null, favourites: null, chartsTruncated: false, chartsError: errorText(e) }));
-                // (Recently deleted is read on its own: a list that failed leaves it shown, and read again.)
+                // (The clean-up list and Recently deleted are read on their own: a list that failed leaves
+                // them shown, and read again.)
+                if (withUnused && this.host.state().unused) void this.loadUnused();
                 if (this.host.state().deleted) void this.loadDeleted();
             }
         }
+    }
+
+    /**
+     * Refresh: the list read again, and the clean-up list while it is shown read at once on its own, so
+     * it does not wait for the list nor depend on it.
+     */
+    refresh(): void {
+        const unused = !!this.host.state().unused;
+        void this.load(!unused);
+        if (unused) void this.loadUnused();
     }
 
     /**
