@@ -319,10 +319,10 @@ class SavedChartRequestsTest {
         onRead.set(() -> adminRoleChanged("db|pcu_"));
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
             () -> r.handle("charts.list", new JsonObject())).code());
-        // (While its rows are read again, its fourth and last read after her stars, the candidates and the
-        // counts: the answer holds what she may read now.)
+        // (While its rows are read again, its fifth and last read after her stars, the candidates, the
+        // star counts and the open counts: the answer holds what she may read now.)
         grant.set(new SavedChartRequests.Grant(s, "db|pcu_", CAROL, 5, RULES));
-        atRead(4, () -> adminRoleChanged("db|pcu_"));
+        atRead(5, () -> adminRoleChanged("db|pcu_"));
         JsonObject out = r.handle("charts.list", new JsonObject());
         assertEquals(1, out.getAsJsonArray("items").size(), out.toString());
         assertFalse(out.toString().contains("secret"), out.toString());
@@ -684,8 +684,8 @@ class SavedChartRequestsTest {
         assertTrue(out.get("truncated").getAsBoolean(), out.toString());
         java.util.List<String> listed = new java.util.ArrayList<>();
         out.getAsJsonArray("items").forEach(e -> listed.add(e.getAsJsonObject().get("id").getAsString()));
-        // (The three saved last, in the list's own order: by folder, then title.)
-        assertEquals(List.of(made.get(2), made.get(4), made.get(3)), listed);
+        // (The three saved last, in the list's own order: by title.)
+        assertEquals(List.of(made.get(2), made.get(3), made.get(4)), listed);
         // (All of them fit: nothing said.)
         SavedChartRequests five = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
             Long.MAX_VALUE, System::currentTimeMillis, 5);

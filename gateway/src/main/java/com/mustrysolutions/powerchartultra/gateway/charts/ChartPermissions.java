@@ -17,6 +17,8 @@ import java.util.List;
  *   <li>Notes (historian annotations on the pens' tags): signed-in users with a note role or
  *       the admin role; with no note roles configured, everyone who may save. Notes live in the
  *       historian, so this does not need a chart database.</li>
+ *   <li>Tags: the configuration's {@link ChartTags.Policy} (the tags it offers, and whether users
+ *       make their own), for everyone who may save.</li>
  * </ul>
  */
 public final class ChartPermissions {
@@ -25,12 +27,24 @@ public final class ChartPermissions {
     private final List<String> saveRoles;
     private final List<String> shareRoles;
     private final List<String> noteRoles;
+    private final ChartTags.Policy tags;
 
     public ChartPermissions(String adminRole, List<String> saveRoles, List<String> shareRoles, List<String> noteRoles) {
+        this(adminRole, saveRoles, shareRoles, noteRoles, ChartTags.Policy.OPEN);
+    }
+
+    public ChartPermissions(String adminRole, List<String> saveRoles, List<String> shareRoles, List<String> noteRoles,
+            ChartTags.Policy tags) {
+        this.tags = tags == null ? ChartTags.Policy.OPEN : tags;
         this.adminRole = adminRole == null ? "" : adminRole.trim();
         this.saveRoles = saveRoles == null ? List.of() : List.copyOf(saveRoles);
         this.shareRoles = shareRoles == null ? List.of() : List.copyOf(shareRoles);
         this.noteRoles = noteRoles == null ? List.of() : List.copyOf(noteRoles);
+    }
+
+    /** The tags a chart may carry under this configuration. */
+    public ChartTags.Policy tags() {
+        return tags;
     }
 
     /** Adds, changes and removes notes on the pens' tags. */

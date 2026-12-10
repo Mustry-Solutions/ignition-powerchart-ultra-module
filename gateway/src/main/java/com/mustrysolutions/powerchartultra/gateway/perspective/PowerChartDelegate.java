@@ -487,6 +487,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if ("charts.list".equals(op)) {
             services.configurations().markHealthy(r.selection().name(), a.charts());
         }
+        // (A saved chart opened to be shown: counted once its answer went, best effort, on a thread of its own.)
+        if (a.shown() != null && services.views() != null) {
+            services.views().opened(a.charts(), sessionId, a.user(), a.shown());
+        }
     }
 
     private JsonObject dispatch(String op, JsonObject req, ChartRequest r, long search) throws Exception {
@@ -712,6 +716,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             c.addProperty("alarms", !cfg.alarmJournal().isEmpty());
             // ("Cleaning = #2f6fb0" lines: the component reads them as it reads them on the gateway page.)
             c.add("stateColors", Json.array(cfg.stateColors()));
+            // (The tags offered to everyone, listed first, and whether users make their own: the gateway
+            // keeps a chart to them when they may not, ChartTags.)
+            c.add("chartTags", Json.array(p.tags().offered()));
+            c.addProperty("usersCreateTags", p.tags().usersCreate());
             Authorization.Rights r = Authorization.rights(a, user);
             u.addProperty("canSave", r.canSave());
             u.addProperty("canShare", r.canShare());

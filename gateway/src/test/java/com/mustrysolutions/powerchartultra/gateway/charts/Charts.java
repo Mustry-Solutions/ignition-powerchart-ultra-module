@@ -38,7 +38,8 @@ final class Charts {
 
     static ChartRecord create(ChartService s, ChartUser user, String title, String folder, Visibility visibility,
             List<String> roles, String state) throws ChartException {
-        return s.create(as(s, user), title, folder, visibility, roles, state);
+        // (A folder as a browser from before tags sends it: its one tag.)
+        return s.create(as(s, user), title, ChartTags.fromFolder(folder), visibility, roles, state);
     }
 
     static ChartRecord update(ChartService s, ChartUser user, String id, ChartService.Patch patch, long expectedRevision)
@@ -62,7 +63,7 @@ final class Charts {
         return s.star(as(s, user), id, on);
     }
 
-    /** Charts the user may open: their own first, then shared ones, each by folder and title. */
+    /** Charts the user may open: their own first, then shared ones, each by title. */
     static List<ChartRecord> list(ChartService s, ChartUser user) throws ChartException {
         return ChartService.readable(s.permissions(), user, s.listing(user, SavedChartRequests.MAX_LISTED, () -> { }).rows());
     }

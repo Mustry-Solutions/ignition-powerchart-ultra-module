@@ -47,9 +47,8 @@ public final class ChartService {
     private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
     public static final int MAX_TITLE = 200;
-    public static final int MAX_FOLDER = 200;
     /**
-     * Most UTF-8 bytes in a title or folder path: what a String column holds on a database that
+     * Most UTF-8 bytes in a title or a tag: what a String column holds on a database that
      * counts its length in bytes (Oracle's VARCHAR2(255) by default), so a title of 200 characters
      * with many accented letters or symbols is refused rather than cut short.
      */
@@ -103,7 +102,20 @@ public final class ChartService {
      * the scan stopped with more charts the user may open than were asked for.
      */
     public record Listing(List<ChartStore.Star> stars, Map<String, Integer> counts, String favouritesProblem,
-            List<ChartRecord> rows, boolean more) {}
+            List<ChartRecord> rows, boolean more, Map<String, ChartUsage.Counts> opens, String usageProblem) {
+
+        /** Without usage counts. */
+        public Listing(List<ChartStore.Star> stars, Map<String, Integer> counts, String favouritesProblem,
+                List<ChartRecord> rows, boolean more) {
+            this(stars, counts, favouritesProblem, rows, more, Map.of(), null);
+        }
+    }
+
+    /**
+     * A chart's usage as {@code charts.usage} reads it: the chart as read last (by status, else null)
+     * and, when the chart opens for the user, its weeks; {@code problem} why the counts could not be read.
+     */
+    public record Usage(Opened opened, ChartUsage.Report report, String problem) {}
 
     /**
      * Whether a chart list may go on reading, asked before each statement after its first: throws
@@ -115,7 +127,7 @@ public final class ChartService {
     }
 
     /** Changes to a chart; null leaves a field as it is. */
-    public record Patch(String title, String folder, Visibility visibility, List<String> shareRoles, String state) {}
+    public record Patch(String title, List<String> tags, Visibility visibility, List<String> shareRoles, String state) {}
 
     private final ChartStore store;
     private final ChartPermissions permissions;
@@ -186,7 +198,7 @@ public final class ChartService {
         return charts.stream().filter(r -> kept.contains(r.id())).toList();
     }
 
-    /** Of these rows, the charts the user may open: their own first, then shared ones, each by folder and title. */
+    /** Of these rows, the charts the user may open: their own first, then shared ones, each by title. */
     public static List<ChartRecord> readable(ChartPermissions permissions, ChartUser user, List<ChartRecord> rows) {
         List<ChartRecord> out = new ArrayList<>();
         for (ChartRecord r : rows) {
@@ -196,8 +208,8 @@ public final class ChartService {
         }
         out.sort(Comparator
             .comparing((ChartRecord r) -> !user.owns(r.ownerSource(), r.ownerUser()))
-            .thenComparing(ChartRecord::folder, String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(ChartRecord::title, String.CASE_INSENSITIVE_ORDER));
+            .thenComparing(ChartRecord::title, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(ChartRecord::id));
         return out;
     }
 
@@ -232,16 +244,16 @@ public final class ChartService {
     }
 
     /** Saves a new chart owned by the user the guard names, allowed again right before the write. */
-    public ChartRecord create(Guard guard, String title, String folder, Visibility visibility,
+    public ChartRecord create(Guard guard, String title, List<String> tags, Visibility visibility,
             List<String> roles, String state) throws ChartException {
-        return create(guard, title, folder, visibility, roles, state, r -> { });
+        return create(guard, title, tags, visibility, roles, state, r -> { });
     }
 
     /**
      * As above, {@code made} told the chart the moment its statement succeeded, before the chart
      * database's connection is closed (a failure closing it is logged, the chart saved all the same).
      */
-    public ChartRecord create(Guard guard, String title, String folder, Visibility visibility,
+    public ChartRecord create(Guard guard, String title, List<String> tags, Visibility visibility,
             List<String> roles, String state, Consumer<ChartRecord> made) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
@@ -250,8 +262,8 @@ public final class ChartService {
         storable(user);
         long now = clock.getAsLong();
         ChartRecord r = new ChartRecord(ids.get(), user.source(), user.userName(), ownerName(user.displayName()),
-            cleanTitle(title), cleanFolder(folder), v, v == Visibility.ROLES ? cleanRoles(roles) : List.of(),
-            cleanState(state), now, now, user.userName(), 1, 0);
+            cleanTitle(title), "", ChartTags.clean(tags, first.permissions().tags(), List.of()), v,
+            v == Visibility.ROLES ? cleanRoles(roles) : List.of(), cleanState(state), now, now, user.userName(), 1, 0);
         if (r.visibility() == Visibility.ROLES && r.shareRoles().isEmpty()) {
             throw new ChartException(Code.INVALID, "Pick at least one role to share with.");
         }
@@ -259,6 +271,8 @@ public final class ChartService {
             store.insert(r, () -> {
                 Rights n = sameUser(guard.now(), user);
                 mayCreate(n, v);
+                // (The tags as the configuration allows them right before the write.)
+                ChartTags.clean(r.tags(), n.permissions().tags(), List.of());
             }, () -> made.accept(r));
         } catch (ChartException e) {
             throw e;
@@ -350,16 +364,23 @@ public final class ChartService {
         if (v == Visibility.ROLES && roles.isEmpty()) {
             throw new ChartException(Code.INVALID, "Pick at least one role to share with.");
         }
+        List<String> tags = patch.tags() == null ? current.tags()
+            : ChartTags.clean(patch.tags(), first.permissions().tags(), current.tags());
         ChartRecord next = new ChartRecord(current.id(), current.ownerSource(), current.ownerUser(),
             current.ownerName(),
             patch.title() == null ? current.title() : cleanTitle(patch.title()),
-            patch.folder() == null ? current.folder() : cleanFolder(patch.folder()),
+            current.folder(), tags,
             v, roles,
             patch.state() == null ? current.state() : cleanState(patch.state()),
             current.createdAt(), clock.getAsLong(), user.userName(), current.revision() + 1, 0);
         try {
-            if (!store.update(next, current.revision(), () -> mayUpdate(sameUser(guard.now(), user), current, v, sharing),
-                    () -> made.accept(next))) {
+            if (!store.update(next, current.revision(), () -> {
+                Rights n = sameUser(guard.now(), user);
+                mayUpdate(n, current, v, sharing);
+                if (patch.tags() != null) {
+                    ChartTags.clean(next.tags(), n.permissions().tags(), current.tags());
+                }
+            }, () -> made.accept(next))) {
                 throw new ChartException(Code.CONFLICT,
                     "Someone else changed or deleted this chart. Open it again to see its current version.");
             }
@@ -441,6 +462,54 @@ public final class ChartService {
         if (!r.permissions().canEdit(r.user(), chart)) {
             throw new ChartException(Code.FORBIDDEN, "Only the owner or an admin can change this chart.");
         }
+    }
+
+    // ----- usage -----
+
+    /** When opens were last pruned (epoch ms; 0: not yet since this service started). */
+    private volatile long prunedAt;
+
+    /** How often old opens are pruned at most. */
+    static final long PRUNE_EVERY_MS = ChartUsage.DAY_MS;
+
+    /**
+     * Counts one open of a chart the user was shown, as {@code viewer} (a hash, never who), and
+     * prunes the opens older than {@link ChartUsage#KEEP_DAYS} days at most once a day. Best effort:
+     * a failure is thrown for the caller to log, and never touches the chart.
+     */
+    public void countOpen(String chartId, String viewer) throws Exception {
+        long now = clock.getAsLong();
+        store.countOpen(chartId, viewer, now);
+        if (now - prunedAt >= PRUNE_EVERY_MS) {
+            prunedAt = now;
+            store.pruneOpens(ChartUsage.dayOf(now) - ChartUsage.KEEP_DAYS);
+        }
+    }
+
+    /**
+     * A chart's opens per week over the last {@link ChartUsage#WEEKS} weeks, read first, then the
+     * chart itself (what goes out is decided by the chart as read last): the counts only for a chart
+     * the user may open, else its status alone. Counts that cannot be read (their table is
+     * unavailable, the database failed) leave the report out and say why.
+     */
+    public Usage usage(ChartUser user, String id) throws ChartException {
+        if (id == null || id.isBlank() || id.length() > 64) {
+            return new Usage(new Opened(ReadStatus.NOT_FOUND, null, null), null, null);
+        }
+        // (A database that compares ids without case finds the counts by another spelling too, as the chart.)
+        String own = id.trim();
+        long now = clock.getAsLong();
+        ChartUsage.Report report = null;
+        String problem = null;
+        try {
+            report = store.weeklyOpens(own, ChartUsage.firstWeek(now), now);
+        } catch (ChartException e) {
+            problem = e.getMessage();
+        } catch (Exception e) {
+            problem = storage("read how often the chart was opened", e).getMessage();
+        }
+        Opened o = open(user, own);
+        return o.status() == ReadStatus.OK ? new Usage(o, report, problem) : new Usage(o, null, null);
     }
 
     // ----- favourites -----
@@ -622,27 +691,6 @@ public final class ChartService {
                 + " characters, fewer with accented letters or symbols (" + MAX_TEXT_BYTES + " bytes as stored).");
         }
         return t;
-    }
-
-    /** Folder parts trimmed, empty parts dropped, joined with "/". */
-    static String cleanFolder(String folder) throws ChartException {
-        if (folder == null) {
-            return "";
-        }
-        List<String> parts = new ArrayList<>();
-        for (String p : folder.split("/")) {
-            String s = p.strip().replaceAll("\\s+", " ");
-            if (!s.isEmpty()) {
-                parts.add(s);
-            }
-        }
-        String f = String.join("/", parts);
-        if (f.length() > MAX_FOLDER || bytes(f) > MAX_TEXT_BYTES) {
-            throw new ChartException(Code.INVALID, "This folder path is too long: a folder path has at most "
-                + MAX_FOLDER + " characters, fewer with accented letters or symbols (" + MAX_TEXT_BYTES
-                + " bytes as stored).");
-        }
-        return f;
     }
 
     private static int bytes(String s) {

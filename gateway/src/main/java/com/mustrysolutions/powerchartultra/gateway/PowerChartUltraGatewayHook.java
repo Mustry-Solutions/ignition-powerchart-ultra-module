@@ -26,6 +26,7 @@ import com.inductiveautomation.perspective.gateway.api.ComponentModelDelegateReg
 import com.inductiveautomation.perspective.gateway.api.PerspectiveContext;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartViews;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
@@ -57,6 +58,8 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     /** User source role lookups, waited for a bounded time: one that hangs holds one of these, never a work thread. */
     private ExecutorService lookups;
     private ScheduledExecutorService scheduler;
+    /** Counts the opens of saved charts, on a thread of its own. */
+    private ChartViews views;
 
     @Override
     public void setup(GatewayContext context) {
@@ -114,8 +117,9 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
+        views = new ChartViews();
         Services services = new Services(context, configurations, requests, scheduler,
-            reads, workQueues, lookups, queryThreads);
+            reads, workQueues, lookups, queryThreads, views);
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {
@@ -149,6 +153,9 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+        if (views != null) {
+            views.shutdown();
         }
         for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler}) {
             if (e != null) {

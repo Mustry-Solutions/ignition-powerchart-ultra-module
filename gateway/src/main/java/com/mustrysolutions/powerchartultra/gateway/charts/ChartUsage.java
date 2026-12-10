@@ -1,0 +1,72 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * How often saved charts are opened: counts only, never who. An open is a saved chart opened to be
+ * shown ({@code charts.open} with {@code shown}, the chart a view's {@code chartId} asks for too),
+ * counted once per session, chart and minute ({@link ChartViews}) in a row per chart, UTC day and
+ * viewer ({@link StoreSchema#VIEW_COLUMNS}). Pure: the days and weeks they are counted in.
+ */
+public final class ChartUsage {
+
+    /** A day in milliseconds. */
+    static final long DAY_MS = 86_400_000L;
+    /** How long a day's opens are kept: past it they are pruned. */
+    public static final int KEEP_DAYS = 400;
+    /** The days the chart list's counts are over ({@code opens30}, {@code viewers30}). */
+    public static final int RECENT_DAYS = 30;
+    /** The weeks {@code charts.usage} answers with, the current one last. */
+    public static final int WEEKS = 26;
+
+    private ChartUsage() {
+    }
+
+    /** A chart's opens and distinct viewers over some days, and when it was last opened (epoch ms, 0: never). */
+    public record Counts(long opens, long viewers, long lastAt) {
+        public static final Counts NONE = new Counts(0, 0, 0);
+    }
+
+    /** A week's opens and distinct viewers; {@code start} its Monday 00:00 UTC (epoch ms). */
+    public record Week(long start, long opens, long viewers) {}
+
+    /**
+     * A chart's usage for {@code charts.usage}: its {@link #WEEKS} weeks, the current one last (every
+     * week, none left out), the opens and distinct viewers over them, and when it was last opened.
+     */
+    public record Report(List<Week> weeks, Counts total) {}
+
+    /** The UTC epoch day of an instant. */
+    public static long dayOf(long ms) {
+        return Math.floorDiv(ms, DAY_MS);
+    }
+
+    /** The week of an epoch day, counted from the week of 1 January 1970 (weeks start on Monday, UTC). */
+    public static long weekOf(long day) {
+        // (Day 0 was a Thursday: three days on, a Monday starts each week.)
+        return Math.floorDiv(day + 3, 7);
+    }
+
+    /** When a week starts (its Monday 00:00 UTC, epoch ms). */
+    public static long weekStart(long week) {
+        return (week * 7 - 3) * DAY_MS;
+    }
+
+    /** The first week {@code charts.usage} answers with, for the week of {@code now}. */
+    public static long firstWeek(long now) {
+        return weekOf(dayOf(now)) - (WEEKS - 1);
+    }
+
+    /** The weeks from {@code first} to the week of {@code now}, each with its counts or none. */
+    public static List<Week> weeks(Map<Long, Counts> byWeek, long now) {
+        List<Week> out = new ArrayList<>();
+        long last = weekOf(dayOf(now));
+        for (long w = firstWeek(now); w <= last; w++) {
+            Counts c = byWeek.getOrDefault(w, Counts.NONE);
+            out.add(new Week(weekStart(w), c.opens(), c.viewers()));
+        }
+        return out;
+    }
+}

@@ -35,7 +35,10 @@ public final class StoreSchema {
         new Column("updated_at", DataType.Int8),
         new Column("updated_by", DataType.String),
         new Column("revision", DataType.Int8),
-        new Column("deleted_at", DataType.Int8));
+        new Column("deleted_at", DataType.Int8),
+        // (A JSON array of the chart's tags; NULL on a chart saved before tags, whose folder then
+        // reads as its one tag, ChartTags.of.)
+        new Column("tags", DataType.Text));
 
     /**
      * Which configuration a chart table belongs to: one row (slot 1). Two configurations
@@ -65,6 +68,23 @@ public final class StoreSchema {
         new Column("chart_id", DataType.String),
         new Column("created_at", DataType.Int8));
 
+    /**
+     * How often each chart was opened, one row per chart, day and viewer: {@code view_id} a hash of
+     * the three, so an open counted twice adds to one row; {@code view_day} the UTC epoch day,
+     * {@code view_week} the week it is in (Monday to Sunday, UTC, {@link ChartUsage#weekOf});
+     * {@code viewer} a hash of the user's identity provider and username (an anonymous session: of
+     * its session), never who; {@code opens} the opens counted; {@code last_at} the latest of them
+     * (epoch milliseconds). Rows older than {@link ChartUsage#KEEP_DAYS} days are pruned.
+     */
+    public static final List<Column> VIEW_COLUMNS = List.of(
+        new Column("view_id", DataType.String, true),
+        new Column("chart_id", DataType.String),
+        new Column("view_day", DataType.Int8),
+        new Column("view_week", DataType.Int8),
+        new Column("viewer", DataType.String),
+        new Column("opens", DataType.Int8),
+        new Column("last_at", DataType.Int8));
+
     private StoreSchema() {
     }
 
@@ -87,6 +107,11 @@ public final class StoreSchema {
     /** Name of the favourite table for a (validated) prefix, in lower case as {@link #ownerTable}. */
     public static String favouriteTable(String prefix) {
         return named(prefix, "favourite");
+    }
+
+    /** Name of the table of chart opens for a (validated) prefix, in lower case as {@link #ownerTable}. */
+    public static String viewTable(String prefix) {
+        return named(prefix, "chart_view");
     }
 
     private static String named(String prefix, String table) {

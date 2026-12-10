@@ -76,10 +76,13 @@ class ChartServiceTest {
     @MethodSource("databases")
     void saveOpenRenameShareAndDelete(TestDb db) throws Exception {
         ChartService s = open(db);
-        ChartRecord c = Charts.create(s, ALICE, "  Line 1   flows ", " Plant / Line 1 /", Visibility.PRIVATE, List.of(),
-            "{\"v\":1,\"pens\":[]}");
+        ChartRecord c = s.create(Charts.as(s, ALICE), "  Line 1   flows ", List.of(" Line  1 ", "Quality", "line 1"),
+            Visibility.PRIVATE, List.of(), "{\"v\":1,\"pens\":[]}");
         assertEquals("Line 1 flows", c.title());
-        assertEquals("Plant/Line 1", c.folder());
+        // (Trimmed, spaces made one, two that differ only in case one: the first spelling kept.)
+        assertEquals(List.of("Line 1", "Quality"), c.tags());
+        assertEquals("", c.folder(), "a new chart has tags, no folder");
+        assertEquals(List.of("Line 1", "Quality"), s.open(ALICE, c.id()).chart().tags());
 
         ChartService.Opened o = s.open(ALICE, c.id());
         assertEquals(ReadStatus.OK, o.status());
@@ -210,14 +213,15 @@ class ChartServiceTest {
         assertEquals(Code.INVALID, title.code());
         assertEquals("This title is too long: a title has at most 200 characters, fewer with accented letters or "
             + "symbols (255 bytes as stored).", title.getMessage());
-        ChartException folder = assertThrows(ChartException.class,
-            () -> Charts.create(s, ALICE, "x", "\u00fc".repeat(128), Visibility.PRIVATE, List.of(), "{}"));
-        assertTrue(folder.getMessage().startsWith("This folder path is too long"), folder.getMessage());
-        // (127 of them, 254 bytes, fit; so do 200 plain letters.)
-        ChartRecord fits = Charts.create(s, ALICE, "\u00e9".repeat(127), "\u00fc".repeat(127), Visibility.PRIVATE,
+        ChartException tag = assertThrows(ChartException.class,
+            () -> Charts.create(s, ALICE, "x", "\u00fc".repeat(41), Visibility.PRIVATE, List.of(), "{}"));
+        assertEquals(Code.INVALID, tag.code());
+        assertTrue(tag.getMessage().endsWith("is too long: a tag has at most 40 characters."), tag.getMessage());
+        // (127 of them, 254 bytes, fit; so do 200 plain letters, and a tag of 40 accented ones.)
+        ChartRecord fits = Charts.create(s, ALICE, "\u00e9".repeat(127), "\u00fc".repeat(40), Visibility.PRIVATE,
             List.of(), "{}");
         assertEquals("\u00e9".repeat(127), s.open(ALICE, fits.id()).chart().title());
-        Charts.create(s, ALICE, "x".repeat(200), "y".repeat(200), Visibility.PRIVATE, List.of(), "{}");
+        Charts.create(s, ALICE, "x".repeat(200), "y".repeat(40), Visibility.PRIVATE, List.of(), "{}");
         assertThrows(ChartException.class, () -> Charts.update(s, ALICE, fits.id(),
             new ChartService.Patch("\u20ac".repeat(86), null, null, null, null)), "a rename is checked so too");
     }
@@ -243,20 +247,20 @@ class ChartServiceTest {
         ChartRecord c = Charts.create(s, ALICE, title, folder, Visibility.PRIVATE, List.of(), state);
         ChartRecord read = s.open(ALICE, c.id()).chart();
         assertEquals(title, read.title());
-        assertEquals(folder, read.folder());
+        assertEquals(List.of(folder), read.tags());
         assertEquals(state, read.state());
     }
 
     @ParameterizedTest
     @MethodSource("databases")
-    void listPutsOwnChartsFirstSortedByFolderAndTitle(TestDb db) throws Exception {
+    void listPutsOwnChartsFirstSortedByTitle(TestDb db) throws Exception {
         ChartService s = open(db);
         Charts.create(s, BOB, "Shared B", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.create(s, ALICE, "b", "Z", Visibility.PRIVATE, List.of(), "{}");
         Charts.create(s, ALICE, "a", "Z", Visibility.PRIVATE, List.of(), "{}");
         Charts.create(s, ALICE, "c", "", Visibility.PRIVATE, List.of(), "{}");
         List<String> titles = Charts.list(s, ALICE).stream().map(ChartRecord::title).toList();
-        assertEquals(List.of("c", "a", "b", "Shared B"), titles);
+        assertEquals(List.of("a", "b", "c", "Shared B"), titles);
     }
 
     @ParameterizedTest

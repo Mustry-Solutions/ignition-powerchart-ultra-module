@@ -16,7 +16,8 @@ import java.util.stream.Collectors;
 /**
  * The chart list's reads of the chart table for {@link ChartService#listing}: the candidate scan
  * newest first in bounded pages, the second read of the charts saved meanwhile and its merge with
- * the scan ({@link Meanwhile}), then the star counts and the rows the answer is built from, every
+ * the scan ({@link Meanwhile}), then the star counts, the open counts ({@link ChartUsage}) and the rows
+ * the answer is built from, every
  * statement but the first asked of the list's {@link ChartService.Scan} ({@link Statements}).
  * It decides what is read and kept; {@link ChartService} stays the entry point, and
  * {@link SavedChartRequests} makes the final check and the answer.
@@ -48,7 +49,9 @@ final class ChartList {
      * {@link #LIST_PAGE} until more than {@code listed} of them are ones the user may open (the exact
      * check, {@link ChartPermissions#canRead}) or none are left, only those kept (the newest
      * {@code listed} and one more, so a scan of many charts the user may not open keeps nothing of
-     * them); then the star counts of the charts kept and the starred ones, none of any other; then
+     * them); then the star counts of the charts kept and the starred ones, none of any other, and how
+     * often each of them was opened (the last {@link ChartUsage#RECENT_DAYS} days, and when last;
+     * unavailable: none, and why); then
      * the rows of those same charts read again, each once, the rows the answer is built from, so
      * every title, visibility and owner it tells is as stored at that read (a chart made private
      * while the scan went on is left out by {@link ChartService#readable} and
@@ -128,6 +131,22 @@ final class ChartList {
                 problem = e.getMessage();
             }
         }
+        // (How often each was opened, in the same bounded batches: counts only. Unavailable, the list
+        // goes without them and says why; only the scan's own stop ends it.)
+        Map<String, ChartUsage.Counts> opens = Map.of();
+        String usageProblem = null;
+        if (!shown.isEmpty()) {
+            try {
+                opens = store.openCounts(shown, ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1),
+                    statements::next);
+            } catch (Exception e) {
+                if (statements.stoppedBy(e)) {
+                    throw (ChartException) e;
+                }
+                usageProblem = e instanceof ChartException ? e.getMessage()
+                    : ChartService.storage("read how often the charts were opened", e).getMessage();
+            }
+        }
         // (The rows the answer tells, read last: what the scan saw of them may have changed since.)
         List<ChartRecord> rows = new ArrayList<>();
         if (!shown.isEmpty()) {
@@ -147,7 +166,7 @@ final class ChartList {
                 throw ChartService.storage("list the saved charts", e);
             }
         }
-        return new ChartService.Listing(stars, counts, problem, rows, open.size() > listed);
+        return new ChartService.Listing(stars, counts, problem, rows, open.size() > listed, opens, usageProblem);
     }
 
     /**

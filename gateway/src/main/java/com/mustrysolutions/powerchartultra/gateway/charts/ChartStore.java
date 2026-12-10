@@ -63,7 +63,7 @@ public final class ChartStore {
     }
 
     private static final String SUMMARY_COLUMNS = "chart_id, owner_source, owner_user, owner_name, title, folder, "
-        + "visibility, share_roles, created_at, updated_at, updated_by, revision, deleted_at";
+        + "visibility, share_roles, created_at, updated_at, updated_by, revision, deleted_at, tags";
 
     /** Rows from before a column existed hold NULL there: such a row is not deleted. */
     private static final String NOT_DELETED = "(deleted_at = 0 OR deleted_at IS NULL)";
@@ -73,16 +73,17 @@ public final class ChartStore {
     private final ConnectionSource connections;
     private final SchemaInstaller installer;
     private final String favouriteTable;
+    private final String viewTable;
     private final String owner;
     private final String ownerKey;
     private final TableClaims.Owners otherExists;
     private volatile boolean schemaReady;
     /**
-     * Why the favourite table is not there (it could not be created), null when it is. Saved
-     * charts work without it; only favourites say they are unavailable.
+     * The favourite table and the table of chart opens: saved charts work without either, and only
+     * favourites or usage counts say they are unavailable ({@link SideTable}).
      */
-    private volatile String favouriteProblem;
-    private volatile long favouriteCheckedAt;
+    private final SideTable favourites;
+    private final SideTable views;
     /** The time a favourite table's retry is judged by; a test sets its own ({@link #clock}). */
     private volatile LongSupplier clock = System::currentTimeMillis;
 
@@ -104,8 +105,11 @@ public final class ChartStore {
         this.prefix = tablePrefix;
         this.table = StoreSchema.chartTable(tablePrefix);
         this.favouriteTable = StoreSchema.favouriteTable(tablePrefix);
+        this.viewTable = StoreSchema.viewTable(tablePrefix);
         this.connections = connections;
         this.installer = installer;
+        this.favourites = new SideTable(favouriteTable, StoreSchema.FAVOURITE_COLUMNS, "Favourites");
+        this.views = new SideTable(viewTable, StoreSchema.VIEW_COLUMNS, "Usage counts");
     }
 
     public String table() {
@@ -114,6 +118,10 @@ public final class ChartStore {
 
     public String favouriteTable() {
         return favouriteTable;
+    }
+
+    public String viewTable() {
+        return viewTable;
     }
 
     /**
@@ -128,7 +136,8 @@ public final class ChartStore {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
             TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, otherExists::names, true);
-            ensureFavourites(c, upper);
+            favourites.ensure(c, upper);
+            views.ensure(c, upper);
             if (owner != null) {
                 // Ready only once the table is this configuration's: a store first used after
                 // a database outage claims it then, not never.
@@ -150,54 +159,84 @@ public final class ChartStore {
         }
     }
 
-    private void ensureFavourites(Connection c, boolean upper) {
-        try {
-            installer.ensure(c, favouriteTable, StoreSchema.FAVOURITE_COLUMNS, upper);
-            favouriteProblem = null;
-        } catch (Exception e) {
-            favouriteProblem = Errors.logged(log, "the table " + favouriteTable + " could not be created", e);
+    /**
+     * A table beside the chart table that saved charts work without (the favourites, the chart
+     * opens): one that could not be created is told by its {@link #problem} and tried again once
+     * {@link #FAVOURITE_RETRY_MILLIS} have passed.
+     */
+    private final class SideTable {
+        private final String name;
+        private final List<StoreSchema.Column> columns;
+        /** What the table holds, as a user is told it is unavailable ("Favourites"). */
+        private final String what;
+        /** Why the table is not there (it could not be created), null when it is. */
+        private volatile String problem;
+        private volatile long checkedAt;
+
+        SideTable(String name, List<StoreSchema.Column> columns, String what) {
+            this.name = name;
+            this.columns = columns;
+            this.what = what;
         }
-        favouriteCheckedAt = clock.getAsLong();
+
+        void ensure(Connection c, boolean upper) {
+            try {
+                installer.ensure(c, name, columns, upper);
+                problem = null;
+            } catch (Exception e) {
+                problem = Errors.logged(log, "the table " + name + " could not be created", e);
+            }
+            checkedAt = clock.getAsLong();
+        }
+
+        private boolean retryDue() {
+            return clock.getAsLong() - checkedAt > FAVOURITE_RETRY_MILLIS;
+        }
+
+        /**
+         * A connection for the table, or why it is unavailable. A table that could not be created is
+         * tried again once {@link #FAVOURITE_RETRY_MILLIS} have passed: the store's lock taken first
+         * and then a connection of its own, the order {@link #ensureSchema} takes them in, so no use
+         * holds a connection from the pool while it waits for the lock; under the lock the interval is
+         * asked again, so uses that waited together try once.
+         */
+        Connection open() throws Exception {
+            if (!schemaReady) {
+                ensureReady();
+            }
+            if (problem != null && retryDue()) {
+                synchronized (ChartStore.this) {
+                    if (problem != null && retryDue()) {
+                        try (Connection c = connections.open()) {
+                            ensure(c, c.getMetaData().storesUpperCaseIdentifiers());
+                        }
+                    }
+                }
+            }
+            String p = problem;
+            if (p != null) {
+                throw new ChartException(ChartException.Code.STORAGE, what + " are unavailable: " + p);
+            }
+            return ChartStore.this.open();
+        }
     }
 
     /** Why favourites are unavailable (their table could not be created), null when they work. */
     public String favouriteProblem() {
-        return favouriteProblem;
+        return favourites.problem;
     }
 
-    /**
-     * A connection for the favourite table, or why favourites are unavailable. A table that could not
-     * be created is tried again once {@link #FAVOURITE_RETRY_MILLIS} have passed: the store's lock
-     * taken first and then a connection of its own, the order {@link #ensureSchema} takes them in,
-     * so no use holds a connection from the pool while it waits for the lock; under the lock the
-     * interval is asked again, so uses that waited together try once.
-     */
+    /** Why usage counts are unavailable (their table could not be created), null when they work. */
+    public String viewProblem() {
+        return views.problem;
+    }
+
     private Connection openFavourites() throws Exception {
-        if (!schemaReady) {
-            ensureReady();
-        }
-        if (favouriteProblem != null && favouriteRetryDue()) {
-            synchronized (this) {
-                if (favouriteProblem != null && favouriteRetryDue()) {
-                    try (Connection c = connections.open()) {
-                        ensureFavourites(c, c.getMetaData().storesUpperCaseIdentifiers());
-                    }
-                }
-            }
-        }
-        String problem = favouriteProblem;
-        if (problem != null) {
-            throw new ChartException(ChartException.Code.STORAGE, "Favourites are unavailable: " + problem);
-        }
-        return open();
+        return favourites.open();
     }
 
     void clock(LongSupplier clock) {
         this.clock = clock;
-    }
-
-    private boolean favouriteRetryDue() {
-        return clock.getAsLong() - favouriteCheckedAt > FAVOURITE_RETRY_MILLIS;
     }
 
     /** Longest a statement on the chart database may run (s): a database that hangs fails instead. */
@@ -306,8 +345,8 @@ public final class ChartStore {
     /** Stores a new chart, {@code check} passed right before, {@code made} run the moment it is stored. */
     public void insert(ChartRecord r, Check check, Runnable made) throws Exception {
         String sql = "INSERT INTO " + table + " (chart_id, owner_source, owner_user, owner_name, title, folder, "
-            + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at, tags) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (Writing w = new Writing()) {
             PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.id());
@@ -324,6 +363,7 @@ public final class ChartStore {
             ps.setString(12, r.updatedBy());
             ps.setLong(13, r.revision());
             ps.setLong(14, r.deletedAt());
+            ps.setString(15, ChartTags.json(r.tags()));
             check.run();
             ps.executeUpdate();
             w.made(made);
@@ -485,13 +525,14 @@ public final class ChartStore {
      * deleted it first.
      */
     public boolean update(ChartRecord r, long expectedRevision, Check check, Runnable made) throws Exception {
-        String sql = "UPDATE " + table + " SET title = ?, folder = ?, visibility = ?, share_roles = ?, "
+        // (The folder of a chart from before tags stays as stored: its tags are written instead.)
+        String sql = "UPDATE " + table + " SET title = ?, tags = ?, visibility = ?, share_roles = ?, "
             + "chart_state = ?, updated_at = ?, updated_by = ?, revision = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
         try (Writing w = new Writing()) {
             PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.title());
-            ps.setString(2, r.folder());
+            ps.setString(2, ChartTags.json(r.tags()));
             ps.setString(3, r.visibility().key());
             ps.setString(4, rolesJson(r.shareRoles()));
             ps.setString(5, r.state());
@@ -539,9 +580,14 @@ public final class ChartStore {
 
     /** The key of a user's star on a chart: one row per user and chart, whatever the lengths. */
     static String favouriteKey(String source, String user, String chartId) {
+        return key(source, user, chartId);
+    }
+
+    /** A SHA-256 of these parts, in hex, each part's length before it. */
+    static String key(String... parts) {
         try {
             MessageDigest d = MessageDigest.getInstance("SHA-256");
-            for (String part : new String[] {source, user, chartId}) {
+            for (String part : parts) {
                 byte[] b = (part == null ? "" : part).getBytes(StandardCharsets.UTF_8);
                 // (The length first, so ("ab", "c") and ("a", "bc") never meet.)
                 d.update(ByteBuffer.allocate(4).putInt(b.length).array());
@@ -699,14 +745,133 @@ public final class ChartStore {
         }
     }
 
+    // ----- usage -----
+
+    /**
+     * Counts one open of a chart by a viewer (a hash, {@link ChartViews#viewerOf}) at {@code now}: its
+     * row for the day and viewer gets one more, or is made with one. Best effort: a failure is thrown
+     * to the caller, which only logs it.
+     */
+    public void countOpen(String chartId, String viewer, long now) throws Exception {
+        long day = ChartUsage.dayOf(now);
+        String id = key(chartId, Long.toString(day), viewer);
+        try (Connection c = views.open()) {
+            if (addOpen(c, id, now)) {
+                return;
+            }
+            try (PreparedStatement ps = prepare(c, "INSERT INTO " + viewTable
+                    + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, ?, ?, ?, ?, 1, ?)")) {
+                ps.setString(1, id);
+                ps.setString(2, chartId);
+                ps.setLong(3, day);
+                ps.setLong(4, ChartUsage.weekOf(day));
+                ps.setString(5, viewer);
+                ps.setLong(6, now);
+                ps.executeUpdate();
+            } catch (SQLException e) {
+                // (Counted at the same moment from another gateway thread: the row is there now.)
+                if (!addOpen(c, id, now)) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private boolean addOpen(Connection c, String id, long now) throws SQLException {
+        try (PreparedStatement ps = prepare(c, "UPDATE " + viewTable
+                + " SET opens = COALESCE(opens, 0) + 1, last_at = ? WHERE view_id = ?")) {
+            ps.setLong(1, now);
+            ps.setString(2, id);
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    /** Removes the counted opens of the days before {@code firstDay}; how many rows went. */
+    public int pruneOpens(long firstDay) throws Exception {
+        try (Connection c = views.open();
+                PreparedStatement ps = prepare(c, "DELETE FROM " + viewTable + " WHERE view_day < ?")) {
+            ps.setLong(1, firstDay);
+            return ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Of each of these charts that was opened: its opens and distinct viewers from {@code firstDay}
+     * on, and when it was last opened (any day kept), in statements of at most {@link #MAX_IDS} ids,
+     * {@code beforeBatch} run before each (it throws to stop the read there).
+     */
+    public Map<String, ChartUsage.Counts> openCounts(Collection<String> chartIds, long firstDay, Check beforeBatch)
+            throws Exception {
+        List<String> all = new ArrayList<>(new LinkedHashSet<>(chartIds));
+        Map<String, ChartUsage.Counts> out = new HashMap<>();
+        if (all.isEmpty()) {
+            return out;
+        }
+        try (Connection c = views.open()) {
+            for (List<String> part : batches(all)) {
+                beforeBatch.run();
+                // (The day a number of ours, written in: a batch binds its ids only, at most MAX_IDS.)
+                String sql = "SELECT chart_id, SUM(CASE WHEN view_day >= " + firstDay + " THEN opens ELSE 0 END), "
+                    + "COUNT(DISTINCT CASE WHEN view_day >= " + firstDay + " THEN viewer END), MAX(last_at) FROM "
+                    + viewTable + " WHERE " + in("chart_id", part.size()) + " GROUP BY chart_id";
+                try (PreparedStatement ps = prepare(c, sql)) {
+                    for (int i = 0; i < part.size(); i++) {
+                        ps.setString(i + 1, part.get(i));
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            out.put(rs.getString(1), new ChartUsage.Counts(rs.getLong(2), rs.getLong(3), rs.getLong(4)));
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A chart's opens per week from {@code firstWeek} on (each week's opens and distinct viewers),
+     * and over those weeks together, with when it was last opened (any day kept).
+     */
+    public ChartUsage.Report weeklyOpens(String chartId, long firstWeek, long now) throws Exception {
+        Map<Long, ChartUsage.Counts> byWeek = new HashMap<>();
+        ChartUsage.Counts total;
+        try (Connection c = views.open()) {
+            try (PreparedStatement ps = prepare(c, "SELECT view_week, SUM(opens), COUNT(DISTINCT viewer) FROM "
+                    + viewTable + " WHERE chart_id = ? AND view_week >= ? GROUP BY view_week")) {
+                ps.setString(1, chartId);
+                ps.setLong(2, firstWeek);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        byWeek.put(rs.getLong(1), new ChartUsage.Counts(rs.getLong(2), rs.getLong(3), 0));
+                    }
+                }
+            }
+            try (PreparedStatement ps = prepare(c, "SELECT SUM(CASE WHEN view_week >= ? THEN opens ELSE 0 END), "
+                    + "COUNT(DISTINCT CASE WHEN view_week >= ? THEN viewer END), MAX(last_at) FROM " + viewTable
+                    + " WHERE chart_id = ?")) {
+                ps.setLong(1, firstWeek);
+                ps.setLong(2, firstWeek);
+                ps.setString(3, chartId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    total = rs.next() ? new ChartUsage.Counts(rs.getLong(1), rs.getLong(2), rs.getLong(3))
+                        : ChartUsage.Counts.NONE;
+                }
+            }
+        }
+        return new ChartUsage.Report(ChartUsage.weeks(byWeek, now), total);
+    }
+
     private static ChartRecord read(ResultSet rs, boolean withState) throws SQLException {
+        String folder = rs.getString("folder");
         return new ChartRecord(
             rs.getString("chart_id"),
             rs.getString("owner_source"),
             rs.getString("owner_user"),
             rs.getString("owner_name"),
             rs.getString("title"),
-            rs.getString("folder"),
+            folder,
+            ChartTags.of(rs.getString("tags"), folder),
             Visibility.parse(rs.getString("visibility")),
             parseRoles(rs.getString("share_roles")),
             withState ? rs.getString("chart_state") : null,

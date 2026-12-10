@@ -67,6 +67,31 @@ class ChartConfigurationTest {
     }
 
     @Test
+    void chartTagsAreOfferedAndUsersMakeTheirOwnUnlessTold() throws Exception {
+        // (A configuration from before tags: none offered, users make their own.)
+        assertTrue(ChartConfiguration.DEFAULT.usersCreateTags());
+        assertEquals(List.of(), ChartConfiguration.DEFAULT.chartTags());
+        com.inductiveautomation.ignition.common.gson.Gson gson = new com.inductiveautomation.ignition.common.gson.Gson();
+        ChartConfiguration old = gson.fromJson("{\"databaseConnection\":\"db\",\"tablePrefix\":\"pcu_\"}",
+            ChartConfiguration.class);
+        assertTrue(old.usersCreateTags(), "left out reads as true");
+        ChartConfiguration only = new ChartConfiguration("db", "pcu_", false, "", List.of(), List.of(), List.of(),
+            List.of(), List.of(), false, 5, 5, "", 5000, List.of(), List.of(), List.of(" Line 1 ", "Quality", "Line 1"),
+            false);
+        assertEquals(List.of("Line 1", "Quality"), only.chartTags());
+        assertEquals(List.of("Line 1", "Quality"), only.permissions().tags().offered());
+        assertTrue(!only.permissions().tags().usersCreate());
+        // (Neither is what a chart may read: the read policy stays.)
+        assertEquals(Configurations.readRevision(ChartConfiguration.DEFAULT.settled(), false),
+            Configurations.readRevision(new ChartConfiguration("", "pcu_", false, "Administrator", List.of(), List.of(),
+                List.of(), List.of(), List.of(), false, null, null, "", null, List.of(), List.of(), List.of("Line 1"), false),
+                false));
+        assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "pcu_", false, "", List.of(),
+            List.of(), List.of(), List.of(), List.of(), false, 5, 5, "", 5000, List.of(), List.of(), List.of("x".repeat(41)),
+            true).validate());
+    }
+
+    @Test
     void aRunningConfigurationMakesItsRulesOnceAndOneNotValidRefusesOnEveryUse() {
         ChartConfiguration c = new ChartConfiguration("", "pcu_", "Admin", List.of(), List.of(), List.of(),
             List.of("[default]Line1"), 5, 30, "", 5000, null);

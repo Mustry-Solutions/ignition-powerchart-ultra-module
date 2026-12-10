@@ -25,7 +25,7 @@ import com.mustrysolutions.powerchartultra.gateway.Json;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /**
- * The saved-chart requests of one chart ({@code charts.list}, {@code charts.open},
+ * The saved-chart requests of one chart ({@code charts.list}, {@code charts.open}, {@code charts.usage},
  * {@code charts.create}, {@code charts.update}, {@code charts.delete}, {@code charts.star}) for
  * the session's user, and the answers as the browser reads them: a chart's summary, the chart
  * with its state, its star and star count. What the user may do is decided by
@@ -143,11 +143,12 @@ public final class SavedChartRequests {
         return writes(op) ? write(op, req).send(true).answer() : read(op, req).send(true);
     }
 
-    /** A read ({@code charts.list}, {@code charts.open}): its answer, to be sent through {@link Read#send}. */
+    /** A read ({@code charts.list}, {@code charts.open}, {@code charts.usage}): its answer, to be sent through {@link Read#send}. */
     public Read read(String op, JsonObject req) throws Exception {
         return switch (op) {
             case "charts.list" -> list();
             case "charts.open" -> open(req);
+            case "charts.usage" -> usage(req);
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
     }
@@ -177,16 +178,36 @@ public final class SavedChartRequests {
         private final Grant before;
         private final Grant n;
         private final JsonObject out;
+        private final String shown;
 
         private Read(Grant before, Grant n, JsonObject out) {
+            this(before, n, out, null);
+        }
+
+        private Read(Grant before, Grant n, JsonObject out, String shown) {
             this.before = before;
             this.n = n;
             this.out = out;
+            this.shown = shown;
         }
 
         /** The chart table the answer was read from (its service). */
         public ChartService charts() {
             return n.charts();
+        }
+
+        /** The user the answer was put together for. */
+        public ChartUser user() {
+            return n.user();
+        }
+
+        /**
+         * The id of the saved chart this answer opens to be shown ({@code charts.open} with
+         * {@code shown}, the chart opening for the user), counted as an open once it is sent; null
+         * for any other answer.
+         */
+        public String shown() {
+            return shown;
         }
 
         /**
@@ -252,7 +273,7 @@ public final class SavedChartRequests {
 
     /**
      * A chart a write made, as it may be told whatever the grant is now: by its id alone, nothing
-     * else of it (its title, folder, owner and revision are the chart's, which the user may no longer
+     * else of it (its title, tags, owner and revision are the chart's, which the user may no longer
      * be allowed to read).
      */
     static JsonObject hidden(ChartRecord r) {
@@ -326,9 +347,11 @@ public final class SavedChartRequests {
         // (Cut when the scan found more than it lists, also once one of those it kept is no longer
         // readable now.)
         boolean truncated = l.more() || readable.size() > maxListed;
+        boolean used = l.usageProblem() == null;
         for (ChartRecord r : ChartService.newest(readable, maxListed)) {
-            items.add(stars(summary(r, ChartService.access(n.permissions(), n.user(), r)), r, starred.contains(r.id()),
-                counted ? l.counts().getOrDefault(r.id(), 0) : null));
+            JsonObject o = stars(summary(r, ChartService.access(n.permissions(), n.user(), r)), r, starred.contains(r.id()),
+                counted ? l.counts().getOrDefault(r.id(), 0) : null);
+            items.add(used ? opens(o, l.opens().getOrDefault(r.id(), ChartUsage.Counts.NONE)) : o);
         }
         // A star whose chart the user can no longer open says why, by its id and status only.
         JsonArray favourites = new JsonArray();
@@ -356,6 +379,9 @@ public final class SavedChartRequests {
         if (!counted) {
             out.addProperty("favouritesProblem", l.favouritesProblem());
         }
+        if (!used) {
+            out.addProperty("usageProblem", l.usageProblem());
+        }
         return new Read(g, n, out);
     }
 
@@ -369,10 +395,75 @@ public final class SavedChartRequests {
         ReadStatus status = o.chart() == null ? o.status() : n.permissions().readStatus(n.user(), o.chart());
         JsonObject out = new JsonObject();
         out.addProperty("status", status.key());
-        if (o.chart() != null && status == ReadStatus.OK) {
+        boolean ok = o.chart() != null && status == ReadStatus.OK;
+        if (ok) {
             out.add("chart", st.of(o.chart()).on(full(o.chart(), ChartService.access(n.permissions(), n.user(), o.chart()))));
         }
+        // (Opened to be shown, not to check it is still there: counted once it is sent.)
+        return new Read(g, n, out, ok && bool(req, "shown", false) ? o.chart().id() : null);
+    }
+
+    /**
+     * How often a chart was opened ({@code charts.usage}): per week over the last
+     * {@link ChartUsage#WEEKS} weeks (each week's start, opens and distinct viewers), the opens and
+     * viewers over them, when it was last opened and when it was made, with its owner's name: only to
+     * a user who may open the chart now, the same checks as {@code charts.open}; anyone else gets its
+     * status alone. Counts only, never who.
+     */
+    Read usage(JsonObject req) throws Exception {
+        Grant g = authority.now();
+        ChartService.Usage u = g.charts().usage(g.user(), str(req, "id", ""));
+        Grant n = again(g);
+        ChartRecord chart = u.opened().chart();
+        ReadStatus status = chart == null ? u.opened().status() : n.permissions().readStatus(n.user(), chart);
+        JsonObject out = new JsonObject();
+        out.addProperty("status", status.key());
+        if (chart == null || status != ReadStatus.OK) {
+            return new Read(g, n, out);
+        }
+        out.addProperty("id", chart.id());
+        out.addProperty("owner", chart.ownerName());
+        out.addProperty("createdAt", chart.createdAt());
+        if (u.report() == null) {
+            out.addProperty("problem", u.problem());
+            return new Read(g, n, out);
+        }
+        JsonArray weeks = new JsonArray();
+        for (ChartUsage.Week w : u.report().weeks()) {
+            JsonObject o = new JsonObject();
+            o.addProperty("start", w.start());
+            o.addProperty("opens", w.opens());
+            o.addProperty("viewers", w.viewers());
+            weeks.add(o);
+        }
+        out.add("weeks", weeks);
+        out.addProperty("opens", u.report().total().opens());
+        out.addProperty("viewers", u.report().total().viewers());
+        out.addProperty("lastOpened", u.report().total().lastAt() > 0 ? u.report().total().lastAt() : null);
         return new Read(g, n, out);
+    }
+
+    /**
+     * How often a listed chart was opened in the last {@link ChartUsage#RECENT_DAYS} days
+     * ({@code opens30}) and by how many people ({@code viewers30}), and when it was last opened
+     * ({@code lastOpened}, epoch ms; null: not in the days kept).
+     */
+    static JsonObject opens(JsonObject o, ChartUsage.Counts c) {
+        o.addProperty("opens30", c.opens());
+        o.addProperty("viewers30", c.viewers());
+        o.addProperty("lastOpened", c.lastAt() > 0 ? c.lastAt() : null);
+        return o;
+    }
+
+    /**
+     * The tags a request asks for: its {@code tags} (a list of text), or from a browser from before
+     * tags its {@code folder}, read as one tag; null when it names neither (a patch then leaves them).
+     */
+    static List<String> tagsOf(JsonObject req) {
+        if (req.has("tags") && req.get("tags").isJsonArray()) {
+            return strings(req, "tags");
+        }
+        return req.has("folder") ? ChartTags.fromFolder(str(req, "folder", "")) : null;
     }
 
     Made create(JsonObject req) throws Exception {
@@ -382,7 +473,8 @@ public final class SavedChartRequests {
         // (Allowed again right before the write: it runs under what is granted then. Stored:
         // acknowledged at once, before the chart database's connection is closed.)
         Committed[] ack = {null};
-        ChartRecord r = g.charts().create(guard(g, state), str(req, "title", ""), str(req, "folder", ""),
+        List<String> tags = tagsOf(req);
+        ChartRecord r = g.charts().create(guard(g, state), str(req, "title", ""), tags == null ? List.of() : tags,
             Visibility.parse(str(req, "visibility", "private")), strings(req, "roles"),
             state == null ? "{}" : state.toString(), made -> ack[0] = committed(hidden(made)));
         // (Stored: answered as stored, with what the grant at the answer lets it show.)
@@ -410,7 +502,7 @@ public final class SavedChartRequests {
         Grant g = authority.now();
         ChartStateRules.validate(g.maxPens(), g.rules(), state);
         ChartService.Patch patch = new ChartService.Patch(
-            str(p, "title"), str(p, "folder"),
+            str(p, "title"), tagsOf(p),
             p.has("visibility") ? Visibility.parse(str(p, "visibility")) : null,
             p.has("roles") ? strings(p, "roles") : null,
             state == null ? null : state.toString());
@@ -556,13 +648,14 @@ public final class SavedChartRequests {
         JsonObject o = new JsonObject();
         o.addProperty("id", r.id());
         o.addProperty("title", r.title());
-        o.addProperty("folder", r.folder());
+        o.add("tags", Json.array(r.tags()));
         o.addProperty("visibility", r.visibility().key());
         o.add("roles", Json.array(a.canEdit() || a.mine() ? r.shareRoles() : List.of()));
         o.addProperty("owner", r.ownerName());
         o.addProperty("mine", a.mine());
         o.addProperty("canEdit", a.canEdit());
         o.addProperty("canShare", a.canShare());
+        o.addProperty("createdAt", r.createdAt());
         o.addProperty("updatedAt", r.updatedAt());
         o.addProperty("revision", r.revision());
         return o;
