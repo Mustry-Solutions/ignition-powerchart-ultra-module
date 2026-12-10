@@ -1,4 +1,4 @@
-import { FocusStack, pickOpener } from '../chart/focusStack';
+import { FocusStack, menuStep, pickOpener } from '../chart/focusStack';
 
 describe('focus stack', () => {
     const chart1 = { name: 'chart 1' };
@@ -47,5 +47,19 @@ describe('focus stack', () => {
         expect(pickOpener(null, 'pencil', 'earlier opener')).toBe('pencil');
         expect(pickOpener(null, null, 'earlier opener')).toBe('earlier opener');
         expect(pickOpener(null, null, null)).toBeNull();
+    });
+});
+
+describe('the keys of an open menu', () => {
+    test('the arrows go round its items, Home and End to either end, any other key nowhere', () => {
+        expect(menuStep(-1, 3, 'ArrowDown')).toBe(0);
+        expect(menuStep(-1, 3, 'ArrowUp')).toBe(2);
+        expect(menuStep(2, 3, 'ArrowDown')).toBe(0);
+        expect(menuStep(0, 3, 'ArrowUp')).toBe(2);
+        expect(menuStep(1, 3, 'Home')).toBe(0);
+        expect(menuStep(1, 3, 'End')).toBe(2);
+        expect(menuStep(0, 1, 'ArrowDown')).toBe(0);
+        expect(menuStep(0, 3, 'Tab')).toBeNull();
+        expect(menuStep(-1, 0, 'ArrowDown')).toBeNull();
     });
 });

@@ -8,6 +8,7 @@ import type { DragTool } from './ChartCanvas';
 import { starClass, starFailure, starIcon } from './Star';
 import { starAction, starsText, StarStatus } from '../chart/favourites';
 import { plotChoice } from '../chart/layout';
+import { menuStep } from '../chart/focusStack';
 
 /** A view of a condition's capsules: Chain View (end to end) or Capsule Time (over each other). */
 export type ViewMode = 'chain' | 'capsule';
@@ -199,10 +200,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         }
         if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !list) return;
         const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')).filter((b) => b.offsetParent !== null);
-        if (!items.length) return;
+        const next = menuStep(items.indexOf(document.activeElement as HTMLButtonElement), items.length, e.key);
+        if (next === null) return;
         e.preventDefault();
-        const i = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next = i < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
         items[next].focus();
     };
 

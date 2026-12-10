@@ -9,6 +9,7 @@ import { formatBoxTime, formatLong } from '../chart/format';
 import { NOTE_COLOR, themedCss } from '../chart/ink';
 import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './pageCover';
+import { menuStep } from '../chart/focusStack';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
@@ -240,6 +241,39 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     /** Closes a row's menu, the focus back on the ⋯ button that opened it. */
     private closeRowMenu(key: string) {
         this.setState({ rowMenu: null }, () => this.moreButtons.get(key)?.focus());
+    }
+
+    /**
+     * A row's ⋯ menu opened or closed by its button; opened from the keyboard (Enter or Space, which click
+     * with no pointer), the focus goes to its first item, as the toolbar's menus do.
+     */
+    private toggleRowMenu(key: string, e: React.MouseEvent) {
+        const opening = this.state.rowMenu !== key;
+        const byKeyboard = opening && e.detail === 0;
+        this.setState({ rowMenu: opening ? key : null }, () => {
+            if (byKeyboard) this.rowMenuItems(key)[0]?.focus();
+        });
+    }
+
+    /** The items of a row's open ⋯ menu. */
+    private rowMenuItems(key: string): HTMLButtonElement[] {
+        const list = this.moreButtons.get(key)?.parentElement?.querySelector('.pcu-chart__menu');
+        return Array.from(list?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
+    }
+
+    /** The keys of a row's open ⋯ menu: Escape closes it, its button focused; the arrows, Home and End move. */
+    private rowMenuKey(key: string, e: React.KeyboardEvent) {
+        if (this.state.rowMenu !== key) return;
+        if (e.key === 'Escape') {
+            e.stopPropagation();
+            this.closeRowMenu(key);
+            return;
+        }
+        const items = this.rowMenuItems(key);
+        const next = menuStep(items.indexOf(document.activeElement as HTMLButtonElement), items.length, e.key);
+        if (next === null) return;
+        e.preventDefault();
+        items[next].focus();
     }
 
     componentDidUpdate(prev: SidePanelProps): void {
@@ -723,11 +757,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {/* (Where a pointer cannot hover, a finger: Delete in a small menu, away from the star and the row.) */}
                     {del && (
                         <span className="pcu-menu pcu-chart__more"
-                            onKeyDown={(e) => { if (menuOpen && e.key === 'Escape') { e.stopPropagation(); this.closeRowMenu(menuKey); } }}>
+                            onKeyDown={(e) => this.rowMenuKey(menuKey, e)}>
                             <button type="button" className="pcu-icon" data-testid="pcu-chart-more" data-id={c.id} aria-haspopup="menu"
                                 aria-expanded={menuOpen} aria-label={`More for ${c.title}`}
                                 ref={(b) => { if (b) this.moreButtons.set(menuKey, b); else this.moreButtons.delete(menuKey); }}
-                                onClick={() => this.setState({ rowMenu: menuOpen ? null : menuKey })}>⋯</button>
+                                onClick={(e) => this.toggleRowMenu(menuKey, e)}>⋯</button>
                             {menuOpen && (
                                 <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu">
                                     {/* (On a phone the menu is a sheet: the chart it is for, and a close button.) */}

@@ -43,3 +43,18 @@ export class FocusStack<T, S> {
 export function pickOpener<E>(pressed: E | null, active: E | null, handOff: E | null): E | null {
     return pressed ?? active ?? handOff;
 }
+
+/**
+ * The item of an open menu of `count` items a key moves the focus to from item `index` (-1: none
+ * focused): the arrows to the next or the one before, round, Home and End to the first and the last; null for
+ * any other key, or a menu without items.
+ */
+export function menuStep(index: number, count: number, key: string): number | null {
+    if (count <= 0) return null;
+    if (key === 'Home') return 0;
+    if (key === 'End') return count - 1;
+    if (key !== 'ArrowDown' && key !== 'ArrowUp') return null;
+    const down = key === 'ArrowDown';
+    if (index < 0) return down ? 0 : count - 1;
+    return (index + (down ? 1 : count - 1)) % count;
+}

@@ -344,6 +344,15 @@ test('on a phone, a starred chart\'s row menu opens in the section it was asked 
     await page.keyboard.press('Escape');
     await expect(page.locator('.pcu-chart__menu')).toHaveCount(0);
     await expect(more).toBeFocused();
+    // From the keyboard: Enter opens it on its first item, the arrows stay in it, Escape gives the focus back.
+    await page.keyboard.press('Enter');
+    const item = starred.getByTestId('pcu-chart-menu-delete');
+    await expect(item).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(item).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pcu-chart__menu')).toHaveCount(0);
+    await expect(more).toBeFocused();
     await alice.page.getByTestId('pcu-star').click();
     await context.close();
     await alice.context.close();
