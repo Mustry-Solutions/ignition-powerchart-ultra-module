@@ -35,10 +35,11 @@ chart tables the first time the configuration is used after the restart (or at T
 
 - **The chart table** (`<prefix>chart`) gets two columns: `tags` (a chart's tags; a chart saved
   before shows its folder as its one tag) and `deleted_by_key` (who deleted a chart, for Recently
-  deleted). It also gets the index `<prefix>chart_del` on `(deleted_at)`, except on SQLite, where the
-  log says once that it is missing.
-- **A new table** `<prefix>chart_view` counts the opens of saved charts, with the indexes
-  `<prefix>view_day` and `<prefix>view_days` (not on SQLite). Counting starts with the first open
+  deleted). It also gets the index `<prefix>chart_del` on `(deleted_at)`, except on SQLite, where no
+  index is added to a table that exists already and the log says once that it is missing (a chart table
+  made new gets it with the table).
+- **A new table** `<prefix>chart_view` counts the opens of saved charts, made with its indexes
+  `<prefix>view_day` and `<prefix>view_days`, on SQLite too. Counting starts with the first open
   counted after the upgrade, or the first chart list that reads the counts and writes that start,
   whichever comes first (not when the table is made), and the clean-up list of charts nobody opens is
   offered 30 days after that.
@@ -52,7 +53,8 @@ chart tables the first time the configuration is used after the restart (or at T
 
 Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
 Charts deleted under the version before in the last 30 days show under **Recently deleted** and can
-be restored with their stars (that version kept the whole row); who deleted them was not kept, so
+be restored (that version kept the whole row), with the stars they still had: that version took the
+deleting user's own star off, and that one does not come back. Who deleted them was not kept, so
 their owner reads "you or an admin".
 
 ## The rights the database account needs

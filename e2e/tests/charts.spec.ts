@@ -297,6 +297,9 @@ test('a chart opened after the clean-up list was read is not deleted from it, an
     // Bob opens it while the admin's list stands.
     const bob = await sessionAs(browser, 'bob', `/trends/${id}`);
     await expect(bob.page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    // (His open committed to the table, so the list read again after the refusal leaves it out by its row.)
+    await expect.poll(() => sql(`SELECT COUNT(*) FROM pcu_chart_view WHERE chart_id = '${id}'`), { timeout: 30_000 })
+        .not.toBe('0');
     await (await binOf(admin.page, id)).click();
     await admin.page.getByTestId('pcu-dialog-ok').click();
     await expect(admin.page.getByTestId('pcu-confirm').getByRole('alert')).toContainText('opened since the list was read');

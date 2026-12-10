@@ -486,8 +486,12 @@ kept in `data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, outs
 database, so the codes in the table cannot be matched to names without the gateway's own file
 (lose it and the people are counted afresh; the opens stay). The file is readable by the gateway's
 own user only: with POSIX permissions where the file system has them, else (Windows) an access list
-of its owner alone, nothing inherited from its folder; where neither can be set, the log says so. Rows older than 400 days are
-removed at most once a day per table, after an open was counted: a table nobody opens charts of
+of its owner alone, nothing inherited from its folder; a file there from before that others could read
+is made so before it is used, said at warn; where neither can be set, the log says so. Rows older than
+400 days are removed once a day per table, after an open was counted, in a turn of their own on the
+counting threads (never inside a count): a day of rows a statement, seven days a turn, the rest in the
+next turns, so a backlog catches up without holding the counts up; the day is taken as done only once
+none is left, and a removal that failed is tried again an hour later. A table nobody opens charts of
 keeps its older rows until the next open. One row without a chart records when the table started
 counting, written by the first open counted or the first read that needs it, and never later than
 an open counted (an open from before a read wrote it moves it back), so a chart is not called unused
@@ -497,10 +501,12 @@ from there each time, as the table holds it then: a table wiped or made again co
 again. Opens that could not be counted are remembered too: in two more rows without
 a chart, written by the next open counted, and in
 `data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written or
-its counting queue is full (readable by the gateway's own user only, as the viewer key; on a thread of the module's own, never the one answering the chart: at
+its counting queue is full (readable by the gateway's own user only, as the viewer key, also a file
+kept from before; on a thread of the module's own, never the one answering the chart: at
 once, then at most once a second; an open lost is remembered at once, never waiting for that write)
 and at shutdown (which first gives the opens waiting to be counted
-2 s, then waits for the file 2 s at most: a write that hangs is logged and left), so the clean-up list
+2 s, takes one still being written then as lost unless it goes in before the file is written, then
+waits for the file 2 s at most: a write that hangs is logged and left), so the clean-up list
 says so after a restart; what the gateway remembers of them is forgotten 91
 days after the last one, and past 1,000 tables only once the table's rows hold them; a start takes
 back every line the file holds. Opens are counted on four threads of the module's own, one count of a
@@ -528,8 +534,9 @@ at most, leaves the other databases' counts alone, and two lists of one database
 table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
 `<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
 with plain SQL in the same setup as the table, while it is new and empty. A table that exists
-without them gets them after an open was counted, on a counting thread and outside the store's
-table checks, so no chart action waits for them; the counts do wait while one is built (on
+without them gets them after an open was counted, on a counting thread in a turn of their own after
+that count left its queue, outside the store's table checks, so no chart action waits for them nor is a
+count held in hand for them; the database's other counts do wait in their queue while one is built (on
 PostgreSQL `CREATE INDEX` holds writes to the table while it builds: a lock waited for 2 s at most,
 the statement given up after 10 s). A failure is logged once, naming the index that failed, and tried
 again an hour later, and the counts work without them. On SQLite, where building one would hold every chart write, they are not
@@ -642,8 +649,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices. While the open counts cannot be read (the list says
   why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
-  Grouped by person or tag, a group shows its first 20 charts (**Show all** for the rest) and the
-  first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
+  A group shows its first 20 charts (**Show all** for the rest), **My charts** and the ungrouped list
+  too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
   stay quick; the list follows the text filter once typing pauses.
 - Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
   them; each tag counts the charts it would show picked (favourites the list does not hold too),
@@ -666,8 +673,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   once on each such day, so it is never a chart nobody opens (each session asks at a random moment of
   the first hour of the day, so displays left open do not all ask at midnight; the browser takes the
   day as counted once the gateway answered, and asks again after 10 s, then up to a minute, when it did
-  not). Such an open of all anonymous sessions together counts once a chart and day. A chart opened
-  in the Designer is never counted. The
+  not). Such an open of all anonymous sessions together counts once a chart and day: the first one
+  holds that day while its count waits or once it is made, and gives it back when it could not be
+  counted, so another display counts it. A chart opened in the Designer is never counted. The
   same person opening the same chart again within a minute of the same UTC day counts once (a chart of
   the same id in another configuration's table is another chart); the first open of a new day always
   counts. All anonymous sessions
@@ -714,7 +722,10 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   nobody opened or saved since, the least recently opened first, then the oldest made (at most
   5,000; it says when there are more). It is one list in that order, without favourites or groups,
   each row with its owner, when it was last opened (or "Never opened since" the day counting
-  started) and when it was last saved; it is read again with the list, and after each delete.
+  started) and when it was last saved; a chart whose open still waits to be counted is left out (it
+  was opened). It is read again with the list (also when the list fails, and its own answer is shown
+  whatever the list or the favourites came to), on its own at once by the refresh button, and after
+  each delete.
   It is offered once opens have been counted for 30 days: before that it is unavailable and a line
   under the filters says from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
   made before then; while it is on, the chip says the cut-off the clean-up list was read for. It

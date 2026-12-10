@@ -77,15 +77,18 @@ The opens of saved charts are counted per chart, day and viewer in `<prefix>char
 kept as a keyed code (HMAC-SHA-256 of the identity provider and user name), never the name; all
 anonymous sessions together are one viewer. The key is made at random on the gateway and kept in
 `data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, readable by the gateway's own user
-only, never in the chart database: without the file, the codes in the table cannot be matched to
+only (a file from before that others could read is made so before it is used, and the log says so at
+warn), never in the chart database: without the file, the codes in the table cannot be matched to
 names. The key is one gateway's own, so a redundant pair's backup counts a person as another viewer
 after a failover. The lists and a chart's opens per week show counts only, never who.
 
 The opens that could not be counted are kept beside the key, in `opens-lost`, also readable by the
-gateway's own user only. Their chart table is named there, and in the gateway's memory and log, by a
-SHA-256 hash of where it is (the database URL brought to its scheme, hosts, ports and database name,
-the catalog, the schema and the table): never the URL itself, so a user or password in a connection's
-URL never reaches the file. A chart opened in the Designer is not counted.
+gateway's own user only (made so the same way). Their chart table is named there, and in the
+gateway's memory and log, by a SHA-256 hash of where it is (the database URL brought to its scheme,
+hosts, ports and database name, the catalog, the schema and the table; of a key=value connect
+descriptor only each address's host and port and the service name, SID or instance name): never the
+URL itself, so a user or password in a connection's URL never reaches the file, and a changed timeout,
+retry count or other option keeps the same key. A chart opened in the Designer is not counted.
 
 ## Chart tables
 

@@ -6,9 +6,10 @@ All notable changes to PowerChart Ultra. The format follows
 ## [Unreleased]
 
 **Upgrade notes.** The first use of each configuration after the restart (or its Test Connection)
-adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table
-(not the index on SQLite), and makes the table `<prefix>chart_view` with its two indexes; nothing is
-dropped. The database account needs `ALTER TABLE` for the columns: without it the configuration
+adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table,
+and makes the table `<prefix>chart_view` with its two indexes; nothing is dropped. On SQLite no index
+is added to a table that exists already (so not `<prefix>chart_del` to a chart table from before, said
+once in the log); a table made new, the opens table always, gets its indexes with it. The database account needs `ALTER TABLE` for the columns: without it the configuration
 stops with the database's reason on the gateway page and its saved charts do not load until the right
 is granted (or the columns are added by hand) and Test Connection is used. Without `CREATE TABLE` or
 `CREATE INDEX` for the opens table and its indexes, or `DELETE` for the daily removal of old opens,
@@ -18,8 +19,9 @@ only: `viewer-key` (the key of the keyed codes people are counted as) and `opens
 the gateway's data. Opens are counted from the first open counted after the upgrade (or the first
 list that reads the counts and writes the start, whichever comes first), not from when the table was
 made, and the clean-up list is offered 30 days after that. Charts deleted under the version before
-in the last 30 days show under **Recently deleted** and can be restored, with their stars (who deleted
-them was not kept: their owner is told "you or an admin"). See the manual's Upgrading page.
+in the last 30 days show under **Recently deleted** and can be restored, with the stars they still
+had: that version took the deleting user's own star off, and that one does not come back. Who deleted
+them was not kept: their owner is told "you or an admin". See the manual's Upgrading page.
 
 ### Added
 
@@ -52,13 +54,20 @@ them was not kept: their owner is told "you or an admin"). See the manual's Upgr
   hangs holds one counting thread at most and loses only its own opens, and the lists read their
   counts one database at a time; what the gateway keeps of the opens lost follows where the chart
   table is (a SHA-256 hash of its database's URL brought to scheme, hosts, ports and database name, its
-  catalog and schema, and its name: no URL or password is kept, and a changed connection option keeps
-  the key), not the configuration that owns it nor the connection's name, so a connection renamed or
-  made again to the same table keeps them; the file `opens-lost` is readable by the gateway's own user
-  only
+  catalog and schema, and its name; of a key=value connect descriptor only each address's host and
+  port and its service name, SID or instance name: no URL or password is kept, and a changed
+  connection option, a timeout or a retry count too, keeps the key), not the configuration that owns
+  it nor the connection's name, so a connection renamed or made again to the same table keeps them;
+  the files `opens-lost` and `viewer-key` are readable by the gateway's own user only, one kept from
+  before made so before it is used (said at warn). An anonymous daily open holds its chart's day only
+  while its count waits or once it is made: one that could not be counted gives it back. A count still
+  being made at shutdown is taken as lost only unless it goes in before the file is written
   (table
   `<prefix>chart_view`, 400 days, pruned after an open is counted, made with its index by chart and
-  day, and one by day for its daily removal).
+  day, and one by day for its daily removal; the indexes of a table from before and the removal run in
+  a turn of their own after a count left its queue, the removal a day per statement and seven days a
+  turn, taken as done only once none is left and tried again an hour after a failure).
+  **My charts** and the ungrouped list show their first 20 charts with **Show all**, as a group does.
   The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
   chart and `countingSince` (also beside `usageProblem`: read on its own first, or as last read), and `charts.usage` reads a chart's weeks under the same checks as
   opening it.
@@ -68,7 +77,9 @@ them was not kept: their owner is told "you or an admin"). See the manual's Upgr
   charts**.
 - **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
-  list with each chart's owner, last open and last save. It is offered once opens have been
+  list with each chart's owner, last open and last save; a chart whose open still waits to be counted
+  is left out. It shows its own answer whatever the list or the favourites came to, is read again
+  when the list fails, and the refresh button reads it on its own at once. It is offered once opens have been
   counted for 30 days, on the gateway too, read from the database the connection reads now (before
   that a line under the filters says from when); while it is on, its chip says the cut-off its answer
   was read for (`unusedSince`). When opens could not be
