@@ -81,8 +81,10 @@ test('grouped by person, each owner has one heading; two tags picked show the ch
     // Grouped by tag: a heading per tag, a chart under each of its tags.
     await carol.page.getByTestId('pcu-chart-group-by').selectOption('tag');
     const byTag = carol.page.getByTestId('pcu-charts-bytag').getByTestId('pcu-chart-group');
-    await expect(byTag.filter({ hasText: kiln }).getByTestId('pcu-chart-row')).toHaveCount(2);
-    await expect(byTag.filter({ hasText: energy }).getByTestId('pcu-chart-row')).toHaveCount(2);
+    // (By its heading: a row's own tag chips name the other tag too.)
+    const tagGroup = (tag: string) => byTag.filter({ has: carol.page.getByTestId('pcu-chart-tag-head').filter({ hasText: tag }) });
+    await expect(tagGroup(kiln).getByTestId('pcu-chart-row')).toHaveCount(2);
+    await expect(tagGroup(energy).getByTestId('pcu-chart-row')).toHaveCount(2);
     // The choice is kept by the browser.
     await openChart(carol.page);
     await openTab(carol.page, 'charts');
