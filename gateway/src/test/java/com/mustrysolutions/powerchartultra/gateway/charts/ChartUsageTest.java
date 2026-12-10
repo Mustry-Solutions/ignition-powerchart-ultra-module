@@ -58,8 +58,16 @@ class ChartUsageTest {
     }
 
     private SavedChartRequests as(ChartService s, ChartUser user, int listed) {
+        return as(s, user, listed, counting);
+    }
+
+    private SavedChartRequests as(ChartService s, ChartUser user, ChartViews views) {
+        return as(s, user, SavedChartRequests.MAX_LISTED, views);
+    }
+
+    private SavedChartRequests as(ChartService s, ChartUser user, int listed, ChartViews views) {
         return new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", user, 5, RULES), Long.MAX_VALUE,
-            clock::get, listed);
+            clock::get, listed, views);
     }
 
     private String viewer(ChartUser user) {
@@ -67,17 +75,12 @@ class ChartUsageTest {
     }
 
     private void count(ChartService s, String chartId, ChartUser user) throws Exception {
-        s.opens().countOpen(chartId, viewer(user), clock.get());
+        s.opens().countOpen(chartId, viewer(user), clock.get(), null);
     }
 
     /** When the service's table started counting, read as a list reads it (written now when it has none). */
     private static long countingSince(ChartService s) throws Exception {
         return s.opens().countingSince(ChartStore.Check.NONE, ChartStore.Check.NONE, () -> ChartStore.QUERY_TIMEOUT_S);
-    }
-
-    @org.junit.jupiter.api.BeforeEach
-    void forgetLostOpens() {
-        ChartOpens.forgetLost();
     }
 
     @Test
@@ -363,6 +366,36 @@ class ChartUsageTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void aConnectionTheCountsWaitForPastTheirBudgetLeavesTheListWithoutCounts(TestDb db) throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ChartStore store = Charts.store("pcu_", () -> {
+            if (Thread.currentThread().getName().equals("PowerChartUltra-open-counts")) {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return db.open();
+        }, db);
+        store.clock(clock::get);
+        ChartService s = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "slow" + ids.incrementAndGet());
+        Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        try {
+            long start = System.nanoTime();
+            JsonObject list = as(s, ALICE).handle("charts.list", new JsonObject());
+            long took = (System.nanoTime() - start) / 1_000_000;
+            assertTrue(took < ChartList.USAGE_BUDGET_MS + 2_000, took + " ms");
+            assertEquals(1, list.getAsJsonArray("items").size());
+            assertEquals(ChartList.OVER_BUDGET, list.get("usageProblem").getAsString());
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void theUnusedChartsAreAnAdminsReadOnTheGatewayLeastRecentlyOpenedFirst(TestDb db) throws Exception {
         clock.set(NOW - 200 * DAY);
         ChartService s = service(db);
@@ -414,8 +447,8 @@ class ChartUsageTest {
         ChartRecord old = Charts.create(early, ALICE, "Made long ago", "", Visibility.EVERYONE, List.of(), "{}");
         countingSince(early);
         try (var conn = db.open(); var st = conn.createStatement()) {
-            // (As a table of opens made 20 days ago, beside charts that are older.)
-            st.executeUpdate("UPDATE pcu_chart_view SET last_at = " + (NOW - 20 * DAY) + " WHERE view_id = '"
+            // (As a table of opens made 40 days ago, beside charts that are older.)
+            st.executeUpdate("UPDATE pcu_chart_view SET last_at = " + (NOW - 40 * DAY) + " WHERE view_id = '"
                 + ChartOpens.COUNTING_SINCE + "'");
         }
         clock.set(NOW - 5 * DAY);
@@ -425,7 +458,7 @@ class ChartUsageTest {
         count(s, old.id(), BOB);
         clock.set(NOW);
         JsonObject list = as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
-        assertEquals(NOW - 20 * DAY, list.get("unusedSince").getAsLong());
+        assertEquals(NOW - 40 * DAY, list.get("unusedSince").getAsLong());
         // The old chart was opened since counting started; the new one was made after it: neither.
         assertEquals(List.of(), ids(list));
         assertNotEquals(null, opened);
@@ -477,7 +510,7 @@ class ChartUsageTest {
         }, KEY);
         views.opened(s, "s1", BOB, c.id(), NOW - 1_000);
         assertEquals(0, opensRows(db));
-        JsonObject lost = as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        JsonObject lost = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
         assertEquals(List.of(c.id()), ids(lost), "listed: its open was not counted");
         assertEquals(NOW - 1_000, lost.get("opensLostSince").getAsLong());
         full.set(false);
@@ -487,8 +520,8 @@ class ChartUsageTest {
         ChartRecord other = Charts.create(s, ALICE, "Other", "", Visibility.EVERYONE, List.of(), "{}");
         db.exec("DROP TABLE pcu_chart_view");
         views.opened(s, "s1", BOB, other.id(), NOW + 5_000);
-        assertEquals(NOW - 1_000, s.opens().lostSince(NOW - 90 * DAY), "since the first lost");
-        assertEquals(0, s.opens().lostSince(NOW + 6_000), "none lost after a later cut-off");
+        assertEquals(NOW - 1_000, views.lostSince(s.opens(), NOW - 90 * DAY), "since the first lost");
+        assertEquals(0, views.lostSince(s.opens(), NOW + 6_000), "none lost after a later cut-off");
     }
 
     @ParameterizedTest
@@ -498,6 +531,7 @@ class ChartUsageTest {
         ChartService s = service(db);
         Charts.create(s, BOB, "Never opened", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.create(s, BOB, "Also never opened", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
         clock.set(NOW);
         ChartUser demoted = ChartUser.of("default", "root", List.of("Operator"));
         java.util.concurrent.atomic.AtomicBoolean admin = new java.util.concurrent.atomic.AtomicBoolean(true);
@@ -540,7 +574,7 @@ class ChartUsageTest {
                     throw new IllegalStateException(x);
                 }
             }
-        });
+        }, null);
         assertEquals(List.of("Its new title", "Kept"), u.charts().stream().map(c -> c.chart().title()).sorted().toList());
         assertEquals(2, u.charts().stream().filter(c -> c.chart().id().equals(renamed.id())).findFirst().orElseThrow()
             .chart().revision());
@@ -552,6 +586,7 @@ class ChartUsageTest {
         ChartService s = service(db);
         Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         assertTrue(hasViewIndex(db), "in the same setup as the table");
+        assertTrue(hasIndex(db, "pcu_view_days"), "and the one by day the prune reads");
     }
 
     @ParameterizedTest
@@ -561,9 +596,11 @@ class ChartUsageTest {
         ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         // (A table made before the index was made with it.)
         db.exec("DROP INDEX pcu_view_day");
+        db.exec("DROP INDEX pcu_view_days");
         ChartService again = service(db);
         count(again, c.id(), BOB);
         assertEquals(!db.isSqlite(), hasViewIndex(db), "SQLite builds no index on a table in use");
+        assertEquals(!db.isSqlite(), hasIndex(db, "pcu_view_days"));
         assertEquals(1, opensRows(db), "the open counted either way");
     }
 
@@ -583,10 +620,13 @@ class ChartUsageTest {
     }
 
     private static boolean hasViewIndex(TestDb db) throws Exception {
+        return hasIndex(db, "pcu_view_day");
+    }
+
+    private static boolean hasIndex(TestDb db, String name) throws Exception {
         try (var conn = db.open()) {
             boolean upper = conn.getMetaData().storesUpperCaseIdentifiers();
-            return ChartOpens.hasIndex(conn, StoreSchema.cased("pcu_chart_view", upper), StoreSchema.cased("pcu_view_day",
-                upper));
+            return ChartOpens.hasIndex(conn, StoreSchema.cased("pcu_chart_view", upper), StoreSchema.cased(name, upper));
         }
     }
 
@@ -656,27 +696,36 @@ class ChartUsageTest {
         ChartRecord c = Charts.create(s, ALICE, "Never opened", "", Visibility.EVERYONE, List.of(), "{}");
         countingSince(s);
         clock.set(NOW);
-        ChartViews full = new ChartViews(r -> {
-            throw new java.util.concurrent.RejectedExecutionException("full");
-        }, KEY);
-        full.opened(s, "s1", BOB, c.id(), NOW - 5_000);
-        full.opened(s, "s1", ALICE, c.id(), NOW - 3_000);
+        java.util.concurrent.atomic.AtomicBoolean full = new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.Executor maybe = r -> {
+            if (full.get()) {
+                throw new java.util.concurrent.RejectedExecutionException("full");
+            }
+            r.run();
+        };
+        ChartViews run1 = new ChartViews(maybe, KEY);
+        run1.opened(s, "s1", BOB, c.id(), NOW - 5_000);
+        run1.opened(s, "s1", ALICE, c.id(), NOW - 3_000);
         // The next count that goes through writes them to the table's markers.
         ChartRecord other = Charts.create(s, ALICE, "Other", "", Visibility.EVERYONE, List.of(), "{}");
-        counting.opened(s, "s2", BOB, other.id(), NOW);
-        // A restart: nothing in memory, a store made again.
-        ChartOpens.forgetLost();
-        JsonObject list = as(service(db), ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        full.set(false);
+        run1.opened(s, "s2", BOB, other.id(), NOW);
+        // A restart: another gateway run, nothing in memory, a store made again.
+        ChartViews run2 = new ChartViews(maybe, KEY);
+        JsonObject list = as(service(db), ADMIN, run2).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
         assertEquals(NOW - 5_000, list.get("opensLostSince").getAsLong());
         assertTrue(ids(list).contains(c.id()));
         // Lost again later: the markers keep the first and move the latest on.
-        full.opened(service(db), "s1", BOB, c.id(), NOW + 60_000);
-        counting.opened(s, "s3", ALICE, other.id(), NOW + 61_000);
-        ChartOpens.forgetLost();
+        ChartService again = service(db);
+        full.set(true);
+        run2.opened(again, "s1", BOB, c.id(), NOW + 60_000);
+        full.set(false);
+        run2.opened(again, "s3", ALICE, other.id(), NOW + 61_000);
+        ChartViews run3 = new ChartViews(maybe, KEY);
         ChartService third = service(db);
         countingSince(third);
-        assertEquals(NOW - 5_000, third.opens().lostSince(NOW - 90 * DAY));
-        assertEquals(NOW + 30_000, third.opens().lostSince(NOW + 30_000), "one lost after it");
+        assertEquals(NOW - 5_000, run3.lostSince(third.opens(), NOW - 90 * DAY));
+        assertEquals(NOW + 30_000, run3.lostSince(third.opens(), NOW + 30_000), "one lost after it");
         assertEquals(2, opensRows(db), "the markers are no opens");
     }
 
@@ -695,23 +744,18 @@ class ChartUsageTest {
         assertTrue(java.nio.file.Files.readString(file).startsWith((NOW - 5_000) + " " + (NOW - 5_000) + " "),
             "written as the count failed");
         // Taken back by the next start.
-        ChartOpens.forgetLost();
-        new ChartViews(Runnable::run, KEY, file);
-        assertEquals(NOW - 5_000, s.opens().lostSince(NOW - 90 * DAY));
+        assertEquals(NOW - 5_000, new ChartViews(Runnable::run, KEY, file).lostSince(s.opens(), NOW - 90 * DAY));
         // And written at shutdown, with what was lost since.
         ChartViews later = new ChartViews(r -> {
             throw new java.util.concurrent.RejectedExecutionException("full");
         }, KEY, file);
         later.opened(s, "s1", ALICE, c.id(), NOW + 1_000);
         later.shutdown();
-        ChartOpens.forgetLost();
-        new ChartViews(Runnable::run, KEY, file);
-        assertEquals(NOW + 500, s.opens().lostSince(NOW + 500), "the one lost after it, from the file");
+        assertEquals(NOW + 500, new ChartViews(Runnable::run, KEY, file).lostSince(s.opens(), NOW + 500),
+            "the one lost after it, from the file");
         // (A file of another kind leaves nothing lost.)
         java.nio.file.Files.writeString(file, "nonsense\n1 x y\n");
-        ChartOpens.forgetLost();
-        new ChartViews(Runnable::run, KEY, file);
-        assertEquals(0, s.opens().lostSince(0));
+        assertEquals(0, new ChartViews(Runnable::run, KEY, file).lostSince(s.opens(), 0));
     }
 
     @ParameterizedTest
@@ -726,7 +770,7 @@ class ChartUsageTest {
         views.opened(s, "s1", ALICE, c.id(), NOW);
         views.shutdown();
         assertEquals(2, opensRows(db), "both made within the time given");
-        assertEquals(0, s.opens().lostSince(0));
+        assertEquals(0, views.lostSince(s.opens(), 0));
         // A count that cannot end in that time: it and those behind it are lost.
         java.util.concurrent.CountDownLatch never = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean hold = new java.util.concurrent.atomic.AtomicBoolean();
@@ -752,7 +796,7 @@ class ChartUsageTest {
         long start = System.nanoTime();
         stuck.shutdown();
         assertTrue((System.nanoTime() - start) / 1_000_000 < ChartViews.DRAIN_MS + 2_000, "it does not wait longer");
-        assertEquals(NOW + 1_000, held.opens().lostSince(NOW), "both lost");
+        assertEquals(NOW + 1_000, stuck.lostSince(held.opens(), NOW), "both lost");
         assertTrue(java.nio.file.Files.readString(file).contains((NOW + 1_000) + " " + (NOW + 2_000) + " "));
     }
 
@@ -782,15 +826,15 @@ class ChartUsageTest {
         ChartViews slow = new ChartViews(queue::add, KEY);
         slow.opened(s, "s1", ALICE, waiting.id(), NOW + 1);
         e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
-            () -> as(s, ADMIN).handle("charts.delete", deleteOf(waiting, listedAt)));
+            () -> as(s, ADMIN, slow).handle("charts.delete", deleteOf(waiting, listedAt)));
         assertEquals(ChartException.Code.CONFLICT, e.code());
         // A list read while it waits answers for the time of that open, so the count made later still refuses.
         clock.set(NOW + 10);
-        JsonObject again = as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        JsonObject again = as(s, ADMIN, slow).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
         assertEquals(NOW + 1, again.get("listedAt").getAsLong());
         queue.forEach(Runnable::run);
         e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
-            () -> as(s, ADMIN).handle("charts.delete", deleteOf(waiting, again.get("listedAt").getAsLong())));
+            () -> as(s, ADMIN, slow).handle("charts.delete", deleteOf(waiting, again.get("listedAt").getAsLong())));
         assertEquals(ChartException.Code.CONFLICT, e.code());
         // Not opened since: deleted.
         as(s, ADMIN).handle("charts.delete", deleteOf(unused, listedAt));
@@ -802,6 +846,161 @@ class ChartUsageTest {
             () -> as(s, ADMIN).handle("charts.delete", deleteOf(last, listedAt)));
         assertEquals(ChartException.Code.CONFLICT, e.code());
         assertEquals(ReadStatus.OK, s.open(BOB, last.id()).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void theCleanUpIsListedOnlyOnceOpensWereCountedThirtyDays(TestDb db) throws Exception {
+        clock.set(NOW - 11 * DAY);
+        ChartService s = service(db);
+        Charts.create(s, BOB, "Made before", "", Visibility.EVERYONE, List.of(), "{}");
+        clock.set(NOW - 10 * DAY);
+        countingSince(s);
+        clock.set(NOW);
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}")));
+        assertEquals(ChartException.Code.CONFLICT, e.code());
+        assertTrue(e.getMessage().contains("they can be listed from " + java.time.LocalDate.ofEpochDay(
+            ChartUsage.dayOf(NOW + 20 * DAY))), e.getMessage());
+        clock.set(NOW + 20 * DAY);
+        JsonObject list = as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        assertEquals(1, ids(list).size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aCleanUpDeleteLeavesTheUsersOwnOpensOutAndIsConfirmedAgainAfterLostOpens(TestDb db) throws Exception {
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord looked = Charts.create(s, BOB, "Looked at first", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord lost = Charts.create(s, BOB, "Its open was lost", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        java.util.concurrent.atomic.AtomicBoolean full = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartViews views = new ChartViews(r -> {
+            if (full.get()) {
+                throw new java.util.concurrent.RejectedExecutionException("full");
+            }
+            r.run();
+        }, KEY);
+        long listedAt = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))
+            .get("listedAt").getAsLong();
+        // The admin opened it to look at it before deleting it: no use, deleted.
+        views.opened(s, "s1", ADMIN, looked.id(), NOW + 1);
+        as(s, ADMIN, views).handle("charts.delete", deleteOf(looked, listedAt));
+        assertEquals(ReadStatus.REMOVED, s.open(BOB, looked.id()).status());
+        // An open since the list was read was lost: asked to confirm again, then deleted.
+        full.set(true);
+        views.opened(s, "s2", ALICE, lost.id(), NOW + 2);
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN, views).handle("charts.delete", deleteOf(lost, listedAt)));
+        assertEquals(ChartException.Code.UNCONFIRMED, e.code());
+        assertEquals(ChartService.LOST_SINCE_LISTED, e.getMessage());
+        assertEquals(ReadStatus.OK, s.open(BOB, lost.id()).status());
+        JsonObject sure = deleteOf(lost, listedAt);
+        sure.addProperty("confirmed", true);
+        as(s, ADMIN, views).handle("charts.delete", sure);
+        assertEquals(ReadStatus.REMOVED, s.open(BOB, lost.id()).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aDeletedChartIsListedForItsOwnerAndAdminsAndRestoredWhole(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Line 1 flows", "Line 1", Visibility.EVERYONE, List.of(),
+            "{\"pens\":[]}");
+        Charts.delete(s, ALICE, c.id());
+        assertEquals(ReadStatus.REMOVED, s.open(ALICE, c.id()).status());
+        JsonObject mine = as(s, ALICE).handle("charts.deleted", new JsonObject());
+        assertEquals(List.of(c.id()), ids(mine));
+        JsonObject row = mine.getAsJsonArray("items").get(0).getAsJsonObject();
+        assertTrue(row.get("mine").getAsBoolean());
+        assertTrue(row.get("canRestore").getAsBoolean());
+        assertEquals(NOW, row.get("deletedAt").getAsLong());
+        assertEquals("alice", row.get("deletedBy").getAsString());
+        assertEquals("Line 1", row.getAsJsonArray("tags").get(0).getAsString());
+        assertEquals(ChartUsage.RESTORE_DAYS, mine.get("restoreDays").getAsInt());
+        assertEquals(List.of(), ids(as(s, BOB).handle("charts.deleted", new JsonObject())), "not Bob's");
+        JsonObject admin = as(s, ADMIN).handle("charts.deleted", new JsonObject());
+        assertEquals(List.of(c.id()), ids(admin));
+        assertFalse(admin.getAsJsonArray("items").get(0).getAsJsonObject().get("mine").getAsBoolean());
+        // Bob is told of no such chart.
+        JsonObject req = ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}");
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, BOB).handle("charts.restore", req));
+        assertEquals(ChartException.Code.NOT_FOUND, e.code());
+        // Restored whole, a revision on.
+        clock.set(NOW + DAY);
+        JsonObject done = as(s, ALICE).handle("charts.restore", req);
+        assertEquals(c.id(), done.get("id").getAsString());
+        assertEquals("Line 1 flows", done.getAsJsonObject("chart").get("title").getAsString());
+        assertEquals(ReadStatus.OK, s.open(BOB, c.id()).status());
+        ChartRecord back = s.open(BOB, c.id()).chart();
+        assertEquals("{\"pens\":[]}", back.state());
+        assertEquals(List.of("Line 1"), back.tags());
+        assertEquals(c.revision() + 1, back.revision());
+        assertEquals(List.of(), ids(as(s, ALICE).handle("charts.deleted", new JsonObject())));
+        e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ALICE).handle("charts.restore", req));
+        assertEquals(ChartException.Code.CONFLICT, e.code(), "not deleted");
+        // Deleted longer than the days kept: neither listed nor restored.
+        Charts.delete(s, ALICE, c.id());
+        clock.set(NOW + DAY + (ChartUsage.RESTORE_DAYS + 1) * DAY);
+        assertEquals(List.of(), ids(as(s, ALICE).handle("charts.deleted", new JsonObject())));
+        e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ALICE).handle("charts.restore", req));
+        assertEquals(ChartException.Code.CONFLICT, e.code());
+        assertTrue(e.getMessage().contains("can no longer be restored"), e.getMessage());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void anAdminRestoresAChartWhoseOwnerMayNoLongerSave(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Alice's", "", Visibility.PRIVATE, List.of(), "{}");
+        Charts.delete(s, ALICE, c.id());
+        // Saving now only for engineers: Alice sees her chart but may not restore it; the admin may.
+        ChartStore store = Charts.store("pcu_", db, db);
+        store.clock(clock::get);
+        ChartService engineers = new ChartService(store, new ChartPermissions("Administrator", List.of("Engineer"),
+            List.of(), List.of()), clock::get, () -> "e" + ids.incrementAndGet());
+        JsonObject hers = as(engineers, ALICE).handle("charts.deleted", new JsonObject());
+        assertFalse(hers.getAsJsonArray("items").get(0).getAsJsonObject().get("canRestore").getAsBoolean());
+        JsonObject req = ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}");
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(engineers, ALICE).handle("charts.restore", req));
+        assertEquals(ChartException.Code.FORBIDDEN, e.code());
+        as(engineers, ADMIN).handle("charts.restore", req);
+        assertEquals(ReadStatus.OK, engineers.open(ALICE, c.id()).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void opensPerWeekAndTheirTotalsComeFromOneRead(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Weekly", "", Visibility.EVERYONE, List.of(), "{}");
+        // Long before the weeks shown, in the second week shown, and this week three times.
+        clock.set(NOW - 300 * DAY);
+        count(s, c.id(), BOB);
+        clock.set(NOW - (ChartUsage.WEEKS - 2) * 7 * DAY);
+        count(s, c.id(), ALICE);
+        clock.set(NOW);
+        count(s, c.id(), ALICE);
+        count(s, c.id(), BOB);
+        count(s, c.id(), BOB);
+        JsonObject u = as(s, ALICE).handle("charts.usage", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
+        JsonArray weeks = u.getAsJsonArray("weeks");
+        long sum = 0;
+        for (var w : weeks) {
+            sum += w.getAsJsonObject().get("opens").getAsLong();
+        }
+        assertEquals(sum, u.get("opens").getAsLong(), "the total is the weeks' sum");
+        assertEquals(4, sum);
+        assertEquals(2, u.get("viewers").getAsLong());
+        JsonObject now = weeks.get(ChartUsage.WEEKS - 1).getAsJsonObject();
+        assertEquals(3, now.get("opens").getAsLong());
+        assertEquals(2, now.get("viewers").getAsLong());
+        assertEquals(NOW, u.get("lastOpened").getAsLong());
     }
 
     private static JsonObject deleteOf(ChartRecord c, long listedAt) {

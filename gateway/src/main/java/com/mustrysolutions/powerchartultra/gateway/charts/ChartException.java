@@ -3,7 +3,9 @@ package com.mustrysolutions.powerchartultra.gateway.charts;
 /** A chart action that was refused or failed, with a code the component shows a message for. */
 public class ChartException extends Exception {
 
-    public enum Code { FORBIDDEN, INVALID, CONFLICT, NOT_FOUND, REMOVED, NO_ACCESS, STORAGE, NOT_CONFIGURED, STALE, TIMEOUT }
+    public enum Code { FORBIDDEN, INVALID, CONFLICT, NOT_FOUND, REMOVED, NO_ACCESS, STORAGE, NOT_CONFIGURED, STALE, TIMEOUT,
+        /** Refused until the user confirms it again, knowing why (a delete while opens were lost). */
+        UNCONFIRMED }
 
     private final Code code;
 
@@ -33,6 +35,7 @@ public class ChartException extends Exception {
             case NOT_CONFIGURED -> "notConfigured";
             case STALE -> "stale";
             case TIMEOUT -> "timeout";
+            case UNCONFIRMED -> "unconfirmed";
         };
     }
 }

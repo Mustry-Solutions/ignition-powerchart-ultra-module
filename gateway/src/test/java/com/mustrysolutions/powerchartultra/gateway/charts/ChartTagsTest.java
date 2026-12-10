@@ -152,6 +152,11 @@ class ChartTagsTest {
         JsonObject renamed = r.handle("charts.update", json("{\"id\":\"" + id + "\",\"revision\":" + rev
             + ",\"patch\":{\"title\":\"T2\"}}"));
         assertEquals("[\"Line 1\",\"Quality\"]", renamed.getAsJsonObject("chart").get("tags").toString());
+        // (An older browser's change with an empty folder takes none of them off.)
+        rev = renamed.getAsJsonObject("chart").get("revision").getAsLong();
+        JsonObject emptyFolder = r.handle("charts.update", json("{\"id\":\"" + id + "\",\"revision\":" + rev
+            + ",\"patch\":{\"title\":\"T3\",\"folder\":\"\"}}"));
+        assertEquals("[\"Line 1\",\"Quality\"]", emptyFolder.getAsJsonObject("chart").get("tags").toString());
         JsonObject list = r.handle("charts.list", json("{}"));
         assertEquals(2, list.getAsJsonArray("items").size());
         assertTrue(list.getAsJsonArray("items").get(0).getAsJsonObject().has("tags"));

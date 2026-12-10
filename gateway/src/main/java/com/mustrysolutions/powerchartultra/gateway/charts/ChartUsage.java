@@ -23,6 +23,13 @@ public final class ChartUsage {
     public static final int WEEKS = 26;
     /** A chart nobody opened in this many days (made before them) is unused, once opens were counted that long. */
     public static final int UNUSED_DAYS = 90;
+    /**
+     * How long opens are counted before the charts nobody opens are listed at all (as the browser's
+     * {@code chartList.UNUSED_FROM_DAYS}): before it, too few days say a chart is not used.
+     */
+    public static final int UNUSED_FROM_DAYS = 30;
+    /** How long a deleted chart can be restored: past it, it is not offered nor restored. */
+    public static final int RESTORE_DAYS = 30;
 
     private ChartUsage() {
     }
@@ -48,6 +55,11 @@ public final class ChartUsage {
      */
     public static long unusedSince(long countingSince, long now) {
         return Math.max(countingSince, now - UNUSED_DAYS * DAY_MS);
+    }
+
+    /** From when the charts nobody opens are listed (epoch ms): {@link #UNUSED_FROM_DAYS} days after counting started. */
+    public static long unusedFrom(long countingSince) {
+        return countingSince + UNUSED_FROM_DAYS * DAY_MS;
     }
 
     /** The UTC epoch day of an instant. */

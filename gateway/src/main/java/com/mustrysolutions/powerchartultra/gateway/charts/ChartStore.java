@@ -597,8 +597,8 @@ public final class ChartStore {
 
     /**
      * Marks the chart deleted if its stored revision is still {@code expectedRevision}, {@code check}
-     * passed right before. Its row stays, so a link to it says "removed". False when someone else
-     * changed or deleted it first. {@code made} runs the moment it is deleted.
+     * passed right before. Its row stays whole (its state too), so a link to it says "removed" and it can
+     * be restored ({@link #restore}). False when it was changed or deleted first. {@code made} runs the moment it is deleted.
      */
     public boolean markDeleted(String id, long expectedRevision, long now, String by, Check check, Runnable made)
             throws Exception {
@@ -611,6 +611,66 @@ public final class ChartStore {
             ps.setString(3, by);
             ps.setString(4, id);
             ps.setLong(5, expectedRevision);
+            check.run();
+            return written(w, ps.executeUpdate() == 1, made);
+        }
+    }
+
+    /**
+     * The charts deleted at or after {@code since} (epoch ms), without their state, the last deleted
+     * first, at most {@code limit}: of {@code owner} only (as the candidates match an owner), or every
+     * one (null, for an admin).
+     */
+    public List<ChartRecord> deleted(ChartUser owner, long since, int limit) throws Exception {
+        List<Object> params = new ArrayList<>();
+        StringBuilder where = new StringBuilder("deleted_at >= ?");
+        params.add(Math.max(1, since));
+        if (owner != null) {
+            where.append(owner.source().isEmpty() ? " AND (owner_source = ? OR owner_source IS NULL) AND owner_user = ?"
+                : " AND owner_source = ? AND owner_user = ?");
+            params.add(owner.source());
+            params.add(owner.userName());
+        }
+        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + where
+            + " ORDER BY deleted_at DESC, chart_id";
+        List<ChartRecord> out = new ArrayList<>();
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+            ps.setMaxRows(limit);
+            for (int i = 0; i < params.size(); i++) {
+                if (params.get(i) instanceof Long l) {
+                    ps.setLong(i + 1, l);
+                } else {
+                    ps.setString(i + 1, (String) params.get(i));
+                }
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next() && out.size() < limit) {
+                    out.add(read(rs, false));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Restores a deleted chart while it is still the one the restore was allowed on: deleted at
+     * {@code deletedAt} and at {@code expectedRevision}, {@code check} passed right before. It is not
+     * deleted again, its revision {@code revision} (one more), saved now by {@code by}: everything else as
+     * it was when it was deleted. False when it was restored or changed meanwhile. {@code made} runs the
+     * moment it is restored.
+     */
+    public boolean restore(String id, long deletedAt, long expectedRevision, long revision, long now, String by,
+            Check check, Runnable made) throws Exception {
+        String sql = "UPDATE " + table + " SET deleted_at = 0, updated_at = ?, updated_by = ?, revision = ? "
+            + "WHERE chart_id = ? AND deleted_at = ? AND (revision = ? OR revision IS NULL)";
+        try (Writing w = new Writing()) {
+            PreparedStatement ps = w.prepare(sql);
+            ps.setLong(1, now);
+            ps.setString(2, by);
+            ps.setLong(3, revision);
+            ps.setString(4, id);
+            ps.setLong(5, deletedAt);
+            ps.setLong(6, expectedRevision);
             check.run();
             return written(w, ps.executeUpdate() == 1, made);
         }

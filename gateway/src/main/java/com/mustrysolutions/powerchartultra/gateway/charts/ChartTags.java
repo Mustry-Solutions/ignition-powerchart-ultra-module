@@ -1,6 +1,5 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -161,7 +160,7 @@ public final class ChartTags {
                     throw new ChartException(Code.INVALID, "The tag \"" + s.substring(0, Math.min(s.length(), MAX_TAG))
                         + "\" has a comma: a tag has none, since a comma separates tags where they are typed.");
                 }
-                if (s.length() > MAX_TAG || s.getBytes(StandardCharsets.UTF_8).length > ChartService.MAX_TEXT_BYTES) {
+                if (s.length() > MAX_TAG) {
                     throw new ChartException(Code.INVALID, "The tag \"" + s.substring(0, Math.min(s.length(), MAX_TAG))
                         + "…\" is too long: a tag has at most " + MAX_TAG + " characters.");
                 }

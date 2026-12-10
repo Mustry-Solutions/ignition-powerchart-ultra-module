@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -19,7 +20,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * Counts the opens of saved charts over the gateway ({@link ChartUsage}): once a chart's answer was
  * sent, at the time it was sent, best effort, on a thread of its own with a bounded queue, so an open
  * never waits for it nor fails by it. A count that cannot be made (the queue full, the write failed) is
- * logged at debug, remembered as lost for its chart table ({@link ChartOpens#lost}) and takes no
+ * logged at debug, remembered as lost for its chart table ({@link OpenLedger#lost}) and takes no
  * minute: the next open of that chart by that person is counted. Once
  * per person, chart and minute ({@link #SAME_OPEN_MS}; an anonymous session: per session): a page
  * loaded again, or a chart opened twice in a row, is one open. A person is kept as a keyed code
@@ -28,8 +29,10 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * by the table, so a configuration made again over the same table does not prune it again. Pruning
  * follows a count: a table nobody opens a chart of keeps its old rows until one is. The opens lost are
  * kept over a restart: written to their table's markers by its next count that goes through, and to a
- * file of the gateway's own ({@link ChartOpens#saveLost}) when a count fails and at shutdown, which
- * first gives the counts waiting {@link #DRAIN_MS} to be made.
+ * file of the gateway's own ({@link OpenLedger#save}) when a count fails and at shutdown, which first
+ * gives the counts waiting {@link #DRAIN_MS} to be made and takes those it could not make, the one in
+ * hand too, as lost. Its {@link OpenLedger} also tells a clean-up the counts still waiting
+ * ({@link #listedAt}, {@link #openedSince}).
  */
 public final class ChartViews {
 
@@ -55,8 +58,10 @@ public final class ChartViews {
     /** The UTC day each chart table's opens were last pruned on, by {@link ChartOpens#usageTable}. */
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor own;
-    /** Where the opens lost are kept over a restart (null: nowhere). */
-    private final Path lostFile;
+    /** The opens lost and the counts waiting, by chart table. */
+    private final OpenLedger ledger;
+    /** The counts the counting thread is making now. */
+    private final Set<Count> running = ConcurrentHashMap.newKeySet();
 
     /**
      * On a thread of its own ({@link #shutdown} stops it), viewers kept as codes under {@code viewers}, the
@@ -73,8 +78,7 @@ public final class ChartViews {
         this.own = t;
         this.executor = t;
         this.viewers = viewers;
-        this.lostFile = lostFile;
-        ChartOpens.loadLost(lostFile);
+        this.ledger = new OpenLedger(lostFile);
     }
 
     /** On {@code executor} (tests). */
@@ -87,8 +91,7 @@ public final class ChartViews {
         this.own = null;
         this.executor = executor;
         this.viewers = viewers;
-        this.lostFile = lostFile;
-        ChartOpens.loadLost(lostFile);
+        this.ledger = new OpenLedger(lostFile);
     }
 
     /**
@@ -107,7 +110,7 @@ public final class ChartViews {
             return;
         }
         Count count = new Count(charts.opens(), chartId, viewer, key, at);
-        count.opens.queued(chartId, at);
+        ledger.queued(count.table(), chartId, viewer, at);
         try {
             executor.execute(count);
         } catch (RejectedExecutionException e) {
@@ -133,35 +136,70 @@ public final class ChartViews {
             this.at = at;
         }
 
+        String table() {
+            return opens.usageTable();
+        }
+
         @Override
         public void run() {
+            running.add(this);
             try {
-                opens.countOpen(chartId, viewer, at);
+                opens.countOpen(chartId, viewer, at, ledger.toKeep(table()));
             } catch (Exception e) {
                 log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
-                lost(opens, key, at);
+                lost(this);
                 // (Its table could not be written: the lost open kept in the file meanwhile.)
-                ChartOpens.saveLost(lostFile);
+                ledger.save();
                 return;
             } finally {
-                opens.dequeued(chartId, at);
+                running.remove(this);
+                ledger.dequeued(table(), chartId, viewer, at);
             }
             prune(opens, at);
         }
 
         /** Not counted: lost, and no longer waiting. */
         void drop() {
-            opens.dequeued(chartId, at);
-            lost(opens, key, at);
+            ledger.dequeued(table(), chartId, viewer, at);
+            lost(this);
         }
     }
 
     /** An open not counted: remembered for its table, and its minute given back. */
-    private void lost(ChartOpens opens, String key, long at) {
-        opens.lost(at);
+    private void lost(Count c) {
+        ledger.lost(c.table(), c.at, c.at);
         synchronized (this) {
-            counted.remove(key, at);
+            counted.remove(c.key, c.at);
         }
+    }
+
+    // ----- what a clean-up asks -----
+
+    /**
+     * The time a clean-up of {@code opens}' table read at {@code now} answers for: {@code now}, or the open
+     * of the earliest count still waiting when that is earlier.
+     */
+    long listedAt(ChartOpens opens, long now) {
+        return ledger.listedAt(opens.usageTable(), now);
+    }
+
+    /**
+     * Whether {@code chartId} was opened at or after {@code since} by someone other than {@code except}
+     * (null: by anyone): a count of such an open still waits, or one was counted that late
+     * ({@link ChartOpens#openedSince}, {@code step} run before its statement).
+     */
+    boolean openedSince(ChartOpens opens, String chartId, long since, ChartUser except, ChartStore.Check step)
+            throws Exception {
+        String viewer = except == null ? null : viewerOf(except);
+        return ledger.waiting(opens.usageTable(), chartId, viewer) || opens.openedSince(chartId, since, viewer, step);
+    }
+
+    /**
+     * Since when opens of {@code opens}' table after {@code since} may be missing (0: none lost then), of
+     * those lost on this gateway and those its markers hold.
+     */
+    long lostSince(ChartOpens opens, long since) {
+        return ledger.lostSince(opens.usageTable(), opens.marked(), since);
     }
 
     /** The opens past {@link ChartUsage#KEEP_DAYS} days removed from {@code charts}' table, once a day. */
@@ -224,7 +262,9 @@ public final class ChartViews {
 
     /**
      * Stops the thread: the counts still waiting are given {@link #DRAIN_MS} to be made, the rest are
-     * dropped as lost; then the opens lost are kept in the file for the next start.
+     * dropped as lost, and one still in hand then is taken as lost too (made after all, it was counted as
+     * well: a lost open only says opens may be missing); then the opens lost are kept in the file for the
+     * next start.
      */
     public void shutdown() {
         if (own != null) {
@@ -238,7 +278,10 @@ public final class ChartViews {
                 Thread.currentThread().interrupt();
             }
         }
-        ChartOpens.saveLost(lostFile);
+        for (Count c : running) {
+            ledger.lost(c.table(), c.at, c.at);
+        }
+        ledger.save();
     }
 
     private void dropWaiting() {
@@ -248,7 +291,7 @@ public final class ChartViews {
             }
         }
         try {
-            // (The count it was making, interrupted, drops itself.)
+            // (The count it was making, interrupted, drops itself; one that does not end is taken as lost.)
             own.awaitTermination(500, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

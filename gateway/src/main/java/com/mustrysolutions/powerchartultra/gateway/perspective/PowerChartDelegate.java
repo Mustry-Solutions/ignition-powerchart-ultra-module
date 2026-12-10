@@ -475,7 +475,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * which no answer waits for.
      */
     private void savedCharts(String op, JsonObject req, ChartRequest r, WorkRequests.Reply out) throws Exception {
-        SavedChartRequests charts = new SavedChartRequests(authorization.charts(r), r.deadline(), out::committed);
+        SavedChartRequests charts = new SavedChartRequests(authorization.charts(r), r.deadline(), out::committed,
+            services.views());
         if (SavedChartRequests.writes(op)) {
             out.written(charts.write(op, req).send(selection.isCurrent(r.selection())));
             return;

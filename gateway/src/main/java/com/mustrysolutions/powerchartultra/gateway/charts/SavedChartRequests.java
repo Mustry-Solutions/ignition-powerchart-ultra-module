@@ -91,6 +91,8 @@ public final class SavedChartRequests {
     private final int maxListed;
     /** Told a write's acknowledgement the moment it was made. */
     private final Consumer<Committed> commits;
+    /** The opens over the gateway: those waiting to be counted and those lost (null: none known). */
+    private final ChartViews views;
 
     /**
      * For one request, under what {@code authority} grants each time it is asked, which writes
@@ -102,20 +104,33 @@ public final class SavedChartRequests {
 
     /** As above, {@code commits} told a write's acknowledgement the moment it was made. */
     public SavedChartRequests(Authority authority, long deadline, Consumer<Committed> commits) {
-        this(authority, deadline, System::currentTimeMillis, MAX_LISTED, commits);
+        this(authority, deadline, commits, null);
+    }
+
+    /**
+     * As above, the opens over the gateway told by {@code views} (the counts waiting and the opens lost,
+     * which the clean-up and a delete from it ask about).
+     */
+    public SavedChartRequests(Authority authority, long deadline, Consumer<Committed> commits, ChartViews views) {
+        this(authority, deadline, System::currentTimeMillis, MAX_LISTED, commits, views);
     }
 
     SavedChartRequests(Authority authority, long deadline, LongSupplier clock, int maxListed) {
-        this(authority, deadline, clock, maxListed, c -> { });
+        this(authority, deadline, clock, maxListed, c -> { }, null);
+    }
+
+    SavedChartRequests(Authority authority, long deadline, LongSupplier clock, int maxListed, ChartViews views) {
+        this(authority, deadline, clock, maxListed, c -> { }, views);
     }
 
     private SavedChartRequests(Authority authority, long deadline, LongSupplier clock, int maxListed,
-            Consumer<Committed> commits) {
+            Consumer<Committed> commits, ChartViews views) {
         this.authority = authority;
         this.deadline = deadline;
         this.clock = clock;
         this.maxListed = maxListed;
         this.commits = commits;
+        this.views = views;
     }
 
     /** Whether the request is one of these. */
@@ -126,7 +141,7 @@ public final class SavedChartRequests {
     /** Whether the request changes the chart table (a save, rename, share, delete or star). */
     public static boolean writes(String op) {
         return switch (op) {
-            case "charts.create", "charts.update", "charts.delete", "charts.star" -> true;
+            case "charts.create", "charts.update", "charts.delete", "charts.restore", "charts.star" -> true;
             default -> false;
         };
     }
@@ -149,6 +164,7 @@ public final class SavedChartRequests {
             case "charts.list" -> bool(req, "unused", false) ? unused() : list();
             case "charts.open" -> open(req);
             case "charts.usage" -> usage(req);
+            case "charts.deleted" -> deleted();
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
     }
@@ -159,6 +175,7 @@ public final class SavedChartRequests {
             case "charts.create" -> create(req);
             case "charts.update" -> update(req);
             case "charts.delete" -> delete(req);
+            case "charts.restore" -> restore(req);
             case "charts.star" -> star(req);
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
@@ -413,7 +430,7 @@ public final class SavedChartRequests {
         if (!g.permissions().isAdmin(g.user())) {
             throw new ChartException(ChartException.Code.FORBIDDEN, "Only an admin can list the charts nobody opens.");
         }
-        ChartService.Unused u = g.charts().unused(g.user(), maxListed, scanOf(g));
+        ChartService.Unused u = g.charts().unused(g.user(), maxListed, scanOf(g), views);
         Grant n = again(g);
         if (!n.permissions().isAdmin(n.user())) {
             throw new ChartException(ChartException.Code.FORBIDDEN, "Only an admin can list the charts nobody opens.");
@@ -521,7 +538,8 @@ public final class SavedChartRequests {
 
     /**
      * The tags a request asks for: its {@code tags} (a list of text), or from a browser from before
-     * tags its {@code folder}, read as one tag; null when it names neither (a patch then leaves them).
+     * tags its {@code folder}, read as one tag; null when it names neither, or an empty folder (a patch then
+     * leaves them: a browser from before tags clears no tags it never knew of).
      */
     static List<String> tagsOf(JsonObject req) throws ChartException {
         if (req.has("tags") && req.get("tags").isJsonArray()) {
@@ -531,7 +549,9 @@ public final class SavedChartRequests {
             }
             return strings(req, "tags");
         }
-        return req.has("folder") ? ChartTags.fromFolder(str(req, "folder", "")) : null;
+        // (An older browser's folder: one names its tag; none, or an empty one, leaves the tags as they are.)
+        String folder = str(req, "folder", "");
+        return folder.isBlank() ? null : ChartTags.fromFolder(folder);
     }
 
     Made create(JsonObject req) throws Exception {
@@ -607,8 +627,67 @@ public final class SavedChartRequests {
         out.addProperty("id", id);
         Committed[] ack = {null};
         // (Deleted: acknowledged at once, before the user's own star is taken off.)
-        g.charts().delete(guard(g, null), id, revision, listedAt, () -> ack[0] = committed(out));
+        g.charts().delete(guard(g, null), id, revision,
+            listedAt > 0 ? new ChartService.CleanUp(listedAt, bool(req, "confirmed", false), views) : null,
+            () -> ack[0] = committed(out));
         return new Made(g, n -> out, ack[0]);
+    }
+
+    /**
+     * Restores a chart deleted in the last {@link ChartUsage#RESTORE_DAYS} days ({@code charts.restore
+     * {id}}): its owner while they may save, or an admin. Acknowledged by its id the moment it is
+     * restored; answered with the chart as the grant then shows it.
+     */
+    Made restore(JsonObject req) throws Exception {
+        Grant g = authority.now();
+        Committed[] ack = {null};
+        ChartRecord r = g.charts().restore(guard(g, null), str(req, "id", "").trim(), made -> {
+            JsonObject done = new JsonObject();
+            done.addProperty("id", made.id());
+            ack[0] = committed(done);
+        });
+        return new Made(g, n -> {
+            if (n.permissions().readStatus(n.user(), r) != ReadStatus.OK) {
+                return hidden(r);
+            }
+            JsonObject out = new JsonObject();
+            out.addProperty("id", r.id());
+            out.add("chart", summary(r, ChartService.access(n.permissions(), n.user(), r)));
+            return out;
+        }, ack[0]);
+    }
+
+    /**
+     * The charts deleted in the last {@link ChartUsage#RESTORE_DAYS} days ({@code charts.deleted}): a
+     * user's own, or every one for an admin, the last deleted first, each with its id, title, owner, tags,
+     * when it was deleted and by whom, and whether the user may restore it ({@code canRestore}); with
+     * {@code restoreDays}. Put together under the grant when it is sent.
+     */
+    Read deleted() throws Exception {
+        Grant g = authority.now();
+        List<ChartService.Deleted> rows = g.charts().recentlyDeleted(new ChartService.Rights(g.user(), g.permissions()));
+        Grant n = again(g);
+        JsonArray items = new JsonArray();
+        for (ChartService.Deleted d : rows) {
+            ChartRecord r = d.chart();
+            if (!n.permissions().canSeeDeleted(n.user(), r)) {
+                continue;
+            }
+            JsonObject o = new JsonObject();
+            o.addProperty("id", r.id());
+            o.addProperty("title", r.title());
+            o.add("tags", Json.array(r.tags()));
+            o.addProperty("owner", r.ownerName());
+            o.addProperty("mine", n.user().owns(r.ownerSource(), r.ownerUser()));
+            o.addProperty("deletedAt", r.deletedAt());
+            o.addProperty("deletedBy", r.updatedBy());
+            o.addProperty("canRestore", n.permissions().canRestore(n.user(), r));
+            items.add(o);
+        }
+        JsonObject out = new JsonObject();
+        out.add("items", items);
+        out.addProperty("restoreDays", ChartUsage.RESTORE_DAYS);
+        return new Read(g, n, out);
     }
 
     /**

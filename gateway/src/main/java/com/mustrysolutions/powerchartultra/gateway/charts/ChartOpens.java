@@ -1,12 +1,5 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
-import java.io.IOException;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -19,8 +12,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
@@ -32,12 +23,13 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * The table of chart opens of one chart table ({@code <prefix>chart_view}, {@link StoreSchema#VIEW_COLUMNS}):
  * an open counted, the old ones pruned, the counts of a list and of one chart, and the charts nobody
  * opens. It reads and writes through the store's side table ({@link ChartStore.SideTable}): saved
- * charts work without it. Its index by chart and day is made with the table, while it is new and empty
- * ({@link #made}); a table that exists without it gets it on the thread that counts opens
- * ({@link #ensureIndex}), never on SQLite. Its marker of when it started counting
+ * charts work without it. Its indexes (by chart and day, and by day for the prune) are made with the
+ * table, while it is new and empty ({@link #made}); a table that exists without them gets them on the
+ * thread that counts opens ({@link #ensureIndex}), never on SQLite. Its marker of when it started counting
  * ({@link #COUNTING_SINCE}) is written there or read inside a guarded read, never with any other DDL, and
- * its markers of the opens lost ({@link #LOST_FIRST}, {@link #LOST_LAST}) by the next count that goes
- * through. Reached only through {@link ChartService} and {@link ChartViews}.
+ * its markers of the opens lost ({@link #LOST_FIRST}, {@link #LOST_LAST}) by a count that goes through
+ * with lost opens to keep. SQL only: what is waiting to be counted or was lost is {@link OpenLedger}'s,
+ * which {@link ChartViews} holds. Reached only through {@link ChartService} and {@link ChartViews}.
  */
 final class ChartOpens {
 
@@ -56,59 +48,29 @@ final class ChartOpens {
     static final String LOST_FIRST = "opens-lost-first";
     static final String LOST_LAST = "opens-lost-last";
 
-    /** How long a failed index waits before the counting thread tries it again. */
     /** How long the markers read are kept before a list reads them again. */
     static final long MARKERS_MAX_AGE_MS = 60_000;
+    /** How long a failed index waits before the counting thread tries it again. */
     static final long INDEX_RETRY_MS = 60 * 60_000;
     /** Longest the index statement may run (s), and how long it may wait for its lock on PostgreSQL. */
     static final int INDEX_TIMEOUT_S = 10;
     static final String INDEX_LOCK_TIMEOUT = "2s";
+    /** Longest the daily prune may run (s): with its index it removes a day's rows, never the whole table. */
+    static final int PRUNE_TIMEOUT_S = 10;
 
-    /** Most chart tables whose lost opens are remembered; past it all are forgotten. */
-    static final int MAX_LOST_TABLES = 1_000;
-
-    /**
-     * Opens that could not be counted, by chart table ({@link #usageTable}): the first and the latest
-     * of them since the gateway started. Kept over the configurations made again on the table.
-     */
-    private static final Map<String, Lost> LOST = new ConcurrentHashMap<>();
-    /** What each chart table's markers of lost opens hold, as last read or written. */
-    private static final Map<String, Lost> STORED = new ConcurrentHashMap<>();
-    /** The counts waiting for the counting thread, by chart table ({@link #queued}). */
-    private static final Map<String, Waiting> WAITING = new ConcurrentHashMap<>();
-
-    /** The first and the latest open lost in a chart table (epoch ms). */
+    /** The first and the latest of the opens lost in a chart table (epoch ms). */
     record Lost(long first, long last) {
         Lost and(long at) {
             return new Lost(Math.min(first, at), Math.max(last, at));
         }
 
         Lost with(Lost o) {
-            return new Lost(Math.min(first, o.first), Math.max(last, o.last));
-        }
-    }
-
-    /** The counts of one chart table waiting for the counting thread: by chart, and the times of their opens. */
-    private static final class Waiting {
-        private final Map<String, Integer> charts = new HashMap<>();
-        private final TreeMap<Long, Integer> times = new TreeMap<>();
-
-        synchronized void add(String chartId, long at) {
-            charts.merge(chartId, 1, Integer::sum);
-            times.merge(at, 1, Integer::sum);
+            return o == null ? this : new Lost(Math.min(first, o.first), Math.max(last, o.last));
         }
 
-        synchronized void remove(String chartId, long at) {
-            charts.computeIfPresent(chartId, (k, n) -> n > 1 ? n - 1 : null);
-            times.computeIfPresent(at, (k, n) -> n > 1 ? n - 1 : null);
-        }
-
-        synchronized boolean has(String chartId) {
-            return charts.containsKey(chartId);
-        }
-
-        synchronized long earliest(long otherwise) {
-            return times.isEmpty() ? otherwise : Math.min(otherwise, times.firstKey());
+        /** Whether this holds every open {@code o} holds. */
+        boolean covers(Lost o) {
+            return o != null && first <= o.first && last >= o.last;
         }
     }
 
@@ -123,6 +85,8 @@ final class ChartOpens {
     private volatile long countingSince;
     /** When the markers were last read (the clock's ms), so that a list reads them again after a while. */
     private volatile long markersReadAt;
+    /** What the markers of the opens lost hold, as last read or written (null: none). */
+    private volatile Lost marked;
     /** Whether the index is there; when it was last tried; whether its failure was logged. */
     private volatile boolean indexed;
     private volatile long indexTriedAt;
@@ -140,8 +104,9 @@ final class ChartOpens {
     }
 
     /**
-     * What {@link ChartViews} keeps this table's last prune under, and its lost opens: the configuration
-     * that owns it (its key, else its name) and the table, the same for a configuration made again.
+     * What {@link ChartViews} keeps this table's last prune, its lost opens and its counts waiting under:
+     * the configuration that owns it (its key, else its name) and the table, the same for a configuration
+     * made again.
      */
     String usageTable() {
         return usageTable;
@@ -152,10 +117,11 @@ final class ChartOpens {
     /**
      * Counts one open of a chart by a viewer ({@link ChartViews#viewerOf}) at {@code at}: its row for
      * that UTC day and viewer gets one more, or is made with one. The marker is written first when the
-     * table has none, the opens lost so far written to their markers once it went through
-     * ({@link #keepLost}), and the index tried when it is due. Throws when the open could not be counted.
+     * table has none, the opens lost {@code keep} (null: none) written to their markers once it went
+     * through ({@link #keepLost}), and the indexes tried when they are due. Throws when the open could not
+     * be counted.
      */
-    void countOpen(String chartId, String viewer, long at) throws Exception {
+    void countOpen(String chartId, String viewer, long at, Lost keep) throws Exception {
         long day = ChartUsage.dayOf(at);
         String id = ChartStore.key(chartId, Long.toString(day), viewer);
         try (Connection c = views.open(true)) {
@@ -166,7 +132,9 @@ final class ChartOpens {
             if (!addOpen(c, id, at)) {
                 insertOpen(c, id, chartId, day, viewer, at);
             }
-            keepLost(c);
+            if (keep != null && (marked == null || !marked.covers(keep))) {
+                keepLost(c, keep);
+            }
         }
         ensureIndex();
     }
@@ -202,60 +170,37 @@ final class ChartOpens {
         }
     }
 
-    /** Removes the counted opens of the days before {@code firstDay}, never the marker; how many rows went. */
+    /**
+     * Removes the counted opens of the days before {@code firstDay}, never a marker; how many rows went.
+     * Found by the index by day ({@link #dayIndex}), and given up after {@link #PRUNE_TIMEOUT_S}.
+     */
     int pruneOpens(long firstDay) throws Exception {
         try (Connection c = views.open(true);
                 PreparedStatement ps = ChartStore.prepare(c, "DELETE FROM " + viewTable
-                    + " WHERE view_day < ? AND chart_id IS NOT NULL")) {
+                    + " WHERE view_day < ? AND chart_id IS NOT NULL", PRUNE_TIMEOUT_S)) {
             ps.setLong(1, firstDay);
             return ps.executeUpdate();
         }
     }
 
     /**
-     * An open at {@code at} that could not be counted (its count dropped or failed): remembered for this
-     * table, and written to its markers by the next count that goes through.
+     * What the markers of the opens lost hold, as last read ({@link #countingSince}) or written by a count
+     * (null: none, or not read yet).
      */
-    void lost(long at) {
-        if (LOST.size() > MAX_LOST_TABLES) {
-            LOST.clear();
-            STORED.clear();
-        }
-        LOST.merge(usageTable, new Lost(at, at), (a, b) -> a.and(at));
+    Lost marked() {
+        return marked;
     }
 
     /**
-     * Since when opens after {@code since} may be missing from this table (epoch ms): the later of
-     * {@code since} and the first open lost, when one was lost at or after {@code since}; else 0. Of the
-     * opens lost on this gateway since it started, those its markers keep ({@link #countingSince} reads
-     * them) and those the file of lost opens kept over a restart ({@link #loadLost}).
-     */
-    long lostSince(long since) {
-        Lost l = LOST.get(usageTable);
-        return l == null || l.last() < since ? 0 : Math.max(since, l.first());
-    }
-
-    /** Forgets every lost open and every count waiting (tests). */
-    static void forgetLost() {
-        LOST.clear();
-        STORED.clear();
-        WAITING.clear();
-    }
-
-    /**
-     * The opens lost not yet in this table's markers written there, on the connection a count just went
+     * The opens lost {@code keep} written to this table's markers, on the connection a count just went
      * through on: each marker keeps the first or the latest of what it held and what is lost. A failure
      * leaves them for the next count, logged at debug (the open itself was counted).
      */
-    private void keepLost(Connection c) {
-        Lost l = LOST.get(usageTable);
-        if (l == null || l.equals(STORED.get(usageTable))) {
-            return;
-        }
+    private void keepLost(Connection c, Lost keep) {
         try {
-            mark(c, LOST_FIRST, l.first(), true);
-            mark(c, LOST_LAST, l.last(), false);
-            STORED.put(usageTable, l);
+            mark(c, LOST_FIRST, keep.first(), true);
+            mark(c, LOST_LAST, keep.last(), false);
+            marked = keep.with(marked);
         } catch (SQLException e) {
             log.debugf("The opens lost in %s were not written to it: %s", viewTable, e.toString());
         }
@@ -295,95 +240,19 @@ final class ChartOpens {
     }
 
     /**
-     * The opens lost over every chart table written to {@code file} (one line per table: the first and
-     * the latest, then the table), for the next start ({@link #loadLost}): at shutdown, and when a count
-     * could not be written to its table. Best effort: a file that cannot be written is logged at debug.
+     * Whether {@code chartId} was opened at or after {@code since} (epoch ms) by anyone but
+     * {@code exceptViewer} (null: by anyone), as its counts say: one statement, {@code step} run before it.
+     * (The counts still waiting are {@link OpenLedger}'s.)
      */
-    static void saveLost(Path file) {
-        if (file == null) {
-            return;
-        }
-        StringBuilder text = new StringBuilder();
-        LOST.forEach((t, l) -> text.append(l.first()).append(' ').append(l.last()).append(' ')
-            .append(URLEncoder.encode(t, StandardCharsets.UTF_8)).append('\n'));
-        try {
-            Files.createDirectories(file.getParent());
-            Path made = file.resolveSibling(file.getFileName() + ".new");
-            Files.writeString(made, text, StandardCharsets.UTF_8);
-            Files.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException | RuntimeException e) {
-            log.debugf("The opens lost were not kept in %s: %s", file, e.toString());
-        }
-    }
-
-    /**
-     * The opens lost that {@code file} kept ({@link #saveLost}) taken back at start: remembered as lost,
-     * so the clean-up says so and the next count of each table writes them to its markers. A line that
-     * cannot be read is skipped; a file that cannot be read is logged at debug.
-     */
-    static void loadLost(Path file) {
-        if (file == null || !Files.exists(file)) {
-            return;
-        }
-        try {
-            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-                String[] parts = line.split(" ", 3);
-                if (parts.length < 3) {
-                    continue;
-                }
-                try {
-                    Lost l = new Lost(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
-                    if (l.first() > 0 && l.last() >= l.first() && LOST.size() <= MAX_LOST_TABLES) {
-                        LOST.merge(URLDecoder.decode(parts[2], StandardCharsets.UTF_8), l, Lost::with);
-                    }
-                } catch (IllegalArgumentException e) {
-                    // (A line that is not ours.)
-                }
-            }
-        } catch (IOException | RuntimeException e) {
-            log.debugf("The opens lost could not be read from %s: %s", file, e.toString());
-        }
-    }
-
-    // ----- counts waiting -----
-
-    /** A count of an open of {@code chartId} at {@code at} handed to the counting thread. */
-    void queued(String chartId, long at) {
-        WAITING.computeIfAbsent(usageTable, k -> new Waiting()).add(chartId, at);
-    }
-
-    /** That count made, failed or dropped. */
-    void dequeued(String chartId, long at) {
-        Waiting w = WAITING.get(usageTable);
-        if (w != null) {
-            w.remove(chartId, at);
-        }
-    }
-
-    /**
-     * The time a clean-up read at {@code now} answers for ({@code listedAt}): {@code now}, or the open of
-     * the earliest count still waiting when that is earlier, so an open counted after the read, whenever
-     * it was, is at or after it ({@link #openedSince}).
-     */
-    long listedAt(long now) {
-        Waiting w = WAITING.get(usageTable);
-        return w == null ? now : w.earliest(now);
-    }
-
-    /**
-     * Whether {@code chartId} was opened at or after {@code since} (epoch ms): a count of it still waits,
-     * or its latest open counted is that late. One statement.
-     */
-    boolean openedSince(String chartId, long since, ChartStore.Check step) throws Exception {
-        Waiting w = WAITING.get(usageTable);
-        if (w != null && w.has(chartId)) {
-            return true;
-        }
+    boolean openedSince(String chartId, long since, String exceptViewer, ChartStore.Check step) throws Exception {
         try (Connection c = views.open(false)) {
             step.run();
             try (PreparedStatement ps = ChartStore.prepare(c, "SELECT MAX(last_at) FROM " + viewTable
-                    + " WHERE chart_id = ?")) {
+                    + " WHERE chart_id = ?" + (exceptViewer == null ? "" : " AND viewer <> ?"))) {
                 ps.setString(1, chartId);
+                if (exceptViewer != null) {
+                    ps.setString(2, exceptViewer);
+                }
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
                         long last = rs.getLong(1);
@@ -400,16 +269,27 @@ final class ChartOpens {
         return (TablePrefix.require(prefix) + "view_day").toLowerCase(Locale.ROOT);
     }
 
+    /** The name of the index of the opens table by day, which the daily prune finds its rows by. */
+    static String dayIndex(String prefix) {
+        return (TablePrefix.require(prefix) + "view_days").toLowerCase(Locale.ROOT);
+    }
+
+    /** Both indexes of the table on {@code c}, each made unless it is there ({@link #ensureIndex}). */
+    private void ensureIndexes(Connection c, boolean upper) throws SQLException {
+        String t = StoreSchema.cased(viewTable, upper);
+        ensureIndex(c, t, StoreSchema.cased(viewIndex(prefix), upper), "chart_id, view_day");
+        ensureIndex(c, t, StoreSchema.cased(dayIndex(prefix), upper), "view_day");
+    }
+
     /**
      * The table was just made (it did not exist before the store's tables were checked), new and empty:
-     * its index by chart and day made now, in the same setup, so no later statement builds it over rows
-     * ({@link #ensureIndex} only for a table that exists without it). A failure is logged once and left to
-     * that later try.
+     * its indexes made now, in the same setup, so no later statement builds them over rows
+     * ({@link #ensureIndex} only for a table that exists without them). A failure is logged once and left
+     * to that later try.
      */
     void made(Connection c, boolean upper) {
         try {
-            ensureIndex(c, StoreSchema.cased(viewTable, upper), StoreSchema.cased(viewIndex(prefix), upper),
-                "chart_id, view_day");
+            ensureIndexes(c, upper);
             indexed = true;
         } catch (Exception | AbstractMethodError e) {
             indexProblem(e);
@@ -417,13 +297,13 @@ final class ChartOpens {
     }
 
     /**
-     * The index by chart and day of a table that exists without it (made before the index was made with
-     * the table), looked for once on the counting thread on a connection of its own; made there unless the
-     * database is SQLite, where building it holds the whole database and so every chart write: there it
-     * is only said, once, that it is missing. Its statement is given up after {@link #INDEX_TIMEOUT_S} and
-     * on PostgreSQL its lock after {@link #INDEX_LOCK_TIMEOUT}, so no chart operation waits on it. One that
-     * cannot be made is logged once and tried again after {@link #INDEX_RETRY_MS}: the counts work without
-     * it, only slower.
+     * The indexes of a table that exists without them (made before they were made with the table),
+     * looked for once on the counting thread on a connection of its own; made there unless the database is
+     * SQLite, where building one holds the whole database and so every chart write: there it is only said,
+     * once, that they are missing. Each statement is given up after {@link #INDEX_TIMEOUT_S} and on
+     * PostgreSQL its lock after {@link #INDEX_LOCK_TIMEOUT}: while it builds, the counts of opens (never a
+     * chart) wait for it, {@link #INDEX_TIMEOUT_S} at most. One that cannot be made is logged once and
+     * tried again after {@link #INDEX_RETRY_MS}: the counts work without it, only slower.
      */
     void ensureIndex() {
         long now = clock.getAsLong();
@@ -435,17 +315,18 @@ final class ChartOpens {
         try (Connection c = views.open(false)) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             String t = StoreSchema.cased(viewTable, upper);
-            String index = StoreSchema.cased(viewIndex(prefix), upper);
             if (isSqlite(c)) {
                 indexed = true;
-                if (!hasIndex(c, t, index)) {
-                    log.infof("The table %s has no index %s (it was made before the index was made with it), so usage "
-                        + "counts read more of it. On SQLite it is not added to a table in use: drop the table to have "
-                        + "it made again with the index, which forgets its opens.", viewTable, viewIndex(prefix));
+                if (!hasIndex(c, t, StoreSchema.cased(viewIndex(prefix), upper))
+                        || !hasIndex(c, t, StoreSchema.cased(dayIndex(prefix), upper))) {
+                    log.infof("The table %s lacks its index %s or %s (it was made before they were made with it), so "
+                        + "usage counts and the daily prune read more of it. On SQLite they are not added to a table "
+                        + "in use: drop the table to have it made again with them, which forgets its opens.", viewTable,
+                        viewIndex(prefix), dayIndex(prefix));
                 }
                 return;
             }
-            ensureIndex(c, t, index, "chart_id, view_day");
+            ensureIndexes(c, upper);
             indexed = true;
         } catch (Exception | AbstractMethodError e) {
             indexProblem(e);
@@ -455,8 +336,8 @@ final class ChartOpens {
     private void indexProblem(Throwable e) {
         if (!indexProblemLogged) {
             indexProblemLogged = true;
-            log.warnf("The index %s of the table %s could not be made, so usage counts read more of it: %s",
-                viewIndex(prefix), viewTable, e.toString());
+            log.warnf("The indexes %s and %s of the table %s could not be made, so usage counts read more of it: %s",
+                viewIndex(prefix), dayIndex(prefix), viewTable, e.toString());
         }
     }
 
@@ -602,7 +483,7 @@ final class ChartOpens {
 
     /**
      * The table's markers in one statement: when it started counting (null: no marker), and the opens
-     * lost that its markers keep, taken into those remembered ({@link #lostSince}).
+     * lost that its markers keep ({@link #marked}).
      */
     private Long readMarkers(Connection c, int timeoutS) throws SQLException {
         Long since = null;
@@ -630,11 +511,7 @@ final class ChartOpens {
                 }
             }
         }
-        if (first > 0 && last >= first) {
-            Lost stored = new Lost(first, last);
-            STORED.put(usageTable, stored);
-            LOST.merge(usageTable, stored, Lost::with);
-        }
+        marked = first > 0 && last >= first ? new Lost(first, last) : null;
         return since;
     }
 
@@ -700,36 +577,47 @@ final class ChartOpens {
     }
 
     /**
-     * A chart's opens per week from {@code firstWeek} on (each week's opens and distinct viewers),
-     * and over those weeks together, with when it was last opened (any day kept): one statement, so the
-     * weeks and their total are of the same rows.
+     * A chart's opens per week from {@code firstWeek} on (each week's opens and distinct viewers), over
+     * those weeks together, and when it was last opened (any day kept), all worked out from the rows of
+     * one statement, so the weeks and their total are of the same rows whatever the isolation: its rows by
+     * week and viewer from {@code firstWeek} on, and the weeks before as one row (week -1) for the latest
+     * open alone.
      */
     ChartUsage.Report weeklyOpens(String chartId, long firstWeek, long now) throws Exception {
-        Map<Long, ChartUsage.Counts> byWeek = new HashMap<>();
-        ChartUsage.Counts total = ChartUsage.Counts.NONE;
-        // (The total under a week no week has, -1, beside the weeks.)
-        String sql = "SELECT view_week, SUM(opens), COUNT(DISTINCT viewer), MAX(last_at) FROM " + viewTable
-            + " WHERE chart_id = ? AND view_week >= ? GROUP BY view_week UNION ALL SELECT -1, SUM(CASE WHEN view_week >= ? "
-            + "THEN opens ELSE 0 END), COUNT(DISTINCT CASE WHEN view_week >= ? THEN viewer END), MAX(last_at) FROM "
-            + viewTable + " WHERE chart_id = ?";
+        Map<Long, long[]> byWeek = new HashMap<>();
+        Map<Long, java.util.Set<String>> viewersByWeek = new HashMap<>();
+        java.util.Set<String> viewers = new java.util.HashSet<>();
+        long opens = 0;
+        long last = 0;
+        // (The week a number of ours, written in, so the grouping is the selection itself on every database.)
+        String recent = "CASE WHEN view_week >= " + firstWeek + " THEN ";
+        String sql = "SELECT " + recent + "view_week ELSE -1 END, " + recent + "viewer ELSE NULL END, SUM(opens), "
+            + "MAX(last_at) FROM " + viewTable + " WHERE chart_id = ? GROUP BY " + recent + "view_week ELSE -1 END, "
+            + recent + "viewer ELSE NULL END";
         try (Connection c = views.open(false); PreparedStatement ps = ChartStore.prepare(c, sql)) {
             ps.setString(1, chartId);
-            ps.setLong(2, firstWeek);
-            ps.setLong(3, firstWeek);
-            ps.setLong(4, firstWeek);
-            ps.setString(5, chartId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     long week = rs.getLong(1);
-                    if (week == -1) {
-                        total = new ChartUsage.Counts(rs.getLong(2), rs.getLong(3), rs.getLong(4));
-                    } else {
-                        byWeek.put(week, new ChartUsage.Counts(rs.getLong(2), rs.getLong(3), 0));
+                    String viewer = rs.getString(2);
+                    long n = rs.getLong(3);
+                    last = Math.max(last, rs.getLong(4));
+                    if (week < 0) {
+                        continue;
+                    }
+                    byWeek.computeIfAbsent(week, k -> new long[1])[0] += n;
+                    opens += n;
+                    if (viewer != null) {
+                        viewersByWeek.computeIfAbsent(week, k -> new java.util.HashSet<>()).add(viewer);
+                        viewers.add(viewer);
                     }
                 }
             }
         }
-        return new ChartUsage.Report(ChartUsage.weeks(byWeek, now), total);
+        Map<Long, ChartUsage.Counts> weeks = new HashMap<>();
+        byWeek.forEach((w, n) -> weeks.put(w, new ChartUsage.Counts(n[0],
+            viewersByWeek.getOrDefault(w, java.util.Set.of()).size(), 0)));
+        return new ChartUsage.Report(ChartUsage.weeks(weeks, now), new ChartUsage.Counts(opens, viewers.size(), last));
     }
 
     /** A chart nobody opened lately ({@link #unused}), with when it was last opened (0: not in the days kept). */

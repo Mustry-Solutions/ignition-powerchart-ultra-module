@@ -1,0 +1,193 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.io.IOException;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+
+/**
+ * What the gateway knows of the opens of each chart table beyond its rows ({@link ChartOpens}): the
+ * opens that could not be counted (lost) and the counts still waiting for the counting thread, by chart
+ * table ({@link ChartOpens#usageTable}). Held by {@link ChartViews}, one for the gateway. The opens lost
+ * are kept over a restart in a file of the gateway's own ({@link #save}, {@link #load}), and those older
+ * than any clean-up asks about are forgotten ({@link #KEEP_MS}).
+ */
+final class OpenLedger {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
+
+    /** Most chart tables whose lost opens are remembered; past it all are forgotten. */
+    static final int MAX_TABLES = 1_000;
+    /**
+     * How long an open lost is remembered after it: no clean-up asks about opens older than
+     * {@link ChartUsage#UNUSED_DAYS} days, and the table's markers keep it longer.
+     */
+    static final long KEEP_MS = (ChartUsage.UNUSED_DAYS + 1) * ChartUsage.DAY_MS;
+
+    private final Map<String, ChartOpens.Lost> lost = new ConcurrentHashMap<>();
+    private final Map<String, Waiting> waiting = new ConcurrentHashMap<>();
+    /** Where the opens lost are kept over a restart (null: nowhere). */
+    private final Path file;
+
+    /** With the opens lost kept in {@code file} (null: nowhere), those it kept taken back now. */
+    OpenLedger(Path file) {
+        this.file = file;
+        load();
+    }
+
+    /** The counts of one chart table waiting for the counting thread: by chart and viewer, and their times. */
+    private static final class Waiting {
+        private final Map<String, Map<String, Integer>> charts = new HashMap<>();
+        private final TreeMap<Long, Integer> times = new TreeMap<>();
+
+        synchronized void add(String chartId, String viewer, long at) {
+            charts.computeIfAbsent(chartId, k -> new HashMap<>()).merge(viewer, 1, Integer::sum);
+            times.merge(at, 1, Integer::sum);
+        }
+
+        synchronized void remove(String chartId, String viewer, long at) {
+            Map<String, Integer> v = charts.get(chartId);
+            if (v != null) {
+                v.computeIfPresent(viewer, (k, n) -> n > 1 ? n - 1 : null);
+                if (v.isEmpty()) {
+                    charts.remove(chartId);
+                }
+            }
+            times.computeIfPresent(at, (k, n) -> n > 1 ? n - 1 : null);
+        }
+
+        synchronized boolean has(String chartId, String exceptViewer) {
+            Map<String, Integer> v = charts.get(chartId);
+            return v != null && v.keySet().stream().anyMatch(viewer -> !viewer.equals(exceptViewer));
+        }
+
+        synchronized long earliest(long otherwise) {
+            return times.isEmpty() ? otherwise : Math.min(otherwise, times.firstKey());
+        }
+    }
+
+    // ----- lost -----
+
+    /** An open of {@code table} at {@code at} that could not be counted, at {@code now}. */
+    void lost(String table, long at, long now) {
+        forgetOld(now);
+        if (lost.size() >= MAX_TABLES && !lost.containsKey(table)) {
+            lost.clear();
+        }
+        lost.merge(table, new ChartOpens.Lost(at, at), (a, b) -> a.and(at));
+    }
+
+    /** The opens lost in {@code table} that its next count writes to its markers (null: none). */
+    ChartOpens.Lost toKeep(String table) {
+        return lost.get(table);
+    }
+
+    /**
+     * Since when opens of {@code table} after {@code since} may be missing (epoch ms): the later of
+     * {@code since} and the first open lost, when one was lost at or after {@code since}; else 0. Of the
+     * opens lost remembered here and those its markers hold ({@code marked}, as last read).
+     */
+    long lostSince(String table, ChartOpens.Lost marked, long since) {
+        ChartOpens.Lost l = lost.get(table);
+        l = l == null ? marked : l.with(marked);
+        return l == null || l.last() < since ? 0 : Math.max(since, l.first());
+    }
+
+    /** Forgets the opens lost longer than {@link #KEEP_MS} before {@code now}. */
+    void forgetOld(long now) {
+        lost.entrySet().removeIf(e -> e.getValue().last() < now - KEEP_MS);
+    }
+
+    /**
+     * The opens lost written to the file (one line per table: the first and the latest, then the table),
+     * for the next start: at shutdown, and when a count could not be written to its table. Best effort: a
+     * file that cannot be written is logged at debug.
+     */
+    void save() {
+        if (file == null) {
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        lost.forEach((t, l) -> text.append(l.first()).append(' ').append(l.last()).append(' ')
+            .append(URLEncoder.encode(t, StandardCharsets.UTF_8)).append('\n'));
+        try {
+            Files.createDirectories(file.getParent());
+            Path made = file.resolveSibling(file.getFileName() + ".new");
+            Files.writeString(made, text, StandardCharsets.UTF_8);
+            Files.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            log.debugf("The opens lost were not kept in %s: %s", file, e.toString());
+        }
+    }
+
+    /**
+     * The opens lost that the file kept taken back: remembered as lost, so the clean-up says so and the
+     * next count of each table writes them to its markers. A line that cannot be read is skipped; a file
+     * that cannot be read is logged at debug.
+     */
+    private void load() {
+        if (file == null || !Files.exists(file)) {
+            return;
+        }
+        try {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                String[] parts = line.split(" ", 3);
+                if (parts.length < 3) {
+                    continue;
+                }
+                try {
+                    ChartOpens.Lost l = new ChartOpens.Lost(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
+                    if (l.first() > 0 && l.last() >= l.first() && lost.size() < MAX_TABLES) {
+                        lost.merge(URLDecoder.decode(parts[2], StandardCharsets.UTF_8), l, ChartOpens.Lost::with);
+                    }
+                } catch (IllegalArgumentException e) {
+                    // (A line that is not ours.)
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            log.debugf("The opens lost could not be read from %s: %s", file, e.toString());
+        }
+    }
+
+    // ----- counts waiting -----
+
+    /** A count of an open of {@code chartId} by {@code viewer} at {@code at} handed to the counting thread. */
+    void queued(String table, String chartId, String viewer, long at) {
+        waiting.computeIfAbsent(table, k -> new Waiting()).add(chartId, viewer, at);
+    }
+
+    /** That count made, failed or dropped. */
+    void dequeued(String table, String chartId, String viewer, long at) {
+        Waiting w = waiting.get(table);
+        if (w != null) {
+            w.remove(chartId, viewer, at);
+        }
+    }
+
+    /**
+     * The time a clean-up of {@code table} read at {@code now} answers for: {@code now}, or the open of the
+     * earliest count still waiting when that is earlier, so an open counted after the read, whenever it
+     * was, is at or after it.
+     */
+    long listedAt(String table, long now) {
+        Waiting w = waiting.get(table);
+        return w == null ? now : w.earliest(now);
+    }
+
+    /** Whether a count of an open of {@code chartId} by anyone but {@code exceptViewer} still waits. */
+    boolean waiting(String table, String chartId, String exceptViewer) {
+        Waiting w = waiting.get(table);
+        return w != null && w.has(chartId, exceptViewer);
+    }
+}

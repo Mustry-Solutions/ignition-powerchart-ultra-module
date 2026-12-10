@@ -98,6 +98,23 @@ public final class ChartPermissions {
         return isAdmin(user) || (user.owns(chart.ownerSource(), chart.ownerUser()) && canSave(user));
     }
 
+    /**
+     * Whether the user may see a deleted chart among the recently deleted: its owner, or an admin.
+     */
+    public boolean canSeeDeleted(ChartUser user, ChartRecord chart) {
+        return chart.deleted() && user.authenticated()
+            && (isAdmin(user) || user.owns(chart.ownerSource(), chart.ownerUser()));
+    }
+
+    /**
+     * Whether the user may restore a deleted chart: an admin (also one whose owner may no longer save),
+     * or its owner while they may save.
+     */
+    public boolean canRestore(ChartUser user, ChartRecord chart) {
+        return chart.deleted() && user.authenticated()
+            && (isAdmin(user) || (user.owns(chart.ownerSource(), chart.ownerUser()) && canSave(user)));
+    }
+
     /** Whether the user may set this visibility on a chart they can edit. */
     public boolean canSetVisibility(ChartUser user, Visibility visibility) {
         return visibility == Visibility.PRIVATE ? canSave(user) : canShare(user);
