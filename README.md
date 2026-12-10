@@ -513,13 +513,15 @@ days after the last one, and past 1,000 tables only once the table's rows hold t
 back every line the file holds. That is the limit of what a restart keeps: opens lost while the file
 could not be written (a full disk, a folder the gateway's user may not write) and not yet in their
 table's rows are forgotten by a restart then. Such a failure is logged at warn once, until the file is
-written again, and said in the status of every configuration that saves charts; meanwhile every
+written again, and said in the status of every configuration that saves charts, beside any other
+fault it has; meanwhile every
 clean-up delete on that gateway asks to be confirmed, whichever table lost them and whatever time its
 list was read for, and every clean-up list says opens were lost. The same holds in the moment before
 an open lost is in the file (it is written within a second) unless its table's rows hold it. A file
 there at the start that cannot be read whole (a line not in the form the gateway writes, or a file
-that cannot be read at all) is logged at warn with its path and why, said in the status of every
-configuration that saves charts, and, since when opens were lost is then unknown, every clean-up
+that cannot be read at all: any failure but its absence, one the gateway's user may not read or in a
+folder it may not enter too) is logged at warn with its path and why, said in the status of every
+configuration that saves charts (beside any other fault it has), and, since when opens were lost is then unknown, every clean-up
 delete asks to be confirmed until the file is written again (the next open lost writes it) or 91 days
 after the start. Opens are counted on four threads of the module's own, one count of a
 database at a time (a database as its connection's URL, brought to one form (the scheme, the hosts in
@@ -534,7 +536,9 @@ never changed. A connection renamed, made again, set to another
 address of the same database or with its options changed reaches the same table and so the same id,
 and a configuration that takes the table over keeps the warning and the confirmation; another
 database, or another table of the same name, has another id. A table wiped or made again gets a new
-one. Nothing derived from a connection's URL is kept for it, so no password reaches the file or the
+one. An open waiting to be counted keeps the id of the table it was for: when the connection reaches
+another table by the time it is written (set to another database meanwhile), it is written nowhere and
+remembered as lost for the table it was for. Nothing derived from a connection's URL is kept for it, so no password reaches the file or the
 log. Until the gateway has read the id (on the table's first open counted or list read), it keeps them
 by the connection's name and table, and once it has, under both: that errs on the side of a warning.
 Opens lost under a connection's name that was never carried to a table's id count for the clean-up
@@ -760,18 +764,25 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   role is gone, whatever a list says of its counts; a change of the configuration taken in place, or
   the side panel closed, puts it away too. A chart deleted from it, from whichever list, or with the
   chart menu's **Delete** while the clean-up list shown lists it,
-  carries the time the clean-up list was read for and its confirmation. When the gateway
+  carries the time the clean-up list was read for, its cut-off, since when it said opens were lost and
+  its confirmation. When the gateway
   lost opens since that day (see above; also before a restart), a warning above the list says since
   when, and a delete from it asks to be confirmed once more: a chart listed may have been opened.
   Opening a chart, also as the admin, takes it off the list when the list is read again. The checks
   at a delete from the list are best effort, with **Recently deleted** as the way back: a delete is
   refused when someone else opened the chart after the list was read (counted, or waiting to be
   counted: "This chart was opened since the list was read"; the admin's own opens, to look at it
-  first, do not count), and when opens since the list was read were lost it asks to be confirmed
-  once more. It is refused too when the opens the list was built from are gone ("Opens are counted
+  first, do not count), and while the gateway knows of opens lost since the list's cut-off that the
+  list did not warn of (lost before the time its warning named, or with no warning shown: a loss another
+  gateway wrote to the table after the list was read too), whenever they were lost, it reads the
+  clean-up list again and asks to be confirmed about what that list says now; a chart no longer in it
+  is not deleted. That confirmation guards the clean-up only, not who may delete: a delete from the
+  list without the clean-up shown carries none, and the admin role alone decides. It is refused too when the opens the list was built from are gone ("Opens are counted
   afresh since the list was read": the opens table was wiped or made again since, so it counts from
   later than the list allowed); the list is then read again. The gateway refuses the list too while opens have been
-  counted for less than 30 days, and says from when it can be read.
+  counted for less than 30 days, and says from when it can be read. The clean-up list is read on the
+  threads of the lists' counts, one read of a chart database at a time, within 30 s; past it the chart
+  says the chart database did not answer in time.
 
 ### Favourites
 
@@ -790,7 +801,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   your roles. It then says why ("Removed chart", "No access") without the
   chart's title, with when it was starred (and, for a removed chart, when it was
   deleted), until you take the star off. **Clear removed (N)** under them takes the
-  stars of deleted charts off at once; a star without access stays, as its chart
+  stars of charts that can no longer be restored (deleted more than 30 days ago)
+  off at once; the star of a chart deleted lately stays, as a restore brings the
+  chart back with every star, and a star without access stays, as its chart
   may be shared with you again. Deleting a chart keeps its row as
   a tombstone, so its stars can say "removed" rather than vanish without a word;
   a chart shared again is back in your favourites as it was. A delete takes no

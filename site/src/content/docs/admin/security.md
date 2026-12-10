@@ -89,9 +89,13 @@ connection's name and the table: never anything taken from a connection's URL, s
 in it never reaches the file or the log. When the file cannot be written, the gateway log (once, at
 warn) and the status of each configuration that saves charts say so, and every clean-up delete asks to
 be confirmed until it is written again: a restart meanwhile forgets the opens lost that their table does
-not hold yet. A file there at the start that cannot be read whole is said the same way, with its path
-and why, and every clean-up delete asks to be confirmed until it is written again or 91 days after the
-start. A chart opened in the Designer is not counted.
+not hold yet. A file there at the start that cannot be read whole (any failure but its absence, a file
+or folder the gateway's user may not read or enter too) is said the same way, with its path and why,
+beside any other fault of the configuration, and every clean-up delete asks to be confirmed until it is
+written again or 91 days after the start. That confirmation guards the clean-up list against deleting
+a chart in use; it is no security boundary: who may delete a chart is decided by the admin role and
+its owner, and a delete from anywhere else carries none of it. A chart opened in the Designer is not
+counted.
 
 ## Chart tables
 

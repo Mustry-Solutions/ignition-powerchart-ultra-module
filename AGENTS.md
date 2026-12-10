@@ -257,7 +257,8 @@ Perspective session.
       a rename in other letters too, `sameAsBuilt`; every later swap of one through `replace`, on the monitor
       `apply` holds), the database checks of the status and Test Connection
       (`Probes`), each kept only for the very configuration it checked while that one still runs,
-      and the status (favourites or an opens table that could not be made fault it, `tablesResult`);
+      and the status (favourites or an opens table that could not be made fault it, `tablesResult`; the
+      opens lost not kept or not read said beside every fault too, `runningStatus`);
       the chart tables of the running configurations by connection name (`usageTables`); what a chart is told of its read policy (`Active.readRevision`) and whether
       it is told the same of two (`Active.sameForCharts`); a configuration kept from saving by a
       table another keeps runs on while its rebuilt copy's tables are checked (`afterCheck`).
@@ -320,6 +321,8 @@ Perspective session.
     - `ChartOpens` (package-private: reached through `ChartService` and `ChartViews` only): the opens
       table of a chart store, SQL only, handed its `SideTable`: an open counted for a
       chart, UTC day and viewer at the time its answer went (`countOpen`, an update, else an insert,
+      none when the markers read first name another table than the one its count was queued for,
+      `queuedFor`, `Moved`, the open then lost for that one,
       each decided by its statement's own result, a failure closing a statement or the connection after
       it only logged, `update`; the marker written first when there is none, never later than the
       open, and moved back to an open counted after a read wrote it later, `notAfter`; the counting
@@ -380,7 +383,8 @@ Perspective session.
       through and kept for the configurations' status, `saveProblem`; `writeFile`: a file beside it moved over it in one step, or, where the
       file system cannot, replaced (said once at warn), the file beside it made afresh readable by the
       gateway's own user alone as the viewer key (`KeyedHash.createOwnerOnly`, said once at warn where it
-      cannot be), removed on a failure; `load`: the file made the gateway's own user's alone first when it
+      cannot be), removed on a failure; `load`: the file read first, its absence no file and any other
+      failure (a file or folder the gateway's user may not read or enter) unreadable, then made the gateway's own user's alone when it
       is not (`KeyedHash.tighten`, said at warn), every line a save wrote, a key of a form before tables
       held their own id (`db` and a URL, `t:` and a hash) dropped, `earlierForm`; a file or a line it
       cannot read logged at warn once with the path and why, `unreadable`, `loadProblem`; `clock` for tests; `saveDueIn`; `FileWriter`, `Mover` for tests; a loss
@@ -443,7 +447,7 @@ Perspective session.
       (`ChartService.usage`), at most `PER_DATABASE` (1) read of
       one database queued or running (`ChartOpens.countingLane`, as the counting turns), a further one
       waiting for its turn on the list's own thread within the time it is given (`submit`: a
-      `TimeoutException` past it), so one slow chart database holds one of these threads at most and two
+      `TimeoutException` past it; the clean-up list's statements too, `ChartService.unused`), so one slow chart database holds one of these threads at most and two
       lists of one database both get their counts; a turn is a semaphore per database counted by its users
       in the map's own compute, dropped with the last (`Turn`).
     - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on
@@ -889,7 +893,8 @@ Perspective session.
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
-  - `favourites.ts`: the words and order of favourites (in the list's order, `favouriteRows`).
+  - `favourites.ts`: the words and order of favourites (in the list's order, `favouriteRows`), and the stars Clear
+    removed takes off (`clearable`: not those of a chart deleted within its restore days).
   - `chartList.ts`: the Charts tab's list: its groups (by person, by the gateway's owner key, headed
     by the owner's newest name; by tag, a chart under each of its tags, the untagged last, in one
     pass; none, `groupCharts`; tags compared as the gateway's `ChartTags.key`, white space squeezed
@@ -1034,7 +1039,9 @@ Perspective session.
     the day's first hour (`dailyDelay`, at random within `DAILY_SPREAD_MS`), the day taken once the gateway
     answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`); no
     open counted in the Designer (`host.countsOpens`: neither `shown` on an open nor a daily one); the stored state of a
-    saved chart read without opening it (`storedState`); a delete answered with its deletion, `Deletion`; a clean-up delete sent `confirmed` once confirmed, `remove`; `reset`
+    saved chart read without opening it (`storedState`); a delete answered with its deletion, `Deletion`; a clean-up delete naming
+    the clean-up list it came from (`CleanUpOrigin`: `listedAt`, `unusedSince`, and with `confirmed` the `opensLostSince` it
+    warned of), `remove`; `reset`
     clears what the list said, its `usageProblem`, `countingSince` and recently deleted too).
   - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
     charts (Save, Save a copy, Rename, Share, Revert, Delete) and a saved chart found gone do on
@@ -1044,8 +1051,9 @@ Perspective session.
     a delete from the Charts list of the row's chart, title and revision as the list showed them,
     the chart on screen at that revision by the toolbar's Delete (`ListedDelete`, `openDeleteListed`,
     `submitDeleteListed`), one from the clean-up list while opens were lost made only once confirmed
-    again (`opensLostSince`, `sure`, sent as `confirmed`; a refusal as `unconfirmed` asks for it,
-    `unconfirmed`), and so the toolbar's Delete of a chart the clean-up list on screen lists
+    again (`opensLostSince`, `sure`, sent as `confirmed` with that `opensLostSince`; a refusal as
+    `unconfirmed` reads the clean-up list again, `SavedCharts.cleanUpAgain`, and asks about what it says
+    now, or closes with why when it no longer lists the chart, `unconfirmed`), and so the toolbar's Delete of a chart the clean-up list on screen lists
     (`openDelete` without a `cleanUp`, `SavedCharts.cleanUpOf`), one answered after a switch of
     configuration only said, either closed and
     refused once the view is read-only (`host.readOnly`); a delete's toast with **Undo** under the
@@ -1055,7 +1063,8 @@ Perspective session.
     other chart asked for or shown (deleted by the toolbar's Delete or from its row at any revision),
     that copy is attached to the restored chart at its new revision, as stored (the copy's saved state
     when the delete was of its revision, else read, `SavedCharts.storedState`), so edits stay and show
-    as Changed (`undo`, `host.askedGeneration`),
+    as Changed (`undo`, `host.askedGeneration`; a restore answered with its acknowledgement alone, not
+    hidden, at the deletion's revision and one, as a restore makes it),
     else it says to open it from the Charts tab; a clean-up row's delete sends its `listedAt` and confirmation from whichever list
     it is deleted (`PowerChartUltra`'s `onDeleteChart`); the
     usage dialog and its read (`UsageView`, `openUsage`, its answer only into the dialog that asked);
@@ -1374,18 +1383,28 @@ Protocol:
   saved meanwhile left out, one whose open waits to be counted, taken before its statement, too);
   `opensLostSince` when opens after `unusedSince` were lost, from when;
   `listedAt`, the time it answers for (the gateway's now, or the open of the earliest count still
-  waiting), which a `charts.delete` from it names, with `confirmed: true` once the user confirmed it
-  knowing opens were lost. Best effort, with `charts.restore` as the way back, not a promise that no
+  waiting), which a `charts.delete` from it names (`{id, revision, listedAt, unusedSince,
+  confirmed?, opensLostSince?}`: the list's cut-off, and with `confirmed: true` the `opensLostSince` it
+  warned of, once the user confirmed it knowing opens were lost). The list's statements (the counting
+  start read fresh and the charts nobody opens) run on the `UsageThreads` in their database's turn
+  (`ChartList.CLEAN_UP_BUDGET_MS`, 30 s; past it, or a queue full, `timeout` with
+  `ChartList.CLEAN_UP_BUSY`), the request's deadline and grant asked before the connection is taken.
+  Best effort, with `charts.restore` as the way back, not a promise that no
   open races the delete: refused as `stale` (`ChartService.COUNTED_AGAIN_SINCE_LISTED`) when the
   table counts from later than `listedAt` allows (`ChartUsage.unusedFrom` of the counting start read
   fresh past it: wiped or made again since; the list itself is offered only on that same rule); as a
   conflict (`ChartService.OPENED_SINCE_LISTED`) when an open of
   the chart by someone other than the deleting user at or after it was counted or still waits, or
-  when that cannot be read; refused as `unconfirmed` (`LOST_SINCE_LISTED`) when opens at or after it
-  were lost, or, whatever `listedAt` is, while opens lost are held in memory only or the file there at
-  the start could not be read (`ChartViews.lossesUnknown`, which also gives every clean-up list
-  `opensLostSince`), and it is not `confirmed`, asked again in the write's own check right before its
-  statement. The list is refused whole (`stale` or `forbidden`) once
+  when that cannot be read; refused as `unconfirmed` (`LOST_SINCE_LISTED`) while the gateway knows
+  of a loss in the list's window (from its `unusedSince`) that the list did not warn of, whenever it
+  was lost (`ChartService.unwarnedLoss`: `ChartViews.lostSince` over the markers read fresh and the
+  ledger, earlier than the `opensLostSince` confirmed or with none confirmed; while opens lost are held
+  in memory only or the file there at the start could not be read, `ChartViews.lossesUnknown`, which
+  also gives every clean-up list `opensLostSince`, it is the window's start, so the list's warning
+  covers it), asked again in the write's own check right before its statement; the browser then reads
+  the clean-up list again and asks about what it says now. This confirmation is a guard of the
+  clean-up flow (requests carrying `listedAt`), never a security boundary: a plain admin delete
+  carries none of it and is decided by the grant alone. The list is refused whole (`stale` or `forbidden`) once
   the admin role is gone when the answer is put together or sent. A delete takes no star off, so a
   restore brings the chart back with every star, and is acknowledged `{id, revision, deletedAt}`,
   the deletion a toast's Undo restores. `charts.deleted {after?: {deletedAt, id}}` (a read) answers

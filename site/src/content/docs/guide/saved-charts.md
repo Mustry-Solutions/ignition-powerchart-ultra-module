@@ -89,7 +89,10 @@ deleted** as the way back: when someone else opened the chart after the list was
 deleted ("This chart was opened since the list was read") and the list is read again; your own opens
 to look at it first do not count. When the opens the list was built from are gone (the opens table
 was wiped or made again since), a delete says "Opens are counted afresh since the list was read":
-read the list again. ⋯ > **Delete** of a chart the list shows is checked the same way. **Recently
+read the list again. When the gateway learned of opens lost that the list did not warn of (lost
+earlier than its warning says, or with no warning shown), the delete is not made: the list is read
+again and the delete asks to be confirmed about what it says now. ⋯ > **Delete** of a chart the list
+shows is checked the same way. **Recently
 deleted** stays under the list. Once on, the list
 stays on until you turn it off with its chip or **Clear filters**, also when the Charts tab could not
 read the opens this time; it goes when counting is too young or you lose the admin role, and when the
@@ -148,7 +151,8 @@ cannot star.
 - A shared chart shows how many people starred it. Only a count, never who.
 - A star stays when its chart is deleted (yours too, when you delete it) or no longer shared with you.
   It then says why ("Removed chart", "No access") without the chart's title. **Clear removed** takes
-  off the stars of deleted charts at once; a chart restored comes back with its stars.
+  off the stars of charts that can no longer be restored (deleted more than 30 days ago) at once; the
+  star of a chart deleted lately stays, as a chart restored comes back with its stars.
 - At most 500 favourites per user and configuration.
 
 The full rules are in the [saved charts reference](/reference/saved-charts/).

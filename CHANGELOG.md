@@ -97,7 +97,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   the list of charts fails. The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
   made by the store's check of its tables in the first use after the upgrade, but not on SQLite,
   where building it would hold every chart write: the log says once that it is missing. A restore
-  forgets who deleted the chart. A delete keeps the
+  forgets who deleted the chart. **Clear removed** under Favourites leaves the stars of charts that
+  can still be restored. A delete keeps the
   chart's row and every star, and its toast has **Undo** (`charts.delete` answers with the `revision`
   and `deletedAt` of the deletion), also when another chart was opened before the answer: Undo
   restores and replaces nothing on screen; while the deleted chart's copy is still on screen (deleted
