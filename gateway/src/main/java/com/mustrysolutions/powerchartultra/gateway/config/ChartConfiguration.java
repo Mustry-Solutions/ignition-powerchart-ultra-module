@@ -299,8 +299,10 @@ public record ChartConfiguration(
         maxExportPoints = clamp(maxExportPoints, 1000, LIMIT_MAX_EXPORT_POINTS);
         noteRoles = clean(noteRoles);
         stateColors = clean(stateColors);
-        // (Not cut at 200 as the other lists: more is refused with why, validate.)
-        chartTags = clean(chartTags, Integer.MAX_VALUE);
+        // (Cleaned as a chart's tags are, white space included, so an offered tag is always accepted;
+        // not cut at 200 as the other lists: more is refused with why, validate.)
+        chartTags = chartTags == null ? List.of() : chartTags.stream().filter(Objects::nonNull)
+            .map(ChartTags::squeeze).filter(v -> !v.isEmpty()).distinct().toList();
         usersCreateTags = usersCreateTags == null || usersCreateTags;
     }
 
@@ -378,14 +380,10 @@ public record ChartConfiguration(
     }
 
     static List<String> clean(List<String> values) {
-        return clean(values, 200);
-    }
-
-    private static List<String> clean(List<String> values, int max) {
         if (values == null) {
             return List.of();
         }
         return values.stream().filter(Objects::nonNull).map(String::trim).filter(v -> !v.isEmpty())
-            .distinct().limit(max).toList();
+            .distinct().limit(200).toList();
     }
 }

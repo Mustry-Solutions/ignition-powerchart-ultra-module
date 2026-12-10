@@ -39,6 +39,23 @@ class KeyedHashTest {
     }
 
     @Test
+    void theKeyFileIsMadeReadableByTheGatewayAloneFromTheStart() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        Path file = dir.resolve("viewer-key");
+        KeyedHash.fromFile(file);
+        assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+    }
+
+    @Test
+    void anEmptyKeyFileIsWrittenAgain() throws Exception {
+        Path file = dir.resolve("viewer-key");
+        Files.createFile(file);
+        String code = KeyedHash.fromFile(file).of("a");
+        assertTrue(Files.size(file) > 0);
+        assertEquals(code, KeyedHash.fromFile(file).of("a"), "kept");
+    }
+
+    @Test
     void partsNeverRunTogether() {
         KeyedHash k = new KeyedHash(new byte[16]);
         assertNotEquals(k.of("ab", "c"), k.of("a", "bc"));

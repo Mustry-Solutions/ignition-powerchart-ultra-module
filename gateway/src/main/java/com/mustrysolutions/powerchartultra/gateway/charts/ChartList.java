@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
@@ -147,21 +148,28 @@ final class ChartList {
         long countingSince = 0;
         if (!shown.isEmpty()) {
             long until = clock.getAsLong() + USAGE_BUDGET_MS;
+            // (The budget asked before the connection is taken and after the last statement; before
+            // each statement the scan's stop too; each statement given up when the budget is spent.)
+            ChartStore.Check budget = () -> {
+                if (clock.getAsLong() >= until) {
+                    throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
+                }
+            };
+            ChartStore.Check step = () -> {
+                statements.next();
+                budget.run();
+            };
+            IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
             try {
-                countingSince = store.countingSince();
-                opens = store.openCounts(shown, ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1),
-                    () -> {
-                        statements.next();
-                        if (clock.getAsLong() >= until) {
-                            throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
-                        }
-                    },
-                    () -> (int) Math.ceil(Math.max(0, until - clock.getAsLong()) / 1000.0));
+                countingSince = store.opens().countingSince(budget, step, left);
+                opens = store.opens().openCounts(shown,
+                    ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1), budget, step, left);
             } catch (Exception e) {
                 if (statements.stoppedBy(e)) {
                     throw (ChartException) e;
                 }
                 opens = Map.of();
+                countingSince = 0;
                 usageProblem = e instanceof ChartException ? e.getMessage()
                     : ChartService.storage("read how often the charts were opened", e).getMessage();
             }

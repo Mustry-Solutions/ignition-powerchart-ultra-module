@@ -17,12 +17,15 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 /**
  * Counts the opens of saved charts over the gateway ({@link ChartUsage}): once a chart's answer was
  * sent, at the time it was sent, best effort, on a thread of its own with a bounded queue, so an open
- * never waits for it nor fails by it (a count that cannot be made is dropped, logged at debug). Once
+ * never waits for it nor fails by it. A count that cannot be made (the queue full, the write failed) is
+ * logged at debug, remembered as lost for its chart table ({@link ChartOpens#lost}) and takes no
+ * minute: the next open of that chart by that person is counted. Once
  * per person, chart and minute ({@link #SAME_OPEN_MS}; an anonymous session: per session): a page
  * loaded again, or a chart opened twice in a row, is one open. A person is kept as a keyed code
  * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
  * opens past {@link ChartUsage#KEEP_DAYS} days from each chart table once a day ({@link #pruneDue}),
- * by the table, so a configuration made again over the same table does not prune it again.
+ * by the table, so a configuration made again over the same table does not prune it again. Pruning
+ * follows a count: a table nobody opens a chart of keeps its old rows until one is.
  */
 public final class ChartViews {
 
@@ -43,7 +46,7 @@ public final class ChartViews {
     private final KeyedHash viewers;
     /** When each person's (or anonymous session's) chart was last counted, the oldest first. */
     private final LinkedHashMap<String, Long> counted = new LinkedHashMap<>();
-    /** The UTC day each chart table's opens were last pruned on, by {@link ChartService#usageTable}. */
+    /** The UTC day each chart table's opens were last pruned on, by {@link ChartOpens#usageTable}. */
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor own;
 
@@ -54,7 +57,7 @@ public final class ChartViews {
                 Thread th = new Thread(r, "PowerChartUltra-chart-opens");
                 th.setDaemon(true);
                 return th;
-            }, new ThreadPoolExecutor.DiscardPolicy());
+            }, new ThreadPoolExecutor.AbortPolicy());
         t.allowCoreThreadTimeOut(true);
         this.own = t;
         this.executor = t;
@@ -79,32 +82,45 @@ public final class ChartViews {
         }
         String viewer = viewerOf(user);
         String once = ANONYMOUS.equals(viewer) ? "s\u0000" + session : "u\u0000" + viewer;
-        if (!firstInMinute(once + "\u0000" + chartId, at)) {
+        String key = once + "\u0000" + chartId;
+        if (!firstInMinute(key, at)) {
             return;
         }
+        ChartOpens opens = charts.opens();
         try {
             executor.execute(() -> {
                 try {
-                    charts.countOpen(chartId, viewer, at);
+                    opens.countOpen(chartId, viewer, at);
                 } catch (Exception e) {
                     log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
+                    lost(opens, key, at);
                     return;
                 }
-                prune(charts, at);
+                prune(opens, at);
             });
         } catch (RejectedExecutionException e) {
             // (Shut down, or the queue is full: this open goes uncounted.)
+            log.debugf("An open of chart %s was not counted: too many opens wait to be counted", chartId);
+            lost(opens, key, at);
+        }
+    }
+
+    /** An open not counted: remembered for its table, and its minute given back. */
+    private void lost(ChartOpens opens, String key, long at) {
+        opens.lost(at);
+        synchronized (this) {
+            counted.remove(key, at);
         }
     }
 
     /** The opens past {@link ChartUsage#KEEP_DAYS} days removed from {@code charts}' table, once a day. */
-    private void prune(ChartService charts, long at) {
+    private void prune(ChartOpens opens, long at) {
         long day = ChartUsage.dayOf(at);
-        if (!pruneDue(charts.usageTable(), day)) {
+        if (!pruneDue(opens.usageTable(), day)) {
             return;
         }
         try {
-            charts.pruneOpens(day - ChartUsage.KEEP_DAYS);
+            opens.pruneOpens(day - ChartUsage.KEEP_DAYS);
         } catch (Exception e) {
             log.debugf("Old chart opens were not removed: %s", e.toString());
         }

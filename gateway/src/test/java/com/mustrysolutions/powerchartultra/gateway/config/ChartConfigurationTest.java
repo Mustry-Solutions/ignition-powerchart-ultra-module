@@ -76,7 +76,7 @@ class ChartConfigurationTest {
             ChartConfiguration.class);
         assertTrue(old.usersCreateTags(), "left out reads as true");
         ChartConfiguration only = new ChartConfiguration("db", "pcu_", false, "", List.of(), List.of(), List.of(),
-            List.of(), List.of(), false, 5, 5, "", 5000, List.of(), List.of(), List.of(" Line 1 ", "Quality", "Line 1"),
+            List.of(), List.of(), false, 5, 5, "", 5000, List.of(), List.of(), List.of(" Line\u00a01 ", "Quality", "Line 1"),
             false);
         assertEquals(List.of("Line 1", "Quality"), only.chartTags());
         assertEquals(List.of("Line 1", "Quality"), only.permissions().tags().offered());

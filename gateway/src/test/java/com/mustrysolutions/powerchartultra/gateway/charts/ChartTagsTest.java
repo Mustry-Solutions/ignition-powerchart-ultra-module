@@ -157,6 +157,35 @@ class ChartTagsTest {
         assertTrue(list.getAsJsonArray("items").get(0).getAsJsonObject().has("tags"));
     }
 
+    @Test
+    void everySpaceIsOneSpaceSoATagTypedWithAnotherIsTheSameTag() throws Exception {
+        // (A no-break space, a narrow one and a zero-width no-break space, as a page or a spreadsheet gives them.)
+        assertEquals("Line 1", ChartTags.squeeze("\u00a0Line\u202f\u00a0 1\ufeff"));
+        ChartTags.Policy offered = new ChartTags.Policy(List.of("Line\u00a01"), false);
+        assertEquals(List.of("Line 1"), offered.offered());
+        assertEquals(List.of("Line 1"), ChartTags.clean(List.of("line 1"), offered, List.of()));
+        assertEquals(List.of("Line 1"), ChartTags.clean(List.of("Line\u00a01", "Line 1"), ChartTags.Policy.OPEN, List.of()));
+    }
+
+    @Test
+    void farTooManyTagsAreRefusedBeforeAnyIsRead() throws Exception {
+        List<String> blanks = new ArrayList<>();
+        for (int i = 0; i <= ChartTags.MAX_ASKED; i++) {
+            blanks.add("");
+        }
+        // (Blanks would be dropped one by one: refused all the same.)
+        assertEquals(ChartTags.TOO_MANY, assertThrows(ChartException.class,
+            () -> ChartTags.clean(blanks, ChartTags.Policy.OPEN, List.of())).getMessage());
+        assertEquals(List.of(), ChartTags.clean(blanks.subList(0, ChartTags.MAX_ASKED), ChartTags.Policy.OPEN, List.of()));
+        StringBuilder many = new StringBuilder("{\"tags\":[");
+        for (int i = 0; i <= ChartTags.MAX_ASKED; i++) {
+            many.append(i == 0 ? "" : ",").append("\"t").append(i).append('"');
+        }
+        ChartException e = assertThrows(ChartException.class,
+            () -> SavedChartRequests.tagsOf(json(many.append("]}").toString())));
+        assertEquals(Code.INVALID, e.code());
+    }
+
     static JsonObject json(String s) {
         return JsonParser.parseString(s).getAsJsonObject();
     }

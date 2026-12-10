@@ -321,10 +321,10 @@ class SavedChartRequestsTest {
         onRead.set(() -> adminRoleChanged("db|pcu_"));
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
             () -> r.handle("charts.list", new JsonObject())).code());
-        // (While its rows are read again, its fifth and last read after her stars, the candidates, the
-        // star counts and the open counts: the answer holds what she may read now.)
+        // (While its rows are read again, its sixth and last read after her stars, the candidates, the
+        // star counts and the two of the open counts: the answer holds what she may read now.)
         grant.set(new SavedChartRequests.Grant(s, "db|pcu_", CAROL, 5, RULES));
-        atRead(5, () -> adminRoleChanged("db|pcu_"));
+        atRead(6, () -> adminRoleChanged("db|pcu_"));
         JsonObject out = r.handle("charts.list", new JsonObject());
         assertEquals(1, out.getAsJsonArray("items").size(), out.toString());
         assertFalse(out.toString().contains("secret"), out.toString());
@@ -536,7 +536,9 @@ class SavedChartRequestsTest {
     void aListSaysOneThingOfAChartMadePrivateWhileItIsRead() throws Exception {
         // (Made private at each read of the list in turn: before the chart rows are read, the list
         // and the favourites both leave it out; after, both show it as it was.)
-        for (int k = 1; k <= 6; k++) {
+        // (Her stars, the candidates, the star counts, when counting started (its marker, then the
+        // earliest open), the open counts and when each was last opened, the rows.)
+        for (int k = 1; k <= 8; k++) {
             ChartService s = service();
             ChartRecord c = Charts.create(s, BOB, "Bob's plans", "", Visibility.EVERYONE, List.of(), "{}");
             Charts.star(s, ALICE, c.id(), true);

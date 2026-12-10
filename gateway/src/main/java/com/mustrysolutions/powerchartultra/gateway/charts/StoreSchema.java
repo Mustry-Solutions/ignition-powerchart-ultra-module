@@ -72,9 +72,11 @@ public final class StoreSchema {
      * How often each chart was opened, one row per chart, day and viewer: {@code view_id} a hash of
      * the three, so an open counted twice adds to one row; {@code view_day} the UTC epoch day,
      * {@code view_week} the week it is in (Monday to Sunday, UTC, {@link ChartUsage#weekOf});
-     * {@code viewer} a hash of the user's identity provider and username (an anonymous session: of
-     * its session), never who; {@code opens} the opens counted; {@code last_at} the latest of them
-     * (epoch milliseconds). Rows older than {@link ChartUsage#KEEP_DAYS} days are pruned.
+     * {@code viewer} a keyed code of the user's identity provider and username ({@link ChartViews#viewerOf}),
+     * never who, and every anonymous session the one viewer {@link ChartViews#ANONYMOUS}; {@code opens}
+     * the opens counted; {@code last_at} the latest of them (epoch milliseconds). One row with no chart
+     * marks when the table started counting ({@link ChartOpens#COUNTING_SINCE}). Rows older than
+     * {@link ChartUsage#KEEP_DAYS} days are pruned once a day after an open is counted.
      */
     public static final List<Column> VIEW_COLUMNS = List.of(
         new Column("view_id", DataType.String, true),

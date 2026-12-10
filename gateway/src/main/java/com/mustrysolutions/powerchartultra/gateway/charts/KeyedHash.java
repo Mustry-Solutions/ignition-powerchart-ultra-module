@@ -7,6 +7,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.HexFormat;
@@ -68,25 +69,30 @@ public final class KeyedHash {
     }
 
     private static byte[] readOrMake(Path file) throws IOException {
-        if (Files.exists(file)) {
+        if (Files.exists(file) && Files.size(file) > 0) {
             return read(file);
         }
         Files.createDirectories(file.getParent());
         byte[] k = new byte[KEY_BYTES];
         new SecureRandom().nextBytes(k);
         try {
-            Files.writeString(file, HexFormat.of().formatHex(k), StandardCharsets.US_ASCII, StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE);
+            // (Readable by the gateway's own user from the moment it exists, where the file system has owners.)
+            if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            } else {
+                Files.createFile(file);
+            }
         } catch (FileAlreadyExistsException e) {
-            // (Made meanwhile: that one is the key.)
-            return read(file);
+            if (Files.size(file) > 0) {
+                // (Made meanwhile: that one is the key.)
+                return read(file);
+            }
+            // (Made by a start that stopped before it wrote the key: written now.)
         }
-        try {
-            Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
-        } catch (UnsupportedOperationException | IOException e) {
-            // (A file system without owners, such as on Windows: the folder's own access applies.)
-        }
-        log.infof("Made the key that keeps chart viewers anonymous, in %s.", file);
+        Files.writeString(file, HexFormat.of().formatHex(k), StandardCharsets.US_ASCII, StandardOpenOption.WRITE,
+            StandardOpenOption.TRUNCATE_EXISTING);
+        // (A fresh install is quiet.)
+        log.debugf("Made the key that keeps chart viewers anonymous, in %s.", file);
         return k;
     }
 

@@ -396,38 +396,31 @@ public final class SavedChartRequests {
     }
 
     /**
-     * The charts nobody opens ({@code charts.list} with {@code unused: true}), for an admin only: those
-     * made before the day they are judged from ({@code unusedSince}: {@link ChartUsage#UNUSED_DAYS} days
-     * ago, or when the chart table started counting opens, {@code countingSince}, when that is later)
-     * and not opened since, least recently opened first, then the oldest made, at most
-     * {@link #MAX_LISTED} ({@code truncated} when there are more), each as the list tells a chart. Read
-     * on the gateway, so no chart past the newest of the list is missed. Refused with why when the
-     * opens cannot be read: no chart is called unused without them.
+     * The charts nobody uses ({@code charts.list} with {@code unused: true}), for an admin only: those
+     * made and last saved before the day they are judged from ({@code unusedSince}:
+     * {@link ChartUsage#UNUSED_DAYS} days ago, or when the chart table started counting opens,
+     * {@code countingSince}, when that is later) and not opened since, least recently opened first, then
+     * the oldest made, at most {@link #MAX_LISTED} ({@code truncated} when there are more), each as the
+     * list tells a chart, with its last open and last save; {@code opensLostSince} when opens since then
+     * could not be counted on this gateway (a chart listed may have been opened). Read on the gateway,
+     * so no chart past the newest of the list is missed. Refused with why when the opens cannot be read:
+     * no chart is called unused without them; and refused as a whole once the user is no admin when the
+     * answer is put together.
      */
     Read unused() throws Exception {
         Grant g = authority.now();
         if (!g.permissions().isAdmin(g.user())) {
             throw new ChartException(ChartException.Code.FORBIDDEN, "Only an admin can list the charts nobody opens.");
         }
-        ChartService charts = g.charts();
-        long since;
-        try {
-            since = charts.countingSince();
-        } catch (ChartException e) {
-            throw e;
-        } catch (Exception e) {
-            throw ChartService.storage("read how often the charts were opened", e);
-        }
-        long from = ChartUsage.unusedSince(since, clock.getAsLong());
-        ChartService.Unused u = charts.unused(g.user(), from, maxListed, scanOf(g));
+        ChartService.Unused u = g.charts().unused(g.user(), maxListed, scanOf(g));
         Grant n = again(g);
+        if (!n.permissions().isAdmin(n.user())) {
+            throw new ChartException(ChartException.Code.FORBIDDEN, "Only an admin can list the charts nobody opens.");
+        }
         boolean counted = u.favouritesProblem() == null;
         JsonArray items = new JsonArray();
-        for (ChartStore.UnusedChart c : u.charts()) {
+        for (ChartOpens.UnusedChart c : u.charts()) {
             ChartRecord r = c.chart();
-            if (!n.permissions().canRead(n.user(), r)) {
-                continue;
-            }
             JsonObject o = stars(summary(r, ChartService.access(n.permissions(), n.user(), r)), r,
                 u.starred().contains(r.id()), counted ? u.counts().getOrDefault(r.id(), 0) : null);
             // (Not opened since a day at least 90 days back, or since counting started: none in the last 30.)
@@ -436,8 +429,11 @@ public final class SavedChartRequests {
         JsonObject out = new JsonObject();
         out.add("items", items);
         out.addProperty("unused", true);
-        out.addProperty("countingSince", since);
-        out.addProperty("unusedSince", from);
+        out.addProperty("countingSince", u.countingSince());
+        out.addProperty("unusedSince", u.since());
+        if (u.lostSince() > 0) {
+            out.addProperty("opensLostSince", u.lostSince());
+        }
         out.addProperty("canStar", n.user().authenticated());
         if (u.more()) {
             out.addProperty("truncated", true);
@@ -503,10 +499,8 @@ public final class SavedChartRequests {
         out.addProperty("opens", u.report().total().opens());
         out.addProperty("viewers", u.report().total().viewers());
         out.addProperty("lastOpened", u.report().total().lastAt() > 0 ? u.report().total().lastAt() : null);
-        try {
-            out.addProperty("countingSince", g.charts().countingSince());
-        } catch (Exception e) {
-            // (Read with the counts just now: kept by the store. Without it the dialog says nothing of it.)
+        if (u.countingSince() > 0) {
+            out.addProperty("countingSince", u.countingSince());
         }
         return new Read(g, n, out);
     }
@@ -527,8 +521,12 @@ public final class SavedChartRequests {
      * The tags a request asks for: its {@code tags} (a list of text), or from a browser from before
      * tags its {@code folder}, read as one tag; null when it names neither (a patch then leaves them).
      */
-    static List<String> tagsOf(JsonObject req) {
+    static List<String> tagsOf(JsonObject req) throws ChartException {
         if (req.has("tags") && req.get("tags").isJsonArray()) {
+            // (Refused before any is read: a chart has a few, and each is looked at in turn.)
+            if (req.getAsJsonArray("tags").size() > ChartTags.MAX_ASKED) {
+                throw new ChartException(ChartException.Code.INVALID, ChartTags.TOO_MANY);
+            }
             return strings(req, "tags");
         }
         return req.has("folder") ? ChartTags.fromFolder(str(req, "folder", "")) : null;

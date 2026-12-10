@@ -116,7 +116,7 @@ public final class ChartService {
      * A chart's usage as {@code charts.usage} reads it: the chart as read last (by status, else null)
      * and, when the chart opens for the user, its weeks; {@code problem} why the counts could not be read.
      */
-    public record Usage(Opened opened, ChartUsage.Report report, String problem) {}
+    public record Usage(Opened opened, ChartUsage.Report report, String problem, long countingSince) {}
 
     /**
      * Whether a chart list may go on reading, asked before each statement after its first: throws
@@ -467,23 +467,9 @@ public final class ChartService {
 
     // ----- usage -----
 
-    /**
-     * Counts one open of a chart the user was shown at {@code at}, as {@code viewer} (a keyed code,
-     * never who; {@link ChartViews#viewerOf}). Best effort: a failure is thrown for the caller to log,
-     * and never touches the chart.
-     */
-    public void countOpen(String chartId, String viewer, long at) throws Exception {
-        store.countOpen(chartId, viewer, at);
-    }
-
-    /** Removes the opens counted before {@code firstDay} (a UTC epoch day). */
-    public void pruneOpens(long firstDay) throws Exception {
-        store.pruneOpens(firstDay);
-    }
-
-    /** The table of opens this service counts in, as {@link ChartViews} remembers when it pruned it. */
-    public String usageTable() {
-        return store.usageTable();
+    /** The opens of this service's charts: counted, pruned, and their lost ones ({@link ChartOpens}). */
+    public ChartOpens opens() {
+        return store.opens();
     }
 
     /**
@@ -492,58 +478,73 @@ public final class ChartService {
      * their statements (the request's deadline, the grant), then the chart read again, which decides
      * what goes out (a sharing change made while the counts were read applies). Anyone else gets the
      * chart's status alone. Counts that cannot be read (their table is unavailable, the database
-     * failed) leave the report out and say why.
+     * failed) leave the report out and say why. With the report, when the table started counting.
      */
     public Usage usage(ChartUser user, String id, Scan scan) throws ChartException {
         if (id == null || id.isBlank() || id.length() > 64) {
-            return new Usage(new Opened(ReadStatus.NOT_FOUND, null, null), null, null);
+            return new Usage(new Opened(ReadStatus.NOT_FOUND, null, null), null, null, 0);
         }
         Opened first = open(user, id);
         if (first.status() != ReadStatus.OK) {
-            return new Usage(first, null, null);
+            return new Usage(first, null, null, 0);
         }
         // (The chart's own id: a database that compares ids without case found it by another spelling.)
         String own = first.chart().id();
         long now = clock.getAsLong();
         ChartUsage.Report report = null;
         String problem = null;
+        long since = 0;
         try {
             scan.check();
-            report = store.weeklyOpens(own, ChartUsage.firstWeek(now), now, scan::check);
+            report = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, scan::check);
+            since = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;
             }
-            problem = e.getMessage();
+            problem = report == null ? e.getMessage() : null;
         } catch (Exception e) {
-            problem = storage("read how often the chart was opened", e).getMessage();
+            problem = report == null ? storage("read how often the chart was opened", e).getMessage() : null;
         }
         scan.check();
         Opened o = open(user, own);
-        return o.status() == ReadStatus.OK ? new Usage(o, report, problem) : new Usage(o, null, null);
+        return o.status() == ReadStatus.OK ? new Usage(o, report, problem, since) : new Usage(o, null, null, 0);
     }
 
     /**
-     * The charts nobody opened since {@code since} (epoch ms) that were made before it, for an admin:
-     * least recently opened first (never opened first), then the oldest made; at most {@code max} and
-     * whether there are more ({@link ChartStore#unused}), with the admin's stars and the star counts of
-     * those charts (when favourites are unavailable, none, and why). {@code scan} is asked before every
-     * statement after the first.
+     * The charts nobody uses, for an admin: made and last saved before the cut-off (saving is use) and
+     * not opened since, the cut-off {@link ChartUsage#unusedSince} ({@link ChartUsage#UNUSED_DAYS} days
+     * ago, or when the table started counting when that is later). Least recently opened first (never
+     * opened first), then the oldest made; at most {@code max} and whether there are more
+     * ({@link ChartOpens#unused}), with the admin's stars and the star counts of those charts (when
+     * favourites are unavailable, none, and why); then the rows of those charts read again, last, which
+     * the answer is built from: one deleted or saved meanwhile is left out, one renamed told as it is
+     * now. {@code scan} is asked before every statement after the first. Refused when the user is no
+     * admin, or the opens cannot be read.
      */
-    public Unused unused(ChartUser user, long since, int max, Scan scan) throws ChartException {
+    public Unused unused(ChartUser user, int max, Scan scan) throws ChartException {
         if (!permissions.isAdmin(user)) {
             throw new ChartException(Code.FORBIDDEN, "Only an admin can list the charts nobody opens.");
         }
-        List<ChartStore.UnusedChart> found;
+        long countingSince;
+        long since;
+        List<ChartOpens.UnusedChart> found;
         try {
-            found = store.unused(since, max + 1);
+            countingSince = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
+            since = ChartUsage.unusedSince(countingSince, clock.getAsLong());
+            scan.check();
+            found = store.opens().unused(since, max + 1);
         } catch (ChartException e) {
-            throw e;
+            if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
+                throw e;
+            }
+            throw new ChartException(e.code(), "The charts nobody opens cannot be listed: " + e.getMessage());
         } catch (Exception e) {
             throw storage("list the charts nobody opens", e);
         }
         boolean more = found.size() > max;
-        List<ChartStore.UnusedChart> kept = more ? found.subList(0, max) : found;
+        List<ChartOpens.UnusedChart> kept = more ? found.subList(0, max) : found;
+        List<String> ids = kept.stream().map(u -> u.chart().id()).toList();
         Set<String> starred = new HashSet<>();
         Map<String, Integer> counts = Map.of();
         String problem = null;
@@ -552,7 +553,6 @@ public final class ChartService {
             if (user.authenticated()) {
                 store.stars(user.source(), user.userName()).forEach(st -> starred.add(st.chartId()));
             }
-            List<String> ids = kept.stream().map(u -> u.chart().id()).toList();
             counts = store.starCounts(ids, scan::check);
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
@@ -564,23 +564,35 @@ public final class ChartService {
             starred.clear();
             problem = storage("read your favourites", e).getMessage();
         }
-        return new Unused(List.copyOf(kept), more, starred, counts, problem);
+        // (The rows the answer tells, read last, in the order found.)
+        Map<String, ChartRecord> now = new HashMap<>();
+        try {
+            scan.check();
+            store.charts(ids, scan::check).forEach(r -> now.put(r.id(), r));
+        } catch (ChartException e) {
+            throw e;
+        } catch (Exception e) {
+            throw storage("list the charts nobody opens", e);
+        }
+        List<ChartOpens.UnusedChart> rows = new ArrayList<>();
+        for (ChartOpens.UnusedChart u : kept) {
+            ChartRecord r = now.get(u.chart().id());
+            if (r != null && r.deletedAt() == 0 && r.updatedAt() < since) {
+                rows.add(new ChartOpens.UnusedChart(r, u.lastOpened()));
+            }
+        }
+        return new Unused(List.copyOf(rows), more, starred, counts, problem, countingSince, since,
+            store.opens().lostSince(since));
     }
 
     /**
-     * The charts nobody opens, as {@link #unused} reads them, whether there are more, the user's stars
-     * among them and their star counts; {@code favouritesProblem} why those could not be read.
+     * The charts nobody uses, as {@link #unused} reads them, whether there are more, the user's stars
+     * among them and their star counts ({@code favouritesProblem} why those could not be read); when the
+     * table started counting, the cut-off, and since when opens after it may be missing
+     * ({@link ChartOpens#lostSince}, 0: none lost).
      */
-    public record Unused(List<ChartStore.UnusedChart> charts, boolean more, Set<String> starred,
-            Map<String, Integer> counts, String favouritesProblem) {}
-
-    /**
-     * When this chart table started counting opens (epoch ms), or why it cannot be said (its table is
-     * unavailable): read once and kept by the store.
-     */
-    public long countingSince() throws Exception {
-        return store.countingSince();
-    }
+    public record Unused(List<ChartOpens.UnusedChart> charts, boolean more, Set<String> starred,
+            Map<String, Integer> counts, String favouritesProblem, long countingSince, long since, long lostSince) {}
 
     // ----- favourites -----
 
