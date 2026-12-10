@@ -74,12 +74,4 @@ class TableIdentityTest {
         assertEquals(TableIdentity.normalUrl(before), TableIdentity.normalUrl(after));
         assertEquals("jdbc:oracle:thin:@db.example:1521;service_name=charts", TableIdentity.normalUrl(before));
     }
-
-    @ParameterizedTest
-    @CsvSource(delimiter = '|', value = {"d:x|pcu_chart_view"})
-    void aTableIsKnownByAHashThatNamesNothing(String database, String table) {
-        String key = TableIdentity.table(database, table);
-        assertTrue(key.matches("t:[0-9a-f]{64}"), key);
-        assertNotEquals(key, TableIdentity.table(database, "pcu2_chart_view"));
-    }
 }

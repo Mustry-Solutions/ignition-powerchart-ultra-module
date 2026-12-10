@@ -717,6 +717,15 @@ public final class ChartService {
 
     // ----- usage -----
 
+    /**
+     * What keeps the upkeep of the chart table's opens from being done, for the configuration's status (null:
+     * nothing): the opens past {@link ChartUsage#KEEP_DAYS} days could not be removed, and why
+     * ({@link ChartOpens#pruneProblem}). Counting and the lists work all the same.
+     */
+    public String upkeepProblem() {
+        return store.opens().pruneProblem();
+    }
+
     /** The opens of this service's charts: counted, pruned, and their lost ones ({@link ChartOpens}). */
     ChartOpens opens() {
         return store.opens();
@@ -728,9 +737,13 @@ public final class ChartService {
      * their statements (the request's deadline, the grant), then the chart read again, which decides
      * what goes out (a sharing change made while the counts were read applies). Anyone else gets the
      * chart's status alone. Counts that cannot be read (their table is unavailable, the database
-     * failed) leave the report out and say why. With the report, when the table started counting.
+     * failed) leave the report out and say why. With the report, when the table started counting. The
+     * counts are read on {@code usage} in their database's turn, as a list's are, and waited for
+     * {@link ChartList#USAGE_BUDGET_MS} at most (the turn too): past it, or with its queue full, the report
+     * is left out and says why ({@link ChartList#OVER_BUDGET}, {@link ChartList#COUNTS_BUSY}), so a slow
+     * chart database never holds the request's own work thread.
      */
-    public Usage usage(ChartUser user, String id, Scan scan) throws ChartException {
+    public Usage usage(ChartUser user, String id, Scan scan, UsageThreads usage) throws ChartException {
         if (id == null || id.isBlank() || id.length() > 64) {
             return new Usage(new Opened(ReadStatus.NOT_FOUND, null, null), null, null, 0);
         }
@@ -744,21 +757,60 @@ public final class ChartService {
         ChartUsage.Report report = null;
         String problem = null;
         long since = 0;
+        long until = clock.getAsLong() + ChartList.USAGE_BUDGET_MS;
         try {
-            // (The scan asked once the connection is taken, right before the statement.)
-            report = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, scan::check);
-            since = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
+            java.util.concurrent.Future<Weekly> read = usage.submit(store.opens().countingLane(),
+                Math.max(0, until - clock.getAsLong()), () -> {
+                    // (The scan asked once the connection is taken, right before the statement.)
+                    ChartUsage.Report r = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, scan::check);
+                    long s;
+                    try {
+                        s = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
+                    } catch (ChartException e) {
+                        if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
+                            throw e;
+                        }
+                        s = 0;
+                    } catch (Exception e) {
+                        s = 0;
+                    }
+                    return new Weekly(r, s);
+                });
+            Weekly w;
+            try {
+                w = read.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.ExecutionException e) {
+                throw e.getCause() instanceof Exception x ? x : e;
+            }
+            report = w.report();
+            since = w.since();
+        } catch (java.util.concurrent.TimeoutException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            problem = ChartList.OVER_BUDGET;
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            problem = ChartList.COUNTS_BUSY;
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;
             }
-            problem = report == null ? e.getMessage() : null;
+            problem = e.getMessage();
         } catch (Exception e) {
-            problem = report == null ? storage("read how often the chart was opened", e).getMessage() : null;
+            problem = storage("read how often the chart was opened", e).getMessage();
         }
         scan.check();
         Opened o = open(user, own);
         return o.status() == ReadStatus.OK ? new Usage(o, report, problem, since) : new Usage(o, null, null, 0);
+    }
+
+    /** {@link #usage(ChartUser, String, Scan, UsageThreads)} on threads for tests. */
+    Usage usage(ChartUser user, String id, Scan scan) throws ChartException {
+        return usage(user, id, scan, UsageThreads.forTests());
+    }
+
+    /** A chart's weeks of opens and the counting start, as read on the usage threads. */
+    private record Weekly(ChartUsage.Report report, long since) {
     }
 
     /**

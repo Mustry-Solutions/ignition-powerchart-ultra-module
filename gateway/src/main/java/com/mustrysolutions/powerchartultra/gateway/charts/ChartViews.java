@@ -25,12 +25,12 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * sent, at the time it was sent, best effort, on the hook's counting threads ({@link #THREADS}), so an open
  * never waits for it nor fails by it. Each database has a queue of its own ({@link ChartOpens#countingLane}:
  * the database a chart table was reached on, a hash of its connection's URL brought to one form, catalog and
- * schema, {@link TableIdentity};
+ * schema, {@link TableIdentity}: fairness only;
  * {@link #MAX_WAITING_PER_DATABASE}, {@link #MAX_WAITING} over the gateway) and one count at a time, the
  * databases taking turns, so a chart database that is slow or hangs holds one counting thread at most and
  * loses only the opens of its own tables. A count that cannot be made (its
- * queue full, the write failed) is logged at debug, remembered as lost for its chart table where it is
- * ({@link #keyOf}, {@link OpenLedger#lost}: so a connection of another name to it sees it too), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
+ * queue full, the write failed) is logged at debug, remembered as lost for its chart table by the id the
+ * table holds ({@link #keyOf}, {@link OpenLedger#lost}: so a connection of another name or URL to it sees it too), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
  * request's, at once and then once a second at most) and takes no minute: the next open of that chart by
  * that person is counted; an {@link Error} while counting too. Once
  * per person, chart of a chart table ({@link #keyOf}) and minute of a UTC day ({@link #SAME_OPEN_MS}; an anonymous session: per session): a
@@ -93,6 +93,8 @@ public final class ChartViews {
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
     /** When a prune of each chart table last failed, by {@link #keyOf}: tried again {@link #PRUNE_RETRY_MS} later. */
     private final Map<String, Long> pruneFailed = new ConcurrentHashMap<>();
+    /** The tables whose failed prune was logged at warn, until one of theirs goes through again. */
+    private final Set<String> pruneWarned = ConcurrentHashMap.newKeySet();
     /** The chart tables whose upkeep waits in their database's queue ({@link Upkeep}), by {@link #keyOf}. */
     private final Set<String> upkeepQueued = ConcurrentHashMap.newKeySet();
     /** The charts an anonymous daily open is counted of, or on its way, on {@link #anonymousDay}, oldest first. */
@@ -183,15 +185,17 @@ public final class ChartViews {
         String once = anonymous ? "s\u0000" + session : "u\u0000" + viewer;
         ChartOpens opens = charts.opens();
         String table = keyOf(opens);
-        // (Reserved while its count waits or once it went through; given back when it does not, below and
-        // in lost, so another display counts that day.)
-        String daySlot = daily && anonymous ? table + "\u0000" + chartId : null;
+        // (Its slots by the table as its configuration reaches it, its connection and prefix, which never
+        // changes as the table's own id is read, unlike keyOf. Reserved while its count waits or once it went
+        // through; given back when it does not, below and in lost, so another display counts that day.)
+        String slots = opens.usageTable();
+        String daySlot = daily && anonymous ? slots + "\u0000" + chartId : null;
         if (daySlot != null && !firstAnonymousDaily(daySlot, ChartUsage.dayOf(at))) {
             return;
         }
-        // (Of its chart table, where it is: a chart of one id in two tables is two charts. Within its UTC
-        // day: the first open of a new day is counted, however soon after the last.)
-        String key = once + "\u0000" + table + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
+        // (Of its chart table: a chart of one id in two tables is two charts. Within its UTC day: the first
+        // open of a new day is counted, however soon after the last.)
+        String key = once + "\u0000" + slots + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
         if (!firstInMinute(key, at)) {
             releaseAnonymousDaily(daySlot, ChartUsage.dayOf(at));
             return;
@@ -539,9 +543,9 @@ public final class ChartViews {
     }
 
     /**
-     * What the opens of {@code opens}' table are kept under: where the table is
-     * ({@link ChartOpens#tableIdentity}: its database and name, whatever the connection to it is called),
-     * or, until that is known, the table by its connection's name ({@link ChartOpens#usageTable}).
+     * What the opens of {@code opens}' table are kept under: the id the table itself holds
+     * ({@link ChartOpens#tableIdentity}: the same whatever the connection to it is called or how its URL is
+     * written), or, until that is read, the table by its connection's name ({@link ChartOpens#usageTable}).
      */
     static String keyOf(ChartOpens opens) {
         String id = opens.tableIdentity();
@@ -549,9 +553,9 @@ public final class ChartViews {
     }
 
     /**
-     * Every key the opens of {@code opens}' table may be kept under: where it is, once known, and its
+     * Every key the opens of {@code opens}' table may be kept under: its own id, once read, and its
      * connection's name, under which what was kept before that is known stays. What the name holds is
-     * carried to where the table is as well, so a connection of another name to it sees it too.
+     * carried to the id as well, so a connection of another name to it sees it too.
      */
     private List<String> keysOf(ChartOpens opens) {
         String id = opens.tableIdentity();
@@ -579,13 +583,23 @@ public final class ChartViews {
                 if (!opens.pruneOldestDay(day - ChartUsage.KEEP_DAYS)) {
                     prunedOn.put(table, day);
                     pruneFailed.remove(table);
+                    pruneWarned.remove(table);
+                    opens.pruneFailed(null);
                     return false;
                 }
             }
+            opens.pruneFailed(null);
             return true;
         } catch (Exception e) {
             pruneFailed.put(table, at);
-            log.debugf("Old chart opens were not removed, tried again in an hour: %s", e.toString());
+            opens.pruneFailed(e);
+            // (Once a table until a prune of it goes through again: the status says it meanwhile.)
+            if (pruneWarned.size() < MAX_TABLES && pruneWarned.add(table)) {
+                log.warnf("Chart opens older than %d days were not removed from %s, tried again in an hour: %s",
+                    ChartUsage.KEEP_DAYS, opens.viewTable(), e.toString());
+            } else {
+                log.debugf("Old chart opens were not removed, tried again in an hour: %s", e.toString());
+            }
             return false;
         }
     }

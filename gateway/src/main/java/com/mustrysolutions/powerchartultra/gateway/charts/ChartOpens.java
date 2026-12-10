@@ -46,6 +46,13 @@ final class ChartOpens {
      */
     static final String LOST_FIRST = "opens-lost-first";
     static final String LOST_LAST = "opens-lost-last";
+    /**
+     * What {@link #tableIdentity} puts before the table's own id, so it is never a connection's name. The id
+     * is the {@code viewer} of the {@link #COUNTING_SINCE} marker: a random id written with it, in the same
+     * statement, and never changed (a marker from a build before it gets one once). A table made again, or
+     * wiped, gets a new one with its new marker.
+     */
+    static final String TABLE_ID_KEY = "id\u0000";
 
     /** How long the markers read are kept before a list reads them again. */
     static final long MARKERS_MAX_AGE_MS = 60_000;
@@ -62,6 +69,14 @@ final class ChartOpens {
 
         Lost with(Lost o) {
             return o == null ? this : new Lost(Math.min(first, o.first), Math.max(last, o.last));
+        }
+
+        /**
+         * What of this falls at or after {@code start}: null when the latest is before it, else the first
+         * moved up to it when earlier. So opens lost long before a window never widen what is said of it.
+         */
+        Lost within(long start) {
+            return last < start ? null : first >= start ? this : new Lost(start, last);
         }
 
         /** Whether this holds every open {@code o} holds. */
@@ -89,10 +104,17 @@ final class ChartOpens {
      * tables and by every count; null until then. {@link ChartViews} counts one open of a database at a time.
      */
     private volatile String database;
+    /**
+     * The id this table's marker holds ({@link #TABLE_ID_KEY}), as last read or written on the database the
+     * connection is set to; null until then.
+     */
+    private volatile String tableId;
     /** When the markers were last read (the clock's ms), so that a list reads them again after a while. */
     private volatile long markersReadAt;
     /** What the markers of the opens lost hold, as last read or written (null: none). */
     private volatile Lost marked;
+    /** Why the last prune of this table failed (null: none failed since one went through). */
+    private volatile String pruneProblem;
     /** Whether the index is there; when it was last tried; whether its failure was logged. */
     private volatile boolean indexed;
     private volatile long indexTriedAt;
@@ -118,21 +140,28 @@ final class ChartOpens {
         return usageTable;
     }
 
+    /** The opens table's name. */
+    String viewTable() {
+        return viewTable;
+    }
+
     /**
-     * This chart table where it is, as a key that names nothing ({@link TableIdentity#table}: a hash of its
-     * database, {@link #databaseOf}, and the table), the same for every connection to it whatever its name
-     * or options; null until a connection to it was taken (the store's check of its tables, or a count).
+     * This chart table by the id its own marker holds ({@link #TABLE_ID_KEY}), so the same for every connection
+     * to it, whatever its name, URL form or options, and another for any other table; null until a count or a
+     * guarded read reached it. What {@link OpenLedger} keeps the opens lost under: nothing in it is derived
+     * from a connection's URL.
      */
     String tableIdentity() {
-        String db = database;
-        return db == null ? null : TableIdentity.table(db, viewTable);
+        String id = tableId;
+        return id == null ? null : TABLE_ID_KEY + id;
     }
 
     /**
      * What {@link ChartViews} counts this table's opens under, one at a time, and {@link UsageThreads} reads
      * its open counts under: its database ({@link #databaseOf}) once a connection to it was taken, so the
      * tables of one database share it; before that (never once the store was used) this table's own
-     * {@link #usageTable}.
+     * {@link #usageTable}. Fairness only: a URL written in two forms gives one database two lanes, which only
+     * lets it take two turns, never loses or mixes an open.
      */
     String countingLane() {
         String db = database;
@@ -183,6 +212,8 @@ final class ChartOpens {
                 insertOpen(c, id, chartId, day, viewer, at);
             }
             counted = true;
+            // (Only what falls within the days the opens lost are kept: older ones never widen the markers.)
+            keep = keep == null ? null : keep.within(at - OpenLedger.KEEP_MS);
             if (keep != null && (marked == null || !marked.covers(keep))) {
                 keepLost(c, keep);
             }
@@ -226,7 +257,11 @@ final class ChartOpens {
         markersReadAt = clock.getAsLong();
     }
 
-    /** Which database {@code c} is on, as a key that names nothing ({@link TableIdentity#database}). */
+    /**
+     * Which database {@code c} is on, as a key that names nothing ({@link TableIdentity#database}): for the
+     * counting lanes and for which database a counting start was read from, never what the opens lost are
+     * kept under ({@link #tableIdentity}).
+     */
     static String databaseOf(Connection c) {
         return TableIdentity.database(c);
     }
@@ -352,6 +387,18 @@ final class ChartOpens {
         }
     }
 
+    /** The prune of this table failed with {@code e} (from {@link ChartViews}); null: one went through. */
+    void pruneFailed(Throwable e) {
+        pruneProblem = e == null ? null : "Opens older than " + ChartUsage.KEEP_DAYS + " days could not be removed "
+            + "from " + viewTable + " (tried again in an hour; give the connection's user the right to delete "
+            + "from it if it lacks it): " + e.getMessage();
+    }
+
+    /** Why the last prune of this table failed, for the configuration's status (null: none did). */
+    String pruneProblem() {
+        return pruneProblem;
+    }
+
     /**
      * What the markers of the opens lost hold, as last read ({@link #countingSince}) or written by a count
      * (null: none, or not read yet).
@@ -363,14 +410,27 @@ final class ChartOpens {
     /**
      * The opens lost {@code keep} written to this table's markers, on the connection a count just went
      * through on: each marker keeps the first or the latest of what it held and what is lost, each written
-     * whether or not the other could be. A failure leaves them for the next count, logged at debug (the
-     * open itself was counted).
+     * whether or not the other could be; but what they held before the days the opens lost are kept
+     * ({@link OpenLedger#KEEP_MS}, read first) never widens them: the first moves up to the start of those
+     * days, or, when the latest is before it too, both start again from {@code keep}. A failure leaves them
+     * for the next count, logged at debug (the open itself was counted).
      */
     private void keepLost(Connection c, Lost keep) {
+        long window = keep.last() - OpenLedger.KEEP_MS;
+        Lost stored;
+        try {
+            readMarkers(c, ChartStore.QUERY_TIMEOUT_S);
+            stored = marked;
+        } catch (SQLException e) {
+            log.debugf("The opens lost in %s were not written to it: %s", viewTable, e.toString());
+            return;
+        }
+        Lost kept = stored == null ? null : stored.within(window);
+        Lost want = kept == null ? keep : keep.with(kept);
         SQLException failed = null;
         for (boolean first : new boolean[] {true, false}) {
             try {
-                mark(c, first ? LOST_FIRST : LOST_LAST, first ? keep.first() : keep.last(), first);
+                mark(c, first ? LOST_FIRST : LOST_LAST, first ? want.first() : want.last(), first, window);
             } catch (SQLException e) {
                 if (failed == null) {
                     failed = e;
@@ -380,18 +440,19 @@ final class ChartOpens {
             }
         }
         if (failed == null) {
-            marked = keep.with(marked);
+            marked = want;
         } else {
             log.debugf("The opens lost in %s were not written to it: %s", viewTable, failed.toString());
         }
     }
 
     /**
-     * The marker {@code id} set to {@code at}, unless it holds an earlier ({@code first}) or a later time:
-     * made when there is none (read, never told by an update's count: a database that reports the rows an
-     * update changed, not those it found, says none for a marker that keeps its time), then updated.
+     * The marker {@code id} set to {@code at}, unless it holds an earlier ({@code first}) or a later time
+     * (an earlier first only from {@code window} on: one before it is replaced): made when there is none
+     * (read, never told by an update's count: a database that reports the rows an update changed, not those
+     * it found, says none for a marker that keeps its time), then updated.
      */
-    private void mark(Connection c, String id, long at, boolean first) throws SQLException {
+    private void mark(Connection c, String id, long at, boolean first, long window) throws SQLException {
         if (!markerExists(c, id)) {
             try {
                 long day = ChartUsage.dayOf(at);
@@ -411,12 +472,13 @@ final class ChartOpens {
                 }
             }
         }
-        String keep = first ? "last_at > ?" : "last_at < ?";
+        String keep = first ? "last_at > ? OR last_at < ?" : "last_at < ? OR last_at < ?";
         update(c, "UPDATE " + viewTable + " SET last_at = CASE WHEN last_at IS NULL OR " + keep
             + " THEN ? ELSE last_at END WHERE view_id = ?", ChartStore.QUERY_TIMEOUT_S, ps -> {
                 ps.setLong(1, at);
-                ps.setLong(2, at);
-                ps.setString(3, id);
+                ps.setLong(2, first ? window : at);
+                ps.setLong(3, at);
+                ps.setString(4, id);
             });
     }
 
@@ -560,6 +622,7 @@ final class ChartOpens {
         countingDb = null;
         markersReadAt = 0;
         marked = null;
+        tableId = null;
         indexed = false;
         indexTried = false;
     }
@@ -637,6 +700,9 @@ final class ChartOpens {
             throws Exception {
         step.run();
         Long since = readMarkers(c, timeoutS.getAsInt());
+        if (since != null && tableId == null) {
+            giveId(c, timeoutS.getAsInt(), step);
+        }
         if (since != null) {
             if (since > open) {
                 notAfter(c, open);
@@ -658,15 +724,19 @@ final class ChartOpens {
         step.run();
         long day = ChartUsage.dayOf(first);
         long start = first;
+        String made = java.util.UUID.randomUUID().toString();
         try {
+            // (The table's own id written with it: one statement.)
             update(c, "INSERT INTO " + viewTable
-                + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, NULL, ?, ?, NULL, 0, ?)",
+                + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, NULL, ?, ?, ?, 0, ?)",
                 timeoutS.getAsInt(), ps -> {
                     ps.setString(1, COUNTING_SINCE);
                     ps.setLong(2, day);
                     ps.setLong(3, ChartUsage.weekOf(day));
-                    ps.setLong(4, start);
+                    ps.setString(4, made);
+                    ps.setLong(5, start);
                 });
+            tableId = made;
         } catch (SQLException e) {
             step.run();
             Long stored = readMarkers(c, timeoutS.getAsInt());
@@ -683,14 +753,32 @@ final class ChartOpens {
     }
 
     /**
-     * The table's markers in one statement: when it started counting (null: no marker), and the opens
-     * lost that its markers keep ({@link #marked}).
+     * The table's id given to a counting start marker written before ids were (a build before them): a random
+     * one, only where it has none, then read again, so one written at the same moment elsewhere (another
+     * thread, another gateway) is the one taken. {@code step} runs before each statement.
+     */
+    private void giveId(Connection c, int timeoutS, ChartStore.Check step) throws Exception {
+        step.run();
+        String made = java.util.UUID.randomUUID().toString();
+        update(c, "UPDATE " + viewTable + " SET viewer = ? WHERE view_id = ? AND viewer IS NULL", timeoutS, ps -> {
+            ps.setString(1, made);
+            ps.setString(2, COUNTING_SINCE);
+        });
+        step.run();
+        readMarkers(c, timeoutS);
+    }
+
+    /**
+     * The table's markers in one statement: when it started counting (null: no marker), the opens lost that
+     * its markers keep ({@link #marked}) and its id ({@link #tableId}, the counting start marker's
+     * {@code viewer}: null when it has none yet).
      */
     private Long readMarkers(Connection c, int timeoutS) throws SQLException {
         Long since = null;
         long first = 0;
         long last = 0;
-        try (PreparedStatement ps = ChartStore.prepare(c, "SELECT view_id, last_at FROM " + viewTable
+        String named = null;
+        try (PreparedStatement ps = ChartStore.prepare(c, "SELECT view_id, last_at, viewer FROM " + viewTable
                 + " WHERE view_id IN (?, ?, ?)", timeoutS)) {
             ps.setString(1, COUNTING_SINCE);
             ps.setString(2, LOST_FIRST);
@@ -698,6 +786,10 @@ final class ChartOpens {
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     String id = rs.getString(1);
+                    if (COUNTING_SINCE.equals(id)) {
+                        String v = rs.getString(3);
+                        named = v == null || v.isBlank() ? null : v;
+                    }
                     long at = rs.getLong(2);
                     if (rs.wasNull()) {
                         continue;
@@ -713,6 +805,7 @@ final class ChartOpens {
             }
         }
         marked = first > 0 && last >= first ? new Lost(first, last) : null;
+        tableId = named;
         return since;
     }
 

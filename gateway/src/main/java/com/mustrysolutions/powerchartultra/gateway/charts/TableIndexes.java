@@ -75,6 +75,7 @@ final class TableIndexes {
 
     /**
      * Whether the database lists an index {@code index} (ignoring case) of exactly the table {@code table}
+     * (as the database compares table names, {@link TableClaims#sameName})
      * in the connection's own catalog and schema (another database or schema on the same server, as
      * MySQL's, may have a table of that name with such an index). On Oracle from its catalog view of the
      * connection's schema ({@link #oracleIndex}), since its driver's index list reads the table's
@@ -84,10 +85,12 @@ final class TableIndexes {
         if (productHas(c, "oracle")) {
             return oracleIndex(c, table, index);
         }
-        try (ResultSet rs = c.getMetaData().getIndexInfo(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table,
+        java.sql.DatabaseMetaData meta = c.getMetaData();
+        try (ResultSet rs = meta.getIndexInfo(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table,
                 false, true)) {
             while (rs.next()) {
-                if (table.equals(rs.getString("TABLE_NAME")) && index.equalsIgnoreCase(rs.getString("INDEX_NAME"))) {
+                if (TableClaims.sameName(meta, table, rs.getString("TABLE_NAME"))
+                        && index.equalsIgnoreCase(rs.getString("INDEX_NAME"))) {
                     return true;
                 }
             }

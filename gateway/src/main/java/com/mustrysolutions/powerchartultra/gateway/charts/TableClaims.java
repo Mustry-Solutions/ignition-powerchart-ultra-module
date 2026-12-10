@@ -117,7 +117,32 @@ public final class TableClaims {
     }
 
     /**
-     * Whether the database has a table of exactly this name (as the database keeps it), by its
+     * Whether {@code listed}, a name the driver lists, is the table or index {@code wanted}: exactly, or, on
+     * a database that keeps the case of names as written but compares them without it, ignoring case: SQLite
+     * (by its name: its driver says it tells them apart) and any whose driver says it stores mixed case and
+     * does not tell names apart by it (SQL Server). A database that tells them apart (MySQL on Linux, H2
+     * keeping case) only exactly.
+     */
+    static boolean sameName(DatabaseMetaData meta, String wanted, String listed) {
+        if (listed == null) {
+            return false;
+        }
+        if (wanted.equals(listed)) {
+            return true;
+        }
+        if (!wanted.equalsIgnoreCase(listed)) {
+            return false;
+        }
+        try {
+            return meta.getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("sqlite")
+                || meta.storesMixedCaseIdentifiers() && !meta.supportsMixedCaseIdentifiers();
+        } catch (SQLException | RuntimeException | AbstractMethodError e) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether the database has a table of exactly this name (as the database keeps it, {@link #sameName}), by its
      * metadata: in the connection's own catalog and schema where the driver says which, the name's
      * {@code _} and {@code %} escaped so they match only themselves, and each name the driver lists
      * compared exactly (a driver that escapes nothing lists every table the pattern matches). A
@@ -125,6 +150,8 @@ public final class TableClaims {
      * "main") is widened: its catalog alone, then the whole database.
      */
     static boolean exists(Connection c, String table) throws SQLException {
+        // (Compared as the database compares names: a table made from a prefix with capitals before the names
+        // were lower case keeps them on SQLite or SQL Server, where it is the same table, sameName.)
         DatabaseMetaData meta = c.getMetaData();
         String escape = meta.getSearchStringEscape();
         String catalog = said(c::getCatalog);
@@ -141,7 +168,7 @@ public final class TableClaims {
             boolean any = false;
             try (ResultSet rs = meta.getTables(scope[0], scope[1], escaped(table, escape), null)) {
                 while (rs.next()) {
-                    if (table.equals(rs.getString("TABLE_NAME"))) {
+                    if (sameName(meta, table, rs.getString("TABLE_NAME"))) {
                         return true;
                     }
                 }

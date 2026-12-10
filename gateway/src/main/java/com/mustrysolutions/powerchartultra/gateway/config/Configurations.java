@@ -688,14 +688,17 @@ public final class Configurations {
         if (p == null || System.currentTimeMillis() - p.at() > PROBE_MILLIS) {
             probeLater(key);
         }
+        // (Saved charts work all the same: said beside the status, never instead of it.)
+        String upkeep = act.charts().upkeepProblem();
+        String also = upkeep == null ? "" : " " + upkeep;
         if (p == null) {
             return act.problem() != null
                 ? ConfigurationStatus.faulted(act.problem(), Map.of(ConfigurationStatus.SAVES_CHARTS, true))
-                : ConfigurationStatus.healthy("Running.", Map.of(ConfigurationStatus.SAVES_CHARTS, true));
+                : ConfigurationStatus.healthy("Running." + also, Map.of(ConfigurationStatus.SAVES_CHARTS, true));
         }
         TestResult t = p.result();
         return t.ok()
-            ? ConfigurationStatus.healthy(t.message(), Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts()))
+            ? ConfigurationStatus.healthy(t.message() + also, Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts()))
             // (Faulted with a count: saved charts work, only favourites do not.)
             : ConfigurationStatus.faulted(t.message(), t.charts() > 0
                 ? Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts())

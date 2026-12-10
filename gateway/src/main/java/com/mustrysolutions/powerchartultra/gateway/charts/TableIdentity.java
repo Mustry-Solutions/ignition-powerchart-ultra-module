@@ -18,13 +18,14 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Where a chart table is, as a key that names nothing (package-private: {@link ChartOpens}'): the database a
- * connection is on, from its JDBC URL brought to one form ({@link #normalUrl}: the scheme, the hosts in
- * lower case with their ports, the default one written out where it is known, and the database; never a
- * user, a password or any other option), its catalog and its schema, kept only as a SHA-256 hash
- * ({@link #database}); a table on it the hash of that and the table's name ({@link #table}). So no password
- * in a URL reaches memory beyond the read, the opens lost's file or the log, and a connection whose options
- * changed (an application name, a timeout) still reaches the same table under the same key.
+ * Which database a connection is on, as a key that names nothing (package-private: {@link ChartOpens}'): its
+ * JDBC URL brought to one form ({@link #normalUrl}: the scheme, the hosts in lower case with their ports, the
+ * default one written out where it is known, and the database; never a user, a password or any other
+ * option), its catalog and its schema, kept only as a SHA-256 hash ({@link #database}). For fairness only:
+ * the counting and usage lanes ({@link ChartOpens#countingLane}) and which database a counting start was
+ * read from. A URL in a form it does not bring to the other's (a host's name and its address) only gives a
+ * database two lanes, never loses or mixes an open; what the opens lost are kept under is the table's own id
+ * ({@link ChartOpens#tableIdentity}), never this. No password in a URL reaches memory beyond the read.
  */
 final class TableIdentity {
 
@@ -61,11 +62,6 @@ final class TableIdentity {
             id.append("\u0000?");
         }
         return "d:" + sha256(id.toString());
-    }
-
-    /** Table {@code name} on {@code database} ({@link #database}), as a key. */
-    static String table(String database, String name) {
-        return "t:" + sha256(database + '\u0000' + name);
     }
 
     /**

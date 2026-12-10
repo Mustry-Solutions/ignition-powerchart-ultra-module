@@ -28,6 +28,42 @@ class OpenLedgerTest {
     }
 
     @Test
+    void opensLostBeforeTheDaysKeptNeverWidenWhatIsSaidSince() {
+        long day = ChartUsage.DAY_MS;
+        OpenLedger ledger = new OpenLedger(null);
+        ledger.lost("t", NOW, NOW);
+        // Markers of opens lost long before (both before the clean-up's days): the warning is from the new one.
+        ChartOpens.Lost old = new ChartOpens.Lost(NOW - 200 * day, NOW - 150 * day);
+        assertEquals(NOW, ledger.lostSince("t", old, NOW - 90 * day));
+        // One part within them: from their start, never before.
+        ChartOpens.Lost across = new ChartOpens.Lost(NOW - 200 * day, NOW - 10 * day);
+        assertEquals(NOW - 90 * day, ledger.lostSince("t", across, NOW - 90 * day));
+        assertEquals(0, ledger.lostSince("u", old, NOW - 90 * day), "none lost since");
+        // The ledger's own: a first before the days kept moves up to their start as more is lost.
+        OpenLedger kept = new OpenLedger(null);
+        kept.lost("t", NOW - 95 * day, NOW - 95 * day);
+        kept.lost("t", NOW - 60 * day, NOW - 60 * day);
+        kept.lost("t", NOW, NOW);
+        assertEquals(new ChartOpens.Lost(NOW - OpenLedger.KEEP_MS, NOW), kept.toKeep("t"));
+    }
+
+    @Test
+    void keysOfTheFormsBeforeTablesHeldTheirOwnIdAreNotTakenBackFromTheFile(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Path file = dir.resolve("opens-lost");
+        String hashed = "t:" + "ab".repeat(32);
+        java.nio.file.Files.writeString(file, NOW + " " + NOW + " " + java.net.URLEncoder.encode(hashed,
+            java.nio.charset.StandardCharsets.UTF_8) + "\n" + NOW + " " + NOW + " db%00jdbc%3Ah2%3Amem%3Ax\n"
+            + NOW + " " + NOW + " " + java.net.URLEncoder.encode(ChartOpens.TABLE_ID_KEY + "abc",
+                java.nio.charset.StandardCharsets.UTF_8) + "\n" + NOW + " " + NOW + " plant%7Cpcu_chart_view\n");
+        OpenLedger ledger = new OpenLedger(file);
+        assertNull(ledger.toKeep(hashed));
+        assertNull(ledger.toKeep("db\u0000jdbc:h2:mem:x"));
+        assertEquals(NOW, ledger.toKeep(ChartOpens.TABLE_ID_KEY + "abc").first(), "a table's own id");
+        assertEquals(NOW, ledger.toKeep("plant|pcu_chart_view").first(), "a connection's name and table");
+    }
+
+    @Test
     void aCountWaitingIsTheListsTimeAndAnOpenOfSomeoneElseOnly() {
         OpenLedger ledger = new OpenLedger(null);
         assertEquals(NOW, ledger.listedAt("t", NOW));

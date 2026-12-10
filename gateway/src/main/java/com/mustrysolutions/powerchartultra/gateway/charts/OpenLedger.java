@@ -26,8 +26,9 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 /**
  * What the gateway knows of the opens of each chart table beyond its rows ({@link ChartOpens}): the
  * opens that could not be counted (lost) and the counts still waiting for the counting thread, by chart
- * table: where it is once known, as a hash that names no URL nor any of its options ({@link TableIdentity}),
- * else by its connection's name ({@link ChartViews#keyOf}), a table asked by all its keys. Held by {@link ChartViews}, one for the gateway. The opens lost
+ * table: by the id the table itself holds once read ({@link ChartOpens#tableIdentity}, the same over every
+ * connection to it, whatever its name, URL or options), else by its connection's name and table
+ * ({@link ChartViews#keyOf}), a table asked by all its keys. Held by {@link ChartViews}, one for the gateway. The opens lost
  * are kept over a restart in a file of the gateway's own ({@link #save}, {@link #load}), and those older
  * than any clean-up asks about are forgotten ({@link #KEEP_MS}). Past {@link #MAX_TABLES} tables only those
  * already written to their table's markers are forgotten ({@link #written}): an open lost that no marker
@@ -133,7 +134,12 @@ final class OpenLedger {
                     MAX_TABLES);
             }
         }
-        ChartOpens.Lost l = lost.merge(table, new ChartOpens.Lost(at, at), (a, b) -> a.and(at));
+        // (What was lost before the days kept never widens it: the first moves up to their start.)
+        long window = now - KEEP_MS;
+        ChartOpens.Lost l = lost.merge(table, new ChartOpens.Lost(at, at), (a, b) -> {
+            ChartOpens.Lost in = a.within(window);
+            return in == null ? b : in.and(at);
+        });
         if (!l.equals(written.get(table))) {
             written.remove(table);
         }
@@ -202,7 +208,7 @@ final class OpenLedger {
 
     /**
      * The opens lost under {@code from} (a chart table by its connection's name, kept so while where it is
-     * was not known) kept under {@code to} (where it is, {@link ChartOpens#tableIdentity}) as well, so a
+     * was not known) kept under {@code to} (the table's own id, {@link ChartOpens#tableIdentity}) as well, so a
      * connection of another name to the same table sees them too. Those under {@code from} stay.
      */
     synchronized void carry(String from, String to) {
@@ -227,11 +233,19 @@ final class OpenLedger {
         return lostSince(List.of(table), marked, since);
     }
 
-    /** As above, of the opens lost under any of {@code tables} (keys of one chart table). */
+    /**
+     * As above, of the opens lost under any of {@code tables} (keys of one chart table): each part from
+     * {@code since} on only ({@link ChartOpens.Lost#within}), so opens lost before it, here or in the
+     * markers, never move the answer earlier than the first lost at or after it allows.
+     */
     long lostSince(List<String> tables, ChartOpens.Lost marked, long since) {
-        ChartOpens.Lost l = toKeep(tables);
-        l = l == null ? marked : l.with(marked);
-        return l == null || l.last() < since ? 0 : Math.max(since, l.first());
+        ChartOpens.Lost l = marked == null ? null : marked.within(since);
+        for (String t : tables) {
+            ChartOpens.Lost part = lost.get(t);
+            ChartOpens.Lost in = part == null ? null : part.within(since);
+            l = l == null ? in : l.with(in);
+        }
+        return l == null ? 0 : l.first();
     }
 
     /** Forgets the opens lost longer than {@link #KEEP_MS} before {@code now}. */
@@ -360,8 +374,7 @@ final class OpenLedger {
                     ChartOpens.Lost l = new ChartOpens.Lost(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
                     if (l.first() > 0 && l.last() >= l.first()) {
                         String table = URLDecoder.decode(parts[2], StandardCharsets.UTF_8);
-                        // (A key of a build before tables were known by a hash only: it may name a URL, not kept.)
-                        if (!table.startsWith("db\u0000")) {
+                        if (!earlierForm(table)) {
                             lost.merge(table, l, ChartOpens.Lost::with);
                         }
                     }
@@ -372,6 +385,15 @@ final class OpenLedger {
         } catch (IOException | RuntimeException e) {
             log.debugf("The opens lost could not be read from %s: %s", file, e.toString());
         }
+    }
+
+    /**
+     * A key of a build before tables were known by their own id ({@link ChartOpens#tableIdentity}): one that
+     * named a URL ({@code db} and the URL), or the hash of one ({@code t:} and 64 hex digits). Not kept: the
+     * table's next count or read keys it by its id, and a key from a URL could stand for another table.
+     */
+    static boolean earlierForm(String table) {
+        return table.startsWith("db\u0000") || table.matches("t:[0-9a-f]{64}");
     }
 
     // ----- counts waiting -----

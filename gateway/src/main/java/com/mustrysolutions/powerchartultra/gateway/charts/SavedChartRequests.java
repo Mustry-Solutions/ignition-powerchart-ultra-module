@@ -510,7 +510,8 @@ public final class SavedChartRequests {
      */
     Read usage(JsonObject req) throws Exception {
         Grant g = authority.now();
-        ChartService.Usage u = g.charts().usage(g.user(), str(req, "id", ""), scanOf(g));
+        ChartService.Usage u = views == null ? g.charts().usage(g.user(), str(req, "id", ""), scanOf(g))
+            : g.charts().usage(g.user(), str(req, "id", ""), scanOf(g), views.usage());
         Grant n = again(g);
         ChartRecord chart = u.opened().chart();
         ReadStatus status = chart == null ? u.opened().status() : n.permissions().readStatus(n.user(), chart);
