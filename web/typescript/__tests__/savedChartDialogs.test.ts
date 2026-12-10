@@ -570,6 +570,40 @@ describe('Delete from the Charts list', () => {
         expect(k.ops('charts.delete')).toHaveLength(1);
     });
 
+    test('refused for a loss the list read again does not name: the warning says the time the gateway refused for', async () => {
+        const h = harness();
+        h.state.unused = { items: [record('b') as any], since: T0 - 90, countingSince: T0 - 100, truncated: false, error: null, listedAt: T0 - 5 };
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5, unusedSince: T0 - 90 });
+        void h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('Some opens could not be recorded.'),
+            { code: 'unconfirmed', detail: { opensLostSince: T0 - 30 } }));
+        await settle();
+        h.ops('charts.list').find((o) => o.payload.unused)!.resolve({ items: [record('b')], unused: true, unusedSince: T0 - 80,
+            countingSince: T0 - 100, listedAt: T0 - 2 });
+        await settle();
+        // (Not the time the list was read for: the loss the gateway refused for.)
+        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', opensLostSince: T0 - 30, listedAt: T0 - 2 });
+        void h.dialogs.submitDeleteListed(true);
+        expect(h.ops('charts.delete')[1].payload).toMatchObject({ confirmed: true, opensLostSince: T0 - 30 });
+    });
+
+    test('refused for a loss and the list cannot be read again: the dialog says why and stays as it was', async () => {
+        const h = harness();
+        h.state.unused = { items: [record('b') as any], since: T0 - 90, countingSince: T0 - 100, truncated: false, error: null, listedAt: T0 - 5 };
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5, unusedSince: T0 - 90 });
+        const d = h.state.dialog;
+        void h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('Some opens could not be recorded.'), { code: 'unconfirmed' }));
+        await settle();
+        h.ops('charts.list').find((o) => o.payload.unused)!.reject(Object.assign(new Error('The chart database did not answer.'), { code: 'timeout' }));
+        await settle();
+        expect(h.state.dialog).toBe(d);
+        expect(h.state.dialogBusy).toBe(false);
+        expect(h.state.dialogError).toContain('could not be recorded');
+        expect(h.state.dialogError).toContain('could not be read again: The chart database did not answer.');
+        expect(h.said.toasts).not.toContain('Not deleted: the chart is no longer in the list of charts nobody opens.');
+    });
+
     test('a delete answered after a switch of configuration says the delete and touches neither list nor chart', async () => {
         const h = harness();
         h.state.unused = { items: [record('b') as any], since: T0, countingSince: T0, truncated: false, error: null };

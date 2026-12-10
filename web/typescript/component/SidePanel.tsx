@@ -771,7 +771,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                             onClick={() => this.closeRowMenu(menuKey)}>×</button>
                                     </span>
                                     <button type="button" role="menuitem" className="pcu-menu__danger" data-testid="pcu-chart-menu-delete"
-                                        onClick={() => { this.setState({ rowMenu: null }); p.onDeleteChart!(c, unusedOnly); }}>
+                                        onClick={() => {
+                                            // (The focus on the row's ⋯ first: the dialog gives it back there, the item going with the menu.)
+                                            this.moreButtons.get(menuKey)?.focus();
+                                            this.setState({ rowMenu: null });
+                                            p.onDeleteChart!(c, unusedOnly);
+                                        }}>
                                         {c.mine ? 'Delete' : `Delete ${c.owner}'s chart`}</button>
                                 </span>
                             )}

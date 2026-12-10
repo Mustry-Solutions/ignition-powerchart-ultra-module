@@ -180,17 +180,17 @@ class OpenLedgerTest {
         });
         ledger.lost(T, NOW, NOW);
         assertTrue(ledger.unkept(), "not in the file yet");
-        assertEquals(NOW, ledger.lostSince(U, null, 0), "not in the file yet: every table");
+        assertEquals(NOW - 9, ledger.lostSince(U, null, NOW - 9), "not in the file yet: every table, from the start asked");
         assertFalse(ledger.save());
         assertTrue(ledger.saveProblem().contains("No space left on device"), ledger.saveProblem());
         assertTrue(ledger.unkept());
-        assertEquals(NOW, ledger.lostSince(U, null, 0), "not kept anywhere a restart reads: every table");
+        assertEquals(NOW - 9, ledger.lostSince(U, null, NOW - 9), "not kept anywhere a restart reads: every table");
         // In its table's markers: a restart keeps it there, so only its own table asks it.
         ledger.written(T, new ChartOpens.Lost(NOW, NOW));
         assertFalse(ledger.unkept());
         assertEquals(0, ledger.lostSince(U, null, 0));
         ledger.lost(T, NOW + 5, NOW + 5);
-        assertEquals(NOW, ledger.lostSince(U, null, 0), "more lost since its markers");
+        assertEquals(NOW - 9, ledger.lostSince(U, null, NOW - 9), "more lost since its markers");
         // Written again: said no more.
         fail[0] = false;
         assertTrue(ledger.save());
@@ -224,6 +224,27 @@ class OpenLedgerTest {
         assertFalse(again.lossesUnknown());
         assertEquals(0, again.lostSince(U, null, 0));
         assertNull(new OpenLedger(file).loadProblem(), "what it wrote reads whole");
+    }
+
+    @Test
+    void aFileWithALineItCannotReadWarnsFromTheStartAskedNeverFromTheEarliestLossItCouldRead(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Path file = dir.resolve("opens-lost");
+        // One loss it can read, one line it cannot: the latter may be of any time, earlier ones too.
+        java.nio.file.Files.writeString(file, NOW + " " + NOW + " "
+            + java.net.URLEncoder.encode(T, java.nio.charset.StandardCharsets.UTF_8) + "\nthis line is no loss\n");
+        OpenLedger ledger = new OpenLedger(file);
+        assertEquals(new ChartOpens.Lost(NOW, NOW), ledger.toKeep(T), "the line it can read is kept");
+        long window = NOW - 90 * ChartUsage.DAY_MS;
+        assertEquals(window, ledger.lostSince(T, null, window), "from the start of the window, not from " + NOW);
+        assertEquals(window, ledger.lostSince(U, null, window), "for every table");
+        assertEquals(window, ledger.lostSince(T, new ChartOpens.Lost(NOW - 5, NOW - 5), window), "the markers' neither");
+        // A loss held only in memory, the file written whole before: the same.
+        OpenLedger kept = new OpenLedger(dir.resolve("other"), (f, text) -> {
+            throw new java.io.IOException("No space left on device");
+        });
+        kept.lost(T, NOW, NOW);
+        assertEquals(window, kept.lostSince(T, null, window));
     }
 
     @Test

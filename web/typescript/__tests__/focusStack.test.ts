@@ -1,4 +1,4 @@
-import { FocusStack, menuStep, pickOpener } from '../chart/focusStack';
+import { FocusStack, focusBack, menuStep, pickOpener } from '../chart/focusStack';
 
 describe('focus stack', () => {
     const chart1 = { name: 'chart 1' };
@@ -61,5 +61,21 @@ describe('the keys of an open menu', () => {
         expect(menuStep(0, 1, 'ArrowDown')).toBe(0);
         expect(menuStep(0, 3, 'Tab')).toBeNull();
         expect(menuStep(-1, 0, 'ArrowDown')).toBeNull();
+    });
+});
+
+describe('where the focus goes as a dialog opened from a row of the Charts list closes', () => {
+    const more = 'row ⋯', row = 'row', list = 'list filter', toolbar = 'toolbar';
+    test('cancelled: back on the ⋯ that opened it', () => {
+        expect(focusBack(more, true, row, list, toolbar)).toBe(more);
+    });
+    test('done, the ⋯ gone with its row: the list, never the toolbar', () => {
+        expect(focusBack(null, true, null, list, toolbar)).toBe(list);
+    });
+    test('the ⋯ gone, the row still there (listed elsewhere too): the row', () => {
+        expect(focusBack(null, true, row, list, toolbar)).toBe(row);
+    });
+    test('a dialog opened elsewhere (a toolbar menu item gone): the chart\'s own place, as before', () => {
+        expect(focusBack(null, false, null, null, toolbar)).toBe(toolbar);
     });
 });

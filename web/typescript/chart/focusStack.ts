@@ -45,6 +45,18 @@ export function pickOpener<E>(pressed: E | null, active: E | null, handOff: E | 
 }
 
 /**
+ * Where the focus goes back to as a dialog closes: what opened it while it is still there; else, for one
+ * opened from a row of a list (`fromRow`), that row's own control (`row`, null once the row is gone too),
+ * else the list (`list`); the chart's own place (`fallback`, such as the toolbar) only for one opened
+ * elsewhere, or when the list is gone as well.
+ */
+export function focusBack<E>(opener: E | null, fromRow: boolean, row: E | null, list: E | null, fallback: E | null): E | null {
+    if (opener) return opener;
+    if (fromRow) return row ?? list ?? fallback;
+    return fallback;
+}
+
+/**
  * The item of an open menu of `count` items a key moves the focus to from item `index` (-1: none
  * focused): the arrows to the next or the one before, round, Home and End to the first and the last; null for
  * any other key, or a menu without items.

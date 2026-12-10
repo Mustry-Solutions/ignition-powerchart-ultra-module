@@ -8,7 +8,8 @@ import { AbstractUIElementStore, ComponentStoreDelegate, JsObject } from '@induc
 import { timeoutText } from './errors';
 
 export class GatewayError extends Error {
-    constructor(public code: string, message: string) {
+    /** What the gateway said beside its message (a refusal's `opensLostSince`, say), when it said anything. */
+    constructor(public code: string, message: string, public detail: Record<string, unknown> | null = null) {
         super(message);
     }
 }
@@ -97,8 +98,9 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
             if (eventObject.ok) {
                 p.resolve(eventObject.data);
             } else {
-                const err = (eventObject.error ?? {}) as { code?: string; message?: string };
-                p.reject(new GatewayError(err.code ?? 'error', err.message || 'The request failed.'));
+                const err = (eventObject.error ?? {}) as { code?: string; message?: string; detail?: unknown };
+                const detail = err.detail && typeof err.detail === 'object' ? err.detail as Record<string, unknown> : null;
+                p.reject(new GatewayError(err.code ?? 'error', err.message || 'The request failed.', detail));
             }
         } else if (eventName === 'live') {
             const series = (eventObject.series ?? {}) as Record<string, unknown>;

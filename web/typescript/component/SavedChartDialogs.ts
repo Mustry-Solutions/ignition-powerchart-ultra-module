@@ -13,7 +13,7 @@ import { Asked, lostChart, SavedTarget, savedTarget, stillAsked } from '../chart
 import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
-import { codeOf, errorText } from './errors';
+import { codeOf, detailNumber, errorText } from './errors';
 import { ChartUsage, Deletion, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
 
 /**
@@ -532,22 +532,29 @@ export class SavedChartDialogs {
      * A delete from the clean-up list the gateway refused until it is confirmed (it knows of opens lost
      * that the list did not say, `unconfirmed`): the clean-up list is read again, and the dialog stays with
      * why and the box to confirm it, about what that list says now (since when opens were lost, the time it
-     * was read for), which the next submit names. A chart that list no longer has (opened or saved since,
+     * was read for), which the next submit names; when that list names no loss, the time the gateway refused
+     * for (its `opensLostSince`), never the time the list was read for. A list that could not be read again
+     * says why in the dialog, which stays as it was. A chart that list no longer has (opened or saved since,
      * or the list put away) is not deleted: the dialog closes and says so. True when it was that.
      */
     private async unconfirmed(d: ListedDelete | (SavedDialog & { kind: 'delete' }), id: string, error: unknown): Promise<boolean> {
         if (codeOf(error) !== 'unconfirmed' || !d.listedAt) return false;
         this.host.update({ dialogBusy: true, dialogError: null });
         // (Only while the clean-up list is shown: one put away is not shown again by this.)
-        await this.host.savedCharts.cleanUpAgain();
+        const failed = await this.host.savedCharts.cleanUpAgain();
         if (!this.host.mounted() || this.host.state().dialog !== d) return true;
+        if (failed) {
+            this.host.update({ dialogBusy: false, dialogError: `${errorText(error)} The list of charts nobody opens could not be read again: ${failed}` });
+            return true;
+        }
         const now = this.host.savedCharts.cleanUpOf(id);
         if (!now) {
             this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
             this.host.toast('Not deleted: the chart is no longer in the list of charts nobody opens.');
             return true;
         }
-        const asked = { ...d, opensLostSince: now.opensLostSince || now.listedAt, listedAt: now.listedAt, unusedSince: now.unusedSince ?? null };
+        const asked = { ...d, opensLostSince: now.opensLostSince || detailNumber(error, 'opensLostSince') || now.listedAt, listedAt: now.listedAt,
+            unusedSince: now.unusedSince ?? null };
         this.host.update({ dialog: asked, dialogBusy: false, dialogError: errorText(error) });
         return true;
     }

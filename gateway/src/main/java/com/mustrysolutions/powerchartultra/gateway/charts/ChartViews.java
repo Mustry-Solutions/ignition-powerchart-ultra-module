@@ -33,9 +33,10 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * table holds ({@link #keyOf}, {@link OpenLedger#lost}: so a connection of another name or URL to it sees it too), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
  * request's, at once and then once a second at most) and takes no minute: the next open of that chart by
  * that person is counted; an {@link Error} while counting too. Once
- * per person, chart of a chart table ({@link #keyOf}) and minute of a UTC day ({@link #SAME_OPEN_MS}; an anonymous session: per session): a
- * page loaded again, or a chart opened twice in a row, is one open; the first open of a new day always
- * counts. A person is kept as a keyed code
+ * per person, chart of a chart table ({@link #keyOf}) and minute of the clock (UTC, by the time its answer
+ * went, {@link #SAME_OPEN_MS}; an anonymous session: per session), decided at once whatever order two
+ * requests come in: a page loaded again, or a chart opened twice in a row, is one open; the first open of a
+ * new day always counts. A person is kept as a keyed code
  * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. A chart table's upkeep,
  * its missing indexes ({@link ChartOpens#ensureIndex}) and the prune of its opens past
  * {@link ChartUsage#KEEP_DAYS} days once a day ({@link #pruneDue}, by the table, so a configuration made
@@ -58,9 +59,12 @@ public final class ChartViews {
 
     private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
-    /** Opens of one chart by one person (an anonymous session: by one session) within this time count once. */
+    /**
+     * Opens of one chart by one person (an anonymous session: by one session) within one such span of the
+     * clock (whole minutes since 1970, UTC) count once.
+     */
     public static final long SAME_OPEN_MS = 60_000;
-    /** Most recent opens remembered for {@link #SAME_OPEN_MS}; past it the oldest are forgotten. */
+    /** Most minutes of opens remembered ({@link #SAME_OPEN_MS}); past it the earliest are forgotten. */
     static final int MAX_REMEMBERED = 20_000;
     /** Most counts waiting over the gateway; past it an open is not counted. */
     public static final int MAX_WAITING = 1_000;
@@ -87,7 +91,10 @@ public final class ChartViews {
     /** Whether a save of that file is asked for and not begun yet. */
     private final AtomicBoolean saveAsked = new AtomicBoolean();
     private final KeyedHash viewers;
-    /** When each person's (or anonymous session's) chart was last counted, the oldest first. */
+    /**
+     * The minutes ({@link #SAME_OPEN_MS}) each person's (or anonymous session's) chart was counted in, by its key
+     * with the minute in it, the earliest taken first: the minute as value.
+     */
     private final LinkedHashMap<String, Long> counted = new LinkedHashMap<>();
     /** The UTC day each chart table's opens were last pruned through on, by {@link #keyOf}. */
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
@@ -169,7 +176,7 @@ public final class ChartViews {
     /**
      * A saved chart's answer went out at {@code at} to be shown to the session's user: counted in
      * {@code charts}' table on that day, unless the same person (an anonymous session: the same
-     * session) was counted for the chart in the minute before. Never throws.
+     * session) was counted for the chart in the same minute of the clock ({@link #SAME_OPEN_MS}). Never throws.
      */
     public void opened(ChartService charts, String session, ChartUser user, String chartId, long at) {
         opened(charts, session, user, chartId, at, false);
@@ -200,8 +207,11 @@ public final class ChartViews {
         }
         // (Of its chart table: a chart of one id in two tables is two charts. Within its UTC day: the first
         // open of a new day is counted, however soon after the last.)
-        String key = once + "\u0000" + slots + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
-        if (!firstInMinute(key, at)) {
+        // (By the minute of the time its answer went, not by the time since the last: two requests a moment
+        // apart, in either order, are one open.)
+        long minute = Math.floorDiv(at, SAME_OPEN_MS);
+        String key = once + "\u0000" + slots + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at) + "\u0000" + minute;
+        if (!firstInMinute(key, minute)) {
             releaseAnonymousDaily(daySlot, ChartUsage.dayOf(at));
             return;
         }
@@ -469,7 +479,7 @@ public final class ChartViews {
     private void lost(Count c, String table) {
         ledger.lost(table != null ? table : keyOf(c.opens), c.at, c.at);
         synchronized (this) {
-            counted.remove(c.key, c.at);
+            counted.remove(c.key);
         }
         releaseAnonymousDaily(c.daySlot, ChartUsage.dayOf(c.at));
     }
@@ -565,10 +575,11 @@ public final class ChartViews {
 
     /**
      * Since when opens of {@code opens}' table after {@code since} may be missing (0: none lost then), of
-     * those lost on this gateway and those its markers hold.
+     * those lost on this gateway and those its markers hold as the asking request read them ({@code marked},
+     * {@link ChartOpens#freshMarkers}; null: none), never as another request read them meanwhile.
      */
-    long lostSince(ChartOpens opens, long since) {
-        return ledger.lostSince(keysOf(opens), opens.marked(), since);
+    long lostSince(ChartOpens opens, ChartOpens.Lost marked, long since) {
+        return ledger.lostSince(keysOf(opens), marked, since);
     }
 
     /**
@@ -681,18 +692,18 @@ public final class ChartViews {
         }
     }
 
-    /** Whether this key's chart was not counted in the minute before {@code now}; remembers it as counted then. */
-    private synchronized boolean firstInMinute(String key, long now) {
-        Long last = counted.get(key);
-        if (last != null && now - last < SAME_OPEN_MS && now >= last) {
+    /**
+     * Whether this key (its chart and {@code minute} in it) was not counted yet, taken as counted at once, in one
+     * step; those of minutes before the one before forgotten, and past {@link #MAX_REMEMBERED} the earliest.
+     */
+    private synchronized boolean firstInMinute(String key, long minute) {
+        if (counted.putIfAbsent(key, minute) != null) {
             return false;
         }
-        counted.remove(key);
-        counted.put(key, now);
         Iterator<Map.Entry<String, Long>> it = counted.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<String, Long> e = it.next();
-            if (counted.size() > MAX_REMEMBERED || now - e.getValue() >= SAME_OPEN_MS) {
+            if (counted.size() > MAX_REMEMBERED || e.getValue() < minute - 1) {
                 it.remove();
             } else {
                 break;

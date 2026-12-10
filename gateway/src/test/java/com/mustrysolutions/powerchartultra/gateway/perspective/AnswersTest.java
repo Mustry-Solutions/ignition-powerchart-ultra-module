@@ -104,4 +104,34 @@ class AnswersTest {
         answers.failed(once, "charts.update", new ConfigSelection.Changed());
         assertEquals(List.of("written: {\"id\":\"c1\"}"), said);
     }
+
+    @Test
+    void aRefusalsDetailGoesOutBesideItsMessageThroughTheOnceReply() {
+        List<String> told = new ArrayList<>();
+        WorkRequests.Once once = new WorkRequests.Once(new WorkRequests.Reply() {
+            @Override
+            public boolean ok(JsonObject data) {
+                return true;
+            }
+
+            @Override
+            public void error(String code, String message) {
+                told.add(code + ": " + message);
+            }
+
+            @Override
+            public void error(String code, String message, JsonObject detail) {
+                told.add(code + ": " + message + " " + detail);
+            }
+
+            @Override
+            public void written(Committed answer) {
+            }
+        });
+        JsonObject detail = new JsonObject();
+        detail.addProperty("opensLostSince", 1234L);
+        answers.failed(once, "charts.delete", new com.mustrysolutions.powerchartultra.gateway.charts.ChartException(
+            com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code.UNCONFIRMED, "Confirm again.", detail));
+        assertEquals(List.of("unconfirmed: Confirm again. {\"opensLostSince\":1234}"), told);
+    }
 }

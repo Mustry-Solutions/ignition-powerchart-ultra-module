@@ -7,6 +7,7 @@ import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
 import { EditorBox } from '../chart/editor';
 import { EditorSheet } from './Sheet';
 import { openerNow, traps } from './focusTrap';
+import { focusBack } from '../chart/focusStack';
 import { MonthCalendar } from './TimePicker';
 import { addTags, startTags } from '../chart/tagInput';
 import { unavailable } from '../chart/favourites';
@@ -26,6 +27,11 @@ interface ModalProps {
     returnFocus?: string;
 }
 
+/** Text as a CSS attribute value inside double quotes (a chart id or a section name). */
+function cssText(t: string): string {
+    return t.replace(/["\\]/g, (c) => `\\${c}`);
+}
+
 /** A modal dialog inside the component: Escape closes it, the first field gets focus. */
 export class Modal extends React.Component<ModalProps> {
     private box: HTMLDivElement | null = null;
@@ -34,10 +40,14 @@ export class Modal extends React.Component<ModalProps> {
 
     /** The component the dialog belongs to: where the focus goes back to if its opener is gone. */
     private root: HTMLElement | null = null;
+    /** The row of the Charts list its opener is in (its chart and section; null: not from a row). */
+    private row: { id: string; section: string } | null = null;
 
     componentDidMount(): void {
         this.opener = openerNow(null);
         this.root = this.box?.closest<HTMLElement>('.pcu') ?? null;
+        const row = this.opener?.closest<HTMLElement>('[data-testid=pcu-chart-row]');
+        this.row = row ? { id: row.dataset.id ?? '', section: row.dataset.section ?? '' } : null;
         traps.push(this, this.root ?? document);
         this.tabStops()[0]?.focus();
         document.addEventListener('focusin', this.keepFocus, true);
@@ -46,14 +56,20 @@ export class Modal extends React.Component<ModalProps> {
     componentWillUnmount(): void {
         document.removeEventListener('focusin', this.keepFocus, true);
         traps.remove(this);
-        // Back to what opened it; if that is gone (a menu item, the plot), the chart's first control.
+        // Back to what opened it; if that is gone (a menu item, the plot), from a row of the Charts list that
+        // row, else the list; else the chart's first control.
         const root = this.root;
         const opener = this.opener;
+        const row = this.row;
         // (After the dialog's own change has drawn: Save replaces its button with Share.)
         window.setTimeout(() => {
-            const back = opener && opener !== document.body && document.contains(opener) ? opener
-                : (this.props.returnFocus ? root?.querySelector<HTMLElement>(this.props.returnFocus) : null)
-                    ?? root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled)') ?? null;
+            const alive = opener && opener !== document.body && document.contains(opener) ? opener : null;
+            const rowOf = (section: string | null) => row ? root?.querySelector<HTMLElement>(`[data-testid=pcu-chart-row][data-id="${
+                cssText(row.id)}"]${section !== null ? `[data-section="${cssText(section)}"]` : ''} [data-testid=pcu-chart-item]`) ?? null : null;
+            const back = focusBack(alive, !!row, rowOf(row?.section ?? null) ?? rowOf(null),
+                row ? root?.querySelector<HTMLElement>('input[aria-label="Filter saved charts"]') ?? null : null,
+                (this.props.returnFocus ? root?.querySelector<HTMLElement>(this.props.returnFocus) : null)
+                    ?? root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled)') ?? null);
             if (document.activeElement === document.body || !document.activeElement) back?.focus();
         }, 0);
     }

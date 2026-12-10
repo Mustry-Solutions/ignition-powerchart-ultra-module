@@ -311,7 +311,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         String id = str(req, "rid", "");
         String op = str(req, "op", "");
         if (!started) {
-            replyError(id, "notConfigured", NOT_STARTED);
+            replyError(id, "notConfigured", NOT_STARTED, null);
             return;
         }
         // (In arrival order, before anything waits: a newer history request or search replaces
@@ -338,7 +338,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         // before that waits for it on the same queue.
         session().queue().runOrSubmit(selection::current).whenComplete((sel, error) -> {
             if (error != null || sel == null) {
-                replyError(id, "notConfigured", NOT_STARTED);
+                replyError(id, "notConfigured", NOT_STARTED, null);
                 return;
             }
             ChartRequest r = new ChartRequest(sel, identity, deadline);
@@ -349,7 +349,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             try {
                 services.requests().submit(() -> run(op, req, r, search, direct(id)));
             } catch (RejectedExecutionException e) {
-                replyError(id, "busy", WorkRequests.BUSY);
+                replyError(id, "busy", WorkRequests.BUSY, null);
             }
         });
     }
@@ -384,8 +384,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
             @Override
             public void error(String code, String message) {
+                error(code, message, null);
+            }
+
+            @Override
+            public void error(String code, String message, JsonObject detail) {
                 if (!stopped) {
-                    to.error(code, message);
+                    to.error(code, message, detail);
                 }
             }
 
@@ -423,7 +428,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
             @Override
             public void error(String code, String message) {
-                replyError(id, code, message);
+                replyError(id, code, message, null);
+            }
+
+            @Override
+            public void error(String code, String message, JsonObject detail) {
+                replyError(id, code, message, detail);
             }
 
             @Override
@@ -592,10 +602,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         fireEvent("response", msg);
     }
 
-    private void replyError(String id, String code, String message) {
+    private void replyError(String id, String code, String message, JsonObject detail) {
         JsonObject err = new JsonObject();
         err.addProperty("code", code);
         err.addProperty("message", message == null ? "" : message);
+        if (detail != null) {
+            err.add("detail", detail);
+        }
         JsonObject msg = new JsonObject();
         msg.addProperty("rid", id);
         msg.addProperty("ok", false);

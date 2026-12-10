@@ -400,21 +400,22 @@ export class SavedCharts {
     }
 
     /** The clean-up list read again while it is shown (one put away is not shown again by this). */
-    async cleanUpAgain(): Promise<void> {
-        if (this.host.state().unused) await this.loadUnused();
+    async cleanUpAgain(): Promise<string | null> {
+        return this.host.state().unused ? this.loadUnused() : null;
     }
 
     /**
      * The charts nobody opens, read on the gateway (an admin's clean-up: not only those among the newest
-     * the list holds), least recently opened first. `off`: the list is put away.
+     * the list holds), least recently opened first. `off`: the list is put away. Why the read failed (null:
+     * it did not, or was not asked).
      */
-    async loadUnused(off = false): Promise<void> {
+    async loadUnused(off = false): Promise<string | null> {
         const generation = this.generation;
         const seq = this.lists.issue();
         if (off) {
             this.lists.accept('unused', seq);
             this.host.update(() => ({ unused: null }));
-            return;
+            return null;
         }
         // (Read again: what it listed stays until the answer comes.)
         this.host.update((s) => ({ unused: s.unused ? { ...s.unused, error: null }
@@ -425,15 +426,17 @@ export class SavedCharts {
         try {
             const r = await this.host.request<{ items: ChartSummary[]; unusedSince?: number; countingSince?: number; truncated?: boolean;
                 opensLostSince?: number; listedAt?: number }>('charts.list', { unused: true });
-            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
-            if (!this.lists.accept('unused', seq) || !this.host.state().unused) return;
+            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return null;
+            if (!this.lists.accept('unused', seq) || !this.host.state().unused) return null;
             this.host.update(() => ({ unused: { items: r.items ?? [], since: r.unusedSince ?? null, countingSince: r.countingSince ?? null,
                 truncated: r.truncated === true, error: null, opensLostSince: typeof r.opensLostSince === 'number' ? r.opensLostSince : null,
                 listedAt: typeof r.listedAt === 'number' ? r.listedAt : null } }));
+            return null;
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('unused', seq) && this.host.state().unused) {
                 this.host.update(() => ({ unused: { items: null, since: null, countingSince: null, truncated: false, error: errorText(e) } }));
             }
+            return errorText(e);
         }
     }
 
@@ -820,8 +823,12 @@ export class SavedCharts {
         // (Answered after a switch of configuration: the list shown is another configuration's.)
         if (generation !== this.generation) return r;
         if (r.ok) {
-            // (Gone from the clean-up list at once, as from the list read again.)
-            this.host.update((s) => (s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== target.id) } } : null));
+            // (Gone from the list and the clean-up list at once, as from the list read again: so the focus of a
+            // dialog closing goes where the row was, not to a row about to go.)
+            this.host.update((s) => ({
+                ...(s.charts ? { charts: s.charts.filter((c) => c.id !== target.id) } : {}),
+                ...(s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== target.id) } } : {}),
+            }));
         }
         void this.load();
         return r;

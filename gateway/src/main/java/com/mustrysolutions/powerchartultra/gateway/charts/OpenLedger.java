@@ -280,25 +280,25 @@ final class OpenLedger {
      * of any table that may belong to this one count too: kept under a connection's name never carried to
      * a table's own id (a connection renamed before its table was reached, {@link #carry}) unless that name
      * is a running configuration's ({@link #namesInUse}: then its own table asks for them), and, while the
-     * file does not hold them (it could not be written, or not yet), those its table's markers do not hold
-     * yet either ({@link #unkept}), which a restart would forget. While some are held only here, or the file
-     * there at the start could not be read ({@link #lossesUnknown}), the answer is never 0.
+     * file does not hold them (it could not be written, or not yet) and its table's markers do not hold them
+     * yet either ({@link #unkept}), which a restart would forget, or the file there at the start could not be
+     * read whole ({@link #lossesUnknown}): then the answer is {@code since} itself (1 at the least), never the
+     * earliest loss it can read, since what it cannot read may be earlier.
      */
     synchronized long lostSince(List<String> tables, ChartOpens.Lost marked, long since) {
+        if (lossesUnknown()) {
+            // (Opens lost that no file or table holds, or a file that could not be read whole: when is unknown,
+            // so from the start of what is asked.)
+            return Math.max(1, since);
+        }
         ChartOpens.Lost l = marked == null ? null : marked.within(since);
-        boolean unkept = saveProblem != null || unsaved();
         Set<String> inUse = namesInUse();
         for (Map.Entry<String, ChartOpens.Lost> e : lost.entrySet()) {
             String t = e.getKey();
             boolean asked = tables.contains(t)
-                || (!t.startsWith(ChartOpens.TABLE_ID_KEY) && !carried.contains(t) && !inUse.contains(t))
-                || (unkept && !e.getValue().equals(written.get(t)));
+                || (!t.startsWith(ChartOpens.TABLE_ID_KEY) && !carried.contains(t) && !inUse.contains(t));
             ChartOpens.Lost in = asked ? e.getValue().within(since) : null;
             l = l == null ? in : l.with(in);
-        }
-        if (l == null && lossesUnknown()) {
-            // (Opens lost that no file or table holds, or a file that could not be read: when is unknown.)
-            return Math.max(1, since);
         }
         return l == null ? 0 : l.first();
     }

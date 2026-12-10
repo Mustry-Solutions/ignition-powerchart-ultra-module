@@ -1,5 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+
 /** A chart action that was refused or failed, with a code the component shows a message for. */
 public class ChartException extends Exception {
 
@@ -8,19 +10,32 @@ public class ChartException extends Exception {
         UNCONFIRMED }
 
     private final Code code;
+    /** What the browser is told beside the message (null: nothing), such as the time a refusal was for. */
+    private final transient JsonObject detail;
 
     public ChartException(Code code, String message) {
-        super(message);
-        this.code = code;
+        this(code, message, (JsonObject) null);
     }
 
     public ChartException(Code code, String message, Throwable cause) {
         super(message, cause);
         this.code = code;
+        this.detail = null;
+    }
+
+    public ChartException(Code code, String message, JsonObject detail) {
+        super(message);
+        this.code = code;
+        this.detail = detail;
     }
 
     public Code code() {
         return code;
+    }
+
+    /** What the browser is told beside the message (null: nothing). */
+    public JsonObject detail() {
+        return detail;
     }
 
     public String key() {

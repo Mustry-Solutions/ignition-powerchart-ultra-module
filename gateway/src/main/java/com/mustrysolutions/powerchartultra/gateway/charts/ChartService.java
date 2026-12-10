@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
+import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -483,38 +484,41 @@ public final class ChartService {
                 + "was deleted. Open it again to see that version.");
         }
         long window = 0;
+        // (The markers of the opens lost as this delete read them: never as another request read them since.)
+        ChartOpens.Lost markers = null;
         if (from != null && from.listedAt() > 0) {
             // (The list's basis first: the opens it was built from are still the table's. Both reads on the usage
             // threads in the table's database turn, as the list's own.)
             long since;
             boolean opened;
             try {
-                long[] read = inUsageTurn(from.views(), () -> guard.now(), DELETE_BUSY, step -> () -> {
+                DeleteBasis read = inUsageTurn(from.views(), () -> guard.now(), DELETE_BUSY, step -> () -> {
                     step.run();
-                    long start;
+                    ChartOpens.Read start;
                     try {
-                        start = store.opens().countingSince(step, step, () -> ChartStore.QUERY_TIMEOUT_S, true);
+                        start = store.opens().freshMarkers(step, step, () -> ChartStore.QUERY_TIMEOUT_S);
                     } catch (ChartException e) {
                         throw e;
                     } catch (Exception e) {
                         throw cannotTell(storage("read when counting started", e).getMessage());
                     }
-                    if (ChartUsage.unusedFrom(start) > from.listedAt()) {
+                    if (ChartUsage.unusedFrom(start.since()) > from.listedAt()) {
                         throw new ChartException(Code.STALE, COUNTED_AGAIN_SINCE_LISTED);
                     }
                     try {
                         boolean seen = from.views() == null
                             ? store.opens().openedSince(current.id(), from.listedAt(), null, step)
                             : from.views().openedSince(store.opens(), current.id(), from.listedAt(), user, step);
-                        return new long[] {start, seen ? 1 : 0};
+                        return new DeleteBasis(start.since(), start.lost(), seen);
                     } catch (ChartException e) {
                         throw e;
                     } catch (Exception e) {
                         throw cannotTell(storage("read whether the chart was opened", e).getMessage());
                     }
                 });
-                since = read[0];
-                opened = read[1] != 0;
+                since = read.since();
+                opened = read.opened();
+                markers = read.lost();
             } catch (ChartException e) {
                 if (e.code() == Code.TIMEOUT || e.code() == Code.STALE || String.valueOf(e.getMessage()).startsWith(CANNOT_TELL)) {
                     throw e;
@@ -528,17 +532,20 @@ public final class ChartService {
             if (opened) {
                 throw new ChartException(Code.CONFLICT, OPENED_SINCE_LISTED);
             }
-            if (unwarnedLoss(from, window)) {
-                throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
+            long unwarned = unwarnedLoss(from, markers, window);
+            if (unwarned > 0) {
+                throw unconfirmed(unwarned);
             }
         }
         long days = window;
+        ChartOpens.Lost read = markers;
         // (Right before the statement, on its connection: the grant, and for a clean-up delete the opens
         // lost since the list was read once more, which the user confirmed or not.)
         ChartStore.Check check = () -> {
             mayEdit(sameUser(guard.now(), user), current);
-            if (from != null && from.listedAt() > 0 && unwarnedLoss(from, days)) {
-                throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
+            long unwarned = from != null && from.listedAt() > 0 ? unwarnedLoss(from, read, days) : 0;
+            if (unwarned > 0) {
+                throw unconfirmed(unwarned);
             }
         };
         try {
@@ -759,19 +766,30 @@ public final class ChartService {
     // ----- usage -----
 
     /**
-     * Whether the gateway knows now of opens of this table lost within the clean-up list's days (from
-     * {@code window}) that the user was not warned of and confirmed: the markers as last read (fresh in the
-     * delete, as its first check reads them) and the gateway's ledger, held only in memory or unknown too ({@link
-     * ChartViews#lostSince}). None lost: no. Lost: unless the list said so from no later than they start
-     * and the user confirmed it, whenever they were lost (a loss written to the markers by another gateway
-     * after the list was read included).
+     * Since when the gateway knows now of opens of this table lost within the clean-up list's days (from
+     * {@code window}) that the user was not warned of and confirmed (0: none): the markers as this delete
+     * read them ({@code markers}, {@link ChartOpens#freshMarkers}: never as another request read them since)
+     * and the gateway's ledger now, held only in memory or unknown too ({@link ChartViews#lostSince}). None
+     * lost: none. Lost: unless the list said so from no later than they start and the user confirmed it,
+     * whenever they were lost (a loss written to the markers by another gateway after the list was read
+     * included).
      */
-    private boolean unwarnedLoss(CleanUp from, long window) {
+    private long unwarnedLoss(CleanUp from, ChartOpens.Lost markers, long window) {
         if (from.views() == null) {
-            return false;
+            return 0;
         }
-        long lost = from.views().lostSince(store.opens(), window);
-        return lost > 0 && !(from.confirmed() && from.lostShown() > 0 && lost >= from.lostShown());
+        long lost = from.views().lostSince(store.opens(), markers, window);
+        return lost > 0 && !(from.confirmed() && from.lostShown() > 0 && lost >= from.lostShown()) ? lost : 0;
+    }
+
+    /**
+     * A clean-up delete refused until it is confirmed, naming since when opens were lost
+     * ({@code opensLostSince}), so the warning the user confirms says the time the gateway refused for.
+     */
+    private static ChartException unconfirmed(long lostSince) {
+        JsonObject detail = new JsonObject();
+        detail.addProperty("opensLostSince", lostSince);
+        return new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED, detail);
     }
 
     /**
@@ -918,11 +936,14 @@ public final class ChartService {
         long now0 = clock.getAsLong();
         long listedAt = views == null ? now0 : views.listedAt(store.opens(), now0);
         List<ChartOpens.UnusedChart> found;
+        ChartOpens.Lost markers;
         try {
             CleanUpRead r = inUsageTurn(views, scan::check, ChartList.CLEAN_UP_BUSY, step -> () -> {
                 step.run();
-                // (Read from the database the list is read from now: never a start kept from another.)
-                long start = store.opens().countingSince(step, step, () -> ChartStore.QUERY_TIMEOUT_S, true);
+                // (Read from the database the list is read from now: never a start kept from another. The
+                // markers of the opens lost as this list read them warn of what it says.)
+                ChartOpens.Read read = store.opens().freshMarkers(step, step, () -> ChartStore.QUERY_TIMEOUT_S);
+                long start = read.since();
                 // (From the time it answers for, as a delete from it is judged: ChartService.delete.)
                 if (ChartUsage.unusedFrom(start) > listedAt) {
                     throw new ChartException(Code.CONFLICT, "Opens are counted since " + day(start)
@@ -937,11 +958,12 @@ public final class ChartService {
                 List<ChartOpens.UnusedChart> rows = new ArrayList<>(store.opens().unused(cutOff,
                     max + 1 + opened.size(), step));
                 rows.removeIf(u -> opened.contains(u.chart().id()));
-                return new CleanUpRead(start, cutOff, rows);
+                return new CleanUpRead(start, cutOff, rows, read.lost());
             });
             countingSince = r.countingSince();
             since = r.since();
             found = r.rows();
+            markers = r.lost();
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;
@@ -990,7 +1012,7 @@ public final class ChartService {
             }
         }
         return new Unused(List.copyOf(rows), more, starred, counts, problem, countingSince, since,
-            views == null ? 0 : views.lostSince(store.opens(), since), listedAt);
+            views == null ? 0 : views.lostSince(store.opens(), markers, since), listedAt);
     }
 
     /**
@@ -1036,7 +1058,10 @@ public final class ChartService {
     }
 
     /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */
-    private record CleanUpRead(long countingSince, long since, List<ChartOpens.UnusedChart> rows) {}
+    private record CleanUpRead(long countingSince, long since, List<ChartOpens.UnusedChart> rows, ChartOpens.Lost lost) {}
+
+    /** What a clean-up delete read in its database's turn: the counting start, the opens lost and whether opened. */
+    private record DeleteBasis(long since, ChartOpens.Lost lost, boolean opened) {}
 
     /** The UTC day of an instant, as ISO text. */
     private static String day(long epochMs) {
