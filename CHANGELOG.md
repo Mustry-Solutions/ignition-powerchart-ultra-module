@@ -12,9 +12,10 @@ once in the log); a table made new, the opens table always, gets its indexes wit
 run as the gateway starts, for every enabled configuration (its status and its charts check its
 tables), not only at its first use or its Test Connection: grant the rights before the upgrade. The database account needs `ALTER TABLE` for the columns: without it the configuration
 stops with the database's reason on the gateway page and its saved charts do not load until the right
-is granted (or the columns are added by hand) and Test Connection is used. Without `CREATE TABLE` or
-`CREATE INDEX` for the opens table and its indexes, or `DELETE` for the daily removal of old opens,
-charts keep working and the gateway page or the Charts tab says what is missing. The gateway writes
+is granted (or the columns are added by hand) and Test Connection is used. Without `CREATE TABLE` for the opens
+table, or `DELETE` for the daily removal of old opens, charts keep working and the gateway page or the
+Charts tab says what is missing. Without `CREATE INDEX` they keep working too, and a missing index
+shows only in the gateway log (once, naming the index), and it is tried again later. The gateway writes
 two files under `data/config/local/com.mustrysolutions.powerchartultra/`, readable by its own user
 only: `viewer-key` (the key of the keyed codes people are counted as) and `opens-lost`; keep them with
 the gateway's data. Opens are counted from the first open counted after the upgrade (or the first

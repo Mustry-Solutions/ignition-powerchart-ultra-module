@@ -321,8 +321,9 @@ Perspective session.
     - `ChartOpens` (package-private: reached through `ChartService` and `ChartViews` only): the opens
       table of a chart store, SQL only, handed its `SideTable`: an open counted for a
       chart, UTC day and viewer at the time its answer went (`countOpen`, an update, else an insert,
-      none when the markers read first name another table than the one its count was queued for,
-      `queuedFor`, `Moved`, the open then lost for that one,
+      none when the markers read first on its own connection name another table than the one its count
+      was queued for (the id that read returned, `markersOn`, never the one kept for the table), `queuedFor`,
+      `Moved`, the open then lost for that one,
       each decided by its statement's own result, a failure closing a statement or the connection after
       it only logged, `update`; the marker written first when there is none, never later than the
       open, and moved back to an open counted after a read wrote it later, `notAfter`; the counting
@@ -359,7 +360,8 @@ Perspective session.
       opened or saved since a time that were made before it, least recently opened first, in one
       statement (`unused`), each of these two with the caller's step once the connection is taken,
       right before its statement; the opens lost as its two marker rows hold them (`Lost`, `marked`,
-      `LOST_FIRST`, `LOST_LAST`, `keepLost`: what they held before the 91 days kept never widens them, a
+      `LOST_FIRST`, `LOST_LAST`, `keepLost`: both written in one transaction or neither; one read without
+      the other errs safe, a lone first opens lost from it to now, a lone latest up to it from 1, `markersOn`; what they held before the 91 days kept never widens them, a
       first before them moved up to their start, both started again when the latest is before them too,
       `Lost.within`); the table's own id (the `viewer` of the `COUNTING_SINCE` marker: a random id written
       in the same statement as the marker, never changed, a marker from before ids given one once,
@@ -418,7 +420,10 @@ Perspective session.
       connection's own catalog and schema, compared as the database compares names (`sameName`); `standing`, what the owner row as stored says of a
       configuration: its key, its exact name, its name in other letters, or not its own);
       `TableOwnership` decides.
-    - `ChartService`: the service, the one boundary to the chart table (see the protocol).
+    - `ChartService`: the service, the one boundary to the chart table (see the protocol); Clear removed's
+      unstar takes a star off only when its chart cannot come back by the gateway's clock (`keepsStar`,
+      `removedOnly`); the clean-up reads on the usage threads in their database's turn (`inUsageTurn`,
+      `ChartList.CLEAN_UP_BUSY`, `DELETE_BUSY`).
     - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
       read of the charts saved meanwhile (`Meanwhile`), when the table started counting and the open
       counts of the charts kept after their star counts within `USAGE_BUDGET_MS` (5 s: read on the
@@ -433,7 +438,8 @@ Perspective session.
       spelling ignoring case), read from the `tags` column or, for a chart saved before tags, its
       folder as one, its white space squeezed as any tag's so a save keeps its form (`of`,
       `fromFolder`); cleaned on create and update by the configuration's
-      `Policy` (its offered tags and whether users create their own; a new tag has no comma, the
+      `Policy` (its offered tags, one per `key` as the configuration lists them too, the first spelling
+      kept, and whether users create their own; a new tag has no comma, the
       configuration's none either, `ChartConfiguration.validate`, which also refuses more than
       `MAX_OFFERED`, 200; a tag the chart carries already stays), `clean`, which refuses more than
       `MAX_ASKED` (40) before it reads any, as `SavedChartRequests.tagsOf` does; white space as one
@@ -447,7 +453,8 @@ Perspective session.
       (`ChartService.usage`), at most `PER_DATABASE` (1) read of
       one database queued or running (`ChartOpens.countingLane`, as the counting turns), a further one
       waiting for its turn on the list's own thread within the time it is given (`submit`: a
-      `TimeoutException` past it; the clean-up list's statements too, `ChartService.unused`), so one slow chart database holds one of these threads at most and two
+      `TimeoutException` past it; the clean-up list's statements and a clean-up delete's reads of the opens
+      too, `ChartService.inUsageTurn`), so one slow chart database holds one of these threads at most and two
       lists of one database both get their counts; a turn is a semaphore per database counted by its users
       in the map's own compute, dropped with the last (`Turn`).
     - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on
@@ -894,7 +901,9 @@ Perspective session.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
   - `favourites.ts`: the words and order of favourites (in the list's order, `favouriteRows`), and the stars Clear
-    removed takes off (`clearable`: not those of a chart deleted within its restore days).
+    removed asks the gateway to take off (`clearable`: not those of a chart deleted within its restore days; the
+    gateway decides, `ChartService.keepsStar`), a star change kept for a reload with Clear removed's flag
+    (`StarWish.removedOnly`).
   - `chartList.ts`: the Charts tab's list: its groups (by person, by the gateway's owner key, headed
     by the owner's newest name; by tag, a chart under each of its tags, the untagged last, in one
     pass; none, `groupCharts`; tags compared as the gateway's `ChartTags.key`, white space squeezed
@@ -902,7 +911,8 @@ Perspective session.
     `matchesText`; every tag picked, `hasTags`; a tag picked or taken off by `tagKey`, `isPicked`,
     `togglePicked`), the tag chips (`tagChips`, each counted within what
     the other filters leave, a picked one kept while picked, the tags of charts shown before those
-    of none; the first `CHIPS_SHOWN` and the picked ones, the rest behind "more", `shownChips`), a
+    of none; the first `CHIPS_SHOWN` and the picked ones, the rest behind one button that shows and puts
+    them away, `shownChips`, `chipToggle`), a
     recently deleted row's words (`DeletedChart`, `deletedFacts`, who deleted it, `deletedByText`, "you or an admin" to the owner of a row deleted before who deleted
     it was kept), the
     admins' unused chip (`unusedChip`, `unusedSince`: disabled with why without a counting start, the
@@ -1165,7 +1175,8 @@ Perspective session.
     unsaved one by its view and place in it, the height going with it when it is first saved).
   - `Dialogs.tsx`: the modal dialogs (save with its tags, a typed tag the rules refuse stopping it
     with why and a copy saying which tags it left out; confirm, with a box to tick for a second
-    confirmation, `ConfirmDialog.check`; note, comparison, a chart's opens per week, its weeks one
+    confirmation, `ConfirmDialog.check`, unticked again whenever the warning it confirms changes, `checkKey`,
+    `confirmKey`; note, comparison, a chart's opens per week, its weeks one
     tab stop moved through with the arrow keys, Home and End, each said when focused or tapped,
     `UsageDialog`).
   - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions.
@@ -1420,7 +1431,9 @@ Protocol:
   "you or an admin"). The chart table's index `<prefix>chart_del` on `(deleted_at)` serves it, made by
   the store's check of its tables, with a new table and for one from before it in the first use after
   the upgrade (never on SQLite).
-  `charts.restore {id, deletedAt, revision}` (a write, `{id}` its acknowledgement, the chart's
+  `charts.star {id, on: false, removedOnly: true}` (Clear removed) takes the star off only when its chart
+  is not there or was deleted more than 30 days ago by the gateway's clock; else nothing is written and the
+  answer is `{id, starred: true, kept: true}`. `charts.restore {id, deletedAt, revision}` (a write, `{id}` its acknowledgement, the chart's
   summary its answer) clears that deletion of a chart deleted in the last 30 days, a revision on,
   saved then by who restored it (a restore counts as a save, so the clean-up leaves it out for 90
   days), everything else as it was (a delete keeps the whole row): allowed for its owner while they

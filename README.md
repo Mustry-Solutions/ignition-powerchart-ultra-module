@@ -338,7 +338,7 @@ are renamed or deleted; the gateway page says so. Each has:
 | Hide tags without history | Off (the default): the tag browser and search list tags that store no history too, marked `live`; such a tag charts its live values while the chart is open. On: they are left out of the tag browser and search, so operators only find tags with history. A tag whose history settings cannot be read is still listed. Only what is listed changes: such a tag already on a chart, in a saved chart or a link stays and keeps showing live values. A chart's `hideTagsWithoutHistory` prop overrides this setting for that chart, either way (see [Component props](#component-props)): one view can list realtime tags while another lists only tags with history. |
 | Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
-| Chart Tags | Tags offered for saved charts, one per line, such as `Energy` or `Line 1`: the Save dialog suggests them first and the Charts tab lists them first. At most 200 tags of at most 40 characters each, without commas (a comma separates tags as they are typed). Empty: none offered. |
+| Chart Tags | Tags offered for saved charts, one per line, such as `Energy` or `Line 1`: the Save dialog suggests them first and the Charts tab lists them first. At most 200 tags of at most 40 characters each, without commas (a comma separates tags as they are typed). A tag listed twice, in other letters or spacing, is offered once, as first written. Empty: none offered. |
 | Users May Create Tags | On (the default): users tag their charts with tags of their own too. Off: only the Chart Tags above; a tag a chart already carries may stay. Checked on the gateway. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
 
@@ -500,7 +500,8 @@ for days nobody counted. Its start is the one of the database the connection rea
 of the same name set to another database counts from that database's start, and the clean-up reads it
 from there each time, as the table holds it then: a table wiped or made again counts its 30 days
 again. Opens that could not be counted are remembered too: in two more rows without
-a chart, written by the next open counted, and in
+a chart, written together by the next open counted (both or neither; one found without the other, as an
+earlier version could leave it, is taken as opens lost from its time on, or up to it), and in
 `data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written or
 its counting queue is full (readable by the gateway's own user only, as the viewer key, also a file
 kept from before; on a thread of the module's own, never the one answering the chart: at
@@ -536,8 +537,8 @@ never changed. A connection renamed, made again, set to another
 address of the same database or with its options changed reaches the same table and so the same id,
 and a configuration that takes the table over keeps the warning and the confirmation; another
 database, or another table of the same name, has another id. A table wiped or made again gets a new
-one. An open waiting to be counted keeps the id of the table it was for: when the connection reaches
-another table by the time it is written (set to another database meanwhile), it is written nowhere and
+one. An open waiting to be counted keeps the id of the table it was for: when the connection it is
+written with reaches another table by then (the id read on that connection itself) (set to another database meanwhile), it is written nowhere and
 remembered as lost for the table it was for. Nothing derived from a connection's URL is kept for it, so no password reaches the file or the
 log. Until the gateway has read the id (on the table's first open counted or list read), it keeps them
 by the connection's name and table, and once it has, under both: that errs on the side of a warning.
@@ -780,9 +781,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   list without the clean-up shown carries none, and the admin role alone decides. It is refused too when the opens the list was built from are gone ("Opens are counted
   afresh since the list was read": the opens table was wiped or made again since, so it counts from
   later than the list allowed); the list is then read again. The gateway refuses the list too while opens have been
-  counted for less than 30 days, and says from when it can be read. The clean-up list is read on the
+  counted for less than 30 days, and says from when it can be read. The clean-up list, and a delete
+  from it as it reads when counting started and whether the chart was opened since, are read on the
   threads of the lists' counts, one read of a chart database at a time, within 30 s; past it the chart
-  says the chart database did not answer in time.
+  says the chart database did not answer in time and nothing is deleted. The box that confirms a delete
+  despite opens lost is unticked again whenever the warning it confirms changes.
 
 ### Favourites
 
@@ -801,8 +804,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   your roles. It then says why ("Removed chart", "No access") without the
   chart's title, with when it was starred (and, for a removed chart, when it was
   deleted), until you take the star off. **Clear removed (N)** under them takes the
-  stars of charts that can no longer be restored (deleted more than 30 days ago)
-  off at once; the star of a chart deleted lately stays, as a restore brings the
+  stars of charts that can no longer be restored (not there, or deleted more than 30 days ago, as the
+  gateway decides by its own clock) off at once; the star of a chart deleted lately stays, as a restore brings the
   chart back with every star, and a star without access stays, as its chart
   may be shared with you again. Deleting a chart keeps its row as
   a tombstone, so its stars can say "removed" rather than vanish without a word;
