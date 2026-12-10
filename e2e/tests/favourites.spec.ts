@@ -158,11 +158,13 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-title')).toContainText('Private');
     await remove(alice.page, doomedId, doomed);
-    // Her own star went with it: no "removed" row for the one who deleted it.
+    // Her own star stays (a restore brings it back): a "removed" row for her too, never the title.
     await openTab(alice.page, 'charts');
     await alice.page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await expect(alice.page.getByTestId('pcu-favourites')).not.toContainText('Removed chart');
-    await expect(alice.page.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`)).toHaveCount(0);
+    const ownRemoved = alice.page.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`);
+    await expect(ownRemoved).toHaveAttribute('data-status', 'removed');
+    await expect(ownRemoved).toContainText('Removed chart');
+    await expect(alice.page.getByTestId('pcu-favourites')).not.toContainText(doomed);
 
     await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     const noAccess = bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`);
