@@ -180,7 +180,8 @@ activation, no fee per gateway.
   private, revert, delete with confirmation, and a "Changed" mark. The Charts tab
   groups them by person or by tag, filters on several tags at once, and shows how
   often each chart was opened, so the charts in use and the ones nobody opens stand
-  out; the admin role deletes any chart from the list.
+  out; the admin role reads the charts nobody opens from the gateway and deletes any chart
+  from the list.
 - **Favourites**: star any chart you can open, from the chart list or beside the
   chart's title; your starred charts head the Charts tab. Shared charts show how
   many people starred them, and the list sorts by it.
@@ -337,8 +338,8 @@ are renamed or deleted; the gateway page says so. Each has:
 | Hide tags without history | Off (the default): the tag browser and search list tags that store no history too, marked `live`; such a tag charts its live values while the chart is open. On: they are left out of the tag browser and search, so operators only find tags with history. A tag whose history settings cannot be read is still listed. Only what is listed changes: such a tag already on a chart, in a saved chart or a link stays and keeps showing live values. A chart's `hideTagsWithoutHistory` prop overrides this setting for that chart, either way (see [Component props](#component-props)): one view can list realtime tags while another lists only tags with history. |
 | Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
-| Chart Tags | Tags offered for saved charts, one per line, such as `Energy` or `Line 1`: the Save dialog suggests them first and the Charts tab lists them first. At most 40 characters each. Empty: none offered. |
-| Users may create tags | On (the default): users tag their charts with tags of their own too. Off: only the Chart Tags above; a tag a chart already carries may stay. Checked on the gateway. |
+| Chart Tags | Tags offered for saved charts, one per line, such as `Energy` or `Line 1`: the Save dialog suggests them first and the Charts tab lists them first. At most 200 tags of at most 40 characters each, without commas (a comma separates tags as they are typed). Empty: none offered. |
+| Users May Create Tags | On (the default): users tag their charts with tags of their own too. Off: only the Chart Tags above; a tag a chart already carries may stay. Checked on the gateway. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
 
 The tag browser always omits Ignition's `_types_` definition folder. Browse UDT
@@ -471,11 +472,19 @@ exactly, case and all, as a chart's owner is, also on a database that compares
 text without case.
 
 `<prefix>chart_view` counts how often charts are opened: one row per chart, day (UTC) and
-viewer, with that day's opens and the last one's time. A viewer is a hash of the identity
-provider and user name (an anonymous session's own id), never the name itself. Rows older than
-400 days are removed, at most once a day. Like the favourites, the table is made on the first
-start that needs it; if it cannot be, charts work as before and the Charts tab says why it
-shows no counts.
+viewer, with that day's opens and the last one's time. A viewer is a keyed code (HMAC-SHA-256)
+of the identity provider and user name, never the name itself; every anonymous session is one
+viewer, `anonymous`. The key is made at random on the gateway's first start with this version and
+kept in `data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, outside the chart
+database, so the codes in the table cannot be matched to names without the gateway's own file
+(lose it and the people are counted afresh; the opens stay). Rows older than 400 days are
+removed, at most once a day per table. One row without a chart records when the table started
+counting, so a chart is not called unused for days nobody counted. The table has an index on
+`(chart_id, view_day)`, made with plain SQL where the database lists none of that name (a
+failure is logged once and the counts work without it). Like the favourites, the table is made
+when the store's tables are first checked (the first use, or Test Connection); if it cannot be,
+charts work as before, the Charts tab says why it shows no counts, and it is tried again on a use
+a minute later.
 
 Text columns take the types of the connection's database translator: on SQL Server
 `NVARCHAR(255)` and `NVARCHAR(MAX)` (Unicode, whatever the database's collation), on
@@ -565,24 +574,38 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 - A chart carries up to 10 tags, set in the Save, Save a copy and Rename dialogs: type a tag
   and press Enter or a comma, or pick a suggestion (the configuration's Chart Tags first, then
   the tags in use); Backspace takes the last one off. When the configuration does not let users
-  create tags, only its own can be picked, and the dialog says so.
-- **Group** the list by **Person** (the default: Favourites, then your charts, then one heading
-  per owner, each owner once), by **Tag** (a heading per tag, the configuration's first, a chart
+  create tags (**Users May Create Tags** off), only its own can be picked, and the dialog says so.
+  A typed tag the rules refuse stops the save, and the dialog says why. **Save a copy** starts
+  with the chart's tags and says which it left out (those the configuration no longer allows).
+- **Group** the list by **Person** (the default: Favourites, then **My charts**, then under
+  **Shared with me** (for the admin role **Other people's charts**) one heading per owner, each
+  owner once, headed by the name of their newest chart), by **Tag** (a heading per tag, the configuration's first, a chart
   under each of its tags, the untagged last) or not at all. **Sort** by **Name**, **Most viewed**
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices.
-- Click tags above the list to show only the charts that carry all of them. The text filter
-  looks in titles, tags and owners.
+- Click tags above the list to show only the charts that carry all of them; a picked tag stays
+  (with 0) while no chart listed carries it, so it can be taken off again. The first 12 tags show,
+  the rest behind **more**. The text filter looks in titles, tags and owners. The refresh button
+  beside it reads the list again.
 - Each row shows its tags and, beside an eye, how often the chart was opened in the last 30 days
   (its tooltip says by how many people and when it was last opened). Click it, or **Usage…** in
   the chart menu, for its opens per week over the last 26 weeks, the people who opened it, when it
-  was last opened, made and by whom. Only counts: never who opened it. An open is a chart opened
-  by its link, from the list or by the view's `chartId`; the same person opening the same chart
-  again within a minute counts once. Opens are counted from this version on.
-- The owner of a chart and the admin role delete it from its row, after a confirmation (at the
-  revision the list showed: a chart saved since is not deleted). The admin role sees every chart,
-  private ones marked with a lock, and has a **Not opened in 90 days** filter: charts made more
-  than 90 days ago that nobody opened since, the least used first.
+  was last opened, made and by whom. Opens are counted per day. A person is kept as a keyed code,
+  so the count of people is known but not who they are. An open is a chart opened by its link,
+  from the list or by the view's `chartId`, counted once the chart has gone to the browser; the
+  same person (an anonymous session: the same session) opening the same chart again within a
+  minute counts once, and every anonymous session counts as one person. Opens are counted from
+  this version on, and the Charts tab says since when.
+- The owner of a chart and the admin role delete it from its row, after a confirmation naming
+  that row's chart (at the revision the list showed: a chart saved since is not deleted). The
+  dialog closes once another chart or configuration is on screen.
+- The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
+  holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not
+  opened in 90 days** filter reads from the gateway the charts made more than 90 days ago that
+  nobody opened since, the least recently opened first, then the oldest made (at most 5,000; it
+  says when there are more). While opens have been counted for less than 90 days it reads **Not
+  opened since** the day counting started, and charts made before then. It is unavailable, with
+  why, when the opens cannot be read.
 
 ### Favourites
 

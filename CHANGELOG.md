@@ -9,20 +9,27 @@ All notable changes to PowerChart Ultra. The format follows
 
 - **Chart tags.** Tags replace folders: a chart carries up to 10, set in the Save, Save a copy
   and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
-  configuration offers its own (**Chart Tags**) and can keep users to those (**Users may create
-  tags**, on by default). A chart saved before shows its folder as its one tag.
+  configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to
+  those (**Users May Create Tags**, on by default). A chart saved before shows its folder as its
+  one tag. A tag the configuration refuses stops a save with why; a copy says which tags it left
+  out.
 - **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
   under one heading), **Tag** or none; sort by **Name**, **Most viewed**, **Most starred** or
   **Least used**; the browser keeps both. Click several tags to see the charts that carry them
   all; the text filter looks in titles, tags and owners.
 - **How often a chart is opened.** Each row shows its opens in the last 30 days, with how many
   people and when it was last opened; its eye (or **Usage…** in the chart menu) shows its opens
-  per week over 26 weeks. Only counts are kept (table `<prefix>chart_view`, 400 days), never who.
-  The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt` and `tags` per chart, and
-  `charts.usage` reads a chart's weeks under the same checks as opening it.
+  per week over 26 weeks. Opens are counted per day once the chart went to the browser; a person
+  is kept as a keyed code (HMAC-SHA-256 under a key in the gateway's local data, never in the
+  chart database), so the count of people is known but not who they are, and every anonymous
+  session counts as one person (table `<prefix>chart_view`, 400 days, indexed by chart and day).
+  The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
+  chart and `countingSince`, and `charts.usage` reads a chart's weeks under the same checks as
+  opening it.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
-  tab. The admin role sees every chart there, private ones too, with a **Not opened in 90 days**
-  filter to clean up with.
+  tab. The admin role sees everyone's charts there, private ones too, and a **Not opened in 90
+  days** filter reads the charts nobody opens from the gateway (`charts.list {unused: true}`), the
+  least recently opened first, to clean up with.
 
 ### Changed
 

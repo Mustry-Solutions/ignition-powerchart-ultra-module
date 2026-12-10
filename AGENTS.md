@@ -60,6 +60,13 @@ re-queries and resamples the whole window, so values do not jitter.
 - Actions: save, save a copy, rename, share or make private, revert to saved,
   delete with confirmation, and a "changed" mark while the chart on screen
   differs from the saved one.
+- Tags: a chart carries up to 10 tags; a configuration offers its own and may
+  keep users to those. The Charts tab groups by person or tag and filters on tags.
+- Open counts: each open of a saved chart is counted per day, a person kept as
+  a keyed code (never who), so the list shows opens and people over 30 days and
+  a chart's opens per week.
+- Admin clean-up: an admin lists the charts nobody opens (read on the gateway,
+  least recently opened first) and deletes any chart from the list.
 - The full chart state also lives in the URL, so an unsaved chart can be
   shared as a link. A chart that cannot be read says why (no access, removed,
   not found) and never leaks its title.
@@ -107,7 +114,8 @@ A change applies without a gateway restart.
 - Period comparison (the same pens shifted by a day, week or year, or from
   earlier starts).
 - Alarm and annotation overlays.
-- Chart folders for saved charts.
+- Tags for saved charts (they replace folders; a chart from before keeps its
+  folder as a tag).
 - Synchronised charts and the Time Range component.
 - Mobile-friendly layout.
 - Runtime restrictions from the configuration: no typing of arbitrary tag
@@ -270,11 +278,18 @@ Perspective session.
       private, the user's own (an empty owner source or NULL for a user of no identity provider
       name, as the stars); an admin all), in pages newest first (`candidates`, `After`), checked
       exactly in `ChartService`; the rows of given charts (`charts`); the star counts of given
-      charts only (`starCounts`); the side tables made when first needed and tried again after a
-      minute, favourites and open counts alike (`SideTable`); an open counted for a chart, day and
-      viewer (`countOpen`, an update, else an insert), rows past `ChartUsage.KEEP_DAYS` removed
-      (`pruneOpens`), the opens of given charts since a day (`openCounts`, the day written into the
-      SQL as a number so a batch binds only its ids) and a chart's opens per week (`weeklyOpens`);
+      charts only (`starCounts`); the side tables, favourites and open counts alike, made when the
+      store's tables are first checked (its first use, or Test Connection), one that could not be
+      made tried again on a use a minute later (`SideTable`, `SIDE_TABLE_RETRY_MILLIS`); the opens
+      table's index by chart and day made after it with plain SQL where the database lists none of
+      that name, a failure logged once (`ensureIndex`, `viewIndex`), and its marker row of when it
+      started counting (`COUNTING_SINCE`, `countingSince`: chart_id NULL, never pruned or counted);
+      an open counted for a chart, UTC day and viewer at the time its answer went (`countOpen`, an
+      update, else an insert), rows past `ChartUsage.KEEP_DAYS` removed (`pruneOpens`), the opens
+      of given charts since a day (`openCounts`, the day written into the SQL as a number so a batch
+      binds only its ids, each statement within the time it is given), a chart's opens per week
+      (`weeklyOpens`), and the charts nobody opened since a time that were made before it, least
+      recently opened first, in one statement (`unused`);
       each write's `made` run the moment its statement succeeded,
       before its statement and connection close, a failure closing them then logged, never thrown
       (`Writing`).
@@ -288,28 +303,39 @@ Perspective session.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
     - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
       read of the charts saved meanwhile (`Meanwhile`), the open counts of the charts kept after
-      their star counts (a failure only `usageProblem`) and the statement budget (`Statements`,
-      the list's `ChartService.Scan` asked before every statement but the first).
+      their star counts within `USAGE_BUDGET_MS` (5 s; past it, or on a failure, only `usageProblem`)
+      and the statement budget (`Statements`, the list's `ChartService.Scan` asked before every
+      statement but the first).
     - `ChartTags`: a chart's tags (at most `MAX_TAGS`, 10, of `MAX_TAG`, 40, characters, one per
       spelling ignoring case), read from the `tags` column or, for a chart saved before tags, its
       folder as one (`of`, `fromFolder`); cleaned on create and update by the configuration's
-      `Policy` (its offered tags and whether users create their own; a tag the chart carries
-      already stays), `clean`.
+      `Policy` (its offered tags and whether users create their own; a new tag has no comma, the
+      configuration's none either, `ChartConfiguration.validate`, which also refuses more than
+      `MAX_OFFERED`, 200; a tag the chart carries already stays), `clean`.
     - `ChartUsage`: open counts in days and weeks (UTC, weeks from Monday; `KEEP_DAYS` 400,
-      `RECENT_DAYS` 30, `WEEKS` 26) and their records (`Counts`, `Week`, `Report`).
-    - `ChartViews`: the opens of saved charts over the gateway, counted after the open was answered
-      on a thread of its own (a queue of 1,000, dropped past it), once per session and chart a
-      minute (`SAME_OPEN_MS`); a viewer as a hash of its identity, an anonymous one of its session
-      (`viewerOf`).
+      `RECENT_DAYS` 30, `WEEKS` 26) and their records (`Counts`, `Week`, `Report`); from when a chart
+      nobody opens is unused, `UNUSED_DAYS` (90) ago or when counting started if later (`unusedSince`).
+    - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on
+      the day it went, on a thread of its own (a queue of 1,000, dropped past it), once per person
+      (an anonymous session: per session) and chart a minute (`SAME_OPEN_MS`); a viewer as a keyed
+      code of its identity, every anonymous session one viewer, `ANONYMOUS` (`viewerOf`); each chart
+      table's old opens pruned once a day, remembered by the table (`pruneDue`,
+      `ChartService.usageTable`), so a configuration made again does not prune again.
+    - `KeyedHash`: an HMAC-SHA-256 under a secret key: the viewers' key made once at random and kept
+      in `data/config/local/<module id>/viewer-key` (`fromFile`, never in a chart database; lost, only
+      the people counted start again), the owner keys' made at random each run (`random`).
     - `ChartPermissions`: the pure part (who may save, share, edit, note; the tags offered,
       `tags`), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
       the roles a chart is shared with only to who may change it, `summary`;
       a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more,
-      each with its `tags`, `createdAt` and opens (`opens30`, `viewers30`, `lastOpened`) unless
-      `usageProblem` says why not; `charts.usage`, a chart's opens per week under the checks of
-      opening it; an open with `shown: true` counted, `Read.shown`;
+      each with its `tags`, `createdAt`, `ownerKey` (an opaque keyed code of its owner, `ownerKey`)
+      and opens (`opens30`, `viewers30`, `lastOpened`) with the list's `countingSince` unless
+      `usageProblem` says why not; with `unused: true` an admin's list of the charts nobody opens,
+      `unused`; `charts.usage`, a chart's opens per week, the chart read first and the counts only
+      for who may open it, the chart read again last; an open with `shown: true` counted once its
+      answer went, `Read.shown`;
       reads and writes apart: a read's answer put together right before it is sent, `Read.send`; a
       write's acknowledgement recorded the moment its statement commits, before the reads that
       complete its answer, which falls back to it whatever fails, `Made.send`, a chart the grant no
@@ -471,8 +497,8 @@ Perspective session.
       `hideTagsWithoutHistory` prop in `ListingChoice`, the chart's readers, the `init` answer) and
       routes each request to the classes above; a request before its `onStartup` has made them is
       answered "not started yet". It follows both props for changes made on the gateway only, never
-      a browser's write. A saved chart opened for the screen is counted once its answer went
-      (`ChartViews.opened`); `init` tells the configuration's `chartTags` and `usersCreateTags`.
+      a browser's write. A saved chart opened for the screen is counted only when the read publisher
+      says its answer went out (`Answers.read`, `Reply.ok`), on the day it went (`ChartViews.opened`); `init` tells the configuration's `chartTags` and `usersCreateTags`.
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
       then (`Once`); a write recorded as made (`Reply.committed`) is answered by its
@@ -688,12 +714,16 @@ Perspective session.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
   - `favourites.ts`: the words and order of favourites (in the list's order, `favouriteRows`).
-  - `chartList.ts`: the Charts tab's list: its groups (by person, each owner once; by tag, a chart
-    under each of its tags, the untagged last; none, `groupCharts`), sorts (`sortCharts`), filters
-    (text over title, tags and owner, `matchesText`; every tag picked, `hasTags`; the admins'
-    unused charts, `unused`), the tag chips (`tagChips`), a chart's opens in words (`opensText`)
-    and the choices the browser keeps (`readPrefs`).
-  - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`addTags`, `suggestions`,
+  - `chartList.ts`: the Charts tab's list: its groups (by person, by the gateway's owner key, headed
+    by the owner's newest name; by tag, a chart under each of its tags, the untagged last, in one
+    pass; none, `groupCharts`), sorts (`sortCharts`), filters (text over title, tags and owner,
+    `matchesText`; every tag picked, `hasTags`), the tag chips (`tagChips`, a picked one kept while
+    picked; the first `CHIPS_SHOWN` and the picked ones, the rest behind "more", `shownChips`), the
+    admins' unused chip (`unusedChip`, `unusedSince`: disabled with why without counted opens), a
+    chart's opens in words (`opensText`, `notOpenedSince`) and the choices the browser keeps
+    (`readPrefs`).
+  - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`addTags` split at commas,
+    `addTag` one picked whole, `startTags` a copy's tags and those left out, `suggestions`,
     `usedTags`).
   - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
@@ -795,14 +825,18 @@ Perspective session.
     the newest asked of either winning, for that chart as its generation shows it, `accessKey`,
     a denial that the chart is there (`noAccess`, `removed`, `notFound`) as much as a confirmation;
     a write's answer the gateway says is hidden from the user read as its id only, `HiddenWrite`;
-    a chart's weekly opens, `usage`; a delete from the list, read again after, `removeListed`).
+    a chart's weekly opens, `usage`; a delete from the list, read again after, `removeListed`; the
+    charts nobody opens read on the gateway for an admin, `loadUnused`; `reset` clears what the list
+    said, its `usageProblem` and `countingSince` too).
   - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
     charts (Save, Save a copy, Rename, Share, Revert, Delete) and a saved chart found gone do on
     screen; each dialog keeps the chart it opened on (`Asked`), closes once that is no longer the
     chart on screen (`changed`, from componentDidUpdate) and a submit of it is refused; a write
     answered hidden attaches no saved chart, the one on screen detached (`detach`, `hiddenWrite`);
-    a delete from the Charts list of a chart not on screen at the revision the list showed
-    (`ListedDelete`, `openDeleteListed`, `submitDeleteListed`).
+    a delete from the Charts list of the row's chart, title and revision as the list showed them,
+    the chart on screen too (`ListedDelete`, `openDeleteListed`, `submitDeleteListed`); it and the
+    usage dialog belong to the chart and configuration generations they opened in (`ListScope`,
+    `listScope`, `inScope`): closed by `changed` once either moved on, a submit refused.
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
     limits read again, the order of their answers).
   - `NoteDialogs.ts`: as `SavedChartDialogs`, for what the note dialog does on screen (open, submit
@@ -859,7 +893,9 @@ Perspective session.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
     **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
     one is on, its capsules to pick) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
-    with tag chips, each row's tags, opens and delete; a list the gateway cut says so, `ChartsNotAll`); it keeps the tag tree and search while it
+    with tag chips, each row's tags, opens and delete; a list the gateway cut says so, `ChartsNotAll`;
+    the admins' clean-up the gateway's list of the charts nobody opens, `onUnused`; its picked tags
+    and clean-up reset on a switch of configuration); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
   - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
@@ -879,8 +915,9 @@ Perspective session.
     and its border with the chart, dragged or moved with the arrow keys for another height, kept per
     chart in the browser's storage (`PowerChartUltra` `brushHeightKey`: a saved chart by its id, an
     unsaved one by its view and place in it, the height going with it when it is first saved).
-  - `Dialogs.tsx`: the modal dialogs (save with its tags, confirm, note, comparison, a chart's
-    opens per week, `UsageDialog`).
+  - `Dialogs.tsx`: the modal dialogs (save with its tags, a typed tag the rules refuse stopping it
+    with why and a copy saying which tags it left out; confirm, note, comparison, a chart's opens
+    per week, `UsageDialog`).
   - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions.
   - `DerivedEditor.tsx`: the editor sheet of a calculated pen or a condition (its inputs with
     their reference names, dragged or clicked into the expression and renamed there, a pen that
@@ -1064,16 +1101,25 @@ Protocol:
   acknowledgement is recorded the moment its statement succeeded, before its statement and
   connection are closed, and a failure closing them is logged under a reference, never answered.
 - **Opens and tags.** `charts.open {id, shown: true}` (the chart opened for the screen, never a
-  check of the chart on screen) is counted after its answer went, once per session and chart a
-  minute, best effort (`charts/ChartViews`): one row per chart, UTC day and viewer hash in
-  `<prefix>chart_view`, rows past 400 days removed at most once a day. Each listed chart carries
-  `tags`, `createdAt`, `opens30`, `viewers30` and `lastOpened` (epoch ms, null: not in the days
-  kept); without the table the list says `usageProblem` and has no counts. `charts.usage {id}` is a
-  read under the checks of `charts.open` (its `status` and nothing more unless `ok`):
-  `{status, id, owner, createdAt, weeks: [{start, opens, viewers}] (26, the current week last),
-  opens, viewers, lastOpened}`, or `problem` when the counts cannot be read; counts only, never
-  who. A create or update takes `tags` (an older browser's `folder` as one tag), cleaned by the
-  configuration's `ChartTags.Policy` and asked again in the write's own check.
+  check of the chart on screen) is counted only when its answer went out (not one answered at its
+  deadline or refused as stale), on the UTC day it went, once per person (an anonymous session: per
+  session) and chart a minute, best effort (`charts/ChartViews`): one row per chart, day and viewer
+  in `<prefix>chart_view`, the viewer an HMAC-SHA-256 of the identity under a key kept outside the
+  chart database (`KeyedHash`), every anonymous session one viewer (`anonymous`); rows past 400
+  days removed once a day per table; an index on `(chart_id, view_day)`; a marker row says when
+  the table started counting. Each listed chart carries `tags`, `createdAt`, `ownerKey`, `opens30`,
+  `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince`;
+  without the table, or past the counts' 5 s budget, the list says `usageProblem` and has no counts.
+  `charts.list {unused: true}` (an admin only, else `forbidden`) answers `{items, unused: true,
+  unusedSince, countingSince, truncated?}`: the charts made before `unusedSince` (90 days ago, or
+  `countingSince` when later) and not opened since, least recently opened first, then the oldest
+  made, at most 5,000; refused with why when the opens cannot be read. `charts.usage {id}` is a read
+  under the checks of `charts.open` (its `status` and nothing more unless `ok`; the counts read only
+  after the chart allowed it, the deadline and grant asked between its statements, the chart read
+  again last): `{status, id, owner, createdAt, weeks: [{start, opens, viewers}] (26, the current
+  week last), opens, viewers, lastOpened, countingSince}`, or `problem` when the counts cannot be
+  read; counts only, never who. A create or update takes `tags` (an older browser's `folder` as one
+  tag), cleaned by the configuration's `ChartTags.Policy` and asked again in the write's own check.
 - **Notes.** A note is changed or removed only in its turn over the gateway
   (`overlays/NoteMoves`, by the tag's provider path and the note id, so every configuration and
   session takes the same lock: a text edit, a move and a removal alike, each waiting for the one

@@ -8,7 +8,9 @@ description: Save charts with tags, find them by person or tag, see how often th
 Click **Save** in the title bar. Give the chart a **Title**, optional **Tags** (type one and press
 Enter or a comma, or pick a suggestion; the configuration's tags come first), and pick **Who can open
 it** (see [Sharing and links](/guide/sharing/)). A chart has up to 10 tags. When the configuration
-offers only its own tags, the dialog says so and suggests those.
+offers only its own tags, the dialog says so and suggests those. A tag the configuration does not
+allow keeps the chart from being saved, and the dialog says why. **Save a copy** starts with the
+chart's tags and says which it left out.
 
 ![The Save dialog's tags: the chosen ones as chips, suggestions under them](../../../assets/tags-input.png)
 
@@ -28,14 +30,17 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
 
 - **Favourites**: the charts you starred, with their owner under the title, then stars whose chart
   can no longer be opened.
-- **Group** by **Person** (the default): **My charts**, then one heading per person who shared
-  charts with you, each person once. By **Tag**: a heading per tag, a chart under each of its tags,
+- **Group** by **Person** (the default): **My charts**, then under **Shared with me** one heading
+  per person who shared charts with you, each person once (the configuration's admin role sees
+  **Other people's charts** there: everyone else's). By **Tag**: a heading per tag, a chart under each of its tags,
   the untagged last. Or **None**: one list. A lock means private; people mean shared with roles; a
   globe means shared with everyone.
 - **Sort** by **Name**, **Most viewed** (opens in the last 30 days), **Most starred** or **Least
   used**. Your browser remembers the group and sort you picked.
-- Click tags above the list to keep only the charts that carry **all** of them. The filter box finds
-  charts by title, tag or owner. **Refresh** reads the list again.
+- Click tags above the list to keep only the charts that carry **all** of them. A picked tag stays
+  until you click it again, also when no chart listed carries it. Many tags: the first ones show,
+  the rest behind **more**. The filter box finds charts by title, tag or owner. The refresh button
+  beside it (its tooltip says **Refresh**) reads the list again.
 
 ![Two tags picked: only the chart that carries both](../../../assets/charts-tag-filter.png)
 
@@ -44,17 +49,21 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
 Each row shows an eye with how often the chart was opened in the last 30 days; its tooltip says by
 how many people and when it was last opened. Click it (or ⋯ > **Usage…** for the chart on screen)
 for its opens per week over the last 26 weeks, the number of people, when it was last opened, made
-and by whom. Only counts are kept, never who opened a chart. The same person opening the same chart
-within a minute counts once.
+and by whom. Opens are counted per day. A person is kept as a keyed code, so the count of people is
+known but not who they are. Opening a chart again within a minute counts once; every anonymous
+session counts as one person. Opens are counted since the version that brought them, and the
+dialog says since when.
 
 ![A chart's opens per week](../../../assets/chart-usage.png)
 
 ## Clean up as an admin
 
-The configuration's admin role sees every chart in the list, private ones too, and deletes any of
-them with the bin at the end of its row (after a confirmation). **Not opened in 90 days** lists the
-charts made more than 90 days ago that nobody opened since, the least used first. Owners delete
-their own charts from the list the same way.
+The configuration's admin role sees everyone's charts in the list, private ones too (the newest
+5,000; the list says when there are more), and deletes any of them with the bin at the end of its
+row, after a confirmation that names the chart. **Not opened in 90 days** asks the gateway for the
+charts made more than 90 days ago that nobody opened since, the least recently opened first, then
+the oldest. While opens have been counted for less than 90 days it says **Not opened since** the
+day counting started instead. Owners delete their own charts from the list the same way.
 
 Click a chart to open it. The address bar then holds its link (such as `/trends/<chart id>`).
 
