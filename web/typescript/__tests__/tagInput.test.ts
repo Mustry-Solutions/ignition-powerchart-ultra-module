@@ -36,6 +36,9 @@ describe('tagInput', () => {
     it('suggests the configuration\'s tags first, then those used, matching what is typed', () => {
         expect(suggestions([], '', OPEN, ['Shift', 'kiln'])).toEqual(['Kiln', 'Energy', 'Shift']);
         expect(suggestions(['Kiln'], 'i', OPEN, ['Shift', 'Pilot'])).toEqual(['Shift', 'Pilot']);
+        // (Those starting with what is typed first.)
+        expect(suggestions([], 'li', { offered: ['Quality', 'Line 1'], usersCreate: true }, ['Utilities', 'Line 2']))
+            .toEqual(['Line 1', 'Line 2', 'Quality', 'Utilities']);
         expect(suggestions([], '', ONLY, ['Shift'])).toEqual(['Kiln', 'Energy']);
     });
 

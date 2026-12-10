@@ -364,8 +364,9 @@ public final class SavedChartRequests {
                 o.addProperty("removedAt", f.removedAt());
             }
             if (f.chart() != null) {
-                o.add("chart", stars(summary(f.chart(), ChartService.access(n.permissions(), n.user(), f.chart())),
-                    f.chart(), true, l.counts().getOrDefault(f.chartId(), 0)));
+                JsonObject c = stars(summary(f.chart(), ChartService.access(n.permissions(), n.user(), f.chart())),
+                    f.chart(), true, l.counts().getOrDefault(f.chartId(), 0));
+                o.add("chart", used ? opens(c, l.opens().getOrDefault(f.chartId(), ChartUsage.Counts.NONE)) : c);
             }
             favourites.add(o);
         }

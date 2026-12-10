@@ -73,6 +73,10 @@ class ChartUsageTest {
         s.countOpen(a.id(), alice);
         s.countOpen(a.id(), alice);
         s.countOpen(a.id(), bob);
+        JsonObject star = new JsonObject();
+        star.addProperty("id", a.id());
+        star.addProperty("on", true);
+        as(s, BOB).handle("charts.star", star);
         JsonObject list = as(s, BOB).handle("charts.list", new JsonObject());
         JsonObject first = item(list, a.id());
         assertEquals(3, first.get("opens30").getAsLong());
@@ -82,6 +86,10 @@ class ChartUsageTest {
         assertEquals(0, never.get("opens30").getAsLong());
         assertTrue(never.get("lastOpened").isJsonNull());
         assertFalse(list.has("usageProblem"));
+        // (A starred chart tells the same under Favourites.)
+        JsonObject favourite = list.getAsJsonArray("favourites").get(0).getAsJsonObject().getAsJsonObject("chart");
+        assertEquals(3, favourite.get("opens30").getAsLong());
+        assertEquals(2, favourite.get("viewers30").getAsLong());
     }
 
     @ParameterizedTest

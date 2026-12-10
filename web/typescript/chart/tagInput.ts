@@ -63,9 +63,9 @@ export function removeTag(current: string[], tag: string): string[] {
 
 /**
  * What to offer under the input: the configuration's tags first, then the tags already used in the
- * list (by how often), none the chart carries, those holding the typed text (ignoring case), at
- * most `MAX_SUGGESTIONS`. When users may not make tags, the configuration's tags only (and the
- * chart's own).
+ * list (by how often), none the chart carries, those holding the typed text (ignoring case; those
+ * starting with it first), at most `MAX_SUGGESTIONS`. When users may not make tags, the
+ * configuration's tags only (and the chart's own).
  */
 export function suggestions(current: string[], typed: string, rules: TagRules, used: string[]): string[] {
     const t = key(squeeze(typed));
@@ -78,7 +78,8 @@ export function suggestions(current: string[], typed: string, rules: TagRules, u
         seen.add(key(s));
         out.push(s);
     }
-    return out;
+    // (A stable sort: within each half the order above stays.)
+    return t ? out.sort((a, b) => Number(!key(a).startsWith(t)) - Number(!key(b).startsWith(t))) : out;
 }
 
 /** The tags used in the list, the most used first (then by name), each once in its first spelling. */

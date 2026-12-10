@@ -302,7 +302,7 @@ export function UsageDialog(props: { title: string; usage: ChartUsage | null; er
                 <div className="pcu-usage">
                     {u.problem ? <p className="pcu-error pcu-small">{u.problem}</p> : (
                         <>
-                            <svg className="pcu-usage__bars" width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} role="img"
+                            <svg className="pcu-usage__bars" width={W} height={H + 2} viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" role="img"
                                 data-testid="pcu-usage-bars"
                                 aria-label={`Opens per week over the last ${weeks.length} weeks, ${plural(u.opens ?? 0, 'open', 'opens')} in all`}>
                                 <line x1={0} x2={W} y1={H + 0.5} y2={H + 0.5} className="pcu-usage__base" />
@@ -315,9 +315,11 @@ export function UsageDialog(props: { title: string; usage: ChartUsage | null; er
                                         </rect>
                                     );
                                 })}
-                                {weeks.length > 0 && <text x={0} y={H + 12} className="pcu-usage__axis">{formatBoxDate(weeks[0].start, 'UTC', props.now)}</text>}
-                                <text x={W} y={H + 12} textAnchor="end" className="pcu-usage__axis">This week</text>
                             </svg>
+                            {/* (Under the bars as text: the bars stretch to the dialog's width, their labels do not.) */}
+                            <div className="pcu-usage__axis" aria-hidden="true">
+                                <span>{weeks.length > 0 ? `Week of ${formatBoxDate(weeks[0].start, 'UTC', props.now)}` : ''}</span><span>This week</span>
+                            </div>
                             <dl className="pcu-usage__facts">
                                 <dt>Opens, 26 weeks</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
                                 <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
