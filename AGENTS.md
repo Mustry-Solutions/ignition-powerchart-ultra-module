@@ -66,8 +66,9 @@ re-queries and resamples the whole window, so values do not jitter.
   a keyed code (never who), so the list shows opens and people over 30 days and
   a chart's opens per week. A saved chart that stays on screen counts as opened
   once each UTC day it is there, so a display left open is never unused (the first open of a day
-  always counts). The opens lost follow where the chart table is (its database and name), never its
-  owning configuration nor the connection's name. The viewer key and the opens lost are one gateway's
+  always counts). The opens lost follow the chart table by a random id it holds in its counting
+  start's marker row (written once, never changed), never its owning configuration, the connection's name or its
+  URL (Jasper, 2026-12-10: decision AG). The viewer key and the opens lost are one gateway's
   own: a redundant pair's backup counts a person again as another viewer after
   a failover.
 - Admin clean-up: an admin lists the charts nobody opens (read on the gateway,
@@ -353,45 +354,54 @@ Perspective session.
       opened or saved since a time that were made before it, least recently opened first, in one
       statement (`unused`), each of these two with the caller's step once the connection is taken,
       right before its statement; the opens lost as its two marker rows hold them (`Lost`, `marked`,
-      `LOST_FIRST`, `LOST_LAST`, `keepLost`); whether someone but a viewer opened a chart since a time,
+      `LOST_FIRST`, `LOST_LAST`, `keepLost`: what they held before the 91 days kept never widens them, a
+      first before them moved up to their start, both started again when the latest is before them too,
+      `Lost.within`); the table's own id (the `viewer` of the `COUNTING_SINCE` marker: a random id written
+      in the same statement as the marker, never changed, a marker from before ids given one once,
+      `giveId`; `tableIdentity`, `TABLE_ID_KEY` before it); why its last prune failed, for the configuration's status (`pruneFailed`, `pruneProblem`,
+      `ChartService.upkeepProblem`); whether someone but a viewer opened a chart since a time,
       its days from that time's only (`openedSince`).
     - `OpenLedger` (package-private, `ChartViews`' own): what the gateway keeps of the opens beyond
       the rows, by the keys `ChartViews.keysOf` gives a table, any of them asked: the opens lost per
-      table, the first and the newest (`lost`, `toKeep`, `lostSince` with what the markers hold; those
-      kept by a connection's name carried to where the table is once known, `carry`), forgotten `KEEP_MS` (91 days) after the newest (`forgetOld`), past
+      table, the first and the newest (`lost`, `toKeep`, `lostSince` with what the markers hold, each part
+      from the time asked on only, `Lost.within`; those kept by a connection's name carried to the table's
+      own id once read, `carry`), forgotten `KEEP_MS` (91 days) after the newest (`forgetOld`), past
       `MAX_TABLES` only those its table's markers hold (`written`), and kept in a file beside the
       viewer key (`save`: taken under its monitor and written outside it, one save at a time, so no open
       lost waits for a write; `writeFile`: a file beside it moved over it in one step, or, where the
       file system cannot, replaced (said once at warn), the file beside it made afresh readable by the
       gateway's own user alone as the viewer key (`KeyedHash.createOwnerOnly`, said once at warn where it
       cannot be), removed on a failure; `load`: the file made the gateway's own user's alone first when it
-      is not (`KeyedHash.tighten`, said at warn), every line a save wrote, a key of the form before tables
-      were hashed (`db` and a URL) dropped; `saveDueIn`; `FileWriter`, `Mover` for tests; a loss
+      is not (`KeyedHash.tighten`, said at warn), every line a save wrote, a key of a form before tables
+      held their own id (`db` and a URL, `t:` and a hash) dropped, `earlierForm`; `saveDueIn`; `FileWriter`, `Mover` for tests; a loss
       recorded for a count still being made at shutdown, taken back once it is made unless more was lost
       since, `lostUnlessCounted`, `takeBack`); the
       counts still waiting per table, chart and viewer, a
       table with none no longer kept (`queued`, `dequeued`), so a clean-up list answers for the
       open of the earliest of them (`listedAt`), leaves the charts with one out (`waitingCharts`), and a
       delete from it sees one of someone else waiting (`waiting`).
-    - `TableIdentity` (package-private, `ChartOpens`'): where a chart table is as a key that names
-      nothing: a database as the SHA-256 hash of its connection's URL brought to one form (`normalUrl`:
+    - `TableIdentity` (package-private, `ChartOpens`'): which database a connection is on, for fairness
+      only (the counting and usage lanes, and which database a counting start was read from; a URL in
+      another form only gives a database another lane, never loses or mixes an open), as a key that names
+      nothing: the SHA-256 hash of its connection's URL brought to one form (`normalUrl`:
       the scheme, the hosts in lower case each with its port, the driver's default written out where it
       is known, and the database name, for SQL Server from its options (its server too where the URL names
       none) and Oracle after its `@`; of a key=value descriptor, Oracle's or MySQL's `address=(...)`, only
       each address's host and port in one order and the service name, SID or instance name,
-      `descriptor`; never a user, password, query, timeout, retry count or other option), catalog and schema (`database`, `d:` and hex); a table as
-      the hash of that and its name (`table`, `t:` and hex). No URL is kept in memory past the read, in
-      `opens-lost` or the log, and an option changed keeps the key.
+      `descriptor`; never a user, password, query, timeout, retry count or other option), catalog and
+      schema (`database`, `d:` and hex). No URL is kept in memory past the read or in the log.
     - `TableIndexes` (package-private): the module's indexes, whether a table has one of a name
-      (`has`: exactly that table in the connection's own catalog and schema, on Oracle from
+      (`has`: exactly that table in the connection's own catalog and schema, its name as the database
+      compares names, `TableClaims.sameName`: ignoring case on SQLite and where the driver says it keeps
+      case and does not tell names apart by it, as SQL Server; on Oracle from
       `ALL_INDEXES` of the connection's schema, `oracleIndex`) and one made with plain SQL where it has
       none (`ensure`: a 10 s statement timeout, on PostgreSQL a 2 s lock timeout), for `ChartStore` and
       `ChartOpens`.
     - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
-      by its owner by `Names`; `Owned`; `exists`, the owner table by its exact name in the
-      connection's own catalog and schema; `standing`, what the owner row as stored says of a
+      by its owner by `Names`; `Owned`; `exists`, a table by its exact name in the
+      connection's own catalog and schema, compared as the database compares names (`sameName`); `standing`, what the owner row as stored says of a
       configuration: its key, its exact name, its name in other letters, or not its own);
       `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
@@ -419,7 +429,8 @@ Perspective session.
       nobody opens is unused, `UNUSED_DAYS` (90) ago or when counting started if later (`unusedSince`),
       and from when that list is offered, 30 days of counting (`UNUSED_FROM_DAYS`, `unusedFrom`); how
       long a deleted chart can be restored (`RESTORE_DAYS`, 30).
-    - `UsageThreads`: the hook's threads for the lists' open counts, at most `PER_DATABASE` (1) read of
+    - `UsageThreads`: the hook's threads for the lists' open counts and a chart's weeks
+      (`ChartService.usage`), at most `PER_DATABASE` (1) read of
       one database queued or running (`ChartOpens.countingLane`, as the counting turns), a further one
       waiting for its turn on the list's own thread within the time it is given (`submit`: a
       `TimeoutException` past it), so one slow chart database holds one of these threads at most and two
@@ -1332,9 +1343,8 @@ Protocol:
   counting, never later than an open counted, read from the database the connection reads now. An
   open that could not be counted (its database's queue or the gateway's full, a
   write failed, dropped or still being written at shutdown) takes no minute and is remembered per
-  chart table where it is (a SHA-256 hash of its database's URL brought to one form, catalog and
-  schema, and its name, `TableIdentity`; until the gateway
-  has reached it, its connection and prefix, and then both), never by its owner, over a restart too (two marker rows, and a
+  chart table by the random id the table holds in its counting start's marker row (its `viewer`; until
+  the gateway has read it, by its connection and prefix, and then both), never by its owner, over a restart too (two marker rows, and a
   file beside the viewer key written at once, readable by the gateway's own user only), for 91 days; the key and the file are one gateway's own. Each listed chart carries `tags`, `createdAt`, `ownerKey`, `opens30`,
   `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince`;
   without the table, or past the counts' 5 s budget, the list says `usageProblem` and has no counts,
@@ -1382,7 +1392,8 @@ Protocol:
   changed since that deletion, was deleted too long ago (its 30 days asked again in the write's own
   statement, `deleted_at >= ?` bound right after its check) or changed meanwhile. `charts.usage {id}` is a read
   under the checks of `charts.open` (its `status` and nothing more unless `ok`; the counts read only
-  after the chart allowed it, the deadline and grant asked once their connection is taken, right
+  after the chart allowed it, on the `UsageThreads` in their database's turn within 5 s, as a list's,
+  else `problem` says why, the deadline and grant asked once their connection is taken, right
   before their one statement, the chart read again last): `{status, id, owner, createdAt, weeks:
   [{start, opens, viewers}] (26, the current week last), opens, viewers, lastOpened, countingSince}`, or `problem` when the counts cannot be
   read; counts only, never who. A create or update takes `tags` (an older browser's `folder` as one

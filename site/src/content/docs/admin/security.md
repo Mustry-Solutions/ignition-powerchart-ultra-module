@@ -83,12 +83,10 @@ names. The key is one gateway's own, so a redundant pair's backup counts a perso
 after a failover. The lists and a chart's opens per week show counts only, never who.
 
 The opens that could not be counted are kept beside the key, in `opens-lost`, also readable by the
-gateway's own user only (made so the same way). Their chart table is named there, and in the
-gateway's memory and log, by a SHA-256 hash of where it is (the database URL brought to its scheme,
-hosts, ports and database name, the catalog, the schema and the table; of a key=value connect
-descriptor only each address's host and port and the service name, SID or instance name): never the
-URL itself, so a user or password in a connection's URL never reaches the file, and a changed timeout,
-retry count or other option keeps the same key. A chart opened in the Designer is not counted.
+gateway's own user only (made so the same way). Their chart table is named there by a random id the
+table itself holds (in the opens table's row of when it started counting, written once), or, until that is read, by the
+connection's name and the table: never anything taken from a connection's URL, so a user or password
+in it never reaches the file or the log. A chart opened in the Designer is not counted.
 
 ## Chart tables
 

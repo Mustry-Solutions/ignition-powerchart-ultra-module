@@ -510,21 +510,22 @@ waits for the file 2 s at most: a write that hangs is logged and left), so the c
 says so after a restart; what the gateway remembers of them is forgotten 91
 days after the last one, and past 1,000 tables only once the table's rows hold them; a start takes
 back every line the file holds. Opens are counted on four threads of the module's own, one count of a
-database at a time (a database as its connection's URL, catalog and schema name it, learned when the
-store checks its tables, and kept only as a SHA-256 hash, see below) and the databases in turn, each database with a queue of 250 (1,000 over the
+database at a time (a database as its connection's URL, brought to one form (the scheme, the hosts in
+lower case with their ports, the database; never a user, password or other option), catalog and schema
+name it, learned when the store checks its tables, and kept only as a SHA-256 hash: for fairness only, a
+URL in another form only gives a database another turn) and the databases in turn, each database with a queue of 250 (1,000 over the
 gateway): a chart database that is slow or hangs holds one counting thread at most and loses only the
 opens of its own tables, and the other databases keep counting. What the gateway knows of a table's
-opens beyond its rows (the opens lost, the counts waiting, its last removal, the minute an open is
-counted once in) is kept by where the chart table is: its database and its name, prefix and all, as a
-SHA-256 hash only. The database is its connection's URL brought to one form (the scheme, the hosts in
-lower case, each with its port, the driver's default written out where it is known, and the database
-name; never a user, a password or any other option), its catalog and its schema. So no password in a URL
-reaches the file or the log, a connection whose options change (an application name, a timeout) keeps
-the same key, a configuration that takes the table over, or a connection renamed or made again to the
-same database, keeps the warning and the confirmation, and two tables of one name in two databases are
-kept apart. Until the gateway has reached the table (it does so on
-the store's first use), it keeps them by the connection's name and table, and once it has, under both:
-that errs on the side of a warning. The viewer key and that file are
+opens beyond its rows (the opens lost, the counts waiting, its last removal) is kept by the table's own
+id: a random id the table holds in the row that records when it started counting, written with it and
+never changed. A connection renamed, made again, set to another
+address of the same database or with its options changed reaches the same table and so the same id,
+and a configuration that takes the table over keeps the warning and the confirmation; another
+database, or another table of the same name, has another id. A table wiped or made again gets a new
+one. Nothing derived from a connection's URL is kept for it, so no password reaches the file or the
+log. Until the gateway has read the id (on the table's first open counted or list read), it keeps them
+by the connection's name and table, and once it has, under both: that errs on the side of a warning.
+The minute an open is counted once in is kept by the connection's name and table. The viewer key and that file are
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
 counted as another viewer, and it knows only the opens it lost itself and those the table's rows
 hold. Each list reads its open counts on two threads of the module's own, at most one read of a
@@ -675,7 +676,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   day as counted once the gateway answered, and asks again after 10 s, then up to a minute, when it did
   not). Such an open of all anonymous sessions together counts once a chart and day: the first one
   holds that day while its count waits or once it is made, and gives it back when it could not be
-  counted, so another display counts it. A chart opened in the Designer is never counted. The
+  counted, so another display counts it. The daily open also checks that the user may still open the
+  chart: a display of a chart deleted or no longer shared with its user says so and keeps what it shows
+  as an unsaved chart by the next UTC day at the latest. A chart opened in the Designer is never counted. The
   same person opening the same chart again within a minute of the same UTC day counts once (a chart of
   the same id in another configuration's table is another chart); the first open of a new day always
   counts. All anonymous sessions
@@ -688,7 +691,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
   on screen stays as an unsaved chart. The dialog closes once another chart or configuration is on
   screen, or once the view turns read-only. Where a finger cannot hover, Delete is in the row's ⋯
-  menu instead of a bin. The toast that says a chart was deleted has **Undo**, also when another
+  menu instead of a bin (from the keyboard, Enter or Space opens it on its first item, the arrow keys,
+  Home and End move, Escape closes it and gives the focus back to ⋯). The toast that says a chart was deleted has **Undo**, also when another
   chart was opened before the delete was answered. Undo restores that deletion and nothing more: it
   asks for no chart and replaces nothing on screen. When the deleted chart was on screen (deleted
   with the chart menu's Delete or from its row, at whatever revision the row showed) and the unsaved

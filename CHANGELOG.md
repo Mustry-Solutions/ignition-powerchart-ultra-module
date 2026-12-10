@@ -38,42 +38,27 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   20 charts (**Show all**) and the first 30 groups show (**Show more groups**), so 5,000 charts with
   10 tags each stay quick. While the open counts cannot be read, **Most viewed** and **Least used**
   are disabled with why and the list is sorted by name. Tag suggestions offer only tags a save takes.
-- **How often a chart is opened.** Each row shows its opens in the last 30 days, with how many
-  people and when it was last opened; its eye (or **Usage…** in the chart menu) shows its opens
-  per week over 26 weeks. Opens are counted per day once the chart went to the browser; a person
-  is kept as a keyed code (HMAC-SHA-256 under a key in the gateway's local data, never in the
-  chart database), so the count of people is known but not who they are, and all anonymous
-  sessions together count as one person, each session with its own minute (of each chart table: a
-  chart of the same id in another table is another chart); a saved chart that
-  stays on screen into another UTC day counts as opened once on each such day, so a display left
-  open is never a chart nobody opens (each session asking at a random moment of the day's first hour,
-  `daily: true`, all anonymous sessions' such opens counted once a chart and day; the day taken once
-  the gateway answered, asked again after the usual wait when it did not); the first open of a new UTC
-  day always counts. A chart opened in the Designer is never counted. Each database is
-  counted in turn, one count at a time, with a queue of its own, so a chart database that is slow or
-  hangs holds one counting thread at most and loses only its own opens, and the lists read their
-  counts one database at a time; what the gateway keeps of the opens lost follows where the chart
-  table is (a SHA-256 hash of its database's URL brought to scheme, hosts, ports and database name, its
-  catalog and schema, and its name; of a key=value connect descriptor only each address's host and
-  port and its service name, SID or instance name: no URL or password is kept, and a changed
-  connection option, a timeout or a retry count too, keeps the key), not the configuration that owns
-  it nor the connection's name, so a connection renamed or made again to the same table keeps them;
-  the files `opens-lost` and `viewer-key` are readable by the gateway's own user only, one kept from
-  before made so before it is used (said at warn). An anonymous daily open holds its chart's day only
-  while its count waits or once it is made: one that could not be counted gives it back. A count still
-  being made at shutdown is taken as lost only unless it goes in before the file is written
-  (table
-  `<prefix>chart_view`, 400 days, pruned after an open is counted, made with its index by chart and
-  day, and one by day for its daily removal; the indexes of a table from before and the removal run in
-  a turn of their own after a count left its queue, the removal a day per statement and seven days a
-  turn, taken as done only once none is left and tried again an hour after a failure).
-  **My charts** and the ungrouped list show their first 20 charts with **Show all**, as a group does.
-  The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
-  chart and `countingSince` (also beside `usageProblem`: read on its own first, or as last read), and `charts.usage` reads a chart's weeks under the same checks as
-  opening it.
+- **How often a chart is opened.**
+  - Each row in the Charts tab shows the chart's opens in the last 30 days, how many people opened it
+    and when it was last opened. Its eye (or **Usage…** in the chart menu) shows its opens per week
+    over 26 weeks.
+  - An open counts once the chart reached the browser. The same person opening the same chart within a
+    minute counts once; the first open of a new UTC day always counts. Opens in the Designer never count.
+  - A saved chart that stays on screen counts as opened once on each UTC day it is there, so a display
+    left open is never taken for a chart nobody opens. All anonymous sessions together count as one person.
+  - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
+    data, never in the chart database.
+  - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
+    after opens are counted; when that fails, the configuration's status on the gateway page says why.
+  - Counting never slows a chart down: a chart database that is slow or down loses only its own opens,
+    and the clean-up list warns when opens may be missing.
+  - **My charts** and the ungrouped list show their first 20 charts with **Show all**, as a group does.
+  - For integrators: the list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and
+    `tags` per chart and `countingSince`; `charts.usage` reads a chart's weeks under the same checks as
+    opening it.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
-  tab (on a touch screen from the row's ⋯ menu); the chart on screen is deleted as the chart
-  menu's Delete does. For the admin role the list's second section is headed **Other people's
+  tab (on a touch screen from the row's ⋯ menu, which works from the keyboard as the toolbar's menus
+  do); the chart on screen is deleted as the chart menu's Delete does. For the admin role the list's second section is headed **Other people's
   charts**.
 - **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one

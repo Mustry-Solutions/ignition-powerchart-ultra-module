@@ -46,7 +46,7 @@ chart tables the first time the configuration is used after the restart (or at T
 - **Two files** under `data/config/local/com.mustrysolutions.powerchartultra/` on the gateway,
   readable by the gateway's own user only (permissions 600, or an access list of that user alone):
   `viewer-key`, the key that turns a person into a keyed code in the opens table, and `opens-lost`,
-  the opens that could not be counted, by a hash of where their table is (never a database URL or
+  the opens that could not be counted, by the id their table holds (never a database URL or
   password). Neither is in the chart database. Back them up with the gateway's data folder; without
   `viewer-key` the people are counted afresh, the opens stay. On a redundant pair each gateway has its
   own.
