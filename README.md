@@ -485,12 +485,16 @@ called unused for days nobody counted. Opens that could not be counted are remem
 more rows without a chart, written by the next open counted, and in
 `data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written
 and at shutdown (which first gives the opens waiting to be counted 2 s), so the clean-up list says
-so after a restart. The table has an index on `(chart_id, view_day)`, made with plain SQL in the
-same setup as the table, while it is new and empty. A table that exists without it gets it after an
-open was counted, outside the store's table checks so no chart action waits for it (on PostgreSQL
-with a 2 s lock timeout; a failure is logged once, tried again an hour later, and the counts work
-without it), except on SQLite, where building it would hold every chart write: there the log says
-once that it is missing. Like the favourites, the table is made
+so after a restart; what the gateway remembers of them is forgotten 91 days after the last one. The
+table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
+`<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
+with plain SQL in the same setup as the table, while it is new and empty. A table that exists
+without them gets them after an open was counted, on the counting thread and outside the store's
+table checks, so no chart action waits for them; the counts do wait while one is built (on
+PostgreSQL `CREATE INDEX` holds writes to the table while it builds: a lock waited for 2 s at most,
+the statement given up after 10 s). A failure is logged once and tried again an hour later, and the
+counts work without them. On SQLite, where building one would hold every chart write, they are not
+built: the log says once that they are missing. Like the favourites, the table is made
 when the store's tables are first checked (the first use, or Test Connection); if it cannot be,
 charts work as before, the Charts tab says why it shows no counts, and it is tried again on a use
 a minute later.
@@ -592,17 +596,20 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   under each of its tags, the untagged last) or not at all. **Sort** by **Name**, **Most viewed**
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices.
-- Click tags above the list to show only the charts that carry all of them; each tag counts the
-  charts it would show picked, within the text typed and the tags picked already. A picked tag
-  stays (with 0) while no chart listed carries it, so it can be taken off again. The first 12 tags
-  show, the rest behind **more**. The text filter looks in titles, tags and owners; **Clear
+- Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
+  them; each tag counts the charts it would show picked (favourites the list does not hold too),
+  within the text typed and the tags picked already. A picked tag stays (with 0) while no chart
+  listed carries it, so it can be taken off again. The first 12 tags show, the rest behind
+  **more**: the tags of charts listed first (the configuration's own first, then the most used),
+  those no chart listed carries after them. The text filter looks in titles, tags and owners; **Clear
   filters** takes off the tags, the text and the admins' clean-up. The refresh button beside it
   reads the list again. A tag typed with a no-break space or another kind of white space is the
   same tag as one typed with a space.
 - Each row shows its tags and, beside an eye, how often the chart was opened in the last 30 days
   (its tooltip says by how many people and when it was last opened). Click it, or **Usage…** in
   the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
-  was last opened, made and by whom. Each week's bar can be focused or tapped for its counts. Opens are counted per day. A person is kept as a keyed code,
+  was last opened, made and by whom. Tap a week's bar for its counts, or focus the weeks (one tab
+  stop) and move between them with the arrow keys, Home and End. Opens are counted per day. A person is kept as a keyed code,
   so the count of people is known but not who they are. An open is a chart opened by its link,
   from the list or by the view's `chartId`, counted once the chart has gone to the browser; the
   same person opening the same chart again within a minute counts once. All anonymous sessions
@@ -614,7 +621,14 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   that row's chart (at the revision the list showed: a chart saved since is not deleted); the
   chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
   on screen stays as an unsaved chart. The dialog closes once another chart or configuration is on
-  screen. Where a finger cannot hover, Delete is in the row's ⋯ menu instead of a bin.
+  screen, or once the view turns read-only. Where a finger cannot hover, Delete is in the row's ⋯
+  menu instead of a bin.
+- **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30
+  days (a user's own; every one for the admin role), each with when and by whom it was deleted and
+  **Restore**, which brings it back whole (its state, tags and sharing; a new revision, so a dialog
+  still open on the old one is refused). The owner restores while they may save charts; the admin
+  role restores any. A chart deleted longer ago is no longer offered. Deleting keeps the chart's
+  row, so nothing is lost before then.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
   holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not
   opened in 90 days** filter reads from the gateway the charts made more than 90 days ago that
@@ -626,9 +640,14 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
   made before then. It is unavailable, with why, when the opens cannot be read. When the gateway
   lost opens since that day (see above; also before a restart), a warning above the list says since
-  when, and a delete from it asks to be confirmed once more: a chart listed may have been opened. A
-  delete from it is refused when the chart was opened after the list was read ("Opened since the
-  list was read"), and the list is read again.
+  when, and a delete from it asks to be confirmed once more: a chart listed may have been opened.
+  Opening a chart, also as the admin, takes it off the list when the list is read again. The checks
+  at a delete from the list are best effort, with **Recently deleted** as the way back: a delete is
+  refused when someone else opened the chart after the list was read (counted, or waiting to be
+  counted: "This chart was opened since the list was read"; the admin's own opens, to look at it
+  first, do not count), and when opens since the list was read were lost it asks to be confirmed
+  once more; the list is then read again. The gateway refuses the list too while opens have been
+  counted for less than 30 days, and says from when it can be read.
 
 ### Favourites
 

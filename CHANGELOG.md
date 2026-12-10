@@ -24,7 +24,7 @@ All notable changes to PowerChart Ultra. The format follows
   chart database), so the count of people is known but not who they are, and all anonymous
   sessions together count as one person, each session with its own minute (table
   `<prefix>chart_view`, 400 days, pruned after an open is counted, made with its index by chart and
-  day).
+  day, and one by day for its daily removal).
   The list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and `tags` per
   chart and `countingSince`, and `charts.usage` reads a chart's weeks under the same checks as
   opening it.
@@ -35,18 +35,23 @@ All notable changes to PowerChart Ultra. The format follows
 - **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
   list with each chart's owner, last open and last save. It is offered once opens have been
-  counted for 30 days (before that it says from when). When opens could not be counted since
-  then, also before a gateway restart, the answer says since when (`opensLostSince`), the list
-  warns, and a delete from it is confirmed once more. A delete from it names the time the list
-  was read (`listedAt`) and is refused when the chart was opened since ("Opened since the list
-  was read"); the list is then read again.
+  counted for 30 days, on the gateway too (before that it says from when). When opens could not be
+  counted since then, also before a gateway restart, the answer says since when
+  (`opensLostSince`), the list warns, and a delete from it is confirmed once more (`confirmed`). A
+  delete from it names the time the list was read (`listedAt`) and is refused, best effort, when
+  someone else opened the chart since (the admin's own opens do not count), or as `unconfirmed`
+  when opens since were lost and it was not confirmed; the list is then read again.
+- **Recently deleted.** The Charts tab lists the charts deleted in the last 30 days (a user's own,
+  every one for the admin role) with **Restore**, which brings a chart back whole as a new
+  revision (`charts.deleted`, `charts.restore`); a delete keeps the chart's row for it.
 
 ### Changed
 
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a
-  chart's summary sends `tags` instead of `folder`. A stored folder always shows as a tag; a
-  request from an older browser that still sends `folder` saves it as a tag only if it passes the
-  tag rules (at most 40 characters, no comma), else the save is refused with why.
+  chart's summary sends `tags` instead of `folder`. A chart saved before tags shows its folder as
+  its one tag until it is saved with tags; a request from an older browser that still sends
+  `folder` saves it as a tag only if it passes the tag rules (at most 40 characters, no comma),
+  else the save is refused with why, and an empty `folder` leaves the tags as they are.
 
 ## [1.3.0] - 2026-12-10
 

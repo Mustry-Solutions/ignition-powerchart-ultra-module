@@ -37,9 +37,10 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
   globe means shared with everyone.
 - **Sort** by **Name**, **Most viewed** (opens in the last 30 days), **Most starred** or **Least
   used**. Your browser remembers the group and sort you picked.
-- Click tags above the list to keep only the charts that carry **all** of them. A picked tag stays
-  until you click it again, also when no chart listed carries it. Many tags: the first ones show,
-  the rest behind **more**. The filter box finds charts by title, tag or owner. The refresh button
+- Click tags above the list, or a tag in a chart's row, to keep only the charts that carry **all**
+  of them. A picked tag stays until you click it again, also when no chart listed carries it. Many
+  tags: the first ones show (the tags of charts listed before those no chart carries), the rest
+  behind **more**. The filter box finds charts by title, tag or owner. The refresh button
   beside it (its tooltip says **Refresh**) reads the list again.
 
 ![Two tags picked: only the chart that carries both](../../../assets/charts-tag-filter.png)
@@ -48,7 +49,8 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
 
 Each row shows an eye with how often the chart was opened in the last 30 days; its tooltip says by
 how many people and when it was last opened. Click it (or ⋯ > **Usage…** for the chart on screen)
-for its opens per week over the last 26 weeks (focus or tap a week for its counts), the number of
+for its opens per week over the last 26 weeks (tap a week, or focus the weeks and use the arrow
+keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
 keyed code, so the count of people is known but not who they are. Opening a chart again within a
 minute counts once; all anonymous sessions together count as one person, though each session's
@@ -69,9 +71,20 @@ chart's owner, when it was last opened and when it was last saved. It is offered
 been counted for 30 days; before that it says from when. From 30 to 90 days it says **Not opened
 since** the day counting started instead. If the gateway could not count some opens since then
 (also before a restart), a warning says since when, and a delete from the list asks to be
-confirmed once more. A chart opened after the list was read is not deleted: the delete says
-"Opened since the list was read" and the list is read again. **Clear filters** leaves the list. Owners delete their own
+confirmed once more. Opening a chart, your own opens too, takes it off the list when the list is
+read again. A delete from the list is checked as far as the gateway can tell, with **Recently
+deleted** as the way back: when someone else opened the chart after the list was read, it is not
+deleted ("This chart was opened since the list was read") and the list is read again; your own opens
+to look at it first do not count. **Clear filters** leaves the list. Owners delete their own
 charts from the list the same way.
+
+## Restore a deleted chart
+
+**Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30 days
+(your own; the admin role sees everyone's), with when and by whom each was deleted. **Restore**
+brings a chart back as it was saved, with its tags and sharing, under its old link. Owners restore
+while they may save charts; the admin role restores any. After 30 days a deleted chart is no longer
+offered.
 
 Click a chart to open it. The address bar then holds its link (such as `/trends/<chart id>`).
 
