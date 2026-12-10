@@ -15,6 +15,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
@@ -189,6 +190,9 @@ final class ChartList {
             };
             IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
             List<String> ids = List.copyOf(shown);
+            // (The counting start, its own small statement read first: told even when the counts after it
+            // fail or run out of time, so the clean-up's chip does not hang on them.)
+            AtomicLong sinceRead = new AtomicLong();
             long firstDay = ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1);
             try {
                 long wait = until - clock.getAsLong();
@@ -200,6 +204,7 @@ final class ChartList {
                     // (Its database's turn waited for within the budget: another list of it reads first.)
                     read = usage.submit(store.opens().countingLane(), wait, () -> {
                         long since = store.opens().countingSince(budget, step, left);
+                        sinceRead.set(since);
                         return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
                     });
                 } catch (TimeoutException | InterruptedException e) {
@@ -226,12 +231,14 @@ final class ChartList {
                 opens = c.opens();
             } catch (RejectedExecutionException e) {
                 usageProblem = COUNTS_BUSY;
+                countingSince = store.opens().knownCountingSince();
             } catch (Exception e) {
                 if (statements.stoppedBy(e)) {
                     throw (ChartException) e;
                 }
                 opens = Map.of();
-                countingSince = 0;
+                // (Read before the counts failed, else as last read on this gateway: 0 when never.)
+                countingSince = sinceRead.get() > 0 ? sinceRead.get() : store.opens().knownCountingSince();
                 usageProblem = e instanceof ChartException ? e.getMessage()
                     : ChartService.storage("read how often the charts were opened", e).getMessage();
             }

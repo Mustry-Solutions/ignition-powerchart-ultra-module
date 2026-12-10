@@ -590,8 +590,8 @@ public final class ChartService {
      * One page of the charts deleted in the last {@link ChartUsage#RESTORE_DAYS} days that the user may
      * see there ({@link ChartPermissions#canSeeDeleted}: their own, or every one for an admin), the last
      * deleted first, after {@code after} (null: from the last deleted), at most {@link #MAX_DELETED}, and
-     * whether more come after. The database is asked for the user's own in pages of {@link #MAX_DELETED}
-     * and each row checked exactly, reading on until a page holds one more than it lists or none are left,
+     * whether more come after. The database is asked for the user's own (an admin's: all) in pages of one more
+     * than {@link #MAX_DELETED}, so an admin's says whether more follow in one statement, and each row checked exactly, reading on until a page holds one more than it lists or none are left,
      * so the charts of owners a database that compares text without case takes for the user's never hide
      * theirs; {@code scan} asked before every page after the first. Read under {@code rights}, the grant
      * then decides each row once more.
@@ -611,14 +611,16 @@ public final class ChartService {
                 if (from != after) {
                     scan.check();
                 }
-                List<ChartStore.DeletedRow> rows = store.deleted(owner, since, from, MAX_DELETED);
+                // (One more than a page: an admin's page, every row of which is listed, says whether more
+                // follow in one statement.)
+                List<ChartStore.DeletedRow> rows = store.deleted(owner, since, from, MAX_DELETED + 1);
                 for (ChartStore.DeletedRow d : rows) {
                     ChartRecord r = d.chart();
                     if (rights.permissions().canSeeDeleted(user, r)) {
                         out.add(new Deleted(r, d.deletedByKey(), rights.permissions().canRestore(user, r)));
                     }
                 }
-                if (rows.size() < MAX_DELETED) {
+                if (rows.size() <= MAX_DELETED) {
                     break;
                 }
                 ChartRecord last = rows.get(rows.size() - 1).chart();

@@ -26,6 +26,8 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
     private final boolean noCase;
     /** Tables the installer refuses to create, as a database account without the right would. */
     private final Set<String> refused = new HashSet<>();
+    /** The URL its connections say they were made with (null: their own), as another driver's would. */
+    private String reportedUrl;
 
     private TestDb(String url, boolean sqlite, boolean noCase) throws SQLException {
         this.url = url;
@@ -60,6 +62,16 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
         return new TestDb("jdbc:sqlite:file:" + name + "?mode=memory&cache=shared", true, true);
     }
 
+    /**
+     * The same database, its connections saying they were made with {@code url} (a URL with a user, a
+     * password or options, as a gateway's connection may have).
+     */
+    TestDb reportingUrl(String url) throws SQLException {
+        TestDb same = new TestDb(this.url, sqlite, noCase);
+        same.reportedUrl = url;
+        return same;
+    }
+
     /** Whether this is SQLite. */
     boolean isSqlite() {
         return sqlite;
@@ -77,7 +89,26 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
 
     @Override
     public Connection open() throws SQLException {
-        return DriverManager.getConnection(url);
+        Connection c = DriverManager.getConnection(url);
+        String reported = reportedUrl;
+        if (reported == null) {
+            return c;
+        }
+        DatabaseMetaData meta = c.getMetaData();
+        DatabaseMetaData saying = (DatabaseMetaData) java.lang.reflect.Proxy.newProxyInstance(
+            DatabaseMetaData.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class},
+            (p, m, args) -> m.getName().equals("getURL") ? reported : invoke(meta, m, args));
+        return (Connection) java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+            new Class<?>[] {Connection.class},
+            (p, m, args) -> m.getName().equals("getMetaData") ? saying : invoke(c, m, args));
+    }
+
+    private static Object invoke(Object target, java.lang.reflect.Method m, Object[] args) throws Throwable {
+        try {
+            return m.invoke(target, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause();
+        }
     }
 
     public void exec(String sql) throws SQLException {

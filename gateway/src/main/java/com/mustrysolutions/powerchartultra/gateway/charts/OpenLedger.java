@@ -9,6 +9,7 @@ import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,8 +23,8 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 /**
  * What the gateway knows of the opens of each chart table beyond its rows ({@link ChartOpens}): the
  * opens that could not be counted (lost) and the counts still waiting for the counting thread, by chart
- * table: where it is once known, else by its connection's name ({@link ChartViews#keyOf}), a table asked
- * by all its keys. Held by {@link ChartViews}, one for the gateway. The opens lost
+ * table: where it is once known, as a hash that names no URL nor any of its options ({@link TableIdentity}),
+ * else by its connection's name ({@link ChartViews#keyOf}), a table asked by all its keys. Held by {@link ChartViews}, one for the gateway. The opens lost
  * are kept over a restart in a file of the gateway's own ({@link #save}, {@link #load}), and those older
  * than any clean-up asks about are forgotten ({@link #KEEP_MS}). Past {@link #MAX_TABLES} tables only those
  * already written to their table's markers are forgotten ({@link #written}): an open lost that no marker
@@ -226,7 +227,8 @@ final class OpenLedger {
     }
 
     /**
-     * The file written whole or not at all: a file beside it ({@code opens-lost.new}), then moved over it;
+     * The file written whole or not at all: a file beside it ({@code opens-lost.new}), made readable by the
+     * gateway's own user alone as the viewer key is ({@link KeyedHash#createOwnerOnly}), then moved over it;
      * where the file system cannot move it so in one step, it replaces the file all the same (said once at
      * warn: a gateway stopped in that moment may find the file empty or gone, and only the opens lost before
      * are no longer known). The file beside it is removed when the write fails.
@@ -245,7 +247,15 @@ final class OpenLedger {
         Files.createDirectories(file.getParent());
         Path made = file.resolveSibling(file.getFileName() + ".new");
         try {
-            Files.writeString(made, text, StandardCharsets.UTF_8);
+            // (Made afresh, readable by the gateway's own user alone, as the viewer key: the move keeps that.)
+            Files.deleteIfExists(made);
+            if (!KeyedHash.createOwnerOnly(made) && !ownerOnlyLogged) {
+                ownerOnlyLogged = true;
+                log.warnf("The opens lost in %s could not be made readable by the gateway's own user only: its file "
+                    + "system has neither POSIX permissions nor an access list that could be set.", file);
+            }
+            Files.writeString(made, text, StandardCharsets.UTF_8, StandardOpenOption.WRITE,
+                StandardOpenOption.TRUNCATE_EXISTING);
             try {
                 mover.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
@@ -265,6 +275,9 @@ final class OpenLedger {
             throw e;
         }
     }
+
+    /** Whether a file that could not be made the owner's alone was said (once a run). */
+    private static volatile boolean ownerOnlyLogged;
 
     /** Whether a file system without a move in one step was said (once a run). */
     private static volatile boolean atomicMoveLogged;
@@ -296,7 +309,11 @@ final class OpenLedger {
                 try {
                     ChartOpens.Lost l = new ChartOpens.Lost(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
                     if (l.first() > 0 && l.last() >= l.first()) {
-                        lost.merge(URLDecoder.decode(parts[2], StandardCharsets.UTF_8), l, ChartOpens.Lost::with);
+                        String table = URLDecoder.decode(parts[2], StandardCharsets.UTF_8);
+                        // (A key of a build before tables were known by a hash only: it may name a URL, not kept.)
+                        if (!table.startsWith("db\u0000")) {
+                            lost.merge(table, l, ChartOpens.Lost::with);
+                        }
                     }
                 } catch (IllegalArgumentException e) {
                     // (A line that is not ours.)

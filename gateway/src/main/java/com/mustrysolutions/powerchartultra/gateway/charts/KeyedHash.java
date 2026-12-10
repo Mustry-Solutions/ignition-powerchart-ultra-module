@@ -91,17 +91,10 @@ public final class KeyedHash {
         Files.createDirectories(file.getParent());
         byte[] k = newKey();
         try {
-            // (Readable by the gateway's own user from the moment it exists, where the file system has owners.)
-            if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-                Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            } else {
-                Files.createFile(file);
-                AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class);
-                if (acl == null || !ownerOnly(acl)) {
-                    log.warnf("The key that keeps chart viewers anonymous in %s could not be made readable by the "
-                        + "gateway's own user only: its file system has neither POSIX permissions nor an access list "
-                        + "that could be set. Limit who may read it by hand.", file);
-                }
+            if (!createOwnerOnly(file)) {
+                log.warnf("The key that keeps chart viewers anonymous in %s could not be made readable by the "
+                    + "gateway's own user only: its file system has neither POSIX permissions nor an access list "
+                    + "that could be set. Limit who may read it by hand.", file);
             }
         } catch (FileAlreadyExistsException e) {
             if (Files.size(file) > 0) {
@@ -114,6 +107,22 @@ public final class KeyedHash {
         // (A fresh install is quiet.)
         log.debugf("Made the key that keeps chart viewers anonymous, in %s.", file);
         return k;
+    }
+
+    /**
+     * Makes {@code file}, readable by the gateway's own user alone from the moment it exists: POSIX
+     * permissions 600 where the file system has them, else an access list of its owner alone
+     * ({@link #ownerOnly}). False when neither could be set (the file is made all the same). Throws
+     * {@link java.nio.file.FileAlreadyExistsException} when it exists.
+     */
+    static boolean createOwnerOnly(Path file) throws IOException {
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            return true;
+        }
+        Files.createFile(file);
+        AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class);
+        return acl != null && ownerOnly(acl);
     }
 
     /**

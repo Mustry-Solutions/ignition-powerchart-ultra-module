@@ -118,13 +118,13 @@ final class ChartOpens {
     }
 
     /**
-     * This chart table where it is: its database ({@link #databaseOf}: the connection's URL, catalog and
-     * schema) and the table, the same for every connection to it whatever its name; null until a
-     * connection to it was taken (the store's check of its tables, or a count).
+     * This chart table where it is, as a key that names nothing ({@link TableIdentity#table}: a hash of its
+     * database, {@link #databaseOf}, and the table), the same for every connection to it whatever its name
+     * or options; null until a connection to it was taken (the store's check of its tables, or a count).
      */
     String tableIdentity() {
         String db = database;
-        return db == null ? null : "db\u0000" + db + "\u0000" + viewTable;
+        return db == null ? null : TableIdentity.table(db, viewTable);
     }
 
     /**
@@ -135,7 +135,15 @@ final class ChartOpens {
      */
     String countingLane() {
         String db = database;
-        return db != null ? "db\u0000" + db : "table\u0000" + usageTable;
+        return db != null ? db : "table\u0000" + usageTable;
+    }
+
+    /**
+     * When the table started counting as last read or written on this gateway (0: never), reading nothing: what
+     * a list tells when its own read of it could not be made.
+     */
+    long knownCountingSince() {
+        return countingSince;
     }
 
     /** The database {@code c} is on noted as this table's ({@link #countingLane}). */
@@ -217,28 +225,9 @@ final class ChartOpens {
         markersReadAt = clock.getAsLong();
     }
 
-    /**
-     * Which database {@code c} is on: its URL, catalog and schema (each as far as the driver says),
-     * the same for every connection to it.
-     */
+    /** Which database {@code c} is on, as a key that names nothing ({@link TableIdentity#database}). */
     static String databaseOf(Connection c) {
-        StringBuilder id = new StringBuilder();
-        try {
-            id.append(c.getMetaData().getURL());
-        } catch (SQLException | RuntimeException e) {
-            id.append('?');
-        }
-        try {
-            id.append('|').append(c.getCatalog());
-        } catch (SQLException | RuntimeException e) {
-            id.append("|?");
-        }
-        try {
-            id.append('|').append(c.getSchema());
-        } catch (SQLException | RuntimeException | AbstractMethodError e) {
-            id.append("|?");
-        }
-        return id.toString();
+        return TableIdentity.database(c);
     }
 
     /** The counting start moved back to {@code at} when it is later (one counted before it was written). */

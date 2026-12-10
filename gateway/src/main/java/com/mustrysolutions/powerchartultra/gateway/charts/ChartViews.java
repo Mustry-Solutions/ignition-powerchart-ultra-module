@@ -23,7 +23,8 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * Counts the opens of saved charts over the gateway ({@link ChartUsage}): once a chart's answer was
  * sent, at the time it was sent, best effort, on the hook's counting threads ({@link #THREADS}), so an open
  * never waits for it nor fails by it. Each database has a queue of its own ({@link ChartOpens#countingLane}:
- * the database a chart table was reached on, its connection's URL, catalog and schema;
+ * the database a chart table was reached on, a hash of its connection's URL brought to one form, catalog and
+ * schema, {@link TableIdentity};
  * {@link #MAX_WAITING_PER_DATABASE}, {@link #MAX_WAITING} over the gateway) and one count at a time, the
  * databases taking turns, so a chart database that is slow or hangs holds one counting thread at most and
  * loses only the opens of its own tables. A count that cannot be made (its
@@ -147,13 +148,27 @@ public final class ChartViews {
      * session) was counted for the chart in the minute before. Never throws.
      */
     public void opened(ChartService charts, String session, ChartUser user, String chartId, long at) {
+        opened(charts, session, user, chartId, at, false);
+    }
+
+    /**
+     * As above; {@code daily}: the open of a chart that stayed on screen into another UTC day (the browser's
+     * daily open), which all anonymous sessions count once a chart, chart table and UTC day, since they are
+     * one viewer: a wall of anonymous displays makes one count a day, not one each, and none of them waits in
+     * the queue.
+     */
+    public void opened(ChartService charts, String session, ChartUser user, String chartId, long at, boolean daily) {
         if (charts == null || chartId == null || chartId.isEmpty()) {
             return;
         }
         String viewer = viewerOf(user);
-        String once = ANONYMOUS.equals(viewer) ? "s\u0000" + session : "u\u0000" + viewer;
+        boolean anonymous = ANONYMOUS.equals(viewer);
+        String once = anonymous ? "s\u0000" + session : "u\u0000" + viewer;
         ChartOpens opens = charts.opens();
         String table = keyOf(opens);
+        if (daily && anonymous && !firstAnonymousDaily(table + "\u0000" + chartId, ChartUsage.dayOf(at))) {
+            return;
+        }
         // (Of its chart table, where it is: a chart of one id in two tables is two charts. Within its UTC
         // day: the first open of a new day is counted, however soon after the last.)
         String key = once + "\u0000" + table + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
@@ -443,6 +458,31 @@ public final class ChartViews {
     }
 
     /** Whether this key's chart was not counted in the minute before {@code now}; remembers it as counted then. */
+    /**
+     * Whether no anonymous daily open of {@code chart} (its table and id) was counted on UTC day {@code day}
+     * yet: noted when not. Those of earlier days are forgotten as a new day starts; past
+     * {@link #MAX_REMEMBERED} the oldest noted are, so a chart may then count once more that day.
+     */
+    private synchronized boolean firstAnonymousDaily(String chart, long day) {
+        if (day != anonymousDay) {
+            anonymousDaily.clear();
+            anonymousDay = day;
+        }
+        if (!anonymousDaily.add(chart)) {
+            return false;
+        }
+        if (anonymousDaily.size() > MAX_REMEMBERED) {
+            Iterator<String> it = anonymousDaily.iterator();
+            it.next();
+            it.remove();
+        }
+        return true;
+    }
+
+    /** The charts an anonymous daily open was counted of on {@link #anonymousDay}, oldest first. */
+    private final Set<String> anonymousDaily = new java.util.LinkedHashSet<>();
+    private long anonymousDay = Long.MIN_VALUE;
+
     private synchronized boolean firstInMinute(String key, long now) {
         Long last = counted.get(key);
         if (last != null && now - last < SAME_OPEN_MS && now >= last) {

@@ -377,6 +377,26 @@ class ChartUsageTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void theCountingStartIsToldWhenTheCountsAfterItFail(TestDb db) throws Exception {
+        ChartStore store = Charts.store("pcu_", () -> {
+            if (StackWalker.getInstance().walk(f -> f.anyMatch(x -> x.getMethodName().equals("openCounts")))) {
+                throw new java.sql.SQLException("the counts fail");
+            }
+            return db.open();
+        }, db);
+        store.clock(clock::get);
+        ChartService s = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "fails" + ids.incrementAndGet());
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        count(s, c.id(), BOB);
+        JsonObject list = as(s, ALICE).handle("charts.list", new JsonObject());
+        assertTrue(list.has("usageProblem"), list.toString());
+        assertFalse(list.getAsJsonArray("items").get(0).getAsJsonObject().has("opens30"));
+        assertEquals(countingSince(s), list.get("countingSince").getAsLong(), "the clean-up chip does not hang on them");
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void aConnectionTheCountsWaitForPastTheirBudgetLeavesTheListWithoutCounts(TestDb db) throws Exception {
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         ChartStore store = Charts.store("pcu_", () -> {
@@ -1504,6 +1524,13 @@ class ChartUsageTest {
         assertEquals(List.of("d0"), ids(next));
         assertFalse(next.get("more").getAsBoolean());
         assertEquals(List.of(), ids(as(s, BOB).handle("charts.deleted", new JsonObject())), "not Bob's");
+        // An admin's page says whether more follow from its one statement: no second page is read.
+        AtomicInteger pages = new AtomicInteger();
+        ChartService.DeletedPage admins = s.recentlyDeleted(new ChartService.Rights(ADMIN, s.permissions()), null,
+            pages::incrementAndGet);
+        assertEquals(ChartService.MAX_DELETED, admins.items().size());
+        assertTrue(admins.more());
+        assertEquals(0, pages.get(), "one statement");
     }
 
     @ParameterizedTest
@@ -1789,5 +1816,68 @@ class ChartUsageTest {
             }
         }
         throw new AssertionError(id + " not in " + list);
+    }
+
+    @Test
+    void opensLostSurviveARestartAfterAnOptionChangeAndTheirFileNamesNoUrl() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempDirectory("pcu").resolve("opens-lost");
+        TestDb db = TestDb.h2("options" + System.nanoTime());
+        TestDb before = db.reportingUrl(
+            "jdbc:postgresql://Charts-DB.example:5432/trends?user=ign&password=S3cret-pw&ApplicationName=one");
+        ChartService first = serviceOn(new ChartStore("pcu_", before, before, null, null, TableClaims.Owners.NONE,
+            "plant|pcu_"), "a");
+        Charts.create(first, BOB, "Reached", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartViews run1 = new ChartViews(r -> {
+            throw new java.util.concurrent.RejectedExecutionException("full");
+        }, Runnable::run, KEY, file);
+        run1.opened(first, "s1", ALICE, "chart1", NOW);
+        String text = java.nio.file.Files.readString(file);
+        for (String named : List.of("S3cret", "password", "ign", "charts-db", "Charts-DB", "trends", "postgresql")) {
+            assertFalse(text.contains(named), named + " in " + text);
+        }
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(
+                java.nio.file.Files.getPosixFilePermissions(file)), "the gateway's own user alone, as the viewer key");
+        }
+        // Started again with the connection's options and password changed, and under another name.
+        TestDb after = db.reportingUrl(
+            "jdbc:postgresql://charts-db.example/trends?user=ign&password=Other-pw&ApplicationName=two&ssl=true");
+        ChartService again = serviceOn(new ChartStore("pcu_", after, after, null, null, TableClaims.Owners.NONE,
+            "plant-new|pcu_"), "b");
+        Charts.create(again, BOB, "Reached again", "", Visibility.EVERYONE, List.of(), "{}");
+        assertEquals(first.opens().tableIdentity(), again.opens().tableIdentity(), "one key for both");
+        assertEquals(first.opens().countingLane(), again.opens().countingLane(), "one database, one turn");
+        ChartViews run2 = new ChartViews(Runnable::run, Runnable::run, KEY, file);
+        assertEquals(NOW, run2.lostSince(again.opens(), NOW - DAY), "the loss is still known");
+    }
+
+    @Test
+    void anonymousDailyOpensOfAChartCountOnceADayAndOpensOfTheUserAsBefore() throws Exception {
+        TestDb db = TestDb.h2("anondaily" + System.nanoTime());
+        ChartService s = serviceOn(new ChartStore("pcu_", db, db, null, null, TableClaims.Owners.NONE, "plant|pcu_"),
+            "x");
+        ChartRecord c = Charts.create(s, BOB, "Wall", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartViews views = new ChartViews(Runnable::run, KEY);
+        // A wall of anonymous displays rolling into a new day: one count, not one each.
+        for (int i = 0; i < 20; i++) {
+            views.opened(s, "wall" + i, ChartUser.ANONYMOUS, c.id(), NOW + i * 1_000, true);
+        }
+        assertEquals(1, opensOf(db, c.id()));
+        // An anonymous session that opens it itself counts as before (once a minute per session).
+        views.opened(s, "kiosk", ChartUser.ANONYMOUS, c.id(), NOW + 30_000);
+        assertEquals(2, opensOf(db, c.id()));
+        // The next day counts once more; a signed-in user's daily open is their own.
+        views.opened(s, "wall0", ChartUser.ANONYMOUS, c.id(), NOW + DAY, true);
+        views.opened(s, "wall1", ChartUser.ANONYMOUS, c.id(), NOW + DAY + 1_000, true);
+        views.opened(s, "alice", ALICE, c.id(), NOW + DAY + 2_000, true);
+        assertEquals(4, opensOf(db, c.id()));
+    }
+
+    private static long opensOf(TestDb db, String chartId) throws Exception {
+        try (var conn = db.open(); var st = conn.createStatement();
+                var rs = st.executeQuery("SELECT SUM(opens) FROM pcu_chart_view WHERE chart_id = '" + chartId + "'")) {
+            rs.next();
+            return rs.getLong(1);
+        }
     }
 }

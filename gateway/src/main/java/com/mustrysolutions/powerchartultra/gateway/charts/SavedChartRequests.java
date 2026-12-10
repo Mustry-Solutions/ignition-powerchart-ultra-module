@@ -200,16 +200,18 @@ public final class SavedChartRequests {
         private final Grant n;
         private final JsonObject out;
         private final String shown;
+        private final boolean daily;
 
         private Read(Grant before, Grant n, JsonObject out) {
-            this(before, n, out, null);
+            this(before, n, out, null, false);
         }
 
-        private Read(Grant before, Grant n, JsonObject out, String shown) {
+        private Read(Grant before, Grant n, JsonObject out, String shown, boolean daily) {
             this.before = before;
             this.n = n;
             this.out = out;
             this.shown = shown;
+            this.daily = daily;
         }
 
         /** The chart table the answer was read from (its service). */
@@ -229,6 +231,15 @@ public final class SavedChartRequests {
          */
         public String shown() {
             return shown;
+        }
+
+        /**
+         * Whether {@link #shown} is the open of a saved chart that stayed on screen into another UTC day
+         * ({@code daily: true}), not one the user opened: all anonymous sessions count one such open of a
+         * chart a day ({@link ChartViews#opened(ChartService, String, ChartUser, String, long, boolean)}).
+         */
+        public boolean daily() {
+            return daily;
         }
 
         /**
@@ -393,7 +404,10 @@ public final class SavedChartRequests {
         }
         if (!used) {
             out.addProperty("usageProblem", l.usageProblem());
-        } else if (l.countingSince() > 0) {
+        }
+        // (Also beside a usage problem: read first on its own, or as last known, so the clean-up chip does
+        // not hang on the counts.)
+        if (l.countingSince() > 0) {
             out.addProperty("countingSince", l.countingSince());
         }
         return new Read(g, n, out);
@@ -483,7 +497,8 @@ public final class SavedChartRequests {
             out.add("chart", st.of(o.chart()).on(full(o.chart(), ChartService.access(n.permissions(), n.user(), o.chart()))));
         }
         // (Opened to be shown, not to check it is still there: counted once it is sent.)
-        return new Read(g, n, out, ok && bool(req, "shown", false) ? o.chart().id() : null);
+        boolean shown = ok && bool(req, "shown", false);
+        return new Read(g, n, out, shown ? o.chart().id() : null, shown && bool(req, "daily", false));
     }
 
     /**

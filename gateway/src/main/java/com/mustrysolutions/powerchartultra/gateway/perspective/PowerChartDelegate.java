@@ -133,12 +133,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private volatile PropertyTree.Subscription listingSubscription;
     /** What a request may do now (see {@link Authorization}): asked afresh before every answer and write. */
     private final Authorization authorization;
+    /** Whether the component is drawn in the Designer ({@link #inDesigner}): no open of it is counted. */
+    private final boolean designer;
     /** How answers go out: a read's under the selection, a write's as made, a failure as told. */
     private final Answers answers;
 
     public PowerChartDelegate(Component component, Services services) {
         super(component);
         this.services = services;
+        this.designer = inDesigner(component);
         this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
             .getNamedResource(type, name));
         this.answers = new Answers(selection, log);
@@ -490,9 +493,24 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         // (A saved chart opened to be shown: counted only when its answer went out, not one answered at
         // its deadline already, on the day it went; best effort, on a thread of its own.)
-        if (sent && a.shown() != null && services.views() != null) {
-            services.views().opened(a.charts(), sessionId, a.user(), a.shown(), at);
+        if (sent && a.shown() != null && services.views() != null && !designer) {
+            services.views().opened(a.charts(), sessionId, a.user(), a.shown(), at, a.daily());
         }
+    }
+
+    /**
+     * Whether {@code component} is drawn in the Designer, whose opens of a saved chart are no one's use of it:
+     * the platform models a Designer's components with classes of its own (8.3.0 to 8.3.6 and 2027:
+     * {@code DesignerComponentModel}), reached by name since they are not in its API (a renamed one counts
+     * as a session's, as before).
+     */
+    static boolean inDesigner(Object component) {
+        for (Class<?> c = component == null ? null : component.getClass(); c != null; c = c.getSuperclass()) {
+            if (c.getName().equals("com.inductiveautomation.perspective.gateway.model.DesignerComponentModel")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private JsonObject dispatch(String op, JsonObject req, ChartRequest r, long search) throws Exception {
