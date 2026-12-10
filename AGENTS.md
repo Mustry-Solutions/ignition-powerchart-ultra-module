@@ -257,7 +257,8 @@ Perspective session.
       a rename in other letters too, `sameAsBuilt`; every later swap of one through `replace`, on the monitor
       `apply` holds), the database checks of the status and Test Connection
       (`Probes`), each kept only for the very configuration it checked while that one still runs,
-      and the status; what a chart is told of its read policy (`Active.readRevision`) and whether
+      and the status (favourites or an opens table that could not be made fault it, `tablesResult`);
+      the chart tables of the running configurations by connection name (`usageTables`); what a chart is told of its read policy (`Active.readRevision`) and whether
       it is told the same of two (`Active.sameForCharts`); a configuration kept from saving by a
       table another keeps runs on while its rebuilt copy's tables are checked (`afterCheck`).
       `ConfigurationChanges`: the charts that follow a configuration by name, told once what runs
@@ -350,7 +351,8 @@ Perspective session.
       day in the WHERE written as a number so a batch binds only its ids; a budget check before the
       connection and after the last statement, the caller's step before each, each statement given
       what is left of the budget); a chart's opens per week, their total and its last open from one
-      statement grouped in the database, at most `WEEKLY_ROWS` rows (`weeklyOpens`); the charts nobody
+      statement grouped in the database, at most `WEEKLY_ROWS` rows, the weeks and their total up to the
+      last week shown only (`ChartUsage.lastWeek`), so the total is the bars' sum (`weeklyOpens`); the charts nobody
       opened or saved since a time that were made before it, least recently opened first, in one
       statement (`unused`), each of these two with the caller's step once the connection is taken,
       right before its statement; the opens lost as its two marker rows hold them (`Lost`, `marked`,
@@ -365,8 +367,12 @@ Perspective session.
       the rows, by the keys `ChartViews.keysOf` gives a table, any of them asked: the opens lost per
       table, the first and the newest (`lost`, `toKeep`, `lostSince` with what the markers hold, each part
       from the time asked on only, `Lost.within`; those kept by a connection's name carried to the table's
-      own id once read, `carry`; erring safe, those of a name never carried (`carried`) asked of every
-      table, and while the file could not be written those no table's markers hold yet too, `unkept`),
+      own id once read, `carry`; erring safe, those of a name never carried (`carried`) asked of the table
+      a running configuration reaches by that name alone, and of every table when none does
+      (`namesInUse`, `Configurations.usageTables` through the hook), and while the file could not be
+      written, or not yet since, those no table's markers hold yet too, `unkept`; never 0 while
+      `lossesUnknown`: such losses held here only, or a file at the start that could not be read whole
+      until it is written again or `KEEP_MS` after the start, `loadProblem`),
       forgotten `KEEP_MS` (91 days) after the newest (`forgetOld`), past
       `MAX_TABLES` only those its table's markers hold (`written`), and kept in a file beside the
       viewer key (`save`: taken under its monitor and written outside it, one save at a time, so no open
@@ -376,7 +382,8 @@ Perspective session.
       gateway's own user alone as the viewer key (`KeyedHash.createOwnerOnly`, said once at warn where it
       cannot be), removed on a failure; `load`: the file made the gateway's own user's alone first when it
       is not (`KeyedHash.tighten`, said at warn), every line a save wrote, a key of a form before tables
-      held their own id (`db` and a URL, `t:` and a hash) dropped, `earlierForm`; `saveDueIn`; `FileWriter`, `Mover` for tests; a loss
+      held their own id (`db` and a URL, `t:` and a hash) dropped, `earlierForm`; a file or a line it
+      cannot read logged at warn once with the path and why, `unreadable`, `loadProblem`; `clock` for tests; `saveDueIn`; `FileWriter`, `Mover` for tests; a loss
       recorded for a count still being made at shutdown, taken back once it is made unless more was lost
       since, `lostUnlessCounted`, `takeBack`); the
       counts still waiting per table, chart and viewer, a
@@ -443,7 +450,8 @@ Perspective session.
       the day it went, on the hook's `counting` threads, each database with a queue of its own
       (`ChartOpens.countingLane`; `MAX_WAITING_PER_DATABASE`, 250, `MAX_WAITING`, 1,000, over the
       gateway, refused past either) and one count at a time, the databases taking turns (`countFor`,
-      `turn`; at shutdown, `draining`, a database's turn makes all it can), so a chart database that is
+      `turn`; at shutdown, `draining`, a database's turn makes all it can; a job that fails other than
+      in its statement dropped as lost and the turn handed on all the same, `beforeJob` for tests), so a chart database that is
       slow or hangs holds one counting thread at most and loses only its own tables' opens, once per person
       (an anonymous session: per session) and chart of a chart table a minute of a UTC day
       (`SAME_OPEN_MS`, the table and the day in the key: the first open of a day always counts), a daily
@@ -461,7 +469,7 @@ Perspective session.
       the one being written then too, `running`, unless it goes in before the file is written
       (`Count.lostAtShutdown`, `finished`), then waits for the file `SAVE_WAIT_MS`, 2 s, at most
       on a thread of its own, logged when it does not end or the write failed, `saveWithin`; why the file
-      could not be written, `opensLostProblem`, which the hook hands `Configurations.opensProblem` for the
+      could not be written, or there at the start could not be read, `opensLostProblem`, which the hook hands `Configurations.opensProblem` for the
       status of every configuration that saves charts); what a clean-up delete asks of it (`listedAt`,
       `openedSince` leaving out the deleting user, `lostSince`); a
       viewer as a keyed code of its identity, all anonymous sessions together one viewer, `ANONYMOUS`
@@ -1374,7 +1382,9 @@ Protocol:
   conflict (`ChartService.OPENED_SINCE_LISTED`) when an open of
   the chart by someone other than the deleting user at or after it was counted or still waits, or
   when that cannot be read; refused as `unconfirmed` (`LOST_SINCE_LISTED`) when opens at or after it
-  were lost and it is not `confirmed`, asked again in the write's own check right before its
+  were lost, or, whatever `listedAt` is, while opens lost are held in memory only or the file there at
+  the start could not be read (`ChartViews.lossesUnknown`, which also gives every clean-up list
+  `opensLostSince`), and it is not `confirmed`, asked again in the write's own check right before its
   statement. The list is refused whole (`stale` or `forbidden`) once
   the admin role is gone when the answer is put together or sent. A delete takes no star off, so a
   restore brings the chart back with every star, and is acknowledged `{id, revision, deletedAt}`,

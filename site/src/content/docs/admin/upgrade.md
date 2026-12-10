@@ -31,7 +31,9 @@ Read the **Upgrade notes** at the top of each version in the [changelog](/projec
 ## Upgrading to the version with tags and open counts
 
 The first version with chart tags, open counts and **Recently deleted** changes each configuration's
-chart tables the first time the configuration is used after the restart (or at Test Connection):
+chart tables when its tables are first checked after the restart. That may be as the gateway starts,
+for every enabled configuration (its status and its charts check its tables), not only at its first
+use or its Test Connection, so grant the database account its rights before the upgrade:
 
 - **The chart table** (`<prefix>chart`) gets two columns: `tags` (a chart's tags; a chart saved
   before shows its folder as its one tag) and `deleted_by_key` (who deleted a chart, for Recently

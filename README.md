@@ -458,7 +458,8 @@ updated times, the last editor, a revision, a deletion time, its tags (a JSON ar
 text) and who deleted it (`deleted_by_key`: a SHA-256 of the identity provider and user name, so
 "deleted by you" matches both; empty on a chart deleted before it). Its index
 `<prefix>chart_del` on `(deleted_at)` serves **Recently deleted**: made with a new table, and for a
-table from before by the store's own check of its tables (its first use after the upgrade, or Test
+table from before by the store's own check of its tables (the first after the upgrade: as the gateway
+starts, for an enabled configuration whose status or charts check them, else its first use or Test
 Connection), with plain SQL given up after 10 s (on PostgreSQL its lock after 2 s); not on SQLite,
 where the log says once that it is missing. A failure is logged once, naming the index, and tried
 again at the next check; the list works without it. Every table and index name fits 30 bytes with
@@ -513,7 +514,14 @@ back every line the file holds. That is the limit of what a restart keeps: opens
 could not be written (a full disk, a folder the gateway's user may not write) and not yet in their
 table's rows are forgotten by a restart then. Such a failure is logged at warn once, until the file is
 written again, and said in the status of every configuration that saves charts; meanwhile every
-clean-up delete on that gateway asks to be confirmed, whichever table lost them. Opens are counted on four threads of the module's own, one count of a
+clean-up delete on that gateway asks to be confirmed, whichever table lost them and whatever time its
+list was read for, and every clean-up list says opens were lost. The same holds in the moment before
+an open lost is in the file (it is written within a second) unless its table's rows hold it. A file
+there at the start that cannot be read whole (a line not in the form the gateway writes, or a file
+that cannot be read at all) is logged at warn with its path and why, said in the status of every
+configuration that saves charts, and, since when opens were lost is then unknown, every clean-up
+delete asks to be confirmed until the file is written again (the next open lost writes it) or 91 days
+after the start. Opens are counted on four threads of the module's own, one count of a
 database at a time (a database as its connection's URL, brought to one form (the scheme, the hosts in
 lower case with their ports, the database; never a user, password or other option), catalog and schema
 name it, learned when the store checks its tables, and kept only as a SHA-256 hash: for fairness only, a
@@ -529,10 +537,11 @@ database, or another table of the same name, has another id. A table wiped or ma
 one. Nothing derived from a connection's URL is kept for it, so no password reaches the file or the
 log. Until the gateway has read the id (on the table's first open counted or list read), it keeps them
 by the connection's name and table, and once it has, under both: that errs on the side of a warning.
-Opens lost under a connection's name that was never carried to a table's id (a connection renamed
-before its table was reached again, so no table answers to that name any more) count for every
-table's clean-up: each warns and asks to be confirmed until the name is reached again or the loss is
-forgotten.
+Opens lost under a connection's name that was never carried to a table's id count for the clean-up
+of the table a running configuration reaches by that name and table, and only for it. Under a name
+no running configuration has (a connection renamed before its table was reached again, so no table
+answers to that name any more), they count for every table's clean-up: each warns and asks to be
+confirmed until the name is reached again or the loss is forgotten.
 The minute an open is counted once in is kept by the connection's name and table. The viewer key and that file are
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
 counted as another viewer, and it knows only the opens it lost itself and those the table's rows
@@ -550,8 +559,9 @@ PostgreSQL `CREATE INDEX` holds writes to the table while it builds: a lock wait
 the statement given up after 10 s). A failure is logged once, naming the index that failed, and tried
 again an hour later, and the counts work without them. On SQLite, where building one would hold every chart write, they are not
 built: the log says once that they are missing. Like the favourites, the table is made
-when the store's tables are first checked (the first use, or Test Connection); if it cannot be,
-charts work as before, the Charts tab says why it shows no counts, and it is tried again when an
+when the store's tables are first checked (as the gateway starts, the first use, or Test Connection); if it cannot be,
+charts work as before, the Charts tab says why it shows no counts, the configuration's status says why
+(as for favourites), and it is tried again when an
 open is counted a minute or more later (a list and a chart's opens per week never wait for that
 try; Test Connection tries at once). A count that fails as one would on a table that is gone
 (dropped, or a SQLite database made again to get the indexes) has the table checked again, and made

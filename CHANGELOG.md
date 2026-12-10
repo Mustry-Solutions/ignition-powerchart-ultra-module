@@ -5,11 +5,12 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
-**Upgrade notes.** The first use of each configuration after the restart (or its Test Connection)
-adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table,
+**Upgrade notes.** The check of each configuration's tables after the restart adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table,
 and makes the table `<prefix>chart_view` with its two indexes; nothing is dropped. On SQLite no index
 is added to a table that exists already (so not `<prefix>chart_del` to a chart table from before, said
-once in the log); a table made new, the opens table always, gets its indexes with it. The database account needs `ALTER TABLE` for the columns: without it the configuration
+once in the log); a table made new, the opens table always, gets its indexes with it. That check may
+run as the gateway starts, for every enabled configuration (its status and its charts check its
+tables), not only at its first use or its Test Connection: grant the rights before the upgrade. The database account needs `ALTER TABLE` for the columns: without it the configuration
 stops with the database's reason on the gateway page and its saved charts do not load until the right
 is granted (or the columns are added by hand) and Test Connection is used. Without `CREATE TABLE` or
 `CREATE INDEX` for the opens table and its indexes, or `DELETE` for the daily removal of old opens,
