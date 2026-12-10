@@ -4,42 +4,51 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 
 /**
- * Counts the opens of saved charts over the gateway ({@link ChartUsage}): after a chart's answer
- * was sent, best effort, on a thread of its own with a bounded queue, so an open never waits for
- * it nor fails by it (a count that cannot be made is dropped, logged at debug). Once per session,
- * chart and minute ({@link #SAME_OPEN_MS}): a page loaded again, or a chart opened twice in a row,
- * is one open. The viewer is a hash, never who ({@link #viewerOf}).
+ * Counts the opens of saved charts over the gateway ({@link ChartUsage}): once a chart's answer was
+ * sent, at the time it was sent, best effort, on a thread of its own with a bounded queue, so an open
+ * never waits for it nor fails by it (a count that cannot be made is dropped, logged at debug). Once
+ * per person, chart and minute ({@link #SAME_OPEN_MS}; an anonymous session: per session): a page
+ * loaded again, or a chart opened twice in a row, is one open. A person is kept as a keyed code
+ * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
+ * opens past {@link ChartUsage#KEEP_DAYS} days from each chart table once a day ({@link #pruneDue}),
+ * by the table, so a configuration made again over the same table does not prune it again.
  */
 public final class ChartViews {
 
     private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
-    /** Opens of one chart in one session within this time count once. */
+    /** Opens of one chart by one person (an anonymous session: by one session) within this time count once. */
     public static final long SAME_OPEN_MS = 60_000;
     /** Most recent opens remembered for {@link #SAME_OPEN_MS}; past it the oldest are forgotten. */
     static final int MAX_REMEMBERED = 20_000;
     /** Most counts waiting for the thread; past it an open is not counted. */
     static final int MAX_WAITING = 1_000;
+    /** Most chart tables whose last prune is remembered; past it all are forgotten (each prunes once more). */
+    static final int MAX_TABLES = 1_000;
+    /** The viewer every anonymous session is counted as: one a day per chart, however often it opens. */
+    public static final String ANONYMOUS = "anonymous";
 
     private final Executor executor;
-    private final LongSupplier clock;
-    /** When each session's chart was last counted, the oldest first. */
+    private final KeyedHash viewers;
+    /** When each person's (or anonymous session's) chart was last counted, the oldest first. */
     private final LinkedHashMap<String, Long> counted = new LinkedHashMap<>();
+    /** The UTC day each chart table's opens were last pruned on, by {@link ChartService#usageTable}. */
+    private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor own;
 
-    /** On a thread of its own ({@link #shutdown} stops it). */
-    public ChartViews() {
+    /** On a thread of its own ({@link #shutdown} stops it), viewers kept as codes under {@code viewers}. */
+    public ChartViews(KeyedHash viewers) {
         ThreadPoolExecutor t = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_WAITING),
             r -> {
                 Thread th = new Thread(r, "PowerChartUltra-chart-opens");
@@ -49,44 +58,73 @@ public final class ChartViews {
         t.allowCoreThreadTimeOut(true);
         this.own = t;
         this.executor = t;
-        this.clock = System::currentTimeMillis;
+        this.viewers = viewers;
     }
 
-    /** On {@code executor} by {@code clock} (tests). */
-    ChartViews(Executor executor, LongSupplier clock) {
+    /** On {@code executor} (tests). */
+    ChartViews(Executor executor, KeyedHash viewers) {
         this.own = null;
         this.executor = executor;
-        this.clock = clock;
+        this.viewers = viewers;
     }
 
     /**
-     * A saved chart was opened and shown to the session's user: counted in {@code charts}' table
-     * unless this session counted the chart in the last minute. Never throws.
+     * A saved chart's answer went out at {@code at} to be shown to the session's user: counted in
+     * {@code charts}' table on that day, unless the same person (an anonymous session: the same
+     * session) was counted for the chart in the minute before. Never throws.
      */
-    public void opened(ChartService charts, String session, ChartUser user, String chartId) {
+    public void opened(ChartService charts, String session, ChartUser user, String chartId, long at) {
         if (charts == null || chartId == null || chartId.isEmpty()) {
             return;
         }
-        if (!firstInMinute(session + "\u0000" + chartId)) {
+        String viewer = viewerOf(user);
+        String once = ANONYMOUS.equals(viewer) ? "s\u0000" + session : "u\u0000" + viewer;
+        if (!firstInMinute(once + "\u0000" + chartId, at)) {
             return;
         }
-        String viewer = viewerOf(user, session);
         try {
             executor.execute(() -> {
                 try {
-                    charts.countOpen(chartId, viewer);
+                    charts.countOpen(chartId, viewer, at);
                 } catch (Exception e) {
                     log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
+                    return;
                 }
+                prune(charts, at);
             });
         } catch (RejectedExecutionException e) {
             // (Shut down, or the queue is full: this open goes uncounted.)
         }
     }
 
-    /** Whether this session's chart was not counted in the last minute; remembers it as counted now. */
-    private synchronized boolean firstInMinute(String key) {
-        long now = clock.getAsLong();
+    /** The opens past {@link ChartUsage#KEEP_DAYS} days removed from {@code charts}' table, once a day. */
+    private void prune(ChartService charts, long at) {
+        long day = ChartUsage.dayOf(at);
+        if (!pruneDue(charts.usageTable(), day)) {
+            return;
+        }
+        try {
+            charts.pruneOpens(day - ChartUsage.KEEP_DAYS);
+        } catch (Exception e) {
+            log.debugf("Old chart opens were not removed: %s", e.toString());
+        }
+    }
+
+    /** Whether the table of this key was not pruned on {@code day} yet; remembers it as pruned then. */
+    boolean pruneDue(String table, long day) {
+        if (prunedOn.size() > MAX_TABLES) {
+            prunedOn.clear();
+        }
+        Long last = prunedOn.get(table);
+        if (last != null && last >= day) {
+            return false;
+        }
+        prunedOn.put(table, day);
+        return true;
+    }
+
+    /** Whether this key's chart was not counted in the minute before {@code now}; remembers it as counted then. */
+    private synchronized boolean firstInMinute(String key, long now) {
         Long last = counted.get(key);
         if (last != null && now - last < SAME_OPEN_MS && now >= last) {
             return false;
@@ -106,14 +144,15 @@ public final class ChartViews {
     }
 
     /**
-     * Who opened a chart, as a hash only: a signed-in user by identity provider and username (an
-     * empty one and none alike), an anonymous session by the session.
+     * Who opened a chart, as the table keeps it: a signed-in user as a keyed code of identity provider
+     * and username (an empty provider and none alike; {@link KeyedHash}), so the people are counted but
+     * not known; every anonymous session as {@link #ANONYMOUS}.
      */
-    public static String viewerOf(ChartUser user, String session) {
+    public String viewerOf(ChartUser user) {
         if (user != null && user.authenticated()) {
-            return ChartStore.key("user", user.source() == null ? "" : user.source(), user.userName());
+            return viewers.of("user", user.source() == null ? "" : user.source(), user.userName());
         }
-        return ChartStore.key("session", session == null ? "" : session);
+        return ANONYMOUS;
     }
 
     /** Stops the thread; counts still waiting are dropped. */

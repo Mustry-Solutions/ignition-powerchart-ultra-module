@@ -19,7 +19,8 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  * <p>Tags replace folders. A chart stored before tags (its {@code tags} column NULL) reads its folder
  * path, as written, as its one tag ({@link #of}), so nothing is lost and no row is migrated; a chart
  * saved again writes its tags and leaves its folder as it was. A tag is trimmed, its runs of white
- * space made one space, 1 to {@link #MAX_TAG} characters (and at most {@link ChartService#MAX_TEXT_BYTES}
+ * space made one space, without a comma (a comma separates tags where they are typed, and the
+ * configuration's tags have none, {@code ChartConfiguration.validate}), 1 to {@link #MAX_TAG} characters (and at most {@link ChartService#MAX_TEXT_BYTES}
  * UTF-8 bytes, as a title), at most {@link #MAX_TAGS} on a chart; two tags that differ only in case
  * are one, the first spelling kept, and a tag the configuration offers takes the configuration's
  * spelling ({@link Policy}). A tag the chart carries already (one read from its folder, longer than
@@ -115,7 +116,7 @@ public final class ChartTags {
      * empty ones left out, two that differ only in case one (the first kept), a tag the
      * configuration offers in its spelling. {@code already} holds the tags the chart carries now
      * (none for a new chart): those may stay whatever the policy and length. Refused with why: more
-     * than {@link #MAX_TAGS}, a tag too long, or (users may not make tags) a tag the configuration
+     * than {@link #MAX_TAGS}, a tag too long or with a comma, or (users may not make tags) a tag the configuration
      * does not offer.
      */
     public static List<String> clean(List<String> asked, Policy policy, List<String> already) throws ChartException {
@@ -134,6 +135,10 @@ public final class ChartTags {
                 if (!p.usersCreate()) {
                     throw new ChartException(Code.FORBIDDEN, "Only the tags this configuration offers can be used here: \""
                         + s + "\" is not one of them.");
+                }
+                if (s.indexOf(',') >= 0) {
+                    throw new ChartException(Code.INVALID, "The tag \"" + s.substring(0, Math.min(s.length(), MAX_TAG))
+                        + "\" has a comma: a tag has none, since a comma separates tags where they are typed.");
                 }
                 if (s.length() > MAX_TAG || s.getBytes(StandardCharsets.UTF_8).length > ChartService.MAX_TEXT_BYTES) {
                     throw new ChartException(Code.INVALID, "The tag \"" + s.substring(0, Math.min(s.length(), MAX_TAG))

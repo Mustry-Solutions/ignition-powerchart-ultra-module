@@ -412,7 +412,7 @@ class FavouritesTest {
         // Two uses of favourites, due to try the table again, wait for the lock while a table check
         // (Test Connection) holds it: neither holds the pool's one connection meanwhile, so the check
         // gets it. The check tried the table just now, so under the lock neither tries it again.
-        now.set(ChartStore.FAVOURITE_RETRY_MILLIS + 1);
+        now.set(ChartStore.SIDE_TABLE_RETRY_MILLIS + 1);
         java.util.List<Throwable> failed = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         Runnable use = () -> {
             try {
@@ -441,7 +441,7 @@ class FavouritesTest {
         failed.forEach(e -> assertTrue(e.getMessage().startsWith("Favourites are unavailable: "), e.getMessage()));
         // Once the interval has passed again, one use tries again, under the lock; the table is made.
         db.allow("pcu_favourite");
-        now.set(2 * ChartStore.FAVOURITE_RETRY_MILLIS + 2);
+        now.set(2 * ChartStore.SIDE_TABLE_RETRY_MILLIS + 2);
         assertEquals(List.of(), store.stars("default", "alice"));
         assertEquals(3, tries.get());
         assertNull(store.favouriteProblem());

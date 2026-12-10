@@ -191,11 +191,12 @@ public record ChartConfiguration(
     @FormField(FormFieldType.TEXTAREA)
     @ListType(String.class)
     @Description("Tags offered for saved charts, one per line, such as Line 1 or Quality: listed first when a "
-        + "chart is tagged and in the Charts tab's tag filter. At most 40 characters each.")
+        + "chart is tagged and in the Charts tab's tag filter. At most 200 tags of at most 40 characters each, "
+        + "without commas.")
     List<String> chartTags,
 
     @FormCategory(SAVED_CHARTS)
-    @Label("Users Create Tags")
+    @Label("Users May Create Tags")
     @FormField(FormFieldType.CHECKBOX)
     @DefaultValue("true")
     @Description("Users may tag charts with tags of their own besides the Chart Tags. Off: a chart carries only "
@@ -298,7 +299,8 @@ public record ChartConfiguration(
         maxExportPoints = clamp(maxExportPoints, 1000, LIMIT_MAX_EXPORT_POINTS);
         noteRoles = clean(noteRoles);
         stateColors = clean(stateColors);
-        chartTags = clean(chartTags);
+        // (Not cut at 200 as the other lists: more is refused with why, validate.)
+        chartTags = clean(chartTags, Integer.MAX_VALUE);
         usersCreateTags = usersCreateTags == null || usersCreateTags;
     }
 
@@ -311,10 +313,18 @@ public record ChartConfiguration(
         for (String path : excludedTagPaths) {
             PathRules.parseExcludedPath(path);
         }
+        if (chartTags.size() > ChartTags.MAX_OFFERED) {
+            throw new IllegalArgumentException("Chart Tags lists " + chartTags.size() + " tags: at most "
+                + ChartTags.MAX_OFFERED + " can be offered.");
+        }
         for (String tag : chartTags) {
             if (tag.length() > ChartTags.MAX_TAG) {
                 throw new IllegalArgumentException("Chart tag \"" + tag + "\" is longer than " + ChartTags.MAX_TAG
                     + " characters.");
+            }
+            if (tag.indexOf(',') >= 0) {
+                throw new IllegalArgumentException("Chart tag \"" + tag + "\" has a comma: a tag has none, since a "
+                    + "comma separates tags where they are typed.");
             }
         }
         for (String entry : stateColors) {
@@ -368,10 +378,14 @@ public record ChartConfiguration(
     }
 
     static List<String> clean(List<String> values) {
+        return clean(values, 200);
+    }
+
+    private static List<String> clean(List<String> values, int max) {
         if (values == null) {
             return List.of();
         }
         return values.stream().filter(Objects::nonNull).map(String::trim).filter(v -> !v.isEmpty())
-            .distinct().limit(200).toList();
+            .distinct().limit(max).toList();
     }
 }

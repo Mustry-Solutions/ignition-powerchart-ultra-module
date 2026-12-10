@@ -210,6 +210,8 @@ class SavedChartRequestsTest {
         SavedChartRequests r = new SavedChartRequests(
             () -> new SavedChartRequests.Grant(s, "", ALICE, 5, new PathRules(List.of("[default]Line1"), List.of())),
             Long.MAX_VALUE, commits::add);
+        // (The tables made first: making them writes the start of counting opens.)
+        s.ensureStorage();
         failCloseAfterWrite.set(true);
         // (Save a copy: stored once, answered as stored, not as a storage failure a retry would store twice.)
         JsonObject created = r.handle("charts.create", json("{\"title\":\"Copy\"}")).getAsJsonObject("chart");

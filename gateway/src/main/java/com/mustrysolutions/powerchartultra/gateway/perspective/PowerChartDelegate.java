@@ -375,10 +375,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         // (Nothing is said once the component has shut down, its deadline's answer neither.)
         WorkRequests.Reply quiet = new WorkRequests.Reply() {
             @Override
-            public void ok(JsonObject data) {
-                if (!stopped) {
-                    to.ok(data);
-                }
+            public boolean ok(JsonObject data) {
+                return !stopped && to.ok(data);
             }
 
             @Override
@@ -415,8 +413,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private WorkRequests.Reply direct(String id) {
         return new WorkRequests.Reply() {
             @Override
-            public void ok(JsonObject data) {
+            public boolean ok(JsonObject data) {
                 replyOk(id, data);
+                return true;
             }
 
             @Override
@@ -483,13 +482,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         // (Its own check right before it is sent, then the read publisher's.)
         SavedChartRequests.Read a = charts.read(op, req);
-        answers.read(out, r.selection(), a.send(selection.isCurrent(r.selection())));
+        boolean sent = answers.read(out, r.selection(), a.send(selection.isCurrent(r.selection())));
+        long at = System.currentTimeMillis();
         if ("charts.list".equals(op)) {
             services.configurations().markHealthy(r.selection().name(), a.charts());
         }
-        // (A saved chart opened to be shown: counted once its answer went, best effort, on a thread of its own.)
-        if (a.shown() != null && services.views() != null) {
-            services.views().opened(a.charts(), sessionId, a.user(), a.shown());
+        // (A saved chart opened to be shown: counted only when its answer went out, not one answered at
+        // its deadline already, on the day it went; best effort, on a thread of its own.)
+        if (sent && a.shown() != null && services.views() != null) {
+            services.views().opened(a.charts(), sessionId, a.user(), a.shown(), at);
         }
     }
 

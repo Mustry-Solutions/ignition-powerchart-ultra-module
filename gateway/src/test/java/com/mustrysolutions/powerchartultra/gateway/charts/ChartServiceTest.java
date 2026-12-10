@@ -557,7 +557,10 @@ class ChartServiceTest {
         Charts.delete(s, ALICE, c.id());
         assertTrue(statements.get() > 5);
         assertEquals(statements.get(), timeouts.size());
-        assertTrue(timeouts.stream().allMatch(t -> t == ChartStore.QUERY_TIMEOUT_S), timeouts.toString());
+        // (Each its 30 s, but the open counts of a list, within their own budget: ChartList.USAGE_BUDGET_MS.)
+        long budget = ChartList.USAGE_BUDGET_MS / 1000;
+        assertTrue(timeouts.stream().allMatch(t -> t == ChartStore.QUERY_TIMEOUT_S || (t > 0 && t <= budget)),
+            timeouts.toString());
     }
 
     @ParameterizedTest

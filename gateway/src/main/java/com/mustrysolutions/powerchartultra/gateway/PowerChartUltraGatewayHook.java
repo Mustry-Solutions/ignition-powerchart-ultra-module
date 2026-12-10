@@ -27,6 +27,7 @@ import com.inductiveautomation.perspective.gateway.api.PerspectiveContext;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartViews;
+import com.mustrysolutions.powerchartultra.gateway.charts.KeyedHash;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
@@ -117,7 +118,10 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
-        views = new ChartViews();
+        // (Viewers kept as keyed codes, the key in the gateway's own folder for this module's local
+        // settings, never in a chart database: data/config/local/<module id>/viewer-key.)
+        views = new ChartViews(KeyedHash.fromFile(context.getSystemManager()
+            .getModuleConfigLocalDir(PowerChartUltraModule.MODULE_ID).resolve("viewer-key")));
         Services services = new Services(context, configurations, requests, scheduler,
             reads, workQueues, lookups, queryThreads, views);
         componentRegistry = perspective.getComponentRegistry();

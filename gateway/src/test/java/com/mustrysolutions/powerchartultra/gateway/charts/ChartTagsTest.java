@@ -45,6 +45,12 @@ class ChartTagsTest {
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
             () -> ChartTags.clean(List.of("x".repeat(41)), ChartTags.Policy.OPEN, List.of())).code());
         assertEquals(List.of("x".repeat(40)), ChartTags.clean(List.of("x".repeat(40)), ChartTags.Policy.OPEN, List.of()));
+        // (No comma: a comma separates tags where they are typed. One the chart carries already stays.)
+        ChartException comma = assertThrows(ChartException.class,
+            () -> ChartTags.clean(List.of("Energy, water"), ChartTags.Policy.OPEN, List.of()));
+        assertTrue(comma.getMessage().contains("has a comma"), comma.getMessage());
+        assertEquals(List.of("Plant, east"), ChartTags.clean(List.of("Plant, east"), ChartTags.Policy.OPEN,
+            List.of("Plant, east")));
     }
 
     @Test

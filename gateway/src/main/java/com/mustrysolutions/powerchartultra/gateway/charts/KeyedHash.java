@@ -1,0 +1,116 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+
+/**
+ * An HMAC-SHA-256 of text under a secret key: the same parts give the same code under one key, and
+ * without the key a code cannot be traced back to them by trying likely names. Pure but for
+ * {@link #fromFile}.
+ *
+ * <p>A chart's viewers are kept as such codes ({@link ChartViews#viewerOf}), under a key made once at
+ * random and kept in a file of the gateway's own, never in the chart database ({@link #fromFile}): one
+ * who reads the chart database cannot tell who opened a chart. A key that is lost (the file removed,
+ * another gateway) only makes the people counted from then on new people; the opens stay.
+ */
+public final class KeyedHash {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
+
+    /** Bytes of a key. */
+    static final int KEY_BYTES = 32;
+
+    private final byte[] key;
+
+    KeyedHash(byte[] key) {
+        if (key.length < 16) {
+            throw new IllegalArgumentException("A key has at least 16 bytes.");
+        }
+        this.key = key.clone();
+    }
+
+    /** A key made at random now, kept by nothing: its codes hold for as long as it is used. */
+    public static KeyedHash random() {
+        byte[] k = new byte[KEY_BYTES];
+        new SecureRandom().nextBytes(k);
+        return new KeyedHash(k);
+    }
+
+    /**
+     * The key kept in {@code file} (hex text), made at random and written there when there is none,
+     * the file readable by the gateway's own user only where the file system has owners. A file that
+     * cannot be read or written leaves a key made at random for this run, logged once: the people
+     * counted then start again at the next start, the opens do not.
+     */
+    public static KeyedHash fromFile(Path file) {
+        try {
+            return new KeyedHash(readOrMake(file));
+        } catch (IOException | RuntimeException e) {
+            log.warnf("The key that keeps chart viewers anonymous could not be read or kept in %s (%s): a new one is "
+                + "used until the gateway restarts, so the people counted start again then.", file, e.toString());
+            return random();
+        }
+    }
+
+    private static byte[] readOrMake(Path file) throws IOException {
+        if (Files.exists(file)) {
+            return read(file);
+        }
+        Files.createDirectories(file.getParent());
+        byte[] k = new byte[KEY_BYTES];
+        new SecureRandom().nextBytes(k);
+        try {
+            Files.writeString(file, HexFormat.of().formatHex(k), StandardCharsets.US_ASCII, StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE);
+        } catch (FileAlreadyExistsException e) {
+            // (Made meanwhile: that one is the key.)
+            return read(file);
+        }
+        try {
+            Files.setPosixFilePermissions(file, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        } catch (UnsupportedOperationException | IOException e) {
+            // (A file system without owners, such as on Windows: the folder's own access applies.)
+        }
+        log.infof("Made the key that keeps chart viewers anonymous, in %s.", file);
+        return k;
+    }
+
+    private static byte[] read(Path file) throws IOException {
+        byte[] k = HexFormat.of().parseHex(Files.readString(file, StandardCharsets.US_ASCII).strip());
+        if (k.length < 16) {
+            throw new IOException("the key in it is too short");
+        }
+        return k;
+    }
+
+    /** The code of these parts, in hex, each part's length before it (so ("ab", "c") and ("a", "bc") never meet). */
+    public String of(String... parts) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            for (String part : parts) {
+                byte[] b = (part == null ? "" : part).getBytes(StandardCharsets.UTF_8);
+                mac.update(ByteBuffer.allocate(4).putInt(b.length).array());
+                mac.update(b);
+            }
+            return HexFormat.of().formatHex(mac.doFinal());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

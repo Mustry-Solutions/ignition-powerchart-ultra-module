@@ -89,6 +89,21 @@ class ChartConfigurationTest {
         assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "pcu_", false, "", List.of(),
             List.of(), List.of(), List.of(), List.of(), false, 5, 5, "", 5000, List.of(), List.of(), List.of("x".repeat(41)),
             true).validate());
+        // No comma in a tag (it separates tags where they are typed), at most 200 of them.
+        IllegalArgumentException comma = assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db",
+            "pcu_", false, "", List.of(), List.of(), List.of(), List.of(), List.of(), false, 5, 5, "", 5000, List.of(),
+            List.of(), List.of("Energy, water"), true).validate());
+        assertTrue(comma.getMessage().contains("has a comma"), comma.getMessage());
+        List<String> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 201; i++) {
+            many.add("Tag " + i);
+        }
+        IllegalArgumentException tooMany = assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db",
+            "pcu_", false, "", List.of(), List.of(), List.of(), List.of(), List.of(), false, 5, 5, "", 5000, List.of(),
+            List.of(), many, true).validate());
+        assertEquals("Chart Tags lists 201 tags: at most 200 can be offered.", tooMany.getMessage());
+        new ChartConfiguration("db", "pcu_", false, "", List.of(), List.of(), List.of(), List.of(), List.of(), false, 5, 5,
+            "", 5000, List.of(), List.of(), many.subList(0, 200), true).validate();
     }
 
     @Test

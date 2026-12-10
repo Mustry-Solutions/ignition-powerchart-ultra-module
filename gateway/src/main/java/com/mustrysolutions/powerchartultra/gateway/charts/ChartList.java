@@ -33,6 +33,15 @@ final class ChartList {
      */
     static final long SAVED_MEANWHILE_MS = 2 * 60_000;
 
+    /**
+     * How long the open counts of one list may take: past it the list goes without them and says why
+     * ({@code usageProblem}), so a slow table of opens never makes a list time out.
+     */
+    static final long USAGE_BUDGET_MS = 5_000;
+
+    /** What a list says when its open counts took longer than {@link #USAGE_BUDGET_MS}. */
+    static final String OVER_BUDGET = "Counting the opens took too long this time, so the list shows none.";
+
     private final ChartStore store;
     private final ChartPermissions permissions;
     private final LongSupplier clock;
@@ -135,14 +144,24 @@ final class ChartList {
         // goes without them and says why; only the scan's own stop ends it.)
         Map<String, ChartUsage.Counts> opens = Map.of();
         String usageProblem = null;
+        long countingSince = 0;
         if (!shown.isEmpty()) {
+            long until = clock.getAsLong() + USAGE_BUDGET_MS;
             try {
+                countingSince = store.countingSince();
                 opens = store.openCounts(shown, ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1),
-                    statements::next);
+                    () -> {
+                        statements.next();
+                        if (clock.getAsLong() >= until) {
+                            throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
+                        }
+                    },
+                    () -> (int) Math.ceil(Math.max(0, until - clock.getAsLong()) / 1000.0));
             } catch (Exception e) {
                 if (statements.stoppedBy(e)) {
                     throw (ChartException) e;
                 }
+                opens = Map.of();
                 usageProblem = e instanceof ChartException ? e.getMessage()
                     : ChartService.storage("read how often the charts were opened", e).getMessage();
             }
@@ -166,7 +185,8 @@ final class ChartList {
                 throw ChartService.storage("list the saved charts", e);
             }
         }
-        return new ChartService.Listing(stars, counts, problem, rows, open.size() > listed, opens, usageProblem);
+        return new ChartService.Listing(stars, counts, problem, rows, open.size() > listed, opens, usageProblem,
+            countingSince);
     }
 
     /**
