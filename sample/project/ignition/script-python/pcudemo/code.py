@@ -125,6 +125,8 @@ def _tags():
 				tooltip="Line 1 operating mode"))
 			folder.append(dict(common, name="PumpRunning", tagType="AtomicTag", valueSource="expr", dataType="Boolean",
 				expression="{[.]Mode} != 'Cleaning'", tooltip="Line 1 pump P-101 running"))
+		if line == 2:
+			folder.append(_pump_tag())
 		tags.append({"name": "Line%d" % line, "tagType": "Folder", "tags": folder})
 	tank = dict(analog, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 		expression="62 + 26*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/7.3) + 0.8)"
@@ -198,7 +200,7 @@ def _backfill(end):
 			t += step
 		_store(path, values, stamps, qualities)
 	# Discrete tags: one point per change.
-	for path, fn in (("Line1/Mode", mode), ("Line1/PumpRunning", running)):
+	for path, fn in (("Line1/Mode", mode), ("Line1/PumpRunning", running), ("Line2/PumpStatus", pump_status)):
 		_store_changes(path, fn, start, end)
 
 
@@ -234,6 +236,9 @@ def setup():
 		# history has no hole where the backfill meets what they store.
 		now = system.date.toMillis(system.date.now())
 		_backfill(now)
+		# (The pump's status is made and backfilled with the other tags: made on its own later, the
+		# Core historian could read its text history as numbers until the gateway restarted.)
+		_mark(PUMP_DONE)
 		system.tag.writeBlocking([DONE], [VERSION])
 		LOG.info("PowerChart demo ready")
 	except Exception, e:
