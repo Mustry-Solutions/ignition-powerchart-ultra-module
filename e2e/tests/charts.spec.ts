@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { chartAction, expect, openChart, openTab, sessionAs, test, unique } from './helpers';
+import { chartAction, expect, openChart, openTab, sessionAs, signIn, test, unique } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -79,7 +79,15 @@ test('grouped by person, each owner has one heading; two tags picked show the ch
     await expect(rowOf(carol.page, both)).toBeVisible();
     await expect(rowOf(carol.page, onlyKiln)).toHaveCount(0);
     await expect(rowOf(carol.page, onlyEnergy)).toHaveCount(0);
+    // Clear filters takes the tags off and the typed text too.
+    await carol.page.getByLabel('Filter saved charts').fill('E2E');
+    await expect(carol.page.getByTestId('pcu-tag-filter-clear')).toHaveText('Clear filters');
     await carol.page.getByTestId('pcu-tag-filter-clear').click();
+    await expect(carol.page.getByLabel('Filter saved charts')).toHaveValue('');
+    // (No chip is picked now; an unpicked one may go back behind "more".)
+    await expect(carol.page.locator('[data-testid=pcu-tag-filter-chip][aria-pressed=true]')).toHaveCount(0);
+    await expect(rowOf(carol.page, onlyEnergy)).toBeVisible();
+    await expect(rowOf(carol.page, onlyKiln)).toBeVisible();
 
     // Grouped by tag: a heading per tag, a chart under each of its tags.
     await carol.page.getByTestId('pcu-chart-group-by').selectOption('tag');
@@ -117,7 +125,12 @@ test('opens are counted and shown per week', async ({ browser }) => {
     await expect(dialog.getByTestId('pcu-usage-bars')).toBeVisible();
     await expect(dialog.getByTestId('pcu-usage-opens')).toHaveText(/^[1-9]/);
     await expect(dialog.getByTestId('pcu-usage-viewers')).toHaveText(/^[1-9]/);
-    await expect(dialog.getByTestId('pcu-usage-bars').locator('rect')).toHaveCount(26);
+    // A bar per week, each reached from the keyboard with its week's counts said.
+    const bars = dialog.getByTestId('pcu-usage-week-bar');
+    await expect(bars).toHaveCount(26);
+    await expect(bars.last()).toHaveAttribute('aria-label', /^This week: [1-9]\d* opens? by /);
+    await bars.last().focus();
+    await expect(dialog.getByTestId('pcu-usage-week')).toHaveText(/^This week: [1-9]/);
     // Counts only: a person is a keyed code, and the dialog says since when it counts.
     await expect(dialog.getByTestId('pcu-usage-note')).toContainText('A person is kept as a keyed code');
     await expect(dialog.getByTestId('pcu-usage-since')).toContainText('Opens are counted since');
@@ -151,7 +164,11 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     await expect(unused).toHaveAttribute('aria-pressed', 'true');
     await expect(admin.page.getByTestId('pcu-unused-loading')).toHaveCount(0, { timeout: 30_000 });
     await expect(admin.page.getByTestId('pcu-unused-error')).toHaveCount(0);
-    await expect(admin.page.getByTestId('pcu-chart-sort')).toHaveValue('leastUsed');
+    // One flat list in the gateway's order: no favourites, no grouping, no sort of its own.
+    await expect(admin.page.getByTestId('pcu-charts-unused')).toBeVisible();
+    await expect(admin.page.getByTestId('pcu-favourites')).toHaveCount(0);
+    await expect(admin.page.getByTestId('pcu-chart-group-by')).toBeDisabled();
+    await expect(admin.page.getByTestId('pcu-chart-sort')).toBeDisabled();
     await expect(rowOf(admin.page, id)).toHaveCount(0);
     await unused.click();
     await rowOf(admin.page, id).getByTestId('pcu-chart-delete').click();
@@ -177,5 +194,40 @@ test('a typed tag the rules refuse stops the save and says why', async ({ browse
     await expect(page.getByTestId('pcu-dialog-ok')).toBeVisible();
     await expect(page).not.toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
     await page.keyboard.press('Escape');
+    await alice.context.close();
+});
+
+test('on a phone, Delete is in a row menu: a sheet naming the chart, closed by ×, Escape or a tap outside', async ({ browser }) => {
+    const title = unique('E2E phone menu');
+    const alice = await sessionAs(browser, 'alice');
+    const id = await saveAs(alice.page, title, []);
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, '/trends');
+    await signIn(page, 'alice');
+    await listed(page, title, id);
+    const row = rowOf(page, id);
+    // (No bin to hover for: the row's ⋯ holds Delete.)
+    await expect(row.getByTestId('pcu-chart-delete')).toBeHidden();
+    const more = row.getByTestId('pcu-chart-more');
+    await more.click();
+    const menu = page.locator('.pcu-chart__menu');
+    await expect(menu).toContainText(title);
+    await menu.getByTestId('pcu-chart-menu-close').click();
+    await expect(menu).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await more.click();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await more.click();
+    await page.getByLabel('Filter saved charts').click();
+    await expect(menu).toHaveCount(0);
+    await more.click();
+    await menu.getByTestId('pcu-chart-menu-delete').click();
+    await expect(page.getByTestId('pcu-confirm')).toContainText(title);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('was deleted');
+    await expect(rowOf(page, id)).toHaveCount(0);
+    await context.close();
     await alice.context.close();
 });
