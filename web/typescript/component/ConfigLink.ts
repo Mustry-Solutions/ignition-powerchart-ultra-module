@@ -59,7 +59,7 @@ export function asRead<U>(init: Init<U>): Init<U> {
     if (!c || !Array.isArray(c.chartTags)) return init;
     const seen = new Set<string>();
     const chartTags = c.chartTags.filter((t): t is string => typeof t === 'string').map(squeeze)
-        .filter((t) => t && !seen.has(t.toLocaleLowerCase()) && !!seen.add(t.toLocaleLowerCase()));
+        .filter((t) => t && !seen.has(t.toLowerCase()) && !!seen.add(t.toLowerCase()));
     return { ...init, configuration: { ...c, chartTags } };
 }
 

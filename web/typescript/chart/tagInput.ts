@@ -21,7 +21,7 @@ export interface TagRules {
     carried?: string[];
 }
 
-const key = (t: string) => t.toLocaleLowerCase();
+const key = (t: string) => t.toLowerCase();
 
 /**
  * Each run of white space one space, then trimmed: white space as the gateway's `ChartTags.squeeze`

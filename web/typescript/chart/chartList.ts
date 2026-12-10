@@ -38,12 +38,14 @@ export const SORT_LABEL: Record<ListSort, string> = { name: 'Name', viewed: 'Mos
 
 /** How long a chart goes unopened before the admins' clean-up lists it (the gateway's `ChartUsage.UNUSED_DAYS`). */
 export const UNUSED_DAYS = 90;
+/** How long opens are counted before the clean-up is offered: a chart nobody opened in less says little. */
+export const UNUSED_FROM_DAYS = 30;
 /** How long the gateway keeps a day's opens (its `ChartUsage.KEEP_DAYS`). */
 export const KEEP_DAYS = 400;
 const DAY = 86_400_000;
 
 const byTitle = (a: Listed, b: Listed) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
-const lower = (s: string) => s.toLocaleLowerCase();
+const lower = (s: string) => s.toLowerCase();
 
 /**
  * The charts in this order: by name; the most opened in 30 days first (then by name); the most
@@ -96,7 +98,8 @@ export function unusedSince(countingSince: number | null | undefined, now: numbe
 
 /**
  * What the admins' unused chip says: "Not opened in 90 days", or while counting is younger than that,
- * "Not opened since <its start>", and its tooltip. Disabled with why when the opens are not counted.
+ * "Not opened since <its start>", and its tooltip. Disabled with why when the opens are not counted, and
+ * until they have been counted `UNUSED_FROM_DAYS` days ("Available from <date>").
  */
 export function unusedChip(countingSince: number | null | undefined, usageProblem: string | null | undefined, tz: string,
     now: number): { label: string; title: string; disabled: boolean } {
@@ -106,6 +109,10 @@ export function unusedChip(countingSince: number | null | undefined, usageProble
     const since = unusedSince(countingSince, now);
     if (since === null) {
         return { label: `Not opened in ${UNUSED_DAYS} days`, title: 'Unavailable: the gateway did not say since when it counts opens.', disabled: true };
+    }
+    if (countingSince! + UNUSED_FROM_DAYS * DAY > now) {
+        return { label: `Not opened in ${UNUSED_DAYS} days`, disabled: true,
+            title: `Available from ${formatBoxDate(countingSince! + UNUSED_FROM_DAYS * DAY, tz, now)}: opens are counted since ${formatBoxDate(countingSince!, tz, now)}.` };
     }
     const young = since > now - UNUSED_DAYS * DAY;
     const when = formatBoxDate(since, tz, now);

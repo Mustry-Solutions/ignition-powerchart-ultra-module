@@ -519,8 +519,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-opens__count { font-size: 11px; color: var(--pcu-ink-2); font-variant-numeric: tabular-nums; }
 .pcu-chart__delete { flex: 0 0 auto; color: var(--pcu-ink-3); &:hover { color: var(--pcu-critical-ink); } }
 @media (hover: hover) {
-    .pcu-chartrow .pcu-chart__delete:not(:focus-visible) { opacity: 0; }
-    .pcu-chartrow:hover .pcu-chart__delete { opacity: 1; }
+    // (Hidden, it takes no tap either: a hybrid device's finger on the row reaches no bin it cannot see.)
+    .pcu-chartrow .pcu-chart__delete:not(:focus-visible) { opacity: 0; pointer-events: none; }
+    .pcu-chartrow:hover .pcu-chart__delete { opacity: 1; pointer-events: auto; }
     // (A pointer that hovers has the bin beside the title.)
     .pcu-chart__more { display: none; }
 }

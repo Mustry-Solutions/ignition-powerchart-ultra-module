@@ -141,7 +141,6 @@ interface State {
     /** The tags picked in the filter: a chart must carry them all. */
     pickedTags: string[];
     /** The admins' clean-up: the charts nobody opens, read on the gateway. */
-    unusedOnly: boolean;
     /** Every tag chip shown, not only the first few. */
     chipsExpanded: boolean;
     /** The panel's inner width as last drawn: a long chart title is cut to two lines of it. */
@@ -164,7 +163,7 @@ const VIS_ICON: Record<string, React.ReactElement> = {
  * It keeps the tag tree and search while it is open, whichever tab shows.
  */
 export class SidePanel extends React.Component<SidePanelProps, State> {
-    state: State = { tagTree: 0, chartFilter: '', pickedTags: [], unusedOnly: false, chipsExpanded: false,
+    state: State = { tagTree: 0, chartFilter: '', pickedTags: [], chipsExpanded: false,
         listW: 0, addOpen: false, ...SidePanel.keptPrefs() };
 
     /** How this browser last grouped and sorted the list. */
@@ -209,12 +208,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         if (!t?.closest?.('.pcu-chart__more')) this.setState({ rowMenu: null });
     };
 
-    /** Closes a row's menu, the focus back on its ⋯ button. */
-    private closeRowMenu(id: string) {
-        this.setState({ rowMenu: null }, () => {
-            const sel = `[data-testid=pcu-chart-more][data-id="${id}"]`;
-            (this.aside.current?.querySelector(sel) as HTMLElement | null)?.focus();
-        });
+    /** The ⋯ button of each row menu by its key (section and chart: a chart is listed in several sections). */
+    private moreButtons = new Map<string, HTMLButtonElement>();
+
+    /** Closes a row's menu, the focus back on the ⋯ button that opened it. */
+    private closeRowMenu(key: string) {
+        this.setState({ rowMenu: null }, () => this.moreButtons.get(key)?.focus());
     }
 
     componentDidUpdate(prev: SidePanelProps): void {
@@ -224,13 +223,15 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         if (prev.generation !== this.props.generation) {
             this.tags.restart();
             // (The Charts tab's filters were about the charts of the configuration before.)
-            if (this.state.pickedTags.length || this.state.unusedOnly || this.state.chipsExpanded || this.state.rowMenu) {
-                this.setState({ pickedTags: [], unusedOnly: false, chipsExpanded: false, rowMenu: null });
+            if (this.state.pickedTags.length || this.state.chipsExpanded || this.state.rowMenu) {
+                this.setState({ pickedTags: [], chipsExpanded: false, rowMenu: null });
             }
         } else if (prev.hideTagsWithoutHistory !== this.props.hideTagsWithoutHistory) this.tags.restart(true);
     }
 
     componentWillUnmount(): void {
+        // (The clean-up list is the component's: put away with the panel, so it is not read on with every list.)
+        if (this.props.unused) this.props.onUnused?.(false);
         this.unwatch();
         document.removeEventListener('pointerdown', this.outsideRowMenu, true);
         this.mounted = false;
@@ -554,7 +555,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const now = Date.now();
         // (The admins' clean-up: never without counted opens, so no chart is called unused without them.)
         const unusedInfo = unusedChip(p.countingSince, p.usageProblem, p.tz, now);
-        const unusedOnly = this.state.unusedOnly && !!p.isAdmin && !unusedInfo.disabled;
+        // (Shown while the component holds it: one place, put away by a configuration change, a switch and the panel's close.)
+        const unusedOnly = !!p.unused && !!p.isAdmin && !unusedInfo.disabled;
         // (The clean-up is one flat list in the gateway's order: least recently opened first.)
         const sort: ListSort = this.state.chartSort;
         const group = this.state.chartGroup;
@@ -592,15 +594,18 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const titleRoom = (opens: boolean, del: boolean) => this.state.listW
             ? Math.max(120, (this.state.listW - 16 - 20 - 6 - (opens ? 46 : 0) - 40 - (del ? 28 : 0) - nestedPad) * 2 * 0.88) : 0;
         const shownTitle = (t: string, room: number) => room ? cutMiddle(t, room, this.measureTitle) : t;
-        const item = (c: ChartSummary, owner?: boolean) => {
+        // (`where`: the section the row is in, so the menu of a chart listed twice, as under two tags, opens once.)
+        const item = (c: ChartSummary, where: string, owner?: boolean) => {
             // (In the clean-up list: whose it is, when last opened and last saved, in place of the opens.)
             const facts = unusedOnly ? unusedFacts(c, p.unused?.countingSince ?? p.countingSince, p.tz, now) : null;
             const opens = facts ? null : opensText(c, p.tz, now, p.countingSince);
-            const del = !!(c.canEdit && p.onDeleteChart);
+            // (A read-only view deletes nothing.)
+            const del = !!(c.canEdit && p.onDeleteChart && !p.readOnly);
             const room = titleRoom(opens !== null, del);
-            const menuOpen = this.state.rowMenu === c.id;
+            const menuKey = `${where}\u0000${c.id}`;
+            const menuOpen = this.state.rowMenu === menuKey;
             return (
-                <li key={c.id} className="pcu-chartrow" data-testid="pcu-chart-row" data-id={c.id}>
+                <li key={c.id} className="pcu-chartrow" data-testid="pcu-chart-row" data-id={c.id} data-section={where}>
                     <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
                         data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
                         title={[c.title, c.visibility === 'roles' ? (c.roles?.length ? `Shared with ${c.roles.join(', ')}` : 'Shared with roles')
@@ -632,17 +637,18 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {/* (Where a pointer cannot hover, a finger: Delete in a small menu, away from the star and the row.) */}
                     {del && (
                         <span className="pcu-menu pcu-chart__more"
-                            onKeyDown={(e) => { if (menuOpen && e.key === 'Escape') { e.stopPropagation(); this.closeRowMenu(c.id); } }}>
+                            onKeyDown={(e) => { if (menuOpen && e.key === 'Escape') { e.stopPropagation(); this.closeRowMenu(menuKey); } }}>
                             <button type="button" className="pcu-icon" data-testid="pcu-chart-more" data-id={c.id} aria-haspopup="menu"
                                 aria-expanded={menuOpen} aria-label={`More for ${c.title}`}
-                                onClick={() => this.setState({ rowMenu: menuOpen ? null : c.id })}>⋯</button>
+                                ref={(b) => { if (b) this.moreButtons.set(menuKey, b); else this.moreButtons.delete(menuKey); }}
+                                onClick={() => this.setState({ rowMenu: menuOpen ? null : menuKey })}>⋯</button>
                             {menuOpen && (
                                 <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu">
                                     {/* (On a phone the menu is a sheet: the chart it is for, and a close button.) */}
                                     <span className="pcu-menu__sheethead">
                                         <span className="pcu-menu__sheettitle">{c.title}</span>
                                         <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-chart-menu-close"
-                                            onClick={() => this.closeRowMenu(c.id)}>×</button>
+                                            onClick={() => this.closeRowMenu(menuKey)}>×</button>
                                     </span>
                                     <button type="button" role="menuitem" className="pcu-menu__danger" data-testid="pcu-chart-menu-delete"
                                         onClick={() => { this.setState({ rowMenu: null }); p.onDeleteChart!(c, unusedOnly); }}>
@@ -675,7 +681,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <div className="pcu-folder__name pcu-folder__name--owner" data-testid={s.kind === 'owner' ? 'pcu-chart-owner-head' : 'pcu-chart-tag-head'}>
                     {icon}<span>{s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
                 </div>
-                <ul className="pcu-charts pcu-charts--nested">{s.charts.map((c) => item(c, s.kind !== 'owner'))}</ul>
+                <ul className="pcu-charts pcu-charts--nested">{s.charts.map((c) => item(c, s.key, s.kind !== 'owner'))}</ul>
             </div>
         );
         const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
@@ -683,7 +689,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         if (unusedOnly) {
             body = <div className="pcu-section" data-testid="pcu-charts-unused">
                 <h4 className="pcu-h">Nobody opened these</h4>
-                {list.length ? <ul className="pcu-charts">{list.map((c) => item(c, true))}</ul>
+                {list.length ? <ul className="pcu-charts">{list.map((c) => item(c, 'unused', true))}</ul>
                     : <p className="pcu-muted">{f.trim() || picked.length ? 'None match.' : 'None: every chart was opened or saved lately.'}</p>}
             </div>;
         } else if (group === 'person') {
@@ -692,7 +698,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             body = <>
                 <div className="pcu-section" data-testid="pcu-charts-mine">
                     <h4 className="pcu-h">My charts</h4>
-                    {mine.charts.length ? <ul className="pcu-charts">{mine.charts.map((c) => item(c))}</ul> : none}
+                    {mine.charts.length ? <ul className="pcu-charts">{mine.charts.map((c) => item(c, 'mine'))}</ul> : none}
                 </div>
                 <div className="pcu-section" data-testid="pcu-charts-shared">
                     <h4 className="pcu-h">{p.isAdmin ? 'Other people\'s charts' : 'Shared with me'}</h4>
@@ -707,7 +713,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         } else {
             body = <div className="pcu-section" data-testid="pcu-charts-all">
                 <h4 className="pcu-h">All charts</h4>
-                {sections[0].charts.length ? <ul className="pcu-charts">{sections[0].charts.map((c) => item(c, true))}</ul> : none}
+                {sections[0].charts.length ? <ul className="pcu-charts">{sections[0].charts.map((c) => item(c, 'all', true))}</ul> : none}
             </div>;
         }
         const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
@@ -741,10 +747,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     </>}
                     <div className="pcu-spacer" />
                     <button type="button" className="pcu-icon pcu-chartbar__refresh" data-testid="pcu-charts-refresh" title="Refresh" aria-label="Refresh"
-                        onClick={() => {
-                            p.onRefreshCharts();
-                            if (unusedOnly) p.onUnused?.(true);
-                        }}>↻</button>
+                        onClick={() => p.onRefreshCharts()}>↻</button>
                 </div>
                 {(chips.length > 0 || filtering || (p.isAdmin && all.length > 0)) && (
                     <div className="pcu-tagfilter" role="group" aria-label="Show the charts with these tags" data-testid="pcu-tag-filter">
@@ -752,18 +755,15 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             <button type="button" className={`pcu-tagchip pcu-tagchip--filter pcu-tagchip--unused${unusedOnly ? ' pcu-tagchip--on' : ''}`}
                                 aria-pressed={unusedOnly} data-testid="pcu-chart-unused" disabled={unusedInfo.disabled}
                                 title={unusedInfo.title}
-                                onClick={() => {
-                                    this.setState({ unusedOnly: !unusedOnly });
-                                    p.onUnused?.(!unusedOnly);
-                                }}>{unusedInfo.label}</button>
+                                onClick={() => p.onUnused?.(!unusedOnly)}>{unusedInfo.label}</button>
                         )}
                         {chipsShown.map((c) => {
-                            const on = picked.some((t) => t.toLocaleLowerCase() === c.tag.toLocaleLowerCase());
+                            const on = picked.some((t) => t.toLowerCase() === c.tag.toLowerCase());
                             return (
                                 <button key={c.tag} type="button" className={`pcu-tagchip pcu-tagchip--filter${on ? ' pcu-tagchip--on' : ''}${c.offered ? ' pcu-tagchip--offered' : ''}`}
                                     aria-pressed={on} data-testid="pcu-tag-filter-chip" data-tag={c.tag}
                                     title={`${c.count.toLocaleString('en')} ${c.count === 1 ? 'chart' : 'charts'}${c.offered ? ', a tag of this configuration' : ''}`}
-                                    onClick={() => this.setState({ pickedTags: on ? picked.filter((t) => t.toLocaleLowerCase() !== c.tag.toLocaleLowerCase()) : [...picked, c.tag] })}>
+                                    onClick={() => this.setState({ pickedTags: on ? picked.filter((t) => t.toLowerCase() !== c.tag.toLowerCase()) : [...picked, c.tag] })}>
                                     {c.tag}<span className="pcu-tagchip__n">{c.count}</span></button>
                             );
                         })}
@@ -774,8 +774,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 onClick={() => this.setState({ chipsExpanded: false })}>Fewer</button>)}
                         {filtering && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-clear"
                             onClick={() => {
-                                this.setState({ pickedTags: [], chartFilter: '', unusedOnly: false });
-                                if (unusedOnly) p.onUnused?.(false);
+                                this.setState({ pickedTags: [], chartFilter: '' });
+                                if (p.unused) p.onUnused?.(false);
                             }}>Clear filters</button>}
                     </div>
                 )}
@@ -795,7 +795,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         : !canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">Sign in to star charts and keep them here.</p>
                         : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{filtering ? 'None match.'
                             : <>Star a chart with <span className="pcu-inline-star">{starIcon(false)}</span> to keep it here.</>}</p>
-                            : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, true) : gone(x))}</ul>}
+                            : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, 'favourites', true) : gone(x))}</ul>}
                     {!filtering && canStar && clear.length > 0 && p.onClearRemoved && (
                         <button type="button" className="pcu-btn pcu-fav-clear" data-testid="pcu-fav-clear"
                             title="Take the stars off the charts that were deleted"

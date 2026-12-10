@@ -118,6 +118,8 @@ export interface UnusedCharts {
     truncated: boolean;
     error: string | null;
     opensLostSince?: number | null;
+    /** The gateway's time the list was read for: a delete from it names it and is refused when the chart was opened since. */
+    listedAt?: number | null;
 }
 
 /** How often a saved chart was opened (`charts.usage`): counts only. */
@@ -312,11 +314,12 @@ export class SavedCharts {
         const rev = this.stars.revision;
         try {
             const r = await this.host.request<{ items: ChartSummary[]; unusedSince?: number; countingSince?: number; truncated?: boolean;
-                opensLostSince?: number }>('charts.list', { unused: true });
+                opensLostSince?: number; listedAt?: number }>('charts.list', { unused: true });
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('unused', seq) || !this.host.state().unused) return;
             this.host.update(() => ({ unused: { items: r.items ?? [], since: r.unusedSince ?? null, countingSince: r.countingSince ?? null,
-                truncated: r.truncated === true, error: null, opensLostSince: typeof r.opensLostSince === 'number' ? r.opensLostSince : null } }));
+                truncated: r.truncated === true, error: null, opensLostSince: typeof r.opensLostSince === 'number' ? r.opensLostSince : null,
+                listedAt: typeof r.listedAt === 'number' ? r.listedAt : null } }));
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('unused', seq) && this.host.state().unused) {
                 this.host.update(() => ({ unused: { items: null, since: null, countingSince: null, truncated: false, error: errorText(e) } }));
@@ -455,11 +458,12 @@ export class SavedCharts {
     /**
      * Deletes the saved chart at the revision the confirmation was about (`target` as the dialog
      * showed it when it opened, not the chart on screen now): the gateway refuses it as a conflict
-     * when the chart was saved since.
+     * when the chart was saved since. From the clean-up list (`listedAt`, the time it was read for): also
+     * when the chart was opened since.
      */
-    remove(target: SavedTarget): Promise<Outcome<void>> {
+    remove(target: SavedTarget, listedAt: number | null = null): Promise<Outcome<void>> {
         return this.about(target.id, async () => {
-            await this.host.request('charts.delete', { id: target.id, revision: target.revision });
+            await this.host.request('charts.delete', { id: target.id, revision: target.revision, ...(listedAt ? { listedAt } : {}) });
         });
     }
 
@@ -470,11 +474,12 @@ export class SavedCharts {
 
     /**
      * Deletes a chart from the list (not the one on screen) at the revision the list showed, then
-     * reads the list again (and the clean-up list while it is shown, a refused delete too).
+     * reads the list again (and the clean-up list while it is shown, a refused delete too: one opened since
+     * the clean-up list was read, `listedAt`, leaves it).
      */
-    async removeListed(target: SavedTarget): Promise<Outcome<void>> {
+    async removeListed(target: SavedTarget, listedAt: number | null = null): Promise<Outcome<void>> {
         const generation = this.generation;
-        const r = await this.remove(target);
+        const r = await this.remove(target, listedAt);
         // (Answered after a switch of configuration: the list shown is another configuration's.)
         if (generation !== this.generation) return r;
         if (r.ok) {

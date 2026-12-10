@@ -63,4 +63,17 @@ describe('tagInput', () => {
         expect(addTag([], 'Line\u00a01', { offered: ['Line 1'], usersCreate: false })).toEqual({ tags: ['Line 1'] });
         expect(addTag(['Line 1'], 'line\u00a01', { offered: [], usersCreate: true })).toEqual({ tags: ['Line 1'] });
     });
+
+    it('compares tags by their letters alone, whatever the browser\'s language', () => {
+        // (As the gateway's Locale.ROOT: in Turkish a capital I is no i.)
+        const spy = jest.spyOn(String.prototype, 'toLocaleLowerCase').mockImplementation(function (this: string) {
+            return this.replace(/I/g, 'ı').toLowerCase();
+        });
+        try {
+            expect(addTag(['KILN'], 'kiln', OPEN).tags).toEqual(['KILN']);
+            expect(addTag([], 'mixing', { ...ONLY, offered: ['MIXING'] }).tags).toEqual(['MIXING']);
+        } finally {
+            spy.mockRestore();
+        }
+    });
 });

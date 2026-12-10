@@ -1,6 +1,6 @@
 import {
     CHIPS_SHOWN, groupCharts, hasTags, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips,
-    unusedChip, unusedFacts, unusedSince, UNUSED_DAYS
+    unusedChip, unusedFacts, unusedSince, UNUSED_DAYS, UNUSED_FROM_DAYS
 } from '../chart/chartList';
 
 const DAY = 86_400_000;
@@ -104,11 +104,32 @@ describe('chartList', () => {
         expect(unusedSince(NOW - 20 * DAY, NOW)).toBe(NOW - 20 * DAY);
         expect(unusedSince(null, NOW)).toBeNull();
         expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened in 90 days', disabled: false });
-        expect(unusedChip(NOW - 20 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Fri 20 Nov', disabled: false });
+        expect(unusedChip(NOW - 40 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Sat 31 Oct', disabled: false });
         // Without counted opens no chart is called unused: the chip says why and does nothing.
         expect(unusedChip(NOW - 400 * DAY, 'Usage counts are unavailable: no table', 'UTC', NOW))
             .toEqual({ label: 'Not opened in 90 days', title: 'Unavailable: Usage counts are unavailable: no table', disabled: true });
         expect(unusedChip(null, null, 'UTC', NOW).disabled).toBe(true);
+    });
+
+    it('offers the clean-up only once opens have been counted 30 days, saying from when before', () => {
+        expect(UNUSED_FROM_DAYS).toBe(30);
+        expect(unusedChip(NOW - 10 * DAY, null, 'UTC', NOW)).toEqual({ label: 'Not opened in 90 days', disabled: true,
+            title: 'Available from Wed 30 Dec: opens are counted since Mon 30 Nov.' });
+        expect(unusedChip(NOW - 30 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Tue 10 Nov', disabled: false });
+        expect(unusedChip(NOW - 30 * DAY + 1, null, 'UTC', NOW).disabled).toBe(true);
+    });
+
+    it('compares tags and owners by their letters alone, whatever the browser\'s language', () => {
+        // (As the gateway's Locale.ROOT: a dotted capital I is not an i in every language.)
+        const spy = jest.spyOn(String.prototype, 'toLocaleLowerCase').mockImplementation(function (this: string) {
+            return this.replace(/I/g, 'ı').toLowerCase();
+        });
+        try {
+            expect(hasTags(chart('a', { tags: ['KILN'] }), ['kiln'])).toBe(true);
+            expect(matchesText(chart('a', { title: 'MIXING' }), 'mixing')).toBe(true);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it('says how often a chart was opened', () => {

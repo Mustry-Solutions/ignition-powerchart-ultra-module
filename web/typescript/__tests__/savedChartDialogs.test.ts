@@ -371,7 +371,7 @@ describe('Delete from the Charts list', () => {
         h.state.saved = h.savedOf('a');
         h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
         expect(h.state.dialog).toEqual({ kind: 'deleteListed', target: { id: 'b', title: 'Kiln', revision: 4 }, owner: 'carol',
-            scope: { gen: 0, config: 0 }, opensLostSince: null });
+            scope: { gen: 0, config: 0 }, opensLostSince: null, listedAt: null });
         const p = h.dialogs.submitDeleteListed();
         expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4 });
         h.ops('charts.delete')[0].resolve({ ok: true });
@@ -425,7 +425,7 @@ describe('Delete from the Charts list', () => {
 
     test('from the clean-up list while opens were lost, a delete is made only once confirmed again', async () => {
         const h = harness();
-        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', T0 - 3_600_000);
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: T0 - 3_600_000, listedAt: null });
         expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', opensLostSince: T0 - 3_600_000 });
         await h.dialogs.submitDeleteListed();
         expect(h.ops('charts.delete')).toHaveLength(0);
@@ -435,11 +435,38 @@ describe('Delete from the Charts list', () => {
         await p;
         // (The chart on screen from that list: the toolbar's Delete, asking the same.)
         h.state.saved = h.savedOf('a');
-        h.dialogs.openDeleteListed({ id: 'a', title: 'a', revision: 1 }, null, T0 - 1000);
+        h.dialogs.openDeleteListed({ id: 'a', title: 'a', revision: 1 }, null, { opensLostSince: T0 - 1000, listedAt: null });
         await h.dialogs.submitDelete();
         expect(h.ops('charts.delete')).toHaveLength(1);
         void h.dialogs.submitDelete(true);
         expect(h.ops('charts.delete')).toHaveLength(2);
+    });
+
+    test('from the clean-up list a delete names the time it was read, and a refusal reads the list again', async () => {
+        const h = harness();
+        h.state.unused = { items: [record('b') as any], since: T0, countingSince: T0, truncated: false, error: null, listedAt: T0 - 5 };
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5 });
+        const p = h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4, listedAt: T0 - 5 });
+        const lists = h.ops('charts.list').length;
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('Opened since the list was read: nothing was deleted.'), { code: 'conflict' }));
+        await p;
+        expect(h.state.dialogError).toContain('Opened since the list was read');
+        // (The list read again, and with it the clean-up list it shows.)
+        expect(h.ops('charts.list').length).toBeGreaterThan(lists);
+        // The chart on screen from that list: the toolbar's Delete names it too, and a refusal reads the list again.
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openDeleteListed({ id: 'a', title: 'a', revision: 1 }, null, { opensLostSince: null, listedAt: T0 - 5 });
+        const q = h.dialogs.submitDelete();
+        expect(h.ops('charts.delete')[1].payload).toEqual({ id: 'a', revision: 1, listedAt: T0 - 5 });
+        const before = h.ops('charts.list').length;
+        h.ops('charts.delete')[1].reject(Object.assign(new Error('Opened since the list was read: nothing was deleted.'), { code: 'conflict' }));
+        await q;
+        expect(h.ops('charts.list').length).toBeGreaterThan(before);
+        // From the list itself (no clean-up): no time named.
+        h.dialogs.openDeleteListed({ id: 'c', title: 'c', revision: 2 }, null);
+        void h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')[2].payload).toEqual({ id: 'c', revision: 2 });
     });
 
     test('a delete answered after a switch of configuration says the delete and touches neither list nor chart', async () => {

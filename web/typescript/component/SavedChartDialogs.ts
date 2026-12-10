@@ -29,7 +29,7 @@ export type SavedDialog =
     // (`initial`: the dialog's fields as they were when it opened.)
     | { kind: 'save'; mode: SaveMode; asked: Asked; initial: SaveValues }
     // (`opensLostSince`: opened from the clean-up list while some opens could not be counted, see ListedDelete.)
-    | { kind: 'delete'; asked: Asked & { chart: NonNullable<Asked['chart']> }; opensLostSince?: number | null }
+    | { kind: 'delete'; asked: Asked & { chart: NonNullable<Asked['chart']> }; opensLostSince?: number | null; listedAt?: number | null }
     | { kind: 'revert'; asked: Asked & { chart: NonNullable<Asked['chart']> } };
 
 /**
@@ -57,6 +57,14 @@ export interface ListedDelete {
      * the chart may have been opened, so the delete asks to be confirmed once more (`submitDeleteListed`).
      */
     opensLostSince?: number | null;
+    /** From the admins' clean-up list: the time it was read for (`UnusedCharts.listedAt`), refused when opened since. */
+    listedAt?: number | null;
+}
+
+/** Where a delete from the Charts list comes from: the admins' clean-up list as it was read, or (null) the list. */
+export interface CleanUpRead {
+    opensLostSince: number | null;
+    listedAt: number | null;
 }
 
 /**
@@ -315,10 +323,11 @@ export class SavedChartDialogs {
      * Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and
      * revision): the toolbar's Delete, and the Charts list's for the chart on screen.
      */
-    openDelete(opensLostSince: number | null = null): void {
+    openDelete(cleanUp: CleanUpRead | null = null): void {
         const asked = this.asked();
         if (!asked.chart) return;
-        const d: SavedDialog = { kind: 'delete', asked: { ...asked, chart: asked.chart }, opensLostSince };
+        const d: SavedDialog = { kind: 'delete', asked: { ...asked, chart: asked.chart }, opensLostSince: cleanUp?.opensLostSince ?? null,
+            listedAt: cleanUp?.listedAt ?? null };
         this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
     }
 
@@ -332,9 +341,11 @@ export class SavedChartDialogs {
         const target = d.asked.chart;
         const config = this.host.configGeneration();
         this.host.update({ dialogBusy: true, dialogError: null });
-        const r = await this.host.savedCharts.remove(target);
+        const r = await this.host.savedCharts.remove(target, d.listedAt ?? null);
         if (!this.host.mounted()) return;
         const open = this.host.state().dialog === d;
+        // (Refused from the clean-up list, as opened since it was read: the list read again, the clean-up with it.)
+        if (!r.ok && d.listedAt && config === this.host.configGeneration()) void this.host.savedCharts.load();
         if (r.ok && config !== this.host.configGeneration()) {
             // (Made under the configuration before: what the list and the chart on screen show now are
             // another configuration's, so only the delete itself is said.)
@@ -363,15 +374,16 @@ export class SavedChartDialogs {
      * Delete from the Charts list: for the saved chart on screen, the toolbar's Delete (`openDelete`: its
      * words, and what is on screen kept as an unsaved chart); for any other, a confirmation about the
      * row's own chart, title and revision as the list showed them: the delete is refused when the chart
-     * was saved since. From the clean-up list while opens were lost (`opensLostSince`), confirmed once more.
+     * was saved since. From the clean-up list (`cleanUp`): refused when the chart was opened since it was
+     * read, and while opens were lost (`opensLostSince`) confirmed once more.
      */
-    openDeleteListed(target: SavedTarget, owner: string | null, opensLostSince: number | null = null): void {
+    openDeleteListed(target: SavedTarget, owner: string | null, cleanUp: CleanUpRead | null = null): void {
         if (this.host.state().saved?.id === target.id) {
-            this.openDelete(opensLostSince);
+            this.openDelete(cleanUp);
             return;
         }
         const d: ListedDelete = { kind: 'deleteListed', target: { id: target.id, title: target.title, revision: target.revision }, owner,
-            scope: this.listScope(), opensLostSince };
+            scope: this.listScope(), opensLostSince: cleanUp?.opensLostSince ?? null, listedAt: cleanUp?.listedAt ?? null };
         this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
     }
 
@@ -393,7 +405,7 @@ export class SavedChartDialogs {
         if (listed.opensLostSince && !sure) return;
         const target = listed.target;
         this.host.update({ dialogBusy: true, dialogError: null });
-        const r = await this.host.savedCharts.removeListed(target);
+        const r = await this.host.savedCharts.removeListed(target, listed.listedAt ?? null);
         if (!this.host.mounted()) return;
         const open = this.host.state().dialog === d;
         if (r.ok) {

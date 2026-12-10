@@ -684,6 +684,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * else stays, unless one of these replaces it.
      */
     private takeConfig(init: Init<Me>, configNotice: ConfigNotice | null, said: ConfigNotice | null, done: () => void) {
+        // (The admins' clean-up list is put away: the admin role or what counts may have changed with it.)
+        if (this.state.unused) void this.savedCharts.loadUnused(true);
         const config = init.configuration;
         const limits = this.limitsOf(config);
         const now = Date.now();
@@ -2752,7 +2754,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             countingSince={s.countingSince ?? null} unused={s.unused ?? null}
                             onUnused={(on) => void this.savedCharts.loadUnused(!on)}
                             onDeleteChart={(c, unused) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner,
-                                unused ? s.unused?.opensLostSince ?? null : null)}
+                                unused && s.unused ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}
                             onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}

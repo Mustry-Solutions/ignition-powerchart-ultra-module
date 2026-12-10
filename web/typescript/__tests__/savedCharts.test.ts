@@ -587,7 +587,7 @@ describe('the charts nobody opens', () => {
             countingSince: T0 - 400 * 86_400_000, truncated: true });
         await settle();
         expect(h.state.unused).toEqual({ items: [summary('old'), summary('older')], since: T0 - 90 * 86_400_000,
-            countingSince: T0 - 400 * 86_400_000, truncated: true, error: null, opensLostSince: null });
+            countingSince: T0 - 400 * 86_400_000, truncated: true, error: null, opensLostSince: null, listedAt: null });
         const removed = h.charts.removeListed({ id: 'old', title: 'old', revision: 1 });
         h.ops('charts.delete')[0].resolve({});
         await removed;
