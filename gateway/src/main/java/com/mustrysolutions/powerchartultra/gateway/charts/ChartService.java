@@ -755,7 +755,8 @@ public final class ChartService {
         long listedAt = views == null ? now0 : views.listedAt(store.opens(), now0);
         List<ChartOpens.UnusedChart> found;
         try {
-            countingSince = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
+            // (Read from the database the list is read from now: never a start kept from another.)
+            countingSince = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S, true);
             if (ChartUsage.unusedFrom(countingSince) > clock.getAsLong()) {
                 throw new ChartException(Code.CONFLICT, "Opens are counted since " + day(countingSince)
                     + " (UTC), too short to tell which charts nobody opens: they can be listed from "

@@ -130,7 +130,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         java.nio.file.Path local = context.getSystemManager().getModuleConfigLocalDir(PowerChartUltraModule.MODULE_ID);
         // (The opens counted on one thread of the hook's, the file of those lost written on another, the
         // lists' open counts read on two more.)
-        counting = pool("powerchart-ultra-opens", 1, ChartViews.MAX_WAITING);
+        counting = pool("powerchart-ultra-opens", ChartViews.THREADS, ChartViews.MAX_WAITING);
         saving = pool("powerchart-ultra-opens-lost", 1, 1);
         usage = pool("powerchart-ultra-usage", UsageThreads.THREADS, UsageThreads.QUEUE);
         views = new ChartViews(counting, saving, new UsageThreads(usage),

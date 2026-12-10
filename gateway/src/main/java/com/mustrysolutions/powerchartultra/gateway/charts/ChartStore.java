@@ -161,15 +161,7 @@ public final class ChartStore {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             boolean existed = TableClaims.exists(c, StoreSchema.cased(table, upper));
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
-            if (!existed) {
-                // (New and empty: its index by deletion made now; a table from before gets it on the counting
-                // thread, ChartOpens.ensureIndex.)
-                try {
-                    ChartOpens.ensureDeletedIndex(c, prefix, upper);
-                } catch (SQLException | AbstractMethodError e) {
-                    log.debugf("The index by deletion of %s was not made with it: %s", table, e.toString());
-                }
-            }
+            deletedIndex(c, upper, existed);
             TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, otherExists::names, true);
             favourites.ensure(c, upper);
             views.ensure(c, upper);
@@ -180,6 +172,40 @@ public final class ChartStore {
             }
             schemaReady = true;
             return TableClaims.claimOf(c, prefix);
+        }
+    }
+
+    /** Whether the missing index by deletion of a SQLite table was said; whether one that failed was. */
+    private volatile boolean deletedIndexSaid;
+    private volatile boolean deletedIndexFailedSaid;
+
+    /**
+     * The chart table's index by deletion ({@link StoreSchema#deletedIndex}), which the recently deleted
+     * list reads by: made with the table when it is new, and for a table from before it by this check of
+     * the tables (the first use after the upgrade, or Test Connection), never on SQLite, where building it
+     * holds the whole database: there it is said once that it is missing. A failure is logged once by the
+     * index's name and tried again at the next check; the list works without it, only slower. Never thrown.
+     */
+    private void deletedIndex(Connection c, boolean upper, boolean existed) {
+        String index = StoreSchema.deletedIndex(prefix);
+        String t = StoreSchema.cased(table, upper);
+        try {
+            if (existed && TableIndexes.isSqlite(c)) {
+                if (!deletedIndexSaid && !TableIndexes.has(c, t, StoreSchema.cased(index, upper))) {
+                    deletedIndexSaid = true;
+                    log.infof("The table %s lacks its index %s (it was made before it was made with it), so the list "
+                        + "of charts deleted lately reads the whole table. On SQLite it is not added to a table in use.",
+                        table, index);
+                }
+                return;
+            }
+            TableIndexes.ensure(c, t, StoreSchema.cased(index, upper), "deleted_at");
+        } catch (SQLException | RuntimeException | AbstractMethodError e) {
+            if (!deletedIndexFailedSaid) {
+                deletedIndexFailedSaid = true;
+                log.warnf("The index %s of the table %s could not be made, so the list of charts deleted lately "
+                    + "reads more of it: %s", index, table, e.toString());
+            }
         }
     }
 

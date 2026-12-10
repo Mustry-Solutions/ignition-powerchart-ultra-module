@@ -47,12 +47,27 @@ final class OpenLedger {
     private final Map<String, Waiting> waiting = new ConcurrentHashMap<>();
     /** Where the opens lost are kept over a restart (null: nowhere). */
     private final Path file;
+    /** How the file is written ({@link #writeFile}; tests hold it). */
+    private final FileWriter writer;
+    /** Held while the file is written, apart from this ledger's monitor, so no open lost waits for a write. */
+    private final Object writing = new Object();
     /** When the file was last written (epoch ms). */
     private long savedAt;
 
+    /** Writes the text of the file. */
+    interface FileWriter {
+        void write(Path file, String text) throws IOException;
+    }
+
     /** With the opens lost kept in {@code file} (null: nowhere), those it kept taken back now. */
     OpenLedger(Path file) {
+        this(file, OpenLedger::writeFile);
+    }
+
+    /** The same, the file written by {@code writer} (tests). */
+    OpenLedger(Path file, FileWriter writer) {
         this.file = file;
+        this.writer = writer;
         load();
     }
 
@@ -150,24 +165,35 @@ final class OpenLedger {
     /**
      * The opens lost written to the file (one line per table: the first and the latest, then the table),
      * for the next start: at shutdown, and soon after an open was lost ({@link ChartViews}, on a thread of
-     * its own, never a request's). Best effort: a file that cannot be written is logged at debug.
+     * its own, never a request's). What it writes is taken under this ledger's monitor and written outside
+     * it, one save at a time, so an open lost meanwhile is remembered at once and the file never goes back
+     * to what an earlier save took. Best effort: a file that cannot be written is logged at debug.
      */
-    synchronized void save() {
-        savedAt = System.currentTimeMillis();
-        if (file == null) {
-            return;
+    void save() {
+        synchronized (writing) {
+            StringBuilder text = new StringBuilder();
+            synchronized (this) {
+                savedAt = System.currentTimeMillis();
+                if (file == null) {
+                    return;
+                }
+                lost.forEach((t, l) -> text.append(l.first()).append(' ').append(l.last()).append(' ')
+                    .append(URLEncoder.encode(t, StandardCharsets.UTF_8)).append('\n'));
+            }
+            try {
+                writer.write(file, text.toString());
+            } catch (IOException | RuntimeException e) {
+                log.debugf("The opens lost were not kept in %s: %s", file, e.toString());
+            }
         }
-        StringBuilder text = new StringBuilder();
-        lost.forEach((t, l) -> text.append(l.first()).append(' ').append(l.last()).append(' ')
-            .append(URLEncoder.encode(t, StandardCharsets.UTF_8)).append('\n'));
-        try {
-            Files.createDirectories(file.getParent());
-            Path made = file.resolveSibling(file.getFileName() + ".new");
-            Files.writeString(made, text, StandardCharsets.UTF_8);
-            Files.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException | RuntimeException e) {
-            log.debugf("The opens lost were not kept in %s: %s", file, e.toString());
-        }
+    }
+
+    /** The file written whole or not at all: a file beside it, then moved over it. */
+    private static void writeFile(Path file, String text) throws IOException {
+        Files.createDirectories(file.getParent());
+        Path made = file.resolveSibling(file.getFileName() + ".new");
+        Files.writeString(made, text, StandardCharsets.UTF_8);
+        Files.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
     /** How often the file is written at most while opens keep being lost. */
@@ -180,8 +206,9 @@ final class OpenLedger {
 
     /**
      * The opens lost that the file kept taken back: remembered as lost, so the clean-up says so and the
-     * next count of each table writes them to its markers. A line that cannot be read is skipped; a file
-     * that cannot be read is logged at debug.
+     * next count of each table writes them to its markers. Every line {@link #save} wrote, however many
+     * tables (a save writes all it holds, and it holds past {@link #MAX_TABLES} those no marker holds yet). A
+     * line that cannot be read is skipped; a file that cannot be read is logged at debug.
      */
     private void load() {
         if (file == null || !Files.exists(file)) {
@@ -195,7 +222,7 @@ final class OpenLedger {
                 }
                 try {
                     ChartOpens.Lost l = new ChartOpens.Lost(Long.parseLong(parts[0]), Long.parseLong(parts[1]));
-                    if (l.first() > 0 && l.last() >= l.first() && lost.size() < MAX_TABLES) {
+                    if (l.first() > 0 && l.last() >= l.first()) {
                         lost.merge(URLDecoder.decode(parts[2], StandardCharsets.UTF_8), l, ChartOpens.Lost::with);
                     }
                 } catch (IllegalArgumentException e) {

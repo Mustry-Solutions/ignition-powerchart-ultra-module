@@ -7,10 +7,16 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.EnumSet;
 import java.util.HexFormat;
+import java.util.List;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -54,7 +60,9 @@ public final class KeyedHash {
 
     /**
      * The key kept in {@code file} (hex text), made at random and written there when there is none,
-     * the file readable by the gateway's own user only where the file system has owners. A file whose
+     * the file readable by the gateway's own user only: with POSIX permissions {@code rw-------} from the
+     * moment it exists, else (Windows) an access list of its owner's entry alone, set before the key is
+     * written ({@link #ownerOnly}); where neither can be set, that is logged at warn. A file whose
      * text is no key is replaced by a new one, logged once at warn, as an empty one is written. A file
      * that cannot be read or written leaves a key made at random for this run, logged once: the people
      * counted then start again at the next start, the opens do not.
@@ -88,6 +96,12 @@ public final class KeyedHash {
                 Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
             } else {
                 Files.createFile(file);
+                AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class);
+                if (acl == null || !ownerOnly(acl)) {
+                    log.warnf("The key that keeps chart viewers anonymous in %s could not be made readable by the "
+                        + "gateway's own user only: its file system has neither POSIX permissions nor an access list "
+                        + "that could be set. Limit who may read it by hand.", file);
+                }
             }
         } catch (FileAlreadyExistsException e) {
             if (Files.size(file) > 0) {
@@ -100,6 +114,21 @@ public final class KeyedHash {
         // (A fresh install is quiet.)
         log.debugf("Made the key that keeps chart viewers anonymous, in %s.", file);
         return k;
+    }
+
+    /**
+     * The access list of the file set to its owner's entry alone, full control, nothing inherited or
+     * passed on (the entries of the folder it is in no longer apply to it). False when it cannot be set.
+     */
+    static boolean ownerOnly(AclFileAttributeView acl) {
+        try {
+            AclEntry owner = AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(acl.getOwner())
+                .setPermissions(EnumSet.allOf(AclEntryPermission.class)).build();
+            acl.setAcl(List.of(owner));
+            return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     private static byte[] newKey() {

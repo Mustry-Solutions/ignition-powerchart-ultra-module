@@ -46,6 +46,13 @@ class ChartUsageTest {
 
     private final AtomicInteger ids = new AtomicInteger();
 
+    private ChartService service(TestDb db, String prefix) {
+        ChartStore store = Charts.store(prefix, db, db);
+        store.clock(clock::get);
+        return new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+    }
+
     private ChartService service(TestDb db, LongSupplier time) {
         ChartStore store = Charts.store("pcu_", db, db);
         store.clock(time);
@@ -234,8 +241,12 @@ class ChartUsageTest {
 
     /** The rows of opens, the marker of when counting started left out. */
     private static int opensRows(TestDb db) throws Exception {
+        return opensRows(db, "pcu_");
+    }
+
+    private static int opensRows(TestDb db, String prefix) throws Exception {
         try (var conn = db.open(); var st = conn.createStatement();
-                var rs = st.executeQuery("SELECT COUNT(*) FROM pcu_chart_view WHERE chart_id IS NOT NULL")) {
+                var rs = st.executeQuery("SELECT COUNT(*) FROM " + prefix + "chart_view WHERE chart_id IS NOT NULL")) {
             rs.next();
             return rs.getInt(1);
         }
@@ -315,7 +326,7 @@ class ChartUsageTest {
             }
             assertTrue(found, "the index by chart and day");
             // Made again: there already, nothing happens.
-            ChartOpens.ensureIndex(conn, StoreSchema.cased("pcu_chart_view", conn.getMetaData().storesUpperCaseIdentifiers()),
+            TableIndexes.ensure(conn, StoreSchema.cased("pcu_chart_view", conn.getMetaData().storesUpperCaseIdentifiers()),
                 "pcu_view_day", "chart_id, view_day");
         }
     }
@@ -613,9 +624,66 @@ class ChartUsageTest {
         db.exec("CREATE TABLE other.pcu_chart_view (chart_id VARCHAR(64), view_day BIGINT)");
         db.exec("CREATE INDEX other.pcu_view_day ON other.pcu_chart_view (chart_id, view_day)");
         try (var conn = db.open()) {
-            assertFalse(ChartOpens.hasIndex(conn, "PCU_CHART_VIEW", "PCU_VIEW_DAY"), "the other schema's");
-            ChartOpens.ensureIndex(conn, "PCU_CHART_VIEW", "PCU_VIEW_DAY", "chart_id, view_day");
-            assertTrue(ChartOpens.hasIndex(conn, "PCU_CHART_VIEW", "PCU_VIEW_DAY"), "its own, made now");
+            assertFalse(TableIndexes.has(conn, "PCU_CHART_VIEW", "PCU_VIEW_DAY"), "the other schema's");
+            TableIndexes.ensure(conn, "PCU_CHART_VIEW", "PCU_VIEW_DAY", "chart_id, view_day");
+            assertTrue(TableIndexes.has(conn, "PCU_CHART_VIEW", "PCU_VIEW_DAY"), "its own, made now");
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void theChartTableGetsItsIndexByDeletionFromItsOwnCheckButNeverOnSqlite(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        assertTrue(hasIndex(db, "pcu_chart", "pcu_chart_del"), "made with the new table");
+        // (A chart table from before it, and no opens table: no open is ever counted.)
+        db.exec("DROP INDEX pcu_chart_del");
+        db.exec("DROP TABLE pcu_chart_view");
+        ChartService upgraded = service(db);
+        assertEquals(ReadStatus.OK, upgraded.open(ALICE, c.id()).status());
+        assertEquals(!db.isSqlite(), hasIndex(db, "pcu_chart", "pcu_chart_del"),
+            "made by the first use after the upgrade, SQLite aside");
+    }
+
+    @Test
+    void theCleanUpReadsWhenCountingStartedFromTheDatabaseTheConnectionIsSetToNow() throws Exception {
+        TestDb old = TestDb.h2("before" + System.nanoTime());
+        TestDb moved = TestDb.h2("after" + System.nanoTime());
+        // (The other database's tables, made as a store there makes them, counting from now.)
+        countingSince(service(moved));
+        java.util.concurrent.atomic.AtomicReference<TestDb> target = new java.util.concurrent.atomic.AtomicReference<>(old);
+        ChartStore store = Charts.store("pcu_", () -> target.get().open(), old);
+        store.clock(clock::get);
+        ChartService s = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+        countingSince(s);
+        old.exec("UPDATE pcu_chart_view SET last_at = " + (NOW - 40 * DAY) + " WHERE view_id = 'counting-since'");
+        clock.addAndGet(ChartOpens.MARKERS_MAX_AGE_MS);
+        assertEquals(NOW - 40 * DAY, countingSince(s));
+        assertTrue(as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}")).has("items"));
+        // The connection of the same name set to another database: its own start, not the one kept.
+        target.set(moved);
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}")));
+        assertEquals(ChartException.Code.CONFLICT, e.code());
+        // A count there neither takes the start of the database before.
+        counting.opened(s, "s1", BOB, "any", clock.get());
+        assertTrue(countingSince(s) > NOW - 40 * DAY, "the start of the database it is set to");
+    }
+
+    @Test
+    void everyTableAndIndexNameFitsOldOraclesThirtyBytesWithTheLongestPrefix() {
+        String longest = "p" + "x".repeat(TablePrefix.MAX_LENGTH - 1);
+        assertTrue(TablePrefix.isValid(longest));
+        for (String name : StoreSchema.names(longest)) {
+            assertTrue(name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= StoreSchema.MAX_NAME_BYTES, name);
+        }
+    }
+
+    private static boolean hasIndex(TestDb db, String table, String name) throws Exception {
+        try (var conn = db.open()) {
+            boolean upper = conn.getMetaData().storesUpperCaseIdentifiers();
+            return TableIndexes.has(conn, StoreSchema.cased(table, upper), StoreSchema.cased(name, upper));
         }
     }
 
@@ -626,7 +694,7 @@ class ChartUsageTest {
     private static boolean hasIndex(TestDb db, String name) throws Exception {
         try (var conn = db.open()) {
             boolean upper = conn.getMetaData().storesUpperCaseIdentifiers();
-            return ChartOpens.hasIndex(conn, StoreSchema.cased("pcu_chart_view", upper), StoreSchema.cased(name, upper));
+            return TableIndexes.has(conn, StoreSchema.cased("pcu_chart_view", upper), StoreSchema.cased(name, upper));
         }
     }
 
@@ -865,6 +933,97 @@ class ChartUsageTest {
         clock.set(NOW + 20 * DAY);
         JsonObject list = as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
         assertEquals(1, ids(list).size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void anOpenRefusedWhileTheFileIsWrittenIsLostAtOnceSoACleanUpDeleteIsConfirmedAgain(TestDb db) throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempDirectory("pcu").resolve("opens-lost");
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord first = Charts.create(s, BOB, "Lost first", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord c = Charts.create(s, BOB, "Opened while the file is written", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        java.util.concurrent.CountDownLatch writing = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService saver = java.util.concurrent.Executors.newSingleThreadExecutor();
+        java.util.concurrent.ExecutorService request = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            ChartViews views = new ChartViews(r -> {
+                throw new java.util.concurrent.RejectedExecutionException("full");
+            }, saver, KEY, file, (f, text) -> {
+                writing.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            long listedAt = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))
+                .get("listedAt").getAsLong();
+            // A first open refused: its loss is being written to the file, and the write is held.
+            views.opened(s, "s1", ALICE, first.id(), listedAt - 10_000);
+            assertTrue(writing.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            // Another refused meanwhile: remembered at once, never waiting for that write.
+            request.submit(() -> views.opened(s, "s2", ALICE, c.id(), listedAt + 1)).get(2, java.util.concurrent.TimeUnit.SECONDS);
+            ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+                () -> as(s, ADMIN, views).handle("charts.delete", deleteOf(c, listedAt)));
+            assertEquals(ChartException.Code.UNCONFIRMED, e.code());
+            assertEquals(ReadStatus.OK, s.open(BOB, c.id()).status());
+        } finally {
+            release.countDown();
+            saver.shutdownNow();
+            request.shutdownNow();
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartTableThatHangsLosesOnlyItsOwnOpensAndTheOthersAreCounted(TestDb db) throws Exception {
+        java.util.concurrent.CountDownLatch never = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean hold = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartStore store = Charts.store("pcu_", () -> {
+            if (hold.get()) {
+                try {
+                    never.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new java.sql.SQLException("interrupted");
+                }
+            }
+            return db.open();
+        }, db);
+        store.clock(clock::get);
+        ChartService hung = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "hung" + ids.incrementAndGet());
+        ChartRecord h = Charts.create(hung, ALICE, "On a database that hangs", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(hung);
+        // Another configuration's chart table, another prefix in the same database.
+        ChartService fine = service(db, "pcu2_");
+        ChartRecord f = Charts.create(fine, ALICE, "On one that answers", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(fine);
+        hold.set(true);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(ChartViews.THREADS);
+        try {
+            ChartViews views = new ChartViews(pool, Runnable::run, KEY, null);
+            // The hung table's own queue fills, and only it: past it its opens are lost.
+            for (int i = 0; i <= ChartViews.MAX_WAITING_PER_TABLE + 5; i++) {
+                views.opened(hung, "h" + i, ChartUser.ANONYMOUS, h.id(), NOW + i);
+            }
+            assertTrue(views.lostSince(hung.opens(), NOW) > 0, "the hung table's opens past its queue are lost");
+            // The other table's opens are still counted.
+            views.opened(fine, "s1", BOB, f.id(), NOW);
+            long until = System.currentTimeMillis() + 5_000;
+            while (opensRows(db, "pcu2_") == 0 && System.currentTimeMillis() < until) {
+                Thread.sleep(20);
+            }
+            assertEquals(1, opensRows(db, "pcu2_"), "counted beside the hung table");
+            assertEquals(0, views.lostSince(fine.opens(), 0));
+        } finally {
+            never.countDown();
+            pool.shutdownNow();
+        }
     }
 
     @ParameterizedTest

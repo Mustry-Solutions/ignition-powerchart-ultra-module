@@ -671,7 +671,8 @@ public final class SavedChartRequests {
      * {@link ChartService#MAX_DELETED} after {@code after} ({@code {deletedAt, id}} of the last row shown;
      * none: from the last deleted), {@code more} when more come after. Each with its id, title, owner,
      * tags, revision, when it was deleted, whether the user deleted it ({@code deletedByYou}; the login
-     * name of who did, {@code deletedBy}, to an admin only: anyone else is told an admin did) and whether the
+     * name of who did, {@code deletedBy}, to an admin only: anyone else is told an admin did; {@code
+     * deleterUnknown} for a row deleted before that was kept) and whether the
      * user may restore it ({@code canRestore}); with {@code restoreDays}. Put together under the grant when
      * it is sent.
      */
@@ -705,6 +706,10 @@ public final class SavedChartRequests {
             o.addProperty("deletedAt", r.deletedAt());
             // (By identity provider and username both; to anyone but an admin, a delete not theirs is an admin's.)
             o.addProperty("deletedByYou", d.deletedBy(n.user()));
+            // (A row deleted before who deleted it was kept: nobody can be told it was them.)
+            if (d.deletedByKey() == null) {
+                o.addProperty("deleterUnknown", true);
+            }
             if (admin) {
                 o.addProperty("deletedBy", r.updatedBy());
             }

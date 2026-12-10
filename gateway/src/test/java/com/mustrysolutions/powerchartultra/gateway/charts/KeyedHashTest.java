@@ -78,4 +78,43 @@ class KeyedHashTest {
         KeyedHash k = new KeyedHash(new byte[16]);
         assertNotEquals(k.of("ab", "c"), k.of("a", "bc"));
     }
+
+    @Test
+    void whereTheFileSystemHasAccessListsOnlyTheOwnerIsListed() {
+        java.nio.file.attribute.UserPrincipal owner = () -> "gateway";
+        java.util.List<java.util.List<java.nio.file.attribute.AclEntry>> set = new java.util.ArrayList<>();
+        java.nio.file.attribute.AclFileAttributeView acl = new java.nio.file.attribute.AclFileAttributeView() {
+            @Override
+            public String name() {
+                return "acl";
+            }
+
+            @Override
+            public java.nio.file.attribute.UserPrincipal getOwner() {
+                return owner;
+            }
+
+            @Override
+            public void setOwner(java.nio.file.attribute.UserPrincipal o) {
+            }
+
+            @Override
+            public java.util.List<java.nio.file.attribute.AclEntry> getAcl() {
+                return java.util.List.of();
+            }
+
+            @Override
+            public void setAcl(java.util.List<java.nio.file.attribute.AclEntry> entries) {
+                set.add(entries);
+            }
+        };
+        assertTrue(KeyedHash.ownerOnly(acl));
+        assertEquals(1, set.size());
+        java.nio.file.attribute.AclEntry only = set.get(0).get(0);
+        assertEquals(1, set.get(0).size(), "the owner alone: nothing inherited from the folder");
+        assertEquals(owner, only.principal());
+        assertEquals(java.nio.file.attribute.AclEntryType.ALLOW, only.type());
+        assertTrue(only.flags().isEmpty(), "passed on to nothing");
+        assertEquals(java.util.EnumSet.allOf(java.nio.file.attribute.AclEntryPermission.class), only.permissions());
+    }
 }

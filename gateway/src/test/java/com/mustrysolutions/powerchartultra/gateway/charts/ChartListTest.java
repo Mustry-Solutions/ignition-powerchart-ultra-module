@@ -482,7 +482,7 @@ class ChartListTest {
         assertEquals(12, batches.size(), batches.toString());
         assertEquals(3, batches.stream().filter(q -> q.contains("COUNT(*)")).count());
         assertEquals(3, batches.stream().filter(q -> q.contains("COUNT(DISTINCT")).count());
-        assertEquals(3, batches.stream().filter(q -> q.contains("MAX(last_at)")).count());
+        assertEquals(3, batches.stream().filter(q -> q.contains("MAX(v.last_at)")).count());
         // (Asked before each statement but the first: six pages, those saved meanwhile (none), then
         // three batches of counts, when counting started (its marker looked up, the earliest open, the marker
         // written), three batches of opens (two statements each) and three of rows.)

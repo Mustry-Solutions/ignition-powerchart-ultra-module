@@ -119,6 +119,36 @@ public final class StoreSchema {
         return named(prefix, "chart_view");
     }
 
+    /** Name of the index of the opens table by chart and day, for a (validated) prefix. */
+    public static String viewIndex(String prefix) {
+        return named(prefix, "view_day");
+    }
+
+    /** Name of the index of the opens table by day, which the daily prune finds its rows by. */
+    public static String dayIndex(String prefix) {
+        return named(prefix, "view_days");
+    }
+
+    /**
+     * Name of the index of the chart table by when a chart was deleted, which the recently deleted list
+     * reads by ({@link ChartStore#deleted}).
+     */
+    public static String deletedIndex(String prefix) {
+        return named(prefix, "chart_del");
+    }
+
+    /**
+     * The longest a table or index name may be: an Oracle before 12.2 refuses longer ones in bytes, and
+     * every name here, with the longest prefix ({@link TablePrefix#MAX_LENGTH}), fits.
+     */
+    public static final int MAX_NAME_BYTES = 30;
+
+    /** Every table and index name of a (validated) prefix. */
+    public static java.util.List<String> names(String prefix) {
+        return java.util.List.of(ownerTable(prefix), chartTable(prefix), favouriteTable(prefix), viewTable(prefix),
+            viewIndex(prefix), dayIndex(prefix), deletedIndex(prefix));
+    }
+
     private static String named(String prefix, String table) {
         return (TablePrefix.require(prefix) + table).toLowerCase(Locale.ROOT);
     }
