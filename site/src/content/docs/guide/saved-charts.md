@@ -65,26 +65,33 @@ The configuration's admin role sees everyone's charts in the list, private ones 
 5,000; the list says when there are more), and deletes any of them with the bin at the end of its
 row (on a touch screen from the row's ⋯ menu), after a confirmation that names the chart; the chart
 on screen is deleted as ⋯ > **Delete** does, and what is on screen stays as an unsaved chart.
-**Not opened in 90 days** asks the gateway for the charts made more than 90 days ago that nobody
-opened or saved since, the least recently opened first, then the oldest, as one list with each
-chart's owner, when it was last opened and when it was last saved. It is offered once opens have
-been counted for 30 days; before that it says from when. From 30 to 90 days it says **Not opened
-since** the day counting started instead. If the gateway could not count some opens since then
+**Not opened in 90 days** asks the gateway for the charts nobody opened or saved since a cut-off
+day and made before it, the least recently opened first, then the oldest, as one list with each
+chart's owner, when it was last opened and when it was last saved. The cut-off is 90 days ago, or
+the day counting started when that is later: the list is offered once opens have been counted for
+30 days (before that it says from when), and from 30 to 90 days it says **Not opened since** that
+day and lists the charts made before it. If the gateway could not count some opens since then
 (also before a restart), a warning says since when, and a delete from the list asks to be
 confirmed once more. Opening a chart, your own opens too, takes it off the list when the list is
 read again. A delete from the list is checked as far as the gateway can tell, with **Recently
 deleted** as the way back: when someone else opened the chart after the list was read, it is not
 deleted ("This chart was opened since the list was read") and the list is read again; your own opens
-to look at it first do not count. **Clear filters** leaves the list. Owners delete their own
-charts from the list the same way.
+to look at it first do not count. **Recently deleted** stays under the list. **Clear filters**
+leaves the list. Owners delete their own charts from the list the same way.
 
 ## Restore a deleted chart
 
+The toast that says a chart was deleted has **Undo**: it restores the chart at once (and opens it
+again when it was the one on screen).
+
 **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30 days
-(your own; the admin role sees everyone's), with when and by whom each was deleted. **Restore**
-brings a chart back as it was saved, with its tags and sharing, under its old link. Owners restore
-while they may save charts; the admin role restores any. After 30 days a deleted chart is no longer
-offered.
+(your own; the admin role sees everyone's), the last deleted first; its heading says how many while
+it is closed. It shows 500 at a time, and **Show more** reads the next 500. Each row says when the
+chart was deleted and by whom: "you" for your own delete, the user name to the admin role, and "an
+admin" to anyone else. **Restore** brings a chart back as it was saved, with its tags, sharing and
+stars, under its old link, if it was not deleted again or changed since the list was read. A restore
+counts as a save, so the chart stays off the clean-up list for 90 days. Owners restore while they
+may save charts; the admin role restores any. After 30 days a deleted chart is no longer offered.
 
 Click a chart to open it. The address bar then holds its link (such as `/trends/<chart id>`).
 
@@ -116,9 +123,9 @@ chart's title. Starring changes nothing of the chart, so it needs no save role; 
 cannot star.
 
 - A shared chart shows how many people starred it. Only a count, never who.
-- A star stays when its chart is deleted or no longer shared with you. It then says why
-  ("Removed chart", "No access") without the chart's title. **Clear removed** takes off the stars of
-  deleted charts at once.
+- A star stays when its chart is deleted (yours too, when you delete it) or no longer shared with you.
+  It then says why ("Removed chart", "No access") without the chart's title. **Clear removed** takes
+  off the stars of deleted charts at once; a chart restored comes back with its stars.
 - At most 500 favourites per user and configuration.
 
 The full rules are in the [saved charts reference](/reference/saved-charts/).

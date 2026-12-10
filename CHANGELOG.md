@@ -42,11 +42,18 @@ All notable changes to PowerChart Ultra. The format follows
   someone else opened the chart since (the admin's own opens do not count), or as `unconfirmed`
   when opens since were lost and it was not confirmed; the list is then read again.
 - **Recently deleted.** The Charts tab lists the charts deleted in the last 30 days (a user's own,
-  every one for the admin role) with **Restore**, which brings a chart back whole as a new
-  revision (`charts.deleted`, `charts.restore`); a delete keeps the chart's row for it.
+  every one for the admin role), also under the clean-up list, its count on its heading, 500 at a
+  time with **Show more** (`charts.deleted {after}`, `more`). Each row says who deleted it ("you",
+  the user name to an admin, else "an admin") and has **Restore**, which brings back the deletion it
+  shows whole, stars included, as a new revision saved by the one who restored it
+  (`charts.restore {id, deletedAt, revision}`, refused as a conflict when the chart was deleted again
+  or changed since). A delete keeps the chart's row and every star, and its toast has **Undo**
+  (`charts.delete` answers with the `revision` and `deletedAt` of the deletion).
 
 ### Changed
 
+- Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
+  back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a
   chart's summary sends `tags` instead of `folder`. A chart saved before tags shows its folder as
   its one tag until it is saved with tags; a request from an older browser that still sends

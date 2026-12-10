@@ -480,12 +480,18 @@ database, so the codes in the table cannot be matched to names without the gatew
 (lose it and the people are counted afresh; the opens stay). Rows older than 400 days are
 removed at most once a day per table, after an open was counted: a table nobody opens charts of
 keeps its older rows until the next open. One row without a chart records when the table started
-counting, written by the first open counted or the first read that needs it, so a chart is not
-called unused for days nobody counted. Opens that could not be counted are remembered too: in two
-more rows without a chart, written by the next open counted, and in
-`data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written
-and at shutdown (which first gives the opens waiting to be counted 2 s), so the clean-up list says
-so after a restart; what the gateway remembers of them is forgotten 91 days after the last one. The
+counting, written by the first open counted or the first read that needs it, and never later than
+an open counted (an open from before a read wrote it moves it back), so a chart is not called unused
+for days nobody counted. Opens that could not be counted are remembered too: in two more rows without
+a chart, written by the next open counted, and in
+`data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written,
+when the counting queue is full (at once, then at most once a second) and at shutdown (which first
+gives the opens waiting to be counted 2 s), so the clean-up list says so after a restart; what the
+gateway remembers of them is forgotten 91 days after the last one. The viewer key and that file are
+the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
+counted as another viewer, and it knows only the opens it lost itself and those the table's rows
+hold. Each list reads its open counts on two threads of the module's own, at most one read of a
+chart table at a time, so a slow chart database leaves another configuration's counts alone. The
 table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
 `<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
 with plain SQL in the same setup as the table, while it is new and empty. A table that exists
@@ -622,13 +628,19 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
   on screen stays as an unsaved chart. The dialog closes once another chart or configuration is on
   screen, or once the view turns read-only. Where a finger cannot hover, Delete is in the row's ⋯
-  menu instead of a bin.
-- **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30
-  days (a user's own; every one for the admin role), each with when and by whom it was deleted and
-  **Restore**, which brings it back whole (its state, tags and sharing; a new revision, so a dialog
-  still open on the old one is refused). The owner restores while they may save charts; the admin
-  role restores any. A chart deleted longer ago is no longer offered. Deleting keeps the chart's
-  row, so nothing is lost before then.
+  menu instead of a bin. The toast that says a chart was deleted has **Undo**, which restores that
+  deletion (and opens the chart again when it was the one on screen).
+- **Recently deleted**, at the bottom of the Charts tab (also under the admins' clean-up list),
+  lists the charts deleted in the last 30 days (a user's own; every one for the admin role), the
+  last deleted first; its heading says how many there are while it is closed. It reads 500 at a
+  time, with **Show more** for the next 500. Each row says when it was deleted and by whom: "you"
+  for your own delete, the user name to the admin role, "an admin" to anyone else. **Restore**
+  brings back the deletion the row shows (a chart deleted again or changed since is not restored)
+  whole: its state, tags, sharing and stars, a new revision (so a dialog still open on the old one is
+  refused). A restore counts as a save: the chart is saved then by the one who restored it, which
+  keeps it off the clean-up list for 90 days. The owner restores while they may save charts; the
+  admin role restores any. A chart deleted longer ago is no longer offered. Deleting keeps the
+  chart's row, so nothing is lost before then.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
   holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not
   opened in 90 days** filter reads from the gateway the charts made more than 90 days ago that
@@ -638,7 +650,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   started) and when it was last saved; it is read again with the list, and after each delete.
   It is offered once opens have been counted for 30 days: before that it is unavailable and says
   from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
-  made before then. It is unavailable, with why, when the opens cannot be read. When the gateway
+  made before then. It is unavailable, with why, when the opens cannot be read (a list already
+  shown stays until counting is too young or the role is gone). When the gateway
   lost opens since that day (see above; also before a restart), a warning above the list says since
   when, and a delete from it asks to be confirmed once more: a chart listed may have been opened.
   Opening a chart, also as the admin, takes it off the list when the list is read again. The checks
@@ -669,8 +682,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   stars of deleted charts off at once; a star without access stays, as its chart
   may be shared with you again. Deleting a chart keeps its row as
   a tombstone, so its stars can say "removed" rather than vanish without a word;
-  a chart shared again is back in your favourites as it was. The one who deletes
-  a chart knows it is gone: their own star goes with it.
+  a chart shared again is back in your favourites as it was. A delete takes no
+  star off, the deleting user's neither, so a restored chart is back in everyone's
+  favourites with its stars.
 - A star shows what was asked at once, faint and pulsing until the gateway has stored it. One the
   gateway refuses goes back as it was and says **Not saved** beside it (why in its tooltip and a
   message). Perspective sends a click a few milliseconds later, so a reload right after it could
