@@ -83,6 +83,11 @@ final class ChartOpens {
      * name may be set to another database, whose start is its own.
      */
     private volatile String countingDb;
+    /**
+     * The database this table was last reached on ({@link #databaseOf}), learned by the store's check of its
+     * tables and by every count; null until then. {@link ChartViews} counts one open of a database at a time.
+     */
+    private volatile String database;
     /** When the markers were last read (the clock's ms), so that a list reads them again after a while. */
     private volatile long markersReadAt;
     /** What the markers of the opens lost hold, as last read or written (null: none). */
@@ -112,6 +117,21 @@ final class ChartOpens {
         return usageTable;
     }
 
+    /**
+     * What {@link ChartViews} counts this table's opens under, one at a time: its database
+     * ({@link #databaseOf}) once a connection to it was taken, so the tables of one database share it;
+     * before that (never once the store was used) this table's own {@link #usageTable}.
+     */
+    String countingLane() {
+        String db = database;
+        return db != null ? "db\u0000" + db : "table\u0000" + usageTable;
+    }
+
+    /** The database {@code c} is on noted as this table's ({@link #countingLane}). */
+    void reachedOn(Connection c) {
+        database = databaseOf(c);
+    }
+
     // ----- counting (the counting thread) -----
 
     /**
@@ -132,6 +152,7 @@ final class ChartOpens {
         boolean counted = false;
         try {
             String db = databaseOf(c);
+            database = db;
             if (countingSince == 0 || !db.equals(countingDb)) {
                 keepEarliest(countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at), db);
             } else if (countingSince > at) {
@@ -151,6 +172,8 @@ final class ChartOpens {
                 } catch (SQLException s) {
                     e.addSuppressed(s);
                 }
+                // (The table may be gone, dropped or wiped: checked again by a count a minute later.)
+                views.checkAgain();
                 throw e;
             }
             log.debugf("An open was counted in %s, but what followed failed: %s", viewTable, e.toString());
@@ -173,6 +196,13 @@ final class ChartOpens {
             countingSince = since;
             countingDb = db;
         }
+        markersReadAt = clock.getAsLong();
+    }
+
+    /** The counting start as just read from database {@code db}, taken as it is. */
+    private synchronized void replace(long since, String db) {
+        countingSince = since;
+        countingDb = db;
         markersReadAt = clock.getAsLong();
     }
 
@@ -445,6 +475,7 @@ final class ChartOpens {
      * to that later try.
      */
     void made(Connection c, boolean upper) {
+        forget();
         try {
             ensureIndexes(c, upper);
             indexed = true;
@@ -491,6 +522,19 @@ final class ChartOpens {
         }
     }
 
+    /**
+     * What was read of a table that is made again (dropped, then made by a check of the tables): its counting
+     * start and markers are read again, so a count writes its marker anew, and its indexes are its new ones.
+     */
+    private synchronized void forget() {
+        countingSince = 0;
+        countingDb = null;
+        markersReadAt = 0;
+        marked = null;
+        indexed = false;
+        indexTried = false;
+    }
+
     /** An index that could not be made, logged once by its name (either, when the failure names none). */
     private void indexProblem(Throwable e) {
         if (!indexProblemLogged) {
@@ -511,7 +555,8 @@ final class ChartOpens {
      * When this table started counting opens (epoch ms): before it, nothing says whether a chart was
      * opened. Kept for {@link #MARKERS_MAX_AGE_MS} once read (so a marker changed on the database, or the
      * opens another gateway lost, are taken within a minute) unless {@code fresh} (the clean-up's gate:
-     * read from the database as it is now, never kept from another the connection was set to before);
+     * read from the database as it is now and taken as it is, never an earlier start kept from before, so a
+     * table wiped or made again counts its days again);
      * else read on a connection of its own, {@code budget} run before the
      * connection is taken and {@code step} before each statement (either throws to stop the read), each
      * statement given up after {@code timeoutS}; a table without a marker gets it now, at its earliest
@@ -531,7 +576,14 @@ final class ChartOpens {
         budget.run();
         try (Connection c = views.open(false)) {
             String db = databaseOf(c);
+            database = db;
             long read = countingSince(c, timeoutS, step, Long.MAX_VALUE);
+            if (fresh) {
+                // (The clean-up's gate: the marker as the database holds it now, so a table wiped or made
+                // again starts its days of counting again, whatever was read before.)
+                replace(read, db);
+                return read;
+            }
             keepEarliest(read, db);
             // (The start of this database: the earlier one kept only when it is of this database too.)
             synchronized (this) {
@@ -674,8 +726,9 @@ final class ChartOpens {
                 step.run();
                 // (One subquery per chart of the batch, found by its key in the chart table: its newest day by
                 // the index by chart and day, then that day's rows only.)
+                // (Each subquery names only the query right around it, as Oracle before 12c asks.)
                 String latest = "SELECT c.chart_id, (SELECT MAX(v.last_at) FROM " + viewTable + " v WHERE v.chart_id = c.chart_id AND "
-                    + newestDay("c.chart_id") + ") AS last_open FROM " + table + " c WHERE " + ChartStore.in("c.chart_id", part.size());
+                    + newestDay("v.chart_id") + ") AS last_open FROM " + table + " c WHERE " + ChartStore.in("c.chart_id", part.size());
                 try (PreparedStatement ps = ChartStore.prepare(c, latest, timeoutS.getAsInt())) {
                     bind(ps, part);
                     try (ResultSet rs = ps.executeQuery()) {
@@ -700,7 +753,8 @@ final class ChartOpens {
     /**
      * The rows of a chart's newest day of opens: an open's {@code last_at} falls on its row's day, so the
      * latest open is among them. Found by the index by chart and day ({@link StoreSchema#viewIndex}), so when a chart
-     * was last opened reads one day's rows, never all its days.
+     * was last opened reads one day's rows, never all its days. {@code chartColumn} is a column of the query
+     * right around it, never one further out: Oracle before 12c sees no further than that.
      */
     private String newestDay(String chartColumn) {
         return "view_day = (SELECT MAX(w.view_day) FROM " + viewTable + " w WHERE w.chart_id = " + chartColumn + ")";

@@ -21,15 +21,18 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 /**
  * Counts the opens of saved charts over the gateway ({@link ChartUsage}): once a chart's answer was
  * sent, at the time it was sent, best effort, on the hook's counting threads ({@link #THREADS}), so an open
- * never waits for it nor fails by it. Each chart table has a queue of its own ({@link #MAX_WAITING_PER_TABLE},
- * {@link #MAX_WAITING} over the gateway) and one count at a time, the tables taking turns, so a chart
- * database that is slow or hangs loses only its own table's opens. A count that cannot be made (its
+ * never waits for it nor fails by it. Each database has a queue of its own ({@link ChartOpens#countingLane}:
+ * the database a chart table was reached on, its connection's URL, catalog and schema;
+ * {@link #MAX_WAITING_PER_DATABASE}, {@link #MAX_WAITING} over the gateway) and one count at a time, the
+ * databases taking turns, so a chart database that is slow or hangs holds one counting thread at most and
+ * loses only the opens of its own tables. A count that cannot be made (its
  * queue full, the write failed) is logged at debug, remembered as lost for its chart table
  * ({@link OpenLedger#lost}), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
  * request's, at once and then once a second at most) and takes no minute: the next open of that chart by
  * that person is counted; an {@link Error} while counting too. Once
- * per person, chart and minute ({@link #SAME_OPEN_MS}; an anonymous session: per session): a page
- * loaded again, or a chart opened twice in a row, is one open. A person is kept as a keyed code
+ * per person, chart and minute of a UTC day ({@link #SAME_OPEN_MS}; an anonymous session: per session): a
+ * page loaded again, or a chart opened twice in a row, is one open; the first open of a new day always
+ * counts. A person is kept as a keyed code
  * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
  * opens past {@link ChartUsage#KEEP_DAYS} days from each chart table once a day ({@link #pruneDue}),
  * by the table, so a configuration made again over the same table does not prune it again. Pruning
@@ -38,7 +41,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * file of the gateway's own ({@link OpenLedger#save}) when a count fails or is refused and at shutdown,
  * which first
  * gives the counts waiting {@link #DRAIN_MS} to be made and takes those it could not make, the one in
- * hand too, as lost. Its {@link OpenLedger} also tells a clean-up the counts still waiting
+ * hand too, as lost, then waits {@link #SAVE_WAIT_MS} at most for the file. Its {@link OpenLedger} also tells a clean-up the counts still waiting
  * ({@link #listedAt}, {@link #openedSince}), and it hands the lists the hook's threads for open counts
  * ({@link #usage}). The viewer key and the opens lost are this gateway's own: a redundant pair's backup
  * counts a person as another viewer after a failover, and knows only the opens it lost itself and those
@@ -54,9 +57,9 @@ public final class ChartViews {
     static final int MAX_REMEMBERED = 20_000;
     /** Most counts waiting over the gateway; past it an open is not counted. */
     public static final int MAX_WAITING = 1_000;
-    /** Most counts of one chart table waiting; past it an open of that table is not counted, the others are. */
-    public static final int MAX_WAITING_PER_TABLE = 250;
-    /** The hook's counting threads: one count of a chart table at a time, so as many tables at once. */
+    /** Most counts of one database waiting; past it an open of its tables is not counted, the others are. */
+    public static final int MAX_WAITING_PER_DATABASE = 250;
+    /** The hook's counting threads: one count of a database at a time, so as many databases at once. */
     public static final int THREADS = 4;
     /** Most chart tables whose last prune is remembered; past it all are forgotten (each prunes once more). */
     static final int MAX_TABLES = 1_000;
@@ -64,6 +67,8 @@ public final class ChartViews {
     public static final String ANONYMOUS = "anonymous";
     /** How long the counts still waiting at shutdown are given to be made; the rest are lost. */
     static final long DRAIN_MS = 2_000;
+    /** How long shutdown waits for the file of the opens lost to be written (one stuck is left, logged). */
+    static final long SAVE_WAIT_MS = 2_000;
 
     private final Executor executor;
     /** Where the file of the opens lost is written ({@link #saveSoon}): never a request's thread. */
@@ -82,17 +87,17 @@ public final class ChartViews {
     private final OpenLedger ledger;
     /** The counts the counting threads are making now. */
     private final Set<Count> running = ConcurrentHashMap.newKeySet();
-    /** The counts waiting, by chart table ({@link ChartOpens#usageTable}); a table is here while it has a turn. */
+    /** The counts waiting, by database ({@link ChartOpens#countingLane}); a database is here while it has a turn. */
     private final Map<String, ArrayDeque<Count>> lanes = new HashMap<>();
     /** How many counts the lanes hold. */
     private int waitingCount;
-    /** Set by {@link #shutdown}: a table's turn then makes all its counts it can in the time given. */
+    /** Set by {@link #shutdown}: a database's turn then makes all its counts it can in the time given. */
     private volatile boolean draining;
 
     /**
-     * Counting on {@code counting}, the hook's one thread with a queue of {@link #MAX_WAITING} (drained by
-     * {@link #shutdown}, then shut down by the hook), the opens lost written to {@code lostFile} on
-     * {@code saver} (the hook's one thread for it; those the file kept taken back now), the lists' open
+     * Counting on {@code counting}, the hook's {@link #THREADS} threads with a queue of {@link #MAX_WAITING}
+     * (drained by {@link #shutdown}, then shut down by the hook), the opens lost written to {@code lostFile}
+     * on {@code saver} (the hook's one thread for it; those the file kept taken back now), the lists' open
      * counts read on {@code usage}, viewers kept as codes under {@code viewers}.
      */
     public ChartViews(ExecutorService counting, Executor saver, UsageThreads usage, KeyedHash viewers,
@@ -146,22 +151,24 @@ public final class ChartViews {
         }
         String viewer = viewerOf(user);
         String once = ANONYMOUS.equals(viewer) ? "s\u0000" + session : "u\u0000" + viewer;
-        String key = once + "\u0000" + chartId;
+        // (Within its UTC day: the first open of a new day is counted, however soon after the last.)
+        String key = once + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at);
         if (!firstInMinute(key, at)) {
             return;
         }
         Count count = new Count(charts.opens(), chartId, viewer, key, at);
         String table = count.table();
+        String database = count.lane;
         ledger.queued(table, chartId, viewer, at);
         boolean refused;
         boolean start = false;
         synchronized (lanes) {
-            ArrayDeque<Count> lane = lanes.get(table);
-            refused = waitingCount >= MAX_WAITING || lane != null && lane.size() >= MAX_WAITING_PER_TABLE;
+            ArrayDeque<Count> lane = lanes.get(database);
+            refused = waitingCount >= MAX_WAITING || lane != null && lane.size() >= MAX_WAITING_PER_DATABASE;
             if (!refused) {
                 if (lane == null) {
                     lane = new ArrayDeque<>();
-                    lanes.put(table, lane);
+                    lanes.put(database, lane);
                     start = true;
                 }
                 lane.add(count);
@@ -169,39 +176,40 @@ public final class ChartViews {
             }
         }
         if (refused) {
-            // (Its table's queue, or the gateway's, is full: this open goes uncounted.)
+            // (Its database's queue, or the gateway's, is full: this open goes uncounted.)
             log.debugf("An open of chart %s was not counted: too many opens wait to be counted", chartId);
             count.drop();
             // (Kept in the file on the saver's thread: never written here, on the request's.)
             saveSoon();
         } else if (start) {
-            turn(table);
+            turn(database);
         }
     }
 
-    /** {@code table}'s turn on the counting threads; refused (shut down), its counts waiting are lost. */
-    private void turn(String table) {
+    /** {@code database}'s turn on the counting threads; refused (shut down), its counts waiting are lost. */
+    private void turn(String database) {
         try {
-            executor.execute(() -> countFor(table));
+            executor.execute(() -> countFor(database));
         } catch (RejectedExecutionException e) {
-            dropLane(table);
+            dropLane(database);
             saveSoon();
         }
     }
 
     /**
-     * Makes the next count of {@code table}, then gives the next table its turn: {@code table} queues up
-     * again behind the others while it has counts waiting, and is let go once it has none. While the
-     * gateway shuts down, it makes all it has.
+     * Makes the next count of {@code database}, then gives the next database its turn: {@code database}
+     * queues up again behind the others while it has counts waiting, and is let go once it has none. So
+     * one database is counted on one thread at a time at most. While the gateway shuts down, it makes all
+     * it has.
      */
-    private void countFor(String table) {
+    private void countFor(String database) {
         while (true) {
             Count next;
             synchronized (lanes) {
-                ArrayDeque<Count> lane = lanes.get(table);
+                ArrayDeque<Count> lane = lanes.get(database);
                 next = lane == null ? null : lane.poll();
                 if (next == null) {
-                    lanes.remove(table);
+                    lanes.remove(database);
                     return;
                 }
                 waitingCount--;
@@ -210,13 +218,13 @@ public final class ChartViews {
             try {
                 next.run();
             } catch (Error e) {
-                // (Thrown on once the table's turn is settled, so its other counts are not left waiting.)
+                // (Thrown on once the database's turn is settled, so its other counts are not left waiting.)
                 error = e;
             }
             synchronized (lanes) {
-                ArrayDeque<Count> lane = lanes.get(table);
+                ArrayDeque<Count> lane = lanes.get(database);
                 if (lane == null || lane.isEmpty()) {
-                    lanes.remove(table);
+                    lanes.remove(database);
                     if (error != null) {
                         throw error;
                     }
@@ -224,7 +232,7 @@ public final class ChartViews {
                 }
             }
             if (!draining || error != null) {
-                turn(table);
+                turn(database);
                 if (error != null) {
                     throw error;
                 }
@@ -233,11 +241,11 @@ public final class ChartViews {
         }
     }
 
-    /** The counts of {@code table} still waiting, lost (none is made). */
-    private void dropLane(String table) {
+    /** The counts of {@code database} still waiting, lost (none is made). */
+    private void dropLane(String database) {
         ArrayDeque<Count> lane;
         synchronized (lanes) {
-            lane = lanes.remove(table);
+            lane = lanes.remove(database);
             if (lane != null) {
                 waitingCount -= lane.size();
             }
@@ -291,8 +299,11 @@ public final class ChartViews {
         private final String viewer;
         private final String key;
         private final long at;
+        /** The database it is counted in turn with ({@link ChartOpens#countingLane}), as known when it was asked. */
+        final String lane;
 
         Count(ChartOpens opens, String chartId, String viewer, String key, long at) {
+            this.lane = opens.countingLane();
             this.opens = opens;
             this.chartId = chartId;
             this.viewer = viewer;
@@ -435,7 +446,8 @@ public final class ChartViews {
      * Stops the threads: the counts still waiting are given {@link #DRAIN_MS} to be made, the rest are
      * dropped as lost, and one still in hand then is taken as lost too (made after all, it was counted as
      * well: a lost open only says opens may be missing); then the opens lost are kept in the file for the
-     * next start.
+     * next start, waited for {@link #SAVE_WAIT_MS} at most: a write that does not end then (a file system
+     * that hangs, or a save before it stuck) is left to itself, logged, and the gateway goes on stopping.
      */
     public void shutdown() {
         draining = true;
@@ -453,7 +465,25 @@ public final class ChartViews {
         for (Count c : running) {
             ledger.lost(c.table(), c.at, c.at);
         }
-        ledger.save();
+        saveWithin(SAVE_WAIT_MS);
+    }
+
+    /** The file written on a thread of its own, waited for {@code waitMs} at most; whether it was. */
+    boolean saveWithin(long waitMs) {
+        Thread t = new Thread(ledger::save, "powerchart-ultra-opens-lost");
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(waitMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (t.isAlive()) {
+            log.warnf("The opens lost were not kept for the next start: writing their file took more than %d ms.",
+                waitMs);
+            return false;
+        }
+        return true;
     }
 
     private void dropWaiting() {

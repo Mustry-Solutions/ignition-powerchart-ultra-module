@@ -128,8 +128,8 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         // settings, never in a chart database: data/config/local/<module id>/viewer-key.)
         // (The opens lost kept over a restart beside it: opens-lost.)
         java.nio.file.Path local = context.getSystemManager().getModuleConfigLocalDir(PowerChartUltraModule.MODULE_ID);
-        // (The opens counted on one thread of the hook's, the file of those lost written on another, the
-        // lists' open counts read on two more.)
+        // (The opens counted on ChartViews.THREADS threads of the hook's, one count of a database at a time,
+        // the file of those lost written on one more, the lists' open counts read on UsageThreads.THREADS.)
         counting = pool("powerchart-ultra-opens", ChartViews.THREADS, ChartViews.MAX_WAITING);
         saving = pool("powerchart-ultra-opens-lost", 1, 1);
         usage = pool("powerchart-ultra-usage", UsageThreads.THREADS, UsageThreads.QUEUE);

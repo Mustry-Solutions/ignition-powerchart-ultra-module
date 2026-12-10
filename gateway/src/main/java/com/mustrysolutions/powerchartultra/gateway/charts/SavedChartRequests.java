@@ -26,9 +26,10 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /**
  * The saved-chart requests of one chart ({@code charts.list}, {@code charts.open}, {@code charts.usage},
- * {@code charts.create}, {@code charts.update}, {@code charts.delete}, {@code charts.star}) for
- * the session's user, and the answers as the browser reads them: a chart's summary, the chart
- * with its state, its star and star count. What the user may do is decided by
+ * {@code charts.deleted}, {@code charts.create}, {@code charts.update}, {@code charts.delete},
+ * {@code charts.restore}, {@code charts.star}) for the session's user, and the answers as the browser
+ * reads them: a chart's summary, the chart with its state, its star and star count, a page of the
+ * charts deleted lately. What the user may do is decided by
  * {@link ChartService} and {@link ChartPermissions}; what a state may hold by
  * {@link ChartStateRules}.
  *
@@ -158,7 +159,10 @@ public final class SavedChartRequests {
         return writes(op) ? write(op, req).send(true).answer() : read(op, req).send(true);
     }
 
-    /** A read ({@code charts.list}, {@code charts.open}, {@code charts.usage}): its answer, to be sent through {@link Read#send}. */
+    /**
+     * A read ({@code charts.list}, {@code charts.open}, {@code charts.usage}, {@code charts.deleted}): its
+     * answer, to be sent through {@link Read#send}.
+     */
     public Read read(String op, JsonObject req) throws Exception {
         return switch (op) {
             case "charts.list" -> bool(req, "unused", false) ? unused() : list();

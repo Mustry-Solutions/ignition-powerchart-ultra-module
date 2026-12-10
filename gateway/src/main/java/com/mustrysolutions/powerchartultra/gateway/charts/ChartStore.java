@@ -107,7 +107,8 @@ public final class ChartStore {
     /**
      * As above, for the chart table {@code storage} names (its database connection and prefix, as one
      * text; null: by its table names alone), which the gateway's bookkeeping of its opens is kept under
-     * ({@link ChartOpens#usageTable}), so two tables of one name in two databases never share it.
+     * ({@link ChartOpens#usageTable}), so two tables of one name in two databases never share it and a
+     * configuration that takes the table over (another owner) keeps it.
      */
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
             String ownerKey, TableClaims.Owners otherExists, String storage) {
@@ -123,9 +124,10 @@ public final class ChartStore {
         this.favourites = new SideTable(favouriteTable, StoreSchema.FAVOURITE_COLUMNS, "Favourites", null);
         // (The opens table's index made with it, while it is new and empty: ChartOpens.made.)
         this.views = new SideTable(viewTable, StoreSchema.VIEW_COLUMNS, "Usage counts", this::viewsMade);
+        // (Kept under the chart table alone, its connection and prefix, never its owner: a configuration
+        // that takes the table over keeps what the gateway knows of its opens.)
         this.opens = new ChartOpens(tablePrefix, table, viewTable, views, () -> clock.getAsLong(),
-            (ownerKey != null ? ownerKey : owner == null ? "" : owner) + "|" + (storage == null ? "" : storage) + "|"
-                + viewTable);
+            (storage == null ? "" : storage) + "|" + viewTable);
     }
 
     private void viewsMade(Connection c, boolean upper) {
@@ -160,6 +162,7 @@ public final class ChartStore {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             boolean existed = TableClaims.exists(c, StoreSchema.cased(table, upper));
+            opens.reachedOn(c);
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
             deletedIndex(c, upper, existed);
             TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, otherExists::names, true);
@@ -234,6 +237,8 @@ public final class ChartStore {
         /** Why the table is not there (it could not be created), null when it is. */
         private volatile String problem;
         private volatile long checkedAt;
+        /** Whether a use found the table may be gone ({@link #checkAgain}): checked again as a failure is. */
+        private volatile boolean suspect;
         /** Run on the connection right after the table was made (it did not exist): new and empty. */
         private final Made made;
 
@@ -249,6 +254,7 @@ public final class ChartStore {
                 boolean existed = made == null || TableClaims.exists(c, StoreSchema.cased(name, upper));
                 installer.ensure(c, name, columns, upper);
                 problem = null;
+                suspect = false;
                 if (!existed) {
                     made.made(c, upper);
                 }
@@ -256,6 +262,18 @@ public final class ChartStore {
                 problem = Errors.logged(log, "the table " + name + " could not be created", e);
             }
             checkedAt = clock.getAsLong();
+        }
+
+        /**
+         * A statement on the table failed in a way that may mean it is gone (dropped, or a SQLite database
+         * made again): a use {@link #SIDE_TABLE_RETRY_MILLIS} later checks it again, as one that could not be
+         * created, and makes it again when it is missing. Meanwhile it is used as it is.
+         */
+        void checkAgain() {
+            if (!suspect) {
+                checkedAt = clock.getAsLong();
+                suspect = true;
+            }
         }
 
         private boolean retryDue() {
@@ -281,9 +299,11 @@ public final class ChartStore {
             if (!schemaReady) {
                 ensureReady();
             }
-            if (retry && problem != null && retryDue()) {
+            if (retry && (problem != null || suspect) && retryDue()) {
                 synchronized (ChartStore.this) {
-                    if (problem != null && retryDue()) {
+                    if ((problem != null || suspect) && retryDue()) {
+                        // (Tried again a minute later at the soonest, also when no connection comes.)
+                        checkedAt = clock.getAsLong();
                         try (Connection c = connections.open()) {
                             ensure(c, c.getMetaData().storesUpperCaseIdentifiers());
                         }
