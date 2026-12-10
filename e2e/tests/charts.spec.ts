@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { Page } from '@playwright/test';
 import { chartAction, expect, openChart, openTab, sessionAs, signIn, test, unique } from './helpers';
 
@@ -25,6 +26,35 @@ async function newChart(page: Page): Promise<void> {
 }
 
 const rowOf = (page: Page, id: string) => page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]`);
+
+/** A row's bin, shown as the pointer is on its row. */
+async function binOf(page: Page, id: string) {
+    await rowOf(page, id).hover();
+    return rowOf(page, id).getByTestId('pcu-chart-delete');
+}
+
+const DAY = 24 * 3600_000;
+
+/** SQL in the stack's own database (PCU_STACK names a second stack, from its .env.local). */
+function sql(statement: string): string {
+    return execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-db`, 'psql', '-U', 'powerchart', '-d', 'powerchart', '-tA',
+        '-c', statement], { encoding: 'utf8' }).trim();
+}
+
+/**
+ * The default configuration counting opens for 40 days (its marker moved back), so its clean-up works;
+ * the admin's list read again until the gateway reads the marker again (within a minute) and the chip
+ * is enabled.
+ */
+async function cleanUpAvailable(page: Page): Promise<void> {
+    sql(`UPDATE pcu_chart_view SET last_at = LEAST(last_at, ${Date.now() - 40 * DAY}) WHERE view_id = 'counting-since'`);
+    const unused = page.getByTestId('pcu-chart-unused');
+    await expect(async () => {
+        await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await expect(unused).toBeEnabled({ timeout: 2000 });
+    }).toPass({ timeout: 90_000 });
+    await expect(unused).toHaveText(/^Not opened since /);
+}
 
 /** The Charts tab read again until the chart is listed, filtered by this text. */
 async function listed(page: Page, filter: string, id: string): Promise<void> {
@@ -157,9 +187,11 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     const admin = await sessionAs(browser, 'admin');
     await listed(admin.page, title, id);
     await expect(rowOf(admin.page, id).getByTestId('pcu-chart-item')).toHaveAttribute('title', /Private/);
-    // The admins' clean-up filter, read on the gateway: a chart made just now is not unused.
+    // The admins' clean-up filter, read on the gateway once opens were counted 30 days (before, it says
+    // from when it is available): a chart made just now is not unused.
     const unused = admin.page.getByTestId('pcu-chart-unused');
-    await expect(unused).toHaveText(/^Not opened (in 90 days|since )/);
+    if (await unused.isDisabled()) await expect(unused).toHaveAttribute('title', /^Available from .+: opens are counted since /);
+    await cleanUpAvailable(admin.page);
     await unused.click();
     await expect(unused).toHaveAttribute('aria-pressed', 'true');
     await expect(admin.page.getByTestId('pcu-unused-loading')).toHaveCount(0, { timeout: 30_000 });
@@ -170,8 +202,12 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     await expect(admin.page.getByTestId('pcu-chart-group-by')).toBeDisabled();
     await expect(admin.page.getByTestId('pcu-chart-sort')).toBeDisabled();
     await expect(rowOf(admin.page, id)).toHaveCount(0);
-    await unused.click();
-    await rowOf(admin.page, id).getByTestId('pcu-chart-delete').click();
+    // Put away when the panel closes: opened again, it lists the charts as before.
+    await admin.page.getByTestId('pcu-panel-toggle').click();
+    await openTab(admin.page, 'charts');
+    await expect(unused).toHaveAttribute('aria-pressed', 'false');
+    await admin.page.getByLabel('Filter saved charts').fill(title);
+    await (await binOf(admin.page, id)).click();
     await expect(admin.page.getByTestId('pcu-confirm')).toContainText(title);
     await admin.page.getByTestId('pcu-dialog-ok').click();
     await expect(admin.page.getByTestId('pcu-toast')).toContainText('was deleted');
@@ -180,6 +216,72 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     await carol.page.reload();
     await expect(carol.page.getByTestId('pcu-notice')).toContainText(/deleted/i, { timeout: 30_000 });
     for (const s of [carol, bob, admin]) await s.context.close();
+});
+
+test('a chart opened after the clean-up list was read is not deleted from it, and the list is read again', async ({ browser }) => {
+    const title = unique('E2E opened since');
+    const carol = await sessionAs(browser, 'carol');
+    const id = await saveAs(carol.page, title, []);
+    // (Made and saved 50 days ago, never opened: unused once opens are counted 40 days.)
+    const long = Date.now() - 50 * DAY;
+    sql(`UPDATE pcu_chart SET created_at = ${long}, updated_at = ${long} WHERE chart_id = '${id}'`);
+    sql(`DELETE FROM pcu_chart_view WHERE chart_id = '${id}'`);
+    const admin = await sessionAs(browser, 'admin');
+    await listed(admin.page, title, id);
+    await cleanUpAvailable(admin.page);
+    await admin.page.getByTestId('pcu-chart-unused').click();
+    await expect(rowOf(admin.page, id)).toBeVisible({ timeout: 30_000 });
+    await expect(rowOf(admin.page, id).getByTestId('pcu-unused-facts')).toContainText('Never opened');
+    // Bob opens it while the admin's list stands.
+    const bob = await sessionAs(browser, 'bob', `/trends/${id}`);
+    await expect(bob.page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    await (await binOf(admin.page, id)).click();
+    await admin.page.getByTestId('pcu-dialog-ok').click();
+    await expect(admin.page.getByTestId('pcu-confirm').getByRole('alert')).toContainText('Opened since the list was read');
+    await admin.page.keyboard.press('Escape');
+    // Read again, the list no longer has it, and the chart is still there.
+    await expect(rowOf(admin.page, id)).toHaveCount(0, { timeout: 30_000 });
+    expect(sql(`SELECT COUNT(*) FROM pcu_chart WHERE chart_id = '${id}' AND (deleted_at = 0 OR deleted_at IS NULL)`)).toBe('1');
+    for (const s of [carol, bob, admin]) await s.context.close();
+});
+
+test('a read-only chart lists the charts without a bin or row menu', async ({ browser }) => {
+    const title = unique('E2E read-only list');
+    const alice = await sessionAs(browser, 'alice');
+    const id = await saveAs(alice.page, title, []);
+    await listed(alice.page, title, id);
+    await expect(rowOf(alice.page, id).getByTestId('pcu-chart-delete')).toHaveCount(1);
+    await openChart(alice.page, '/overview');
+    await listed(alice.page, title, id);
+    await expect(rowOf(alice.page, id).getByTestId('pcu-chart-delete')).toHaveCount(0);
+    await expect(rowOf(alice.page, id).getByTestId('pcu-chart-more')).toHaveCount(0);
+    await alice.context.close();
+});
+
+test('on a phone, a starred chart\'s row menu opens in the section it was asked from and gives the focus back there', async ({ browser }) => {
+    const title = unique('E2E phone starred');
+    const alice = await sessionAs(browser, 'alice');
+    const id = await saveAs(alice.page, title, []);
+    await alice.page.getByTestId('pcu-star').click();
+    await expect(alice.page.getByTestId('pcu-star')).toHaveAttribute('aria-pressed', 'true');
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, '/trends');
+    await signIn(page, 'alice');
+    await listed(page, title, id);
+    // (Listed twice: in Favourites and in the list.)
+    await expect(rowOf(page, id)).toHaveCount(2);
+    const starred = page.locator(`[data-testid=pcu-chart-row][data-id="${id}"][data-section=favourites]`);
+    const more = starred.getByTestId('pcu-chart-more');
+    await more.click();
+    await expect(page.locator('.pcu-chart__menu')).toHaveCount(1);
+    await expect(starred.locator('.pcu-chart__menu')).toContainText(title);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.pcu-chart__menu')).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await alice.page.getByTestId('pcu-star').click();
+    await context.close();
+    await alice.context.close();
 });
 
 test('a typed tag the rules refuse stops the save and says why', async ({ browser }) => {
