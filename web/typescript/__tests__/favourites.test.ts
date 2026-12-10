@@ -39,10 +39,10 @@ describe('favourites', () => {
             { id: 'y', status: 'noAccess', starredAt: 1 },
             { id: 'b', status: 'ok', starredAt: 1, chart: c('b', 'alpha', 2, true) }
         ];
-        expect(favouriteRows(favs, 'name').map((f) => f.id)).toEqual(['b', 'a', 'x', 'y']);
-        expect(favouriteRows(favs, 'stars').map((f) => f.id)).toEqual(['a', 'b', 'x', 'y']);
+        expect(favouriteRows(favs).map((f) => f.id)).toEqual(['b', 'a', 'x', 'y']);
+        expect(favouriteRows(favs, byStars).map((f) => f.id)).toEqual(['a', 'b', 'x', 'y']);
         // A filter matches by text, which only the open ones have.
-        expect(favouriteRows(favs, 'name', (x) => x.title === 'Zulu', true).map((f) => f.id)).toEqual(['a']);
+        expect(favouriteRows(favs, undefined, (x) => x.title === 'Zulu', true).map((f) => f.id)).toEqual(['a']);
     });
 
     test('a star given or taken off shows at once, with the count moved by one', () => {

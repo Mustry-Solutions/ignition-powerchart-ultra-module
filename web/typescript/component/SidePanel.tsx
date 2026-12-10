@@ -10,7 +10,11 @@ import { NOTE_COLOR, themedCss } from '../chart/ink';
 import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './pageCover';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
-import { ChartSort, clearable, Favourite, favouriteRows, byStars, goneWhen, SORT_LABEL, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
+import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
+import {
+    ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
+    Section, SORT_LABEL, SORTS, sortCharts, tagChips, unused, UNUSED_DAYS
+} from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
 import { textMeasurer } from './measure';
 import type { ChartSummary } from './SavedCharts';
@@ -51,6 +55,16 @@ export interface SidePanelProps {
     canStar?: boolean;
     /** Why favourites are unavailable now (their table could not be created), if they are. */
     favouritesProblem?: string | null;
+    /** Why how often charts were opened is not shown, if it is not. */
+    usageProblem?: string | null;
+    /** The configuration's tags, offered first. */
+    chartTags?: string[];
+    /** The user manages every chart (the configuration's admin role): the unused charts' quick filter. */
+    isAdmin?: boolean;
+    /** Delete a chart of the list (its owner or an admin), after a confirmation. */
+    onDeleteChart?(c: ChartSummary): void;
+    /** How often a chart of the list was opened, per week. */
+    onUsage?(c: ChartSummary): void;
     /** The gateway listed fewer charts than there are. */
     chartsTruncated?: boolean;
     /** Per chart, a star change on its way or refused. */
@@ -116,7 +130,12 @@ interface State {
     /** Counts the changes of the tag tree and search (TagTreeLoader), so the panel draws them. */
     tagTree: number;
     chartFilter: string;
-    chartSort: ChartSort;
+    chartGroup: ChartGroup;
+    chartSort: ListSort;
+    /** The tags picked in the filter: a chart must carry them all. */
+    pickedTags: string[];
+    /** The admins' quick filter: charts not opened in 90 days. */
+    unusedOnly: boolean;
     /** The panel's inner width as last drawn: a long chart title is cut to two lines of it. */
     listW: number;
     /** The "+ Add…" menu under the pens is open. */
@@ -131,11 +150,24 @@ const VIS_ICON: Record<string, React.ReactElement> = {
 };
 
 /**
- * Side panel: tag browser with search (TagTree), the chart's pens, and saved charts with folders.
+ * Side panel: tag browser with search (TagTree), the chart's pens, and saved charts with tags.
  * It keeps the tag tree and search while it is open, whichever tab shows.
  */
 export class SidePanel extends React.Component<SidePanelProps, State> {
-    state: State = { tagTree: 0, chartFilter: '', chartSort: 'name', listW: 0, addOpen: false };
+    state: State = { tagTree: 0, chartFilter: '', pickedTags: [], unusedOnly: false,
+        listW: 0, addOpen: false, ...SidePanel.keptPrefs() };
+
+    /** How this browser last grouped and sorted the list. */
+    private static keptPrefs(): { chartGroup: ChartGroup; chartSort: ListSort } {
+        let raw: string | null = null;
+        try {
+            raw = window.localStorage.getItem(LIST_PREFS_KEY);
+        } catch {
+            // (No storage: the defaults.)
+        }
+        const prefs = readPrefs(raw);
+        return { chartGroup: prefs.group, chartSort: prefs.sort };
+    }
     private tags = new TagTreeLoader({
         browse: (path) => this.props.browse(path),
         search: (query) => this.props.search(query),
@@ -475,24 +507,30 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         );
     }
 
+    /** The list's choices as this browser keeps them (local storage; none where there is none). */
+    private keepPrefs(prefs: ListPrefs) {
+        try {
+            window.localStorage.setItem(LIST_PREFS_KEY, JSON.stringify(prefs));
+        } catch {
+            // (No storage: the choice holds while the panel is open.)
+        }
+    }
+
     private renderCharts() {
         const p = this.props;
-        const f = this.state.chartFilter.toLowerCase();
-        const sort = this.state.chartSort;
-        const matches = (c: ChartSummary) => !f || `${c.title} ${c.folder} ${c.owner}`.toLowerCase().includes(f);
-        const list = (p.charts ?? []).filter(matches);
-        const mine = list.filter((c) => c.mine);
-        const shared = list.filter((c) => !c.mine);
+        const f = this.state.chartFilter;
+        const unusedOnly = this.state.unusedOnly && !!p.isAdmin;
+        // (The admins' quick filter shows the least used first.)
+        const sort: ListSort = unusedOnly ? 'leastUsed' : this.state.chartSort;
+        const group = this.state.chartGroup;
+        const picked = this.state.pickedTags;
+        const now = Date.now();
+        const offered = p.chartTags ?? [];
+        const all = p.charts ?? [];
+        const matches = (c: ChartSummary) => matchesText(c, f) && hasTags(c, picked) && (!unusedOnly || unused(c, now));
+        const list = all.filter(matches);
+        const filtering = !!f.trim() || picked.length > 0 || unusedOnly;
         const canStar = !!p.canStar;
-        const groups = (items: ChartSummary[], key: (c: ChartSummary) => string) => {
-            const m = new Map<string, ChartSummary[]>();
-            items.forEach((c) => {
-                const k = key(c);
-                if (!m.has(k)) m.set(k, []);
-                m.get(k)!.push(c);
-            });
-            return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
-        };
         // The star of a row: what a click does in its tooltip, with the count of a shared chart.
         const star = (id: string, title: string | null, starred: boolean, stars: number | null | undefined) => {
             const count = starsText(stars);
@@ -513,26 +551,44 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             );
         };
         // A long title on two lines of the list, cut in the middle so titles that differ at their end stay apart
-        // (its whole text in the tooltip). The room: the row less its icon, star and padding, on two lines.
+        // (its whole text in the tooltip). The room: the row less its icon, opens, star, delete and padding, on two lines.
         const nestedPad = 10;
-        const titleRoom = this.state.listW ? Math.max(120, (this.state.listW - 16 - 20 - 6 - 46 - nestedPad) * 2 * 0.88) : 0;
+        const titleRoom = this.state.listW ? Math.max(120, (this.state.listW - 16 - 20 - 6 - 46 - 40 - 28 - nestedPad) * 2 * 0.88) : 0;
         const shownTitle = (t: string) => titleRoom ? cutMiddle(t, titleRoom, this.measureTitle) : t;
-        const item = (c: ChartSummary, where?: string) => (
-            <li key={c.id} className="pcu-chartrow">
-                <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
-                    data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
-                    title={`${c.title}\n${c.visibility === 'roles' ? (c.roles?.length ? `Shared with ${c.roles.join(', ')}` : 'Shared with roles') : c.visibility === 'everyone'
-                        ? 'Shared with everyone' : 'Private'}${c.mine ? '' : `\nBy ${c.owner}`}${c.folder ? `\nIn ${c.folder}` : ''}`}>
-                    <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
-                    {/* (Who and where on a line of its own: a long title then leaves the owner whole.) */}
-                    <span className="pcu-chart__text">
-                        <span className="pcu-chart__title" data-testid="pcu-chart-title">{shownTitle(c.title)}</span>
-                        {where && <span className="pcu-chart__owner" data-testid="pcu-chart-owner">{where}</span>}
-                    </span>
-                </button>
-                {star(c.id, c.title, !!c.starred, c.stars)}
-            </li>
-        );
+        const item = (c: ChartSummary, owner?: boolean) => {
+            const opens = opensText(c, p.tz, now);
+            return (
+                <li key={c.id} className="pcu-chartrow" data-testid="pcu-chart-row" data-id={c.id}>
+                    <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
+                        data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
+                        title={[c.title, c.visibility === 'roles' ? (c.roles?.length ? `Shared with ${c.roles.join(', ')}` : 'Shared with roles')
+                            : c.visibility === 'everyone' ? 'Shared with everyone' : 'Private', c.mine ? '' : `By ${c.owner}`,
+                        c.tags.length ? `Tags: ${c.tags.join(', ')}` : ''].filter(Boolean).join('\n')}>
+                        <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
+                        <span className="pcu-chart__text">
+                            <span className="pcu-chart__title" data-testid="pcu-chart-title">{shownTitle(c.title)}</span>
+                            {/* (Who on a line of its own: a long title then leaves the owner whole.) */}
+                            {owner && !c.mine && <span className="pcu-chart__owner" data-testid="pcu-chart-owner">{c.owner}</span>}
+                            {c.tags.length > 0 && <span className="pcu-chart__tags" data-testid="pcu-chart-tags">
+                                {c.tags.map((t) => <span key={t} className="pcu-tagchip">{t}</span>)}</span>}
+                        </span>
+                    </button>
+                    {opens !== null && (
+                        <button type="button" className="pcu-opens" data-testid="pcu-chart-usage" data-id={c.id}
+                            title={`${opens}\nClick for its opens per week`} aria-label={`Usage of ${c.title}: ${opens}`}
+                            onClick={() => p.onUsage?.(c)}>
+                            {EYE_ICON}<span className="pcu-opens__count" data-testid="pcu-chart-opens">{(c.opens30 ?? 0).toLocaleString('en')}</span>
+                        </button>
+                    )}
+                    {star(c.id, c.title, !!c.starred, c.stars)}
+                    {c.canEdit && p.onDeleteChart && (
+                        <button type="button" className="pcu-icon pcu-chart__delete" data-testid="pcu-chart-delete" data-id={c.id}
+                            aria-label={`Delete ${c.title}`} title={c.mine ? 'Delete this chart' : `Delete ${c.owner}'s chart (admin)`}
+                            onClick={() => p.onDeleteChart!(c)}>{TRASH_ICON}</button>
+                    )}
+                </li>
+            );
+        };
         // A star whose chart cannot be opened: why, never the title (the gateway does not send it).
         const gone = (fav: Favourite<ChartSummary>) => {
             const u = unavailable(fav.status);
@@ -548,66 +604,110 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </li>
             );
         };
-        // Shared charts are grouped by owner (a person), then by the owner's folder.
-        const byOwner = (c: ChartSummary) => c.folder ? `${c.owner} / ${c.folder}` : c.owner;
-        const section = (title: string, items: ChartSummary[], shared: boolean, testId: string) => (
-            <div className="pcu-section" data-testid={testId}>
-                <h4 className="pcu-h">{title}</h4>
-                {items.length === 0 ? <p className="pcu-muted">None.</p> : sort === 'stars'
-                    // Most starred: one list, each chart with its folder (and owner) under its title.
-                    ? <ul className="pcu-charts">{byStars(items).map((c) => item(c, shared ? byOwner(c) : c.folder))}</ul>
-                    : groups(items, (c) => shared ? `${c.owner}\u0000${c.folder}` : c.folder).map(([k, cs]) => {
-                        const folder = cs[0].folder;
-                        return (
-                            <div key={k || '-'} className="pcu-folder" data-testid="pcu-chart-group">
-                                {shared ? (
-                                    <div className="pcu-folder__name pcu-folder__name--owner" data-testid="pcu-chart-owner-head">
-                                        {ICONS.person}<span>{cs[0].owner}</span>
-                                        {folder && <span className="pcu-folder__sub">/ {folder}</span>}
-                                    </div>
-                                ) : folder && <div className="pcu-folder__name">{ICONS.folder} {folder}</div>}
-                                <ul className={`pcu-charts${shared || folder ? ' pcu-charts--nested' : ''}`}>{cs.map((c) => item(c))}</ul>
-                            </div>
-                        );
-                    })}
+        const sections = groupCharts(list, group, sort, offered);
+        const group_ = (s: Section<ChartSummary>, icon: React.ReactNode) => (
+            <div key={s.key} className="pcu-folder" data-testid="pcu-chart-group" data-kind={s.kind}>
+                <div className="pcu-folder__name pcu-folder__name--owner" data-testid={s.kind === 'owner' ? 'pcu-chart-owner-head' : 'pcu-chart-tag-head'}>
+                    {icon}<span>{s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
+                </div>
+                <ul className="pcu-charts pcu-charts--nested">{s.charts.map((c) => item(c, s.kind !== 'owner'))}</ul>
             </div>
         );
-        const favs = favouriteRows(p.favourites ?? [], sort, matches, !!f);
+        const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
+        let body: React.ReactNode;
+        if (group === 'person') {
+            const mine = sections.find((s) => s.kind === 'mine')!;
+            const others = sections.filter((s) => s.kind === 'owner');
+            body = <>
+                <div className="pcu-section" data-testid="pcu-charts-mine">
+                    <h4 className="pcu-h">My charts</h4>
+                    {mine.charts.length ? <ul className="pcu-charts">{mine.charts.map((c) => item(c))}</ul> : none}
+                </div>
+                <div className="pcu-section" data-testid="pcu-charts-shared">
+                    <h4 className="pcu-h">{p.isAdmin ? 'Other people\'s charts' : 'Shared with me'}</h4>
+                    {others.length ? others.map((s) => group_(s, ICONS.person)) : none}
+                </div>
+            </>;
+        } else if (group === 'tag') {
+            body = <div className="pcu-section" data-testid="pcu-charts-bytag">
+                <h4 className="pcu-h">By tag</h4>
+                {sections.length ? sections.map((s) => group_(s, ICONS.tag)) : none}
+            </div>;
+        } else {
+            body = <div className="pcu-section" data-testid="pcu-charts-all">
+                <h4 className="pcu-h">All charts</h4>
+                {sections[0].charts.length ? <ul className="pcu-charts">{sections[0].charts.map((c) => item(c, true))}</ul> : none}
+            </div>;
+        }
+        const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
         const clear = clearable(p.favourites ?? []);
+        const chips = tagChips(all, offered);
+        const setPrefs = (next: Partial<ListPrefs>) => {
+            const prefs = { group: this.state.chartGroup, sort: this.state.chartSort, ...next };
+            this.setState({ chartGroup: prefs.group, chartSort: prefs.sort });
+            this.keepPrefs(prefs);
+        };
         return (
             <div className="pcu-panel__body">
-                <input type="search" className="pcu-input pcu-search" placeholder="Filter charts" value={this.state.chartFilter}
+                <input type="search" className="pcu-input pcu-search" placeholder="Filter by title, tag or owner" value={this.state.chartFilter}
                     aria-label="Filter saved charts" onChange={(e) => this.setState({ chartFilter: e.target.value })} />
                 <div className="pcu-chartbar">
-                    {p.charts && p.charts.length > 0 && <div className="pcu-chartsort" role="group" aria-label="Sort the charts">
-                        {(['name', 'stars'] as ChartSort[]).map((k) => (
-                            <button key={k} type="button" className={`pcu-chartsort__opt${sort === k ? ' pcu-chartsort__opt--on' : ''}`}
-                                aria-pressed={sort === k} data-testid={`pcu-chart-sort-${k}`}
-                                title={k === 'stars' ? 'Shared charts by how many people starred them' : 'By folder and title'}
-                                onClick={() => this.setState({ chartSort: k })}>{SORT_LABEL[k]}</button>
-                        ))}
-                    </div>}
+                    {all.length > 0 && <>
+                        <label className="pcu-chartbar__pick">Group
+                            <select className="pcu-select" value={group} data-testid="pcu-chart-group-by" aria-label="Group the charts by"
+                                onChange={(e) => setPrefs({ group: e.target.value as ChartGroup })}>
+                                {GROUPS.map((g) => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
+                            </select></label>
+                        <label className="pcu-chartbar__pick">Sort
+                            <select className="pcu-select" value={sort} data-testid="pcu-chart-sort" aria-label="Sort the charts" disabled={unusedOnly}
+                                title={unusedOnly ? 'Unused charts are listed least used first' : undefined}
+                                onChange={(e) => setPrefs({ sort: e.target.value as ListSort })}>
+                                {SORTS.map((k) => <option key={k} value={k}>{SORT_LABEL[k]}</option>)}
+                            </select></label>
+                    </>}
                     <div className="pcu-spacer" />
-                    <button type="button" className="pcu-btn" onClick={p.onRefreshCharts} title="Read the list again" aria-label="Refresh the list">↻ Refresh</button>
+                    <button type="button" className="pcu-icon pcu-chartbar__refresh" onClick={p.onRefreshCharts} title="Read the list again" aria-label="Refresh the list">↻</button>
                 </div>
+                {(chips.length > 0 || (p.isAdmin && all.length > 0)) && (
+                    <div className="pcu-tagfilter" role="group" aria-label="Show the charts with these tags" data-testid="pcu-tag-filter">
+                        {p.isAdmin && all.length > 0 && (
+                            <button type="button" className={`pcu-tagchip pcu-tagchip--filter pcu-tagchip--unused${unusedOnly ? ' pcu-tagchip--on' : ''}`}
+                                aria-pressed={unusedOnly} data-testid="pcu-chart-unused"
+                                title={`Charts made more than ${UNUSED_DAYS} days ago that nobody opened since, least used first: a clean-up list`}
+                                onClick={() => this.setState({ unusedOnly: !unusedOnly })}>Not opened in {UNUSED_DAYS} days</button>
+                        )}
+                        {chips.map((c) => {
+                            const on = picked.some((t) => t.toLocaleLowerCase() === c.tag.toLocaleLowerCase());
+                            return (
+                                <button key={c.tag} type="button" className={`pcu-tagchip pcu-tagchip--filter${on ? ' pcu-tagchip--on' : ''}${c.offered ? ' pcu-tagchip--offered' : ''}`}
+                                    aria-pressed={on} data-testid="pcu-tag-filter-chip" data-tag={c.tag}
+                                    title={`${c.count.toLocaleString('en')} ${c.count === 1 ? 'chart' : 'charts'}${c.offered ? ', a tag of this configuration' : ''}`}
+                                    onClick={() => this.setState({ pickedTags: on ? picked.filter((t) => t.toLocaleLowerCase() !== c.tag.toLocaleLowerCase()) : [...picked, c.tag] })}>
+                                    {c.tag}<span className="pcu-tagchip__n">{c.count}</span></button>
+                            );
+                        })}
+                        {picked.length > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-clear"
+                            onClick={() => this.setState({ pickedTags: [] })}>Clear</button>}
+                    </div>
+                )}
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
+                {p.usageProblem && <p className="pcu-muted pcu-small" data-testid="pcu-usage-problem">{p.usageProblem}</p>}
                 {!p.charts && !p.chartsError && <div className="pcu-muted">Loading charts…</div>}
                 {p.charts && p.chartsTruncated && <ChartsNotAll />}
                 {p.charts && <div className="pcu-section" data-testid="pcu-favourites">
                     <h4 className="pcu-h">Favourites</h4>
                     {p.favouritesProblem ? <p className="pcu-error pcu-small" data-testid="pcu-fav-problem">{p.favouritesProblem}</p>
                         : !canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">Sign in to star charts and keep them here.</p>
-                        : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{f ? 'None match.'
+                        : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{filtering ? 'None match.'
                             : <>Star a chart with <span className="pcu-inline-star">{starIcon(false)}</span> to keep it here.</>}</p>
-                            : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, x.chart.mine ? undefined : x.chart.owner) : gone(x))}</ul>}
-                    {!f && canStar && clear.length > 0 && p.onClearRemoved && (
+                            : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, true) : gone(x))}</ul>}
+                    {!filtering && canStar && clear.length > 0 && p.onClearRemoved && (
                         <button type="button" className="pcu-btn pcu-fav-clear" data-testid="pcu-fav-clear"
                             title="Take the stars off the charts that were deleted"
                             onClick={() => p.onClearRemoved!(clear)}>Clear removed ({clear.length})</button>
                     )}
                 </div>}
-                {p.charts && section('My charts', mine, false, 'pcu-charts-mine')}
-                {p.charts && section('Shared with me', shared, true, 'pcu-charts-shared')}
+                {p.charts && body}
             </div>
         );
     }
@@ -663,12 +763,18 @@ export function toHex(c: string): string {
 
 const ICON_PROPS = { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true } as const;
 
+/** Opens of a chart. */
+const EYE_ICON = <svg {...VIS_SVG}><path d="M1.2 8C2.7 5.2 5.1 3.6 8 3.6s5.3 1.6 6.8 4.4C13.3 10.8 10.9 12.4 8 12.4S2.7 10.8 1.2 8z" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="8" cy="8" r="2.1" fill="currentColor" /></svg>;
+/** Delete a chart. */
+const TRASH_ICON = <svg {...VIS_SVG}><path d="M3 4.5h10M6.2 4.5V3h3.6v1.5M4.4 4.5l.6 8.6c0 .5.4.9.9.9h4.2c.5 0 .9-.4.9-.9l.6-8.6M6.8 7v4.5M9.2 7v4.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+
 /** A favourite whose chart cannot be opened. */
 const GONE_ICON = <svg {...VIS_SVG}><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M3.8 12.2l8.4-8.4" stroke="currentColor" strokeWidth="1.3" /></svg>;
 
 const ICONS = {
     folder: TREE_ICONS.folder,
     bound: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M6.5 9.5l3-3M5 7.5L3.6 8.9a2.3 2.3 0 003.3 3.3L8.3 11M11 8.5l1.4-1.4a2.3 2.3 0 00-3.3-3.3L7.7 5.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>,
+    tag: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M2 2.8v4.3l6.6 6.6a1 1 0 001.4 0l3.7-3.7a1 1 0 000-1.4L7.1 2H2.8a.8.8 0 00-.8.8z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><circle cx="4.9" cy="4.9" r="1.1" fill="currentColor" /></svg>,
     person: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--person"><circle cx="8" cy="5.2" r="2.7" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M2.8 14c.4-3 2.5-4.6 5.2-4.6s4.8 1.6 5.2 4.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
 };
 

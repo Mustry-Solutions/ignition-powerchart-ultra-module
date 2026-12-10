@@ -32,8 +32,8 @@ import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
 import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
-import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
-import { DialogState, SavedChartDialogs, SavedDialog } from './SavedChartDialogs';
+import { ChartSummary, ChartUsage, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
+import { DialogState, ListedDelete, SavedChartDialogs, SavedDialog } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
@@ -54,7 +54,8 @@ import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/rea
 import { Legend, LegendMode, Readout } from './Legend';
 import { alarmPen, compareErrors, headComparisons, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
-import { CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog } from './Dialogs';
+import { CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog, UsageDialog } from './Dialogs';
+import { usedTags } from '../chart/tagInput';
 import { DerivedDraft, DerivedEditor, DraftCheck } from './DerivedEditor';
 import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
 import { ChartOutput } from './ChartOutput';
@@ -118,8 +119,21 @@ type Dialog =
     | Editor
     // (Save, Save a copy, Rename, Share, Revert and Delete, each with the chart it was opened on.)
     | SavedDialog
+    // (Delete from the Charts list: a chart that is not the one on screen.)
+    | ListedDelete
+    // (How often a saved chart was opened: its answer once it came, or why it did not.)
+    | UsageView
     // (The note dialog, with the chart it was opened on.)
     | NoteDialog;
+
+/** The usage dialog of a saved chart: asked (`usage` and `error` null), answered, or failed. */
+interface UsageView {
+    kind: 'usage';
+    id: string;
+    title: string;
+    usage: ChartUsage | null;
+    error: string | null;
+}
 
 const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
 const isEditor = (d: Dialog | null): d is Editor => !!d && EDITORS.has(d.kind);
@@ -183,6 +197,7 @@ interface State {
     favourites: Favourite<ChartSummary>[] | null;
     /** Why favourites are unavailable (the gateway could not create their table), if they are. */
     favouritesProblem: string | null;
+    usageProblem?: string | null;
     chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
@@ -2176,11 +2191,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.afterChartChange(chart, nav);
     }
 
-    private existingFolders(): string[] {
-        const set = new Set<string>();
-        (this.state.charts ?? []).filter((c) => c.mine && c.folder).forEach((c) => set.add(c.folder));
-        return [...set].sort();
-    }
+    /** Opens the usage dialog of a saved chart and reads its weekly opens. */
+    private openUsage = (id: string, title: string) => {
+        const d: UsageView = { kind: 'usage', id, title, usage: null, error: null };
+        this.setState({ dialog: d, dialogBusy: false, dialogError: null });
+        this.savedCharts.usage(id).then((usage) => {
+            // (Only into the dialog that asked: closed or replaced meanwhile, the answer is dropped.)
+            if (this.mounted && this.state.dialog === d) this.setState({ dialog: { ...d, usage } });
+        }, (e: unknown) => {
+            if (this.mounted && this.state.dialog === d) this.setState({ dialog: { ...d, error: errorText(e) } });
+        });
+    };
 
     /**
      * The saved chart whose Share button takes the keyboard focus once it has drawn (focusIntent):
@@ -2714,7 +2735,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onSaveCopy={() => this.savedDialogs.openSave('copy')}
                     onRename={() => this.savedDialogs.openSave('rename')}
                     onShare={() => this.savedDialogs.openSave('share')}
-                    onRevert={() => this.savedDialogs.openRevert()} onDelete={() => this.savedDialogs.openDelete()} /></div>}
+                    onRevert={() => this.savedDialogs.openRevert()} onDelete={() => this.savedDialogs.openDelete()}
+                    onUsage={s.saved ? () => s.saved && this.openUsage(s.saved.id, s.saved.title) : undefined} /></div>}
                 {editor && box.placement === 'takeover' && editor}
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
@@ -2742,6 +2764,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             currentChartId={s.saved?.id ?? null} generation={this.configLink.treeGeneration}
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             chartsTruncated={!!s.config?.savesCharts && s.chartsTruncated}
+                            usageProblem={s.config?.savesCharts ? s.usageProblem : null} chartTags={s.config?.chartTags ?? []} isAdmin={!!s.user.isAdmin}
+                            onDeleteChart={(c) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner)}
+                            onUsage={(c) => this.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
                             onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false))}
@@ -3002,12 +3027,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!d || isEditor(d)) return null;
         const close = () => this.setState({ dialog: null, dialogBusy: false, dialogError: null });
         if (d.kind === 'save') {
-            return <SaveDialog mode={d.mode} initial={d.initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare} folders={this.existingFolders()}
+            return <SaveDialog mode={d.mode} initial={d.initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare}
+                tagRules={{ offered: s.config?.chartTags ?? [], usersCreate: s.config?.usersCreateTags !== false }} usedTags={usedTags(s.charts ?? [])}
                 roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={(v) => void this.savedDialogs.submitSave(v)} onClose={close} />;
         }
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted.`}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDelete()} onClose={close} />;
+        }
+        if (d.kind === 'deleteListed') {
+            const whose = d.owner ? ` by ${d.owner}` : '';
+            return <ConfirmDialog title="Delete chart" text={`Delete "${d.target.title}"${whose}? Links to it will say it was deleted.`}
+                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDeleteListed()} onClose={close} />;
+        }
+        if (d.kind === 'usage') {
+            return <UsageDialog title={d.title} usage={d.usage} error={d.error} tz={this.tz} now={Date.now()} onClose={close} />;
         }
         if (d.kind === 'revert') {
             return <ConfirmDialog title="Revert to saved" text={`Discard the changes since "${d.asked.chart.title}" was saved?`}

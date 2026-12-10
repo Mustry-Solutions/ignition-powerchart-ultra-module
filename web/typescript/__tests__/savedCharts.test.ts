@@ -19,9 +19,9 @@ function storage() {
 }
 
 const summary = (id: string, starred = false, stars: number | null = 2) =>
-    ({ id, title: id, folder: '', visibility: 'everyone', roles: [], owner: 'bob', mine: true, canEdit: true, updatedAt: 0, starred, stars });
+    ({ id, title: id, tags: [], visibility: 'everyone', roles: [], owner: 'bob', mine: true, canEdit: true, updatedAt: 0, starred, stars });
 
-const record = (id: string, revision = 1) => ({ id, title: id, folder: '', visibility: 'private', roles: [], owner: 'bob', mine: true,
+const record = (id: string, revision = 1) => ({ id, title: id, tags: [], visibility: 'private', roles: [], owner: 'bob', mine: true,
     canEdit: true, canShare: true, revision, starred: false, stars: null, state: {} });
 
 /** Saved charts as a chart sees them, with the requests made and what was said. */
@@ -564,7 +564,7 @@ describe('a switch of configuration', () => {
 describe('a save the browser stopped waiting for', () => {
     test('a create or update that ran out of time reads the list again, since it may have been made; another failure does not', async () => {
         const h = harness();
-        const created = h.charts.create({ title: 'x', folder: '', visibility: 'private', roles: [], state: defaultState(T0, 3_600_000) });
+        const created = h.charts.create({ title: 'x', tags: [], visibility: 'private', roles: [], state: defaultState(T0, 3_600_000) });
         h.ops('charts.create')[0].reject(Object.assign(new Error('late'), { code: 'timeout' }));
         expect((await created).ok).toBe(false);
         await settle();

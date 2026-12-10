@@ -12,7 +12,7 @@ interface Sent {
     reject(e: unknown): void;
 }
 
-const record = (id: string, revision = 1, title = id) => ({ id, title, folder: 'Line 1', visibility: 'private', roles: [], owner: 'bob',
+const record = (id: string, revision = 1, title = id) => ({ id, title, tags: ['Line 1'], visibility: 'private', roles: [], owner: 'bob',
     mine: true, canEdit: true, canShare: true, revision, starred: false, stars: null, state: {} });
 
 /**
@@ -69,7 +69,7 @@ const settle = async () => {
     for (let i = 0; i < 6; i++) await Promise.resolve();
 };
 
-const VALUES = { title: 'Renamed', folder: 'Line 2', visibility: 'everyone' as const, roles: [] };
+const VALUES = { title: 'Renamed', tags: ['Line 2'], visibility: 'everyone' as const, roles: [] };
 
 beforeEach(() => {
     jest.useFakeTimers();
@@ -178,7 +178,7 @@ describe('answers', () => {
         h.state.saved = h.savedOf('a', 3);
         h.dialogs.openSave('rename');
         const p = h.dialogs.submitSave(VALUES);
-        expect(h.ops('charts.update')[0].payload).toEqual({ id: 'a', revision: 3, patch: { title: 'Renamed', folder: 'Line 2' } });
+        expect(h.ops('charts.update')[0].payload).toEqual({ id: 'a', revision: 3, patch: { title: 'Renamed', tags: ['Line 2'] } });
         expect(h.state.dialogBusy).toBe(true);
         h.ops('charts.update')[0].resolve({ chart: record('a', 4, 'Renamed') });
         await p;
@@ -358,5 +358,45 @@ describe('a chart with more notes than a chart saves (Sol, round 30)', () => {
         h.dialogs.openSave('rename');
         void h.dialogs.submitSave(VALUES);
         expect(h.ops('charts.update')).toHaveLength(1);
+    });
+});
+
+describe('Delete from the Charts list', () => {
+    test('deletes a chart that is not on screen at the revision the list showed, then reads the list again', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
+        expect(h.state.dialog).toEqual({ kind: 'deleteListed', target: { id: 'b', title: 'Kiln', revision: 4 }, owner: 'carol' });
+        // (Another chart on screen does not close it: it is about the list's chart.)
+        h.show(h.savedOf('c'));
+        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed' });
+        const p = h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4 });
+        h.ops('charts.delete')[0].resolve({ ok: true });
+        await p;
+        await settle();
+        expect(h.state.dialog).toBeNull();
+        expect(h.said.toasts).toContain('"Kiln" was deleted.');
+        expect(h.said.events).toContain('onChartDeleted');
+        expect(h.ops('charts.list')).toHaveLength(1);
+        expect(h.state.saved!.id).toBe('c');
+    });
+
+    test('a refusal stays in the dialog with why', async () => {
+        const h = harness();
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, null);
+        const p = h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].reject(Object.assign(new Error('It was saved again since.'), { code: 'conflict' }));
+        await p;
+        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed' });
+        expect(h.state.dialogBusy).toBe(false);
+        expect(h.state.dialogError).toContain('saved again');
+    });
+
+    test('the chart on screen goes through its own confirmation', () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a', 3);
+        h.dialogs.openDeleteListed({ id: 'a', title: 'a', revision: 3 }, null);
+        expect(h.state.dialog).toMatchObject({ kind: 'delete', asked: { chart: { id: 'a', revision: 3 } } });
     });
 });

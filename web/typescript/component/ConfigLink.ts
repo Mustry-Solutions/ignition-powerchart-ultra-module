@@ -37,6 +37,10 @@ export interface ConfigInfo {
     alarms: boolean;
     /** State colours for every chart of the configuration, as "Cleaning = #2f6fb0" lines. */
     stateColors?: string[];
+    /** The tags the configuration offers for saved charts, listed first. */
+    chartTags?: string[];
+    /** Users may tag charts with tags of their own (else only those offered); absent: they may. */
+    usersCreateTags?: boolean;
 }
 
 /** What `init` answers: the session's user and the configuration. */

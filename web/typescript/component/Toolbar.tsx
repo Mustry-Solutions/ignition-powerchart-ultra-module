@@ -131,6 +131,8 @@ export interface ToolbarProps extends ViewChoice {
     onShare(): void;
     onRevert(): void;
     onDelete(): void;
+    /** How often the saved chart on screen was opened, per week. */
+    onUsage?(): void;
 }
 
 interface State {
@@ -325,6 +327,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             p.saved && this.item('Save a copy…', p.onSaveCopy, { disabled: !a.saveCopy, testId: 'pcu-save-copy', title: a.saveCopy ? undefined : a.saveHint }),
             p.saved && a.rename && this.item('Rename…', p.onRename, { testId: 'pcu-rename' }),
             p.saved && this.item('Revert to saved', p.onRevert, { disabled: !a.revert, testId: 'pcu-revert' }),
+            p.saved && p.onUsage && this.item('Usage…', p.onUsage, { testId: 'pcu-usage-item', title: 'How often this chart was opened, per week' }),
             this.item('New chart', p.onNew, { testId: 'pcu-new' }),
             p.saved && a.remove && this.item('Delete…', p.onDelete, { testId: 'pcu-delete', danger: true })
         ].filter(Boolean);

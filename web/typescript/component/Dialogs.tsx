@@ -1,13 +1,17 @@
 import * as React from 'react';
 import { COMPARE_DASHES, compareInkCss, Comparison } from '../chart/compare';
 import { NOTE_COLOR } from '../chart/ink';
-import { formatInput, formatLong, inputTime, wallTime } from '../chart/format';
+import { formatBoxDate, formatBoxTime, formatInput, formatLong, inputTime, wallTime } from '../chart/format';
 import { MAX_COMPARISONS } from '../chart/state';
 import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
 import { EditorBox } from '../chart/editor';
 import { EditorSheet } from './Sheet';
 import { openerNow, traps } from './focusTrap';
 import { MonthCalendar } from './TimePicker';
+import { addTags } from '../chart/tagInput';
+import { unavailable } from '../chart/favourites';
+import { TagsInput } from './TagsInput';
+import type { ChartUsage } from './SavedCharts';
 
 interface ModalProps {
     title: string;
@@ -107,7 +111,7 @@ export type SaveMode = 'save' | 'copy' | 'rename' | 'share';
 
 export interface SaveValues {
     title: string;
-    folder: string;
+    tags: string[];
     visibility: 'private' | 'everyone' | 'roles';
     roles: string[];
 }
@@ -118,7 +122,10 @@ interface SaveProps {
     onCopyLink?(): void;
     initial: SaveValues;
     canShare: boolean;
-    folders: string[];
+    /** The configuration's tags and whether users make their own. */
+    tagRules: { offered: string[]; usersCreate: boolean };
+    /** Tags used in the list, the most used first. */
+    usedTags: string[];
     roleSuggestions: string[];
     /** Why the roles to share with cannot be listed: they are typed instead. */
     rolesProblem?: string;
@@ -130,7 +137,9 @@ interface SaveProps {
 
 interface SaveState {
     title: string;
-    folder: string;
+    tags: string[];
+    /** A tag being typed, not yet a chip (it counts when saving). */
+    tagDraft: string;
     visibility: SaveValues['visibility'];
     /** The chosen roles, shown as chips. */
     roles: string;
@@ -145,7 +154,10 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         super(props);
         this.state = {
             title: props.initial.title,
-            folder: props.initial.folder,
+            // (A new chart, a copy too, carries no tags yet: those of the chart it copies only as the rules allow them.)
+            tags: props.mode === 'rename' ? props.initial.tags
+                : props.initial.tags.filter((t) => !addTags([], t, { ...props.tagRules, carried: [] }).refused),
+            tagDraft: '',
             visibility: props.initial.visibility,
             roles: props.initial.roles.join(', '),
             draft: ''
@@ -163,8 +175,18 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         this.setState({ roles: this.allRoles().join(', '), draft: rest });
     }
 
+    /** The rules of the tags: a chart saved again may keep the tags it carries whatever they are. */
+    private tagRules() {
+        return { ...this.props.tagRules, carried: this.props.mode === 'rename' ? this.props.initial.tags : [] };
+    }
+
+    /** The chosen tags plus one still being typed, when it may be added. */
+    private allTags(): string[] {
+        return this.state.tagDraft.trim() ? addTags(this.state.tags, this.state.tagDraft, this.tagRules()).tags : this.state.tags;
+    }
+
     private submit = () => {
-        this.props.onSubmit({ title: this.state.title, folder: this.state.folder, visibility: this.state.visibility, roles: this.allRoles() });
+        this.props.onSubmit({ title: this.state.title, tags: this.allTags(), visibility: this.state.visibility, roles: this.allRoles() });
     };
 
     render() {
@@ -194,11 +216,10 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                             <label className="pcu-form__row">Title
                                 <input className="pcu-input" value={s.title} maxLength={200} data-testid="pcu-dialog-title"
                                     onChange={(e) => this.setState({ title: e.target.value })} /></label>
-                            <label className="pcu-form__row">Folder
-                                <input className="pcu-input" value={s.folder} maxLength={200} list="pcu-folders" placeholder="Optional, such as Line 1/Pumps"
-                                    data-testid="pcu-dialog-folder" onChange={(e) => this.setState({ folder: e.target.value })} />
-                                <datalist id="pcu-folders">{this.props.folders.map((f) => <option key={f} value={f} />)}</datalist>
-                            </label>
+                            <div className="pcu-form__row" role="group" aria-label="Tags">Tags
+                                <TagsInput tags={s.tags} draft={s.tagDraft} rules={this.tagRules()} used={this.props.usedTags}
+                                    onChange={(tags, tagDraft) => this.setState({ tags, tagDraft })} />
+                            </div>
                         </>
                     )}
                     {showShare && (
@@ -253,6 +274,66 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
             </Modal>
         );
     }
+}
+
+/**
+ * How often a saved chart was opened: its opens per week over the last 26 weeks as bars (the
+ * current week last), the opens and distinct viewers over them, when it was last opened, when it
+ * was made and by whom. Counts only, never who opened it.
+ */
+export function UsageDialog(props: { title: string; usage: ChartUsage | null; error: string | null; tz: string; now: number;
+    onClose(): void }) {
+    const u = props.usage;
+    const weeks = u?.weeks ?? [];
+    const max = Math.max(1, ...weeks.map((w) => w.opens));
+    const W = 260;
+    const H = 56;
+    const step = weeks.length ? W / weeks.length : W;
+    const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+    return (
+        <Modal title={`Usage: ${props.title}`} onClose={props.onClose} testId="pcu-usage"
+            returnFocus='[data-testid="pcu-chart-usage"], [data-testid="pcu-chart-menu"]'
+            footer={<button type="button" className="pcu-btn" onClick={props.onClose}>Close</button>}>
+            {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
+            {!u && !props.error && <p className="pcu-muted">Reading how often it was opened…</p>}
+            {u && u.status !== 'ok' && <p className="pcu-error" role="alert" data-testid="pcu-usage-unavailable">
+                {`${unavailable(u.status).title}: ${unavailable(u.status).why}`}</p>}
+            {u && u.status === 'ok' && (
+                <div className="pcu-usage">
+                    {u.problem ? <p className="pcu-error pcu-small">{u.problem}</p> : (
+                        <>
+                            <svg className="pcu-usage__bars" width={W} height={H + 14} viewBox={`0 0 ${W} ${H + 14}`} role="img"
+                                data-testid="pcu-usage-bars"
+                                aria-label={`Opens per week over the last ${weeks.length} weeks, ${plural(u.opens ?? 0, 'open', 'opens')} in all`}>
+                                <line x1={0} x2={W} y1={H + 0.5} y2={H + 0.5} className="pcu-usage__base" />
+                                {weeks.map((w, i) => {
+                                    const h = w.opens ? Math.max(2, Math.round((w.opens / max) * (H - 4))) : 0;
+                                    return (
+                                        <rect key={w.start} x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx={1}
+                                            className={`pcu-usage__bar${i === weeks.length - 1 ? ' pcu-usage__bar--now' : ''}`}>
+                                            <title>{`Week of ${formatBoxDate(w.start, 'UTC', props.now)}: ${plural(w.opens, 'open', 'opens')} by ${plural(w.viewers, 'person', 'people')}`}</title>
+                                        </rect>
+                                    );
+                                })}
+                                {weeks.length > 0 && <text x={0} y={H + 12} className="pcu-usage__axis">{formatBoxDate(weeks[0].start, 'UTC', props.now)}</text>}
+                                <text x={W} y={H + 12} textAnchor="end" className="pcu-usage__axis">This week</text>
+                            </svg>
+                            <dl className="pcu-usage__facts">
+                                <dt>Opens, 26 weeks</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
+                                <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
+                                <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : 'Not in the last 400 days'}</dd>
+                            </dl>
+                        </>
+                    )}
+                    <dl className="pcu-usage__facts">
+                        <dt>Made</dt><dd>{u.createdAt ? formatBoxDate(u.createdAt, props.tz, props.now) : 'Not known'}</dd>
+                        <dt>Owner</dt><dd>{u.owner}</dd>
+                    </dl>
+                    <p className="pcu-muted pcu-small">A chart opened by the same person within a minute counts once. Who opened it is not kept.</p>
+                </div>
+            )}
+        </Modal>
+    );
 }
 
 export function ConfirmDialog(props: { title: string; text: string; ok: string; busy: boolean; error: string | null;

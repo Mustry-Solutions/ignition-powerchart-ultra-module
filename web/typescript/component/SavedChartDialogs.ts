@@ -9,7 +9,7 @@
  * (the dialog, the address, a toast, the component's events). No React, so its races are tested
  * on their own.
  */
-import { Asked, lostChart, savedTarget, stillAsked } from '../chart/actions';
+import { Asked, lostChart, SavedTarget, savedTarget, stillAsked } from '../chart/actions';
 import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
@@ -31,6 +31,17 @@ export type SavedDialog =
     | { kind: 'delete'; asked: Asked & { chart: NonNullable<Asked['chart']> } }
     | { kind: 'revert'; asked: Asked & { chart: NonNullable<Asked['chart']> } };
 
+/**
+ * The Delete confirmation of a chart in the Charts list that is not the one on screen (its owner's,
+ * or any chart for an admin): about that chart at the revision the list showed.
+ */
+export interface ListedDelete {
+    kind: 'deleteListed';
+    target: SavedTarget;
+    /** Whose it is, for the confirmation's words (null: the user's own). */
+    owner: string | null;
+}
+
 const KINDS = new Set(['save', 'delete', 'revert']);
 
 /** Whether a dialog is one of these (the chart has other dialogs and editors too). */
@@ -43,7 +54,7 @@ export interface DialogState {
     user: { canShare: boolean };
     chart: ChartState;
     saved: SavedChart | null;
-    dialog: { kind: string } | null;
+    dialog: { kind: string } | ListedDelete | null;
     dialogBusy: boolean;
     dialogError: string | null;
     notice: { kind: 'error' | 'info'; text: string } | null;
@@ -128,10 +139,10 @@ export class SavedChartDialogs {
         const s = this.host.state();
         const saved = s.saved;
         const initial: SaveValues = mode === 'copy'
-            ? { title: saved ? `Copy of ${saved.title}` : '', folder: saved?.mine ? saved.folder : '', visibility: 'private', roles: [] }
+            ? { title: saved ? `Copy of ${saved.title}` : '', tags: saved ? saved.tags : [], visibility: 'private', roles: [] }
             : saved && mode !== 'save'
-                ? { title: saved.title, folder: saved.folder, visibility: saved.visibility, roles: saved.roles }
-                : { title: this.host.suggestedTitle(), folder: '', visibility: 'private', roles: [] };
+                ? { title: saved.title, tags: saved.tags, visibility: saved.visibility, roles: saved.roles }
+                : { title: this.host.suggestedTitle(), tags: [], visibility: 'private', roles: [] };
         // (Rename and Share are about a saved chart: without one there is nothing to open.)
         if (!saved && (mode === 'rename' || mode === 'share')) return;
         const d: SavedDialog = { kind: 'save', mode, asked: this.asked(), initial };
@@ -179,7 +190,7 @@ export class SavedChartDialogs {
 
     /**
      * The Save, Save a copy, Rename or Share dialog submitted: a new chart from the chart on screen,
-     * or the title, folder or sharing of the saved chart the dialog opened on, at the revision it
+     * or the title, tags or sharing of the saved chart the dialog opened on, at the revision it
      * opened at. Refused unless the dialog is still about the chart on screen.
      */
     async submitSave(v: SaveValues): Promise<void> {
@@ -197,9 +208,9 @@ export class SavedChartDialogs {
         }
         this.host.update({ dialogBusy: true, dialogError: null });
         const r = fresh
-            ? await this.host.savedCharts.create({ title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state })
+            ? await this.host.savedCharts.create({ title: v.title, tags: v.tags, visibility: v.visibility, roles: v.roles, state })
             : await this.host.savedCharts.update(saved!, d.mode === 'rename'
-                ? { title: v.title, folder: v.folder } : { visibility: v.visibility, roles: v.roles });
+                ? { title: v.title, tags: v.tags } : { visibility: v.visibility, roles: v.roles });
         if (!this.host.mounted()) return;
         // (Whether this dialog is still open: it closes when the chart on screen changed meanwhile.)
         const open = this.host.state().dialog === d;
@@ -279,6 +290,41 @@ export class SavedChartDialogs {
             void this.host.savedCharts.load();
         } else if (open) {
             // The dialog shows the error only while it is still open about the chart on screen.
+            this.host.update({ dialogBusy: false, dialogError: errorText(r.error) });
+        } else {
+            this.host.toast(`Not deleted: ${errorText(r.error)}`);
+        }
+    }
+
+    /**
+     * Delete from the Charts list: the chart on screen through its own confirmation (`openDelete`),
+     * any other through one about it at the revision the list showed.
+     */
+    openDeleteListed(target: SavedTarget, owner: string | null): void {
+        if (this.host.state().saved?.id === target.id) {
+            this.openDelete();
+            return;
+        }
+        const d: ListedDelete = { kind: 'deleteListed', target: { id: target.id, title: target.title, revision: target.revision }, owner };
+        this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
+    }
+
+    /** Deletes the chart the list's confirmation was about, at the revision it showed; the list is read again. */
+    async submitDeleteListed(): Promise<void> {
+        const d = this.host.state().dialog;
+        if (!d || d.kind !== 'deleteListed') return;
+        const target = (d as ListedDelete).target;
+        this.host.update({ dialogBusy: true, dialogError: null });
+        const r = await this.host.savedCharts.removeListed(target);
+        if (!this.host.mounted()) return;
+        const open = this.host.state().dialog === d;
+        if (r.ok) {
+            if (open) this.host.update({ dialog: null, dialogBusy: false });
+            this.host.toast(`"${target.title}" was deleted.`);
+            this.host.fire('onChartDeleted', { chartId: target.id });
+            // (The chart on screen is another: if it was opened meanwhile, the list and a check say it is gone.)
+            if (this.host.state().saved?.id === target.id) this.lost(target.id, 'removed', false);
+        } else if (open) {
             this.host.update({ dialogBusy: false, dialogError: errorText(r.error) });
         } else {
             this.host.toast(`Not deleted: ${errorText(r.error)}`);

@@ -1,0 +1,81 @@
+/**
+ * The tags input of the Save, Save a copy and Rename dialogs: the chart's tags as chips (× takes one
+ * off), an input where typing then Enter or a comma adds a tag and Backspace in an empty input takes
+ * the last off, and suggestions under it (the configuration's tags first, then those used in the
+ * list). When users may not make tags it adds only the configuration's, and says so. The rules are
+ * `chart/tagInput.ts`'.
+ */
+import * as React from 'react';
+import { addTags, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
+
+export interface TagsInputProps {
+    tags: string[];
+    rules: TagRules;
+    /** Tags used in the list, the most used first. */
+    used: string[];
+    /** The text typed and not yet a tag (it is added when the dialog saves). */
+    draft: string;
+    onChange(tags: string[], draft: string): void;
+}
+
+interface State {
+    refused: string | null;
+}
+
+export class TagsInput extends React.Component<TagsInputProps, State> {
+    state: State = { refused: null };
+    private input: HTMLInputElement | null = null;
+
+    private add(text: string) {
+        const r = addTags(this.props.tags, text, this.props.rules);
+        this.setState({ refused: r.refused ?? null });
+        this.props.onChange(r.tags, r.refused ? r.rest : '');
+    }
+
+    render() {
+        const p = this.props;
+        const offered = suggestions(p.tags, p.draft, p.rules, p.used);
+        return (
+            <div className="pcu-tagsin" data-testid="pcu-tags-input">
+                <div className="pcu-tagsin__box" onClick={() => this.input?.focus()}>
+                    {p.tags.map((t) => (
+                        <span key={t} className="pcu-tagchip pcu-tagchip--on" data-testid="pcu-tag-chosen">{t}
+                            <button type="button" className="pcu-tagchip__x" aria-label={`Remove the tag ${t}`}
+                                onClick={(e) => { e.stopPropagation(); p.onChange(removeTag(p.tags, t), p.draft); }}>×</button></span>
+                    ))}
+                    <input ref={(el) => { this.input = el; }} className="pcu-tagsin__input" value={p.draft} data-testid="pcu-dialog-tags"
+                        aria-label="Add a tag" placeholder={p.tags.length ? '' : p.rules.usersCreate ? 'Optional, such as Line 1' : 'Pick a tag'}
+                        onChange={(e) => {
+                            const v = e.target.value;
+                            if (v.includes(',')) this.add(v);
+                            else {
+                                this.setState({ refused: null });
+                                p.onChange(p.tags, v);
+                            }
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && p.draft.trim()) {
+                                e.preventDefault();
+                                // (Without tags of their own, Enter takes the first suggestion.)
+                                this.add(p.rules.usersCreate || !offered.length ? p.draft : offered[0]);
+                            } else if (e.key === 'Backspace' && !p.draft && p.tags.length) {
+                                p.onChange(removeLast(p.tags), '');
+                            }
+                        }} />
+                </div>
+                {offered.length > 0 && (
+                    <div className="pcu-chips" role="group" aria-label="Suggested tags">
+                        {offered.map((t) => (
+                            // (A mouse press keeps the input's focus: the suggestion is added, the input stays.)
+                            <button key={t} type="button" className="pcu-chip" data-testid="pcu-tag-suggestion"
+                                onMouseDown={(e) => e.preventDefault()} onClick={() => this.add(t)}>+ {t}</button>
+                        ))}
+                    </div>
+                )}
+                {this.state.refused && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">{this.state.refused}</p>}
+                {!p.rules.usersCreate && <p className="pcu-muted pcu-small" data-testid="pcu-tags-only-offered">
+                    This configuration keeps charts to its own tags: pick from those.</p>}
+            </div>
+        );
+    }
+}

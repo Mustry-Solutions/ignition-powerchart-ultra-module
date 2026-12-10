@@ -99,8 +99,7 @@ test('star from the title and the list, the count across users, sort by it, unst
     await expect(row(bob.page, 'pcu-charts-shared', quietId).getByTestId('pcu-chart-stars')).toHaveCount(0);
 
     // Most starred: the popular chart comes before the quiet one.
-    await bob.page.getByTestId('pcu-chart-sort-stars').click();
-    await expect(bob.page.getByTestId('pcu-chart-sort-stars')).toHaveAttribute('aria-pressed', 'true');
+    await bob.page.getByTestId('pcu-chart-sort').selectOption('starred');
     const order = await bob.page.getByTestId('pcu-charts-shared').getByTestId('pcu-chart-item').evaluateAll(
         (els) => els.map((e) => e.getAttribute('data-id')));
     expect(order.indexOf(id)).toBeGreaterThanOrEqual(0);

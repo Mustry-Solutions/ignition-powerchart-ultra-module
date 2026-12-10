@@ -21,7 +21,8 @@ import { codeOf, errorText } from './errors';
 export interface ChartSummary {
     id: string;
     title: string;
-    folder: string;
+    /** Its tags (a chart from before tags: its folder as one). */
+    tags: string[];
     visibility: string;
     roles: string[];
     owner: string;
@@ -31,7 +32,12 @@ export interface ChartSummary {
     canShare?: boolean;
     /** The revision it is stored at. */
     revision?: number;
+    createdAt?: number;
     updatedAt: number;
+    /** Opens in the last 30 days and by how many people; when it was last opened (absent: not counted). */
+    opens30?: number;
+    viewers30?: number;
+    lastOpened?: number | null;
     /** The session user starred it. */
     starred?: boolean;
     /** How many people starred it: a shared chart only, else null. */
@@ -62,7 +68,7 @@ export function withAccess(saved: SavedChart, c: ChartSummary): SavedChart {
 export interface SavedChart {
     id: string;
     title: string;
-    folder: string;
+    tags: string[];
     visibility: 'private' | 'everyone' | 'roles';
     roles: string[];
     owner: string;
@@ -84,11 +90,26 @@ export interface SavedState {
     chartsError: string | null;
     favourites: Favourite<ChartSummary>[] | null;
     favouritesProblem: string | null;
+    /** Why how often charts were opened is not shown (the list's `usageProblem`). */
+    usageProblem?: string | null;
     /** The gateway listed fewer charts than there are (the list's `truncated`). */
     chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
     saved: SavedChart | null;
+}
+
+/** How often a saved chart was opened (`charts.usage`): counts only. */
+export interface ChartUsage {
+    status: string;
+    owner?: string;
+    createdAt?: number;
+    weeks?: Array<{ start: number; opens: number; viewers: number }>;
+    opens?: number;
+    viewers?: number;
+    lastOpened?: number | null;
+    /** Why the counts could not be read. */
+    problem?: string;
 }
 
 /** The roles a chart can be shared with (those of the user source behind the user's identity provider), or why there are none. */
@@ -217,7 +238,7 @@ export class SavedCharts {
         const accessKey = this.accessKey();
         const accessSeq = this.access.issue();
         try {
-            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; truncated?: boolean }>(
+            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; usageProblem?: string; truncated?: boolean }>(
                 'charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
@@ -231,7 +252,7 @@ export class SavedCharts {
             const takes = (!!found || (!!gone && gone !== 'ask')) && this.takesAccess(accessKey, accessSeq);
             const item = found && takes ? found : undefined;
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
-                chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
+                usageProblem: r.usageProblem ?? null, chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
             if (saved && gone && this.host.state().saved?.id === saved.id) {
                 if (gone === 'ask') void this.check();
                 else if (takes) this.host.lost(saved.id, gone, false);
@@ -290,7 +311,7 @@ export class SavedCharts {
     toSaved(c: any, now: number, was?: SavedChart | null): SavedChart {
         const known = typeof c.starred === 'boolean';
         return {
-            id: c.id, title: c.title, folder: c.folder, visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
+            id: c.id, title: c.title, tags: Array.isArray(c.tags) ? c.tags : [], visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
             mine: c.mine, canEdit: c.canEdit, canShare: c.canShare, revision: c.revision,
             starred: known ? c.starred : !!was?.starred,
             stars: typeof c.stars === 'number' ? c.stars : known ? null : was?.stars ?? null,
@@ -306,7 +327,8 @@ export class SavedCharts {
         const gen = this.host.generation();
         const now = Date.now();
         try {
-            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', { id });
+            // (Opened to be shown: the gateway counts it as an open. A check that it is still there is not.)
+            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', { id, shown: true });
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
             if (r.status !== 'ok' || !r.chart) return { status: r.status };
             return { chart: this.toSaved(r.chart, now), damaged: !!r.chart.damaged };
@@ -347,7 +369,7 @@ export class SavedCharts {
         }
     }
 
-    /** Saves a chart's state (or changes its title, folder or sharing) onto the saved chart, at the revision it was read at. */
+    /** Saves a chart's state (or changes its title, tags or sharing) onto the saved chart, at the revision it was read at. */
     update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<Written>> {
         return this.about(saved.id, async () => {
             const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.update', { id: saved.id, revision: saved.revision, patch });
@@ -363,7 +385,7 @@ export class SavedCharts {
     }
 
     /** Saves a new chart (Save, or Save a copy of the saved one on screen). */
-    create(fields: { title: string; folder: string; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<Written>> {
+    create(fields: { title: string; tags: string[]; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<Written>> {
         return this.about(this.host.state().saved?.id ?? null, async () => {
             const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.create', fields);
             return this.written(r, (c) => this.toSaved(c, Date.now()));
@@ -379,6 +401,21 @@ export class SavedCharts {
         return this.about(target.id, async () => {
             await this.host.request('charts.delete', { id: target.id, revision: target.revision });
         });
+    }
+
+    /** How often a saved chart was opened, per week (`charts.usage`): for a chart the user may open. */
+    usage(id: string): Promise<ChartUsage> {
+        return this.host.request<ChartUsage>('charts.usage', { id });
+    }
+
+    /**
+     * Deletes a chart from the list (not the one on screen) at the revision the list showed, then
+     * reads the list again.
+     */
+    async removeListed(target: SavedTarget): Promise<Outcome<void>> {
+        const r = await this.remove(target);
+        void this.load();
+        return r;
     }
 
     // ----- sharing -----
