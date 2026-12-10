@@ -198,7 +198,11 @@ test('an admin sees a private chart of someone else in the list and deletes it t
     // The admins' clean-up filter, read on the gateway once opens were counted 30 days (before, it says
     // from when it is available): a chart made just now is not unused.
     const unused = admin.page.getByTestId('pcu-chart-unused');
-    if (await unused.isDisabled()) await expect(unused).toHaveAttribute('title', /^Available from .+: opens are counted since /);
+    if (await unused.isDisabled()) {
+        await expect(unused).toHaveAttribute('title', /^Available from .+: opens are counted since /);
+        // (Said under the chips too, not only in the chip's tooltip.)
+        await expect(admin.page.getByTestId('pcu-unused-why')).toContainText(/^Available from .+: opens are counted since /);
+    }
     await cleanUpAvailable(admin.page);
     await unused.click();
     await expect(unused).toHaveAttribute('aria-pressed', 'true');
