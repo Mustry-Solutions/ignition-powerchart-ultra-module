@@ -700,32 +700,44 @@ public final class Configurations {
             return ConfigurationStatus.healthy("Starting.", Map.of());
         }
         Active act = a.get();
+        Probe p = null;
+        if (act.charts() != null) {
+            p = probes.of(act);
+            if (p == null || System.currentTimeMillis() - p.at() > PROBE_MILLIS) {
+                probeLater(act.name().toLowerCase(Locale.ROOT));
+            }
+        }
+        return runningStatus(act, p == null ? null : p.result(), act.config().savesCharts() ? opensProblem.get() : null);
+    }
+
+    /**
+     * The status of a configuration that runs, by its tables' last check ({@code checked}, null: none yet);
+     * {@code lost}, why opens that could not be counted are not kept (null: they are), said beside every
+     * status of one that saves charts, its faults too, so another problem never hides it.
+     */
+    static HealthCheck.Result runningStatus(Active act, TestResult checked, String lost) {
+        String lostToo = lost == null ? "" : " " + lost;
         if (act.charts() == null) {
             if (act.problem() != null) {
-                return ConfigurationStatus.faulted(act.problem(), Map.of(ConfigurationStatus.SAVES_CHARTS, act.config().savesCharts()));
+                return ConfigurationStatus.faulted(act.problem() + lostToo,
+                    Map.of(ConfigurationStatus.SAVES_CHARTS, act.config().savesCharts()));
             }
             return ConfigurationStatus.healthy("No database connection: charts can be explored and shared as links, "
                 + "not saved.", Map.of(ConfigurationStatus.SAVES_CHARTS, false));
         }
-        String key = act.name().toLowerCase(Locale.ROOT);
-        Probe p = probes.of(act);
-        if (p == null || System.currentTimeMillis() - p.at() > PROBE_MILLIS) {
-            probeLater(key);
-        }
         // (Saved charts work all the same: said beside the status, never instead of it.)
         String upkeep = act.charts().upkeepProblem();
-        String lost = opensProblem.get();
-        String also = (upkeep == null ? "" : " " + upkeep) + (lost == null ? "" : " " + lost);
-        if (p == null) {
+        String also = (upkeep == null ? "" : " " + upkeep) + lostToo;
+        if (checked == null) {
             return act.problem() != null
-                ? ConfigurationStatus.faulted(act.problem(), Map.of(ConfigurationStatus.SAVES_CHARTS, true))
+                ? ConfigurationStatus.faulted(act.problem() + lostToo, Map.of(ConfigurationStatus.SAVES_CHARTS, true))
                 : ConfigurationStatus.healthy("Running." + also, Map.of(ConfigurationStatus.SAVES_CHARTS, true));
         }
-        TestResult t = p.result();
+        TestResult t = checked;
         return t.ok()
             ? ConfigurationStatus.healthy(t.message() + also, Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts()))
-            // (Faulted with a count: saved charts work, only favourites do not.)
-            : ConfigurationStatus.faulted(t.message(), t.charts() > 0
+            // (Faulted with a count: saved charts work, only favourites or open counts do not.)
+            : ConfigurationStatus.faulted(t.message() + lostToo, t.charts() > 0
                 ? Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts())
                 : Map.of(ConfigurationStatus.SAVES_CHARTS, true));
     }

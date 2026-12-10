@@ -56,6 +56,16 @@ final class ChartList {
      */
     static final String COUNTS_BUSY = "The gateway is reading many open counts at once, so the list shows none this time.";
 
+    /**
+     * How long the reads of the list of the charts nobody opens may take, the wait for its database's turn
+     * on the usage threads included ({@link ChartService#unused}).
+     */
+    static final long CLEAN_UP_BUDGET_MS = 30_000;
+
+    /** What that list says past {@link #CLEAN_UP_BUDGET_MS}, or when the usage threads' queue is full. */
+    static final String CLEAN_UP_BUSY = "The chart database did not answer in time while the charts nobody opens "
+        + "were read. Try again in a moment.";
+
     /** What the open counts of a list came to: when counting started and the counts. */
     private record Counted(long countingSince, Map<String, ChartUsage.Counts> opens) {}
 

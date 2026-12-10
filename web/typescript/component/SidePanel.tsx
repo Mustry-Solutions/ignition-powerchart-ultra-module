@@ -864,7 +864,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             </div>;
         }
         const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
-        const clear = clearable(p.favourites ?? []);
+        const clear = clearable(p.favourites ?? [], Date.now(), p.deleted?.restoreDays ?? RESTORE_DAYS);
         const chips = memo.chips;
         const { shown: chipsShown, hidden: chipsHidden } = shownChips(chips, picked, this.state.chipsExpanded);
         const setPrefs = (next: Partial<ListPrefs>) => {
@@ -952,7 +952,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, 'favourites', true) : gone(x))}</ul>}
                     {!filtering && canStar && clear.length > 0 && p.onClearRemoved && (
                         <button type="button" className="pcu-btn pcu-fav-clear" data-testid="pcu-fav-clear"
-                            title="Take the stars off the charts that were deleted"
+                            title="Take the stars off the charts that were deleted and can no longer be restored"
                             onClick={() => p.onClearRemoved!(clear)}>Clear removed ({clear.length})</button>
                     )}
                 </div>}

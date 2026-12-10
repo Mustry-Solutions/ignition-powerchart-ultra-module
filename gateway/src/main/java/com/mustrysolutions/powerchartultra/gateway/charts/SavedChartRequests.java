@@ -636,7 +636,8 @@ public final class SavedChartRequests {
 
     /**
      * Deletes the chart at the revision the user confirmed ({@code revision}, required); from the list of
-     * charts nobody opens, with that list's {@code listedAt}, only while nobody opened it since.
+     * charts nobody opens, with that list's {@code listedAt}, {@code unusedSince} and the {@code opensLostSince}
+     * it showed, only while nobody opened it since and no open was lost that it did not warn of.
      */
     Made delete(JsonObject req) throws Exception {
         String id = str(req, "id", "");
@@ -651,7 +652,8 @@ public final class SavedChartRequests {
         Committed[] ack = {null};
         // (Deleted: acknowledged at once, with the deletion a restore names, revision and time.)
         g.charts().delete(guard(g, null), id, revision,
-            listedAt > 0 ? new ChartService.CleanUp(listedAt, bool(req, "confirmed", false), views) : null,
+            listedAt > 0 ? new ChartService.CleanUp(listedAt, Math.max(0, lng(req, "unusedSince", 0)),
+                Math.max(0, lng(req, "opensLostSince", 0)), bool(req, "confirmed", false), views) : null,
             (ChartService.Deletion d) -> {
                 out.addProperty("id", d.id());
                 out.addProperty("revision", d.revision());

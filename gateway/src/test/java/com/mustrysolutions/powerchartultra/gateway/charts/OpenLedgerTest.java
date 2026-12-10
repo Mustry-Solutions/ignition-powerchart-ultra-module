@@ -227,6 +227,34 @@ class OpenLedgerTest {
     }
 
     @Test
+    void aFileThatCannotBeReachedIsUnreadableAndOneThatIsNotThereIsNone(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        OpenLedger none = new OpenLedger(dir.resolve("opens-lost"));
+        assertNull(none.loadProblem());
+        assertFalse(none.lossesUnknown());
+        java.nio.file.Path folder = dir.resolve("local");
+        java.nio.file.Files.createDirectories(folder);
+        java.nio.file.Path file = folder.resolve("opens-lost");
+        java.nio.file.Files.writeString(file, NOW + " " + NOW + " x\n");
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            folder.getFileSystem().supportedFileAttributeViews().contains("posix"), "POSIX permissions");
+        // The folder above it without search permission: the file is there, it cannot be read.
+        java.nio.file.Files.setPosixFilePermissions(folder, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        try {
+            org.junit.jupiter.api.Assumptions.assumeFalse(java.nio.file.Files.isReadable(file),
+                "a user that reads it all the same (root)");
+            OpenLedger ledger = new OpenLedger(file);
+            assertTrue(ledger.loadProblem() != null && ledger.loadProblem().contains("AccessDenied"),
+                String.valueOf(ledger.loadProblem()));
+            assertTrue(ledger.lossesUnknown());
+            assertTrue(ledger.lostSince(U, null, NOW) > 0);
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(folder,
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    @Test
     void opensLostUnderTheNameOfARunningConfigurationAreAskedOnlyByItsTable() {
         OpenLedger ledger = new OpenLedger(null);
         ledger.lost("plant|pcu_chart_view", NOW, NOW);

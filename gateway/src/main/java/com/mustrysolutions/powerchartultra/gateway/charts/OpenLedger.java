@@ -481,10 +481,21 @@ final class OpenLedger {
      * said at warn). A line that cannot be read is skipped; a file that cannot be read is logged at debug.
      */
     private void load() {
-        if (file == null || !Files.exists(file)) {
+        if (file == null) {
             return;
         }
-        // (One kept from before, or by hand: readable by the gateway's own user only before it is read.)
+        // (Read first: only a file that is not there is none; one that cannot be read, the file or a folder
+        // above it refused or anything else, is the unreadable case.)
+        List<String> lines;
+        try {
+            lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        } catch (java.nio.file.NoSuchFileException e) {
+            return;
+        } catch (IOException | RuntimeException e) {
+            unreadable(e.toString());
+            return;
+        }
+        // (One kept from before, or by hand: readable by the gateway's own user only.)
         switch (KeyedHash.tighten(file)) {
             case TIGHTENED -> log.warnf("The opens lost in %s could be read by others than the gateway's own user: "
                 + "the file is now readable by that user only.", file);
@@ -495,7 +506,7 @@ final class OpenLedger {
         }
         int unread = 0;
         try {
-            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            for (String line : lines) {
                 if (line.isBlank()) {
                     continue;
                 }
@@ -516,8 +527,8 @@ final class OpenLedger {
                     unread++;
                 }
             }
-        } catch (IOException | RuntimeException e) {
-            unreadable(e.getMessage() == null ? e.toString() : e.getMessage());
+        } catch (RuntimeException e) {
+            unreadable(e.toString());
             return;
         }
         if (unread > 0) {

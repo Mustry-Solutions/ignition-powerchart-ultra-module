@@ -1198,9 +1198,15 @@ class ChartUsageTest {
         assertEquals(ChartException.Code.UNCONFIRMED, e.code());
         assertEquals(ChartService.LOST_SINCE_LISTED, e.getMessage());
         assertEquals(ReadStatus.OK, s.open(BOB, lost.id()).status());
-        JsonObject sure = deleteOf(lost, listedAt);
-        sure.addProperty("confirmed", true);
-        as(s, ADMIN, views).handle("charts.delete", sure);
+        // A confirmation of nothing the list said is no confirmation of that loss.
+        JsonObject blind = deleteOf(lost, listedAt);
+        blind.addProperty("confirmed", true);
+        assertEquals(ChartException.Code.UNCONFIRMED, org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN, views).handle("charts.delete", blind)).code());
+        // The list read again says so, and a delete confirmed knowing it goes through.
+        JsonObject again = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        assertEquals(NOW + 2, again.get("opensLostSince").getAsLong());
+        as(s, ADMIN, views).handle("charts.delete", deleteFrom(lost, again, true));
         assertEquals(ReadStatus.REMOVED, s.open(BOB, lost.id()).status());
     }
 
@@ -1386,14 +1392,11 @@ class ChartUsageTest {
         assertTrue(listedAt > NOW, "read after the loss");
         assertTrue(list.has("opensLostSince"), list.toString());
         ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
-            () -> as(s, ADMIN, views).handle("charts.delete", deleteOf(b, listedAt)));
+            () -> as(s, ADMIN, views).handle("charts.delete", deleteFrom(b, list, false)));
         assertEquals(ChartException.Code.UNCONFIRMED, e.code());
         assertEquals(ReadStatus.OK, s.open(BOB, b.id()).status());
-        // Written to the file at last: a loss before the list read is the list's to say, no longer asked again.
-        fail.set(false);
-        assertTrue(views.saveWithin(5_000));
-        assertNull(views.opensLostProblem());
-        as(s, ADMIN, views).handle("charts.delete", deleteOf(b, listedAt));
+        // Confirmed knowing what the list said: deleted, the file written or not.
+        as(s, ADMIN, views).handle("charts.delete", deleteFrom(b, list, true));
         assertEquals(ReadStatus.REMOVED, s.open(BOB, b.id()).status());
     }
 
@@ -1417,10 +1420,80 @@ class ChartUsageTest {
         ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
             () -> as(s, ADMIN, views).handle("charts.delete", deleteOf(c, listedAt)));
         assertEquals(ChartException.Code.UNCONFIRMED, e.code());
-        JsonObject sure = deleteOf(c, listedAt);
-        sure.addProperty("confirmed", true);
-        as(s, ADMIN, views).handle("charts.delete", sure);
+        as(s, ADMIN, views).handle("charts.delete", deleteFrom(c, list, true));
         assertEquals(ReadStatus.REMOVED, s.open(BOB, c.id()).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aLossAnotherGatewayWritesToTheMarkersAfterTheListWasShownIsConfirmedFirst(TestDb db) throws Exception {
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord lostOpen = Charts.create(s, BOB, "Opened on the other gateway", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord b = Charts.create(s, BOB, "Deleted from the list", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord c = Charts.create(s, BOB, "Counted later", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        // The other gateway: its own store and opens, one open lost before the list is read.
+        ChartService other = service(db);
+        java.util.concurrent.atomic.AtomicBoolean full = new java.util.concurrent.atomic.AtomicBoolean(true);
+        ChartViews second = new ChartViews(r -> {
+            if (full.get()) {
+                throw new java.util.concurrent.RejectedExecutionException("full");
+            }
+            r.run();
+        }, KEY);
+        second.opened(other, "s9", ALICE, lostOpen.id(), NOW);
+        // This gateway lists: it knows of no loss.
+        ChartViews views = new ChartViews(Runnable::run, KEY);
+        clock.set(NOW + 60_000);
+        JsonObject list = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        assertFalse(list.has("opensLostSince"), list.toString());
+        // Then the other gateway counts again and writes its loss, from before the list, to the markers.
+        full.set(false);
+        second.opened(other, "s10", ALICE, c.id(), NOW + 61_000);
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN, views).handle("charts.delete", deleteFrom(b, list, false)));
+        assertEquals(ChartException.Code.UNCONFIRMED, e.code());
+        assertEquals(ReadStatus.OK, s.open(BOB, b.id()).status());
+        JsonObject again = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        assertEquals(NOW, again.get("opensLostSince").getAsLong());
+        as(s, ADMIN, views).handle("charts.delete", deleteFrom(b, again, true));
+        assertEquals(ReadStatus.REMOVED, s.open(BOB, b.id()).status());
+    }
+
+    @Test
+    void aCountAskedForOneTableIsLostForItWhenTheConnectionReachesAnotherByThen() throws Exception {
+        TestDb first = TestDb.h2("first" + System.nanoTime());
+        TestDb second = TestDb.h2("second" + System.nanoTime());
+        countingSince(service(second));
+        java.util.concurrent.atomic.AtomicReference<TestDb> target = new java.util.concurrent.atomic.AtomicReference<>(first);
+        ChartStore store = Charts.store("pcu_", () -> target.get().open(), first);
+        store.clock(clock::get);
+        ChartService s = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+        ChartRecord c = Charts.create(s, ALICE, "Counted where it was asked", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        String firstTable = s.opens().tableIdentity();
+        java.util.ArrayDeque<Runnable> queue = new java.util.ArrayDeque<>();
+        ChartViews views = new ChartViews(queue::add, KEY);
+        views.opened(s, "s1", BOB, c.id(), NOW);
+        // While it waits, the connection is set to another database with its own table of opens.
+        target.set(second);
+        queue.poll().run();
+        assertEquals(0, opensRows(second), "nothing written to the other table");
+        assertEquals(0, opensRows(first));
+        assertNotEquals(firstTable, s.opens().tableIdentity(), "the table reached now");
+        // Lost for the table it was asked for, not the one reached now.
+        OpenLedger ledger = views.ledger();
+        assertEquals(NOW, ledger.toKeep(firstTable).first());
+        assertNull(ledger.toKeep(s.opens().tableIdentity()));
+        // The next open is counted where the connection is now.
+        views.opened(s, "s2", ALICE, c.id(), NOW + 1_000);
+        while (!queue.isEmpty()) {
+            queue.poll().run();
+        }
+        assertEquals(1, opensRows(second));
     }
 
     @ParameterizedTest
@@ -2036,6 +2109,19 @@ class ChartUsageTest {
         req.addProperty("deletedAt", row.get("deletedAt").getAsLong());
         req.addProperty("revision", row.get("revision").getAsLong());
         return req;
+    }
+
+    /** A delete from a clean-up list as the browser sends it: the list's times and the loss it showed. */
+    private static JsonObject deleteFrom(ChartRecord c, JsonObject list, boolean confirmed) {
+        JsonObject d = deleteOf(c, list.get("listedAt").getAsLong());
+        d.addProperty("unusedSince", list.get("unusedSince").getAsLong());
+        if (list.has("opensLostSince")) {
+            d.addProperty("opensLostSince", list.get("opensLostSince").getAsLong());
+        }
+        if (confirmed) {
+            d.addProperty("confirmed", true);
+        }
+        return d;
     }
 
     private static JsonObject deleteOf(ChartRecord c, long listedAt) {

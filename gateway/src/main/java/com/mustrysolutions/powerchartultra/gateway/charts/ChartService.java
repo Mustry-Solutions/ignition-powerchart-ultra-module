@@ -439,11 +439,16 @@ public final class ChartService {
     }
 
     /**
-     * A delete from the list of the charts nobody opens: the time that list answered for
-     * ({@code listedAt}, epoch ms), whether the user confirmed it again knowing opens may be missing
-     * ({@code confirmed}), and what the gateway knows of the opens beyond their rows ({@code views}).
+     * A delete from the list of the charts nobody opens: the time it was read for ({@code listedAt}), the
+     * cut-off it was read with ({@code unusedSince}, 0: worked out again from when counting started), the
+     * time it said opens were lost from ({@code lostShown}, 0: it said none), whether the user confirmed
+     * the delete knowing that ({@code confirmed}), and the gateway's opens ({@code views}, null: none).
      */
-    public record CleanUp(long listedAt, boolean confirmed, ChartViews views) {}
+    public record CleanUp(long listedAt, long unusedSince, long lostShown, boolean confirmed, ChartViews views) {
+        public CleanUp(long listedAt, boolean confirmed, ChartViews views) {
+            this(listedAt, 0, 0, confirmed, views);
+        }
+    }
 
     /**
      * As above, for a chart deleted from the list of the charts nobody opens ({@code from}; null: from
@@ -452,9 +457,11 @@ public final class ChartService {
      * {@link ChartUsage#unusedFrom} after {@code listedAt}: wiped or made again since); as a conflict when someone
      * other than the user opened the chart since the list was read (an open counted at or after
      * {@code listedAt}, or one still waiting to be counted; the user's own opens, to look at it before
-     * deleting it, are no use), or when that cannot be read; and, unless {@code confirmed}, when opens
-     * since the list was read were lost ({@code UNCONFIRMED}, asked again right before the write). No
-     * star is taken off: a restore brings the chart back with them.
+     * deleting it, are no use), or when that cannot be read; and as {@code UNCONFIRMED} when the gateway
+     * knows now of opens lost within the list's days that the list did not warn of: any when it said none,
+     * or from earlier than it said, or any while the user did not confirm ({@link #unwarnedLoss}, the
+     * markers read fresh, asked again right before the write). No star is taken off: a restore brings the
+     * chart back with them.
      */
     public void delete(Guard guard, String id, long expectedRevision, CleanUp from, Runnable made)
             throws ChartException {
@@ -475,6 +482,7 @@ public final class ChartService {
             throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
                 + "was deleted. Open it again to see that version.");
         }
+        long window = 0;
         if (from != null && from.listedAt() > 0) {
             // (The list's basis first: the opens it was built from are still the table's.)
             long since;
@@ -495,6 +503,8 @@ public final class ChartService {
             if (ChartUsage.unusedFrom(since) > from.listedAt()) {
                 throw new ChartException(Code.STALE, COUNTED_AGAIN_SINCE_LISTED);
             }
+            // (The list's days: from its own cut-off, as it said opens were lost within them.)
+            window = from.unusedSince() > 0 ? from.unusedSince() : ChartUsage.unusedSince(since, from.listedAt());
             boolean opened;
             try {
                 opened = from.views() == null
@@ -514,15 +524,16 @@ public final class ChartService {
             if (opened) {
                 throw new ChartException(Code.CONFLICT, OPENED_SINCE_LISTED);
             }
-            if (!from.confirmed() && lostSinceListed(from)) {
+            if (unwarnedLoss(from, window)) {
                 throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
             }
         }
+        long days = window;
         // (Right before the statement, on its connection: the grant, and for a clean-up delete the opens
         // lost since the list was read once more, which the user confirmed or not.)
         ChartStore.Check check = () -> {
             mayEdit(sameUser(guard.now(), user), current);
-            if (from != null && from.listedAt() > 0 && !from.confirmed() && lostSinceListed(from)) {
+            if (from != null && from.listedAt() > 0 && unwarnedLoss(from, days)) {
                 throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
             }
         };
@@ -577,8 +588,8 @@ public final class ChartService {
         + "what it was built from is gone: nothing was deleted. Read the list again.";
 
     /** What a delete from the clean-up list is refused with when opens since the list was read were lost. */
-    public static final String LOST_SINCE_LISTED = "Some opens since the list was read could not be recorded, so this "
-        + "chart may be in use: nothing was deleted. Confirm the delete again to delete it all the same.";
+    public static final String LOST_SINCE_LISTED = "Some opens could not be recorded that the list did not warn of, so "
+        + "this chart may be in use: nothing was deleted. Confirm the delete again to delete it all the same.";
 
     // ----- recently deleted -----
 
@@ -732,18 +743,19 @@ public final class ChartService {
     // ----- usage -----
 
     /**
-     * What keeps the upkeep of the chart table's opens from being done, for the configuration's status (null:
-     * nothing): the opens past {@link ChartUsage#KEEP_DAYS} days could not be removed, and why
-     * ({@link ChartOpens#pruneProblem}). Counting and the lists work all the same.
+     * Whether the gateway knows now of opens of this table lost within the clean-up list's days (from
+     * {@code window}) that the user was not warned of and confirmed: the markers as last read (fresh in the
+     * delete, as its first check reads them) and the gateway's ledger, held only in memory or unknown too ({@link
+     * ChartViews#lostSince}). None lost: no. Lost: unless the list said so from no later than they start
+     * and the user confirmed it, whenever they were lost (a loss written to the markers by another gateway
+     * after the list was read included).
      */
-    /**
-     * Whether opens of this table may have been lost since a clean-up list was read: lost at or after its
-     * {@code listedAt}, or, whatever time it was read for, while the gateway's opens lost may be unknown
-     * ({@link ChartViews#lossesUnknown}: held only in memory, or a file at the start it could not read).
-     */
-    private boolean lostSinceListed(CleanUp from) {
-        return from.views() != null
-            && (from.views().lossesUnknown() || from.views().lostSince(store.opens(), from.listedAt()) > 0);
+    private boolean unwarnedLoss(CleanUp from, long window) {
+        if (from.views() == null) {
+            return false;
+        }
+        long lost = from.views().lostSince(store.opens(), window);
+        return lost > 0 && !(from.confirmed() && from.lostShown() > 0 && lost >= from.lostShown());
     }
 
     /**
@@ -754,6 +766,11 @@ public final class ChartService {
         return store.opens().usageTable();
     }
 
+    /**
+     * What keeps the upkeep of the chart table's opens from being done, for the configuration's status (null:
+     * nothing): the opens past {@link ChartUsage#KEEP_DAYS} days could not be removed, and why
+     * ({@link ChartOpens#pruneProblem}). Counting and the lists work all the same.
+     */
     public String upkeepProblem() {
         return store.opens().pruneProblem();
     }
@@ -886,21 +903,63 @@ public final class ChartService {
         long listedAt = views == null ? now0 : views.listedAt(store.opens(), now0);
         List<ChartOpens.UnusedChart> found;
         try {
-            // (Read from the database the list is read from now: never a start kept from another.)
-            countingSince = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S, true);
-            // (From the time it answers for, as a delete from it is judged: ChartService.delete.)
-            if (ChartUsage.unusedFrom(countingSince) > listedAt) {
-                throw new ChartException(Code.CONFLICT, "Opens are counted since " + day(countingSince)
-                    + " (UTC), too short to tell which charts nobody opens: they can be listed from "
-                    + day(ChartUsage.unusedFrom(countingSince)) + ".");
+            long until = clock.getAsLong() + ChartList.CLEAN_UP_BUDGET_MS;
+            java.util.concurrent.atomic.AtomicBoolean given = new java.util.concurrent.atomic.AtomicBoolean();
+            // (As a chart's weeks: the budget, and the request's deadline and grant, asked when the task starts,
+            // before its connection is taken, and before each statement; never once this thread stopped waiting.)
+            ChartStore.Check step = () -> {
+                if (given.get() || clock.getAsLong() >= until) {
+                    throw new ChartException(Code.TIMEOUT, ChartList.CLEAN_UP_BUSY);
+                }
+                scan.check();
+            };
+            java.util.concurrent.Callable<CleanUpRead> read = () -> {
+                step.run();
+                // (Read from the database the list is read from now: never a start kept from another.)
+                long start = store.opens().countingSince(step, step, () -> ChartStore.QUERY_TIMEOUT_S, true);
+                // (From the time it answers for, as a delete from it is judged: ChartService.delete.)
+                if (ChartUsage.unusedFrom(start) > listedAt) {
+                    throw new ChartException(Code.CONFLICT, "Opens are counted since " + day(start)
+                        + " (UTC), too short to tell which charts nobody opens: they can be listed from "
+                        + day(ChartUsage.unusedFrom(start)) + ".");
+                }
+                long cutOff = ChartUsage.unusedSince(start, clock.getAsLong());
+                step.run();
+                // (Taken before the statement: a chart whose open waits to be counted was opened, so it is left
+                // out, whether its count lands before the statement reads or after; as many more read for them.)
+                Set<String> opened = views == null ? Set.of() : views.waitingCharts(store.opens());
+                List<ChartOpens.UnusedChart> rows = new ArrayList<>(store.opens().unused(cutOff,
+                    max + 1 + opened.size(), step));
+                rows.removeIf(u -> opened.contains(u.chart().id()));
+                return new CleanUpRead(start, cutOff, rows);
+            };
+            CleanUpRead r;
+            try {
+                if (views == null || views.usage() == null) {
+                    r = read.call();
+                } else {
+                    // (On the usage threads in its database's turn, as the lists' counts and a chart's weeks: a
+                    // slow chart database holds one of them, never a work thread past the budget.)
+                    scan.check();
+                    java.util.concurrent.Future<CleanUpRead> f = views.usage().submit(store.opens().countingLane(),
+                        Math.max(0, until - clock.getAsLong()), read);
+                    try {
+                        r = f.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (java.util.concurrent.ExecutionException e) {
+                        throw e.getCause() instanceof Exception x ? x : e;
+                    }
+                }
+            } catch (java.util.concurrent.TimeoutException | java.util.concurrent.RejectedExecutionException e) {
+                throw new ChartException(Code.TIMEOUT, ChartList.CLEAN_UP_BUSY);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ChartException(Code.TIMEOUT, ChartList.CLEAN_UP_BUSY);
+            } finally {
+                given.set(true);
             }
-            since = ChartUsage.unusedSince(countingSince, clock.getAsLong());
-            scan.check();
-            // (Taken before the statement: a chart whose open waits to be counted was opened, so it is left
-            // out, whether its count lands before the statement reads or after; as many more read for them.)
-            Set<String> opened = views == null ? Set.of() : views.waitingCharts(store.opens());
-            found = new ArrayList<>(store.opens().unused(since, max + 1 + opened.size(), scan::check));
-            found.removeIf(u -> opened.contains(u.chart().id()));
+            countingSince = r.countingSince();
+            since = r.since();
+            found = r.rows();
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;
@@ -951,6 +1010,9 @@ public final class ChartService {
         return new Unused(List.copyOf(rows), more, starred, counts, problem, countingSince, since,
             views == null ? 0 : views.lostSince(store.opens(), since), listedAt);
     }
+
+    /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */
+    private record CleanUpRead(long countingSince, long since, List<ChartOpens.UnusedChart> rows) {}
 
     /** The UTC day of an instant, as ISO text. */
     private static String day(long epochMs) {

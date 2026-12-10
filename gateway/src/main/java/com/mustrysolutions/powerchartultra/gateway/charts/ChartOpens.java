@@ -196,12 +196,28 @@ final class ChartOpens {
      * taken as lost. Returns whether the opens lost {@code keep} are in its markers now (true for none).
      */
     boolean countOpen(String chartId, String viewer, long at, Lost keep) throws Exception {
+        return countOpen(chartId, viewer, at, keep, null);
+    }
+
+    /**
+     * As above, for an open asked while this table was known by its id {@code queuedFor} ({@link
+     * #tableIdentity}; null: not known then): its markers read first, and nothing written but a
+     * {@link Moved} thrown when the connection reaches a table of another id, or one without its marker,
+     * now (the connection set to another database meanwhile, or the table made again).
+     */
+    boolean countOpen(String chartId, String viewer, long at, Lost keep, String queuedFor) throws Exception {
         long day = ChartUsage.dayOf(at);
         String id = ChartStore.key(chartId, Long.toString(day), viewer);
         Connection c = views.open(true);
         boolean counted = false;
         try {
             String db = databaseOf(c);
+            if (queuedFor != null) {
+                readMarkers(c, ChartStore.QUERY_TIMEOUT_S);
+                if (!queuedFor.equals(tableIdentity())) {
+                    throw new Moved();
+                }
+            }
             database = db;
             if (countingSince == 0 || !db.equals(countingDb)) {
                 keepEarliest(countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at), db);
@@ -224,8 +240,10 @@ final class ChartOpens {
                 } catch (SQLException s) {
                     e.addSuppressed(s);
                 }
-                // (The table may be gone, dropped or wiped: checked again by a count a minute later.)
-                views.checkAgain();
+                if (!(e instanceof Moved)) {
+                    // (The table may be gone, dropped or wiped: checked again by a count a minute later.)
+                    views.checkAgain();
+                }
                 throw e;
             }
             log.debugf("An open was counted in %s, but what followed failed: %s", viewTable, e.toString());
@@ -233,6 +251,17 @@ final class ChartOpens {
         close(c, viewTable);
         Lost now = marked;
         return keep == null || now != null && now.covers(keep);
+    }
+
+    /**
+     * An open asked for one table that the connection no longer reaches ({@link #countOpen}): nothing was
+     * written, and the open is lost for the table it was asked for.
+     */
+    static final class Moved extends Exception {
+        Moved() {
+            super("The connection reaches another chart table than the one this open was counted for.", null,
+                false, false);
+        }
     }
 
     /**

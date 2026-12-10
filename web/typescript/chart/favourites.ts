@@ -58,11 +58,15 @@ export function goneWhen(f: Pick<Favourite<Starred>, 'status' | 'starredAt' | 'r
 }
 
 /**
- * The stars "Clear removed" takes off: those of deleted charts and of ids no chart has. A star
- * without access stays, as its chart may be shared with the user again.
+ * The stars "Clear removed" takes off: those of charts deleted more than `restoreDays` ago and of ids
+ * no chart has. A star without access stays, as its chart may be shared with the user again, and so
+ * does one of a chart deleted lately, which its owner or an admin may still restore with every star.
  */
-export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status'>>): string[] {
-    return favs.filter((f) => f.status === 'removed' || f.status === 'notFound').map((f) => f.id);
+export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status' | 'removedAt'>>, now: number,
+    restoreDays: number): string[] {
+    const restorable = (f: Pick<Favourite<Starred>, 'removedAt'>) => typeof f.removedAt === 'number'
+        && f.removedAt > now - restoreDays * 86_400_000;
+    return favs.filter((f) => (f.status === 'removed' && !restorable(f)) || f.status === 'notFound').map((f) => f.id);
 }
 
 /** "Starred by 3 people"; null when there is no count to tell (a private chart, or none yet). */

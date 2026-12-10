@@ -2770,7 +2770,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDeleteChart={(c, unused) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner,
                                 // (A chart of the clean-up list, from whichever list it is deleted: its read and what it lost go with it.)
                                 s.unused && (unused || s.unused.items?.some((x) => x.id === c.id))
-                                    ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}
+                                    ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null,
+                                        unusedSince: s.unused.since ?? null } : null)}
                             onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}

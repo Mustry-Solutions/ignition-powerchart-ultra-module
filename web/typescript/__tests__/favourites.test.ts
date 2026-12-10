@@ -220,7 +220,18 @@ describe('stars that cannot be opened, told apart', () => {
             { id: 'na', status: 'noAccess' as const, starredAt: 4 },
             { id: 'nf', status: 'notFound' as const, starredAt: 5 }
         ];
-        expect(clearable(favs)).toEqual(['r1', 'r2', 'nf']);
+        expect(clearable(favs, now, 30)).toEqual(['r1', 'r2', 'nf']);
+    });
+
+    test('Clear removed leaves the stars of charts deleted lately, which a restore brings back with them', () => {
+        const day = 86_400_000;
+        const favs = [
+            { id: 'old', status: 'removed' as const, starredAt: 1, removedAt: now - 31 * day },
+            { id: 'edge', status: 'removed' as const, starredAt: 1, removedAt: now - 30 * day },
+            { id: 'late', status: 'removed' as const, starredAt: 2, removedAt: now - 2 * day },
+            { id: 'nf', status: 'notFound' as const, starredAt: 5 }
+        ];
+        expect(clearable(favs, now, 30)).toEqual(['old', 'edge', 'nf']);
     });
 });
 

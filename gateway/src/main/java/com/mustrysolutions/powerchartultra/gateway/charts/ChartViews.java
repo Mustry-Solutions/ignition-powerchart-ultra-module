@@ -156,6 +156,11 @@ public final class ChartViews {
         this.ledger = writer == null ? new OpenLedger(lostFile) : new OpenLedger(lostFile, writer);
     }
 
+    /** What it keeps of the opens beyond the rows (tests). */
+    OpenLedger ledger() {
+        return ledger;
+    }
+
     /** The threads the lists read their open counts on. */
     public UsageThreads usage() {
         return usage;
@@ -371,6 +376,11 @@ public final class ChartViews {
         private final long at;
         /** The database it is counted in turn with ({@link ChartOpens#countingLane}), as known when it was asked. */
         final String lane;
+        /**
+         * Its table's own id when it was asked ({@link ChartOpens#tableIdentity}; null: not known then): it
+         * goes only into that table, and is lost for it when the connection reaches another by then.
+         */
+        private final String queuedFor;
         /** The anonymous daily slot it holds ({@link #firstAnonymousDaily}), or null. */
         final String daySlot;
         /** Whether its open went into the table. */
@@ -381,6 +391,7 @@ public final class ChartViews {
         Count(ChartOpens opens, String table, String chartId, String viewer, String key, long at, String daySlot) {
             this.daySlot = daySlot;
             this.lane = opens.countingLane();
+            this.queuedFor = opens.tableIdentity();
             this.opens = opens;
             this.table = table;
             this.chartId = chartId;
@@ -398,7 +409,7 @@ public final class ChartViews {
             running.add(this);
             ChartOpens.Lost keep = ledger.toKeep(keysOf(opens));
             try {
-                boolean kept = opens.countOpen(chartId, viewer, at, keep);
+                boolean kept = opens.countOpen(chartId, viewer, at, keep, queuedFor);
                 finished();
                 if (kept) {
                     for (String k : keysOf(opens)) {
@@ -408,7 +419,7 @@ public final class ChartViews {
             } catch (Throwable e) {
                 // (An Error too: the open is lost and its minute given back, then the Error goes on.)
                 log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
-                lost(this);
+                lost(this, e instanceof ChartOpens.Moved ? queuedFor : null);
                 // (Its table could not be written: the lost open kept in the file meanwhile.)
                 saveSoon();
                 if (e instanceof Error x) {
@@ -445,7 +456,7 @@ public final class ChartViews {
         /** Not counted: lost, and only then no longer waiting, so a clean-up always sees one or the other. */
         @Override
         public void drop() {
-            lost(this);
+            lost(this, null);
             ledger.dequeued(table(), chartId, viewer, at);
         }
     }
@@ -453,9 +464,10 @@ public final class ChartViews {
     /**
      * An open not counted: remembered for its table (where it is, once known), and its minute given back, an
      * anonymous daily slot it held too ({@link #releaseAnonymousDaily}), so another display counts that day.
+     * {@code table} (null: where its table is now) names the table it is lost for.
      */
-    private void lost(Count c) {
-        ledger.lost(keyOf(c.opens), c.at, c.at);
+    private void lost(Count c, String table) {
+        ledger.lost(table != null ? table : keyOf(c.opens), c.at, c.at);
         synchronized (this) {
             counted.remove(c.key, c.at);
         }

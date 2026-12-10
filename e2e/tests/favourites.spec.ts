@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { Page } from '@playwright/test';
 import { chartAction, exclusive, expect, openChart, openTab, sessionAs, test, unique } from './helpers';
 
@@ -5,6 +6,12 @@ test.describe.configure({ mode: 'serial' });
 
 // (Bob's removed stars are his, not a test's: Clear removed takes off all of them. The tests that
 // count them hold `bob-stars`, so a copy of this file running beside them changes none.)
+
+/** SQL in the stack's own database (PCU_STACK names a second stack, from its .env.local). */
+function sql(statement: string): string {
+    return execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-db`, 'psql', '-U', 'powerchart', '-d', 'powerchart', '-tA',
+        '-c', statement], { encoding: 'utf8' }).trim();
+}
 
 /** Saves what is on screen as a new chart; returns its id. */
 async function saveNew(page: Page, title: string, vis: 'private' | 'everyone'): Promise<string> {
@@ -257,17 +264,30 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     await expect(gone(keptId).getByTestId('pcu-fav-gone-when')).toHaveText(/^Starred /);
     await expect(bob.page.locator('body')).not.toContainText(a);
     await expect(bob.page.locator('body')).not.toContainText(kept);
-    // One action clears every removed star; the one without access stays (it may be shared again).
+    // One action clears every removed star of a chart that can no longer be restored (deleted more than 30
+    // days ago: the first, its deletion moved back); one deleted lately stays, as a restore brings it back,
+    // and so does the one without access (it may be shared again).
+    sql(`UPDATE pcu_chart SET deleted_at = ${Date.now() - 31 * 24 * 3600_000} WHERE chart_id = '${aId}'`);
+    await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     const clear = bob.page.getByTestId('pcu-fav-clear');
     await expect(clear).toHaveText(/^Clear removed \((\d+)\)$/);
     await clear.click();
     await expect(gone(aId)).toHaveCount(0);
-    await expect(gone(bId)).toHaveCount(0);
+    await expect(gone(bId)).toBeVisible();
     await expect(gone(keptId)).toBeVisible();
+    // (Once it can no longer be restored either: taken off too.)
+    sql(`UPDATE pcu_chart SET deleted_at = ${Date.now() - 31 * 24 * 3600_000} WHERE chart_id = '${bId}'`);
+    await expect(async () => {
+        await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await clear.click({ timeout: 2000 });
+        await expect(gone(bId)).toHaveCount(0, { timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
     await expect.poll(async () => {
         await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
-        return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]').count();
+        return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]')
+            .evaluateAll((els, ids) => els.filter((e) => ids.includes(e.getAttribute('data-id') ?? '')).length, [aId, bId]);
     }).toBe(0);
+    // (Bob's stars of charts deleted lately by other tests stay: nothing is left to clear.)
     await expect(clear).toHaveCount(0);
     await row(bob.page, 'pcu-favourites', keptId).getByTestId('pcu-chart-star').click();
     await expect(gone(keptId)).toHaveCount(0);
