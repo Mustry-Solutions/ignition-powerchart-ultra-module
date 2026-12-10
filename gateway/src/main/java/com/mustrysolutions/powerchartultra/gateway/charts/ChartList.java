@@ -49,8 +49,9 @@ final class ChartList {
     static final String OVER_BUDGET = "Counting the opens took too long this time, so the list shows none.";
 
     /**
-     * What a list says when the threads that read open counts are all taken, or its chart table's read is
-     * still running ({@link UsageThreads#PER_TABLE}).
+     * What a list says when the reads of open counts waiting for their threads fill the queue
+     * ({@link UsageThreads#QUEUE}). Waiting for its chart table's turn ({@link UsageThreads#PER_TABLE}) is
+     * part of the budget: past it the list says {@link #OVER_BUDGET}.
      */
     static final String COUNTS_BUSY = "The gateway is reading many open counts at once, so the list shows none this time.";
 
@@ -194,13 +195,22 @@ final class ChartList {
                 if (wait <= 0) {
                     throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
                 }
-                Future<Counted> read = usage.submit(store.opens().usageTable(), () -> {
-                    long since = store.opens().countingSince(budget, step, left);
-                    return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
-                });
+                Future<Counted> read;
+                try {
+                    // (Its table's turn waited for within the budget: another list of it reads first.)
+                    read = usage.submit(store.opens().usageTable(), wait, () -> {
+                        long since = store.opens().countingSince(budget, step, left);
+                        return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
+                    });
+                } catch (TimeoutException | InterruptedException e) {
+                    if (e instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
+                }
                 Counted c;
                 try {
-                    c = read.get(wait, TimeUnit.MILLISECONDS);
+                    c = read.get(Math.max(0, until - clock.getAsLong()), TimeUnit.MILLISECONDS);
                 } catch (TimeoutException | InterruptedException e) {
                     synchronized (lock) {
                         given[0] = true;

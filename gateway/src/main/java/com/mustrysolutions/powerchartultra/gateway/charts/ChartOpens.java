@@ -123,17 +123,16 @@ final class ChartOpens {
      * once it went through ({@link #keepLost}), and the indexes tried when they are due. Throws when the
      * open could not be counted; once its statement went through, a failure closing a statement or the
      * connection is only logged ({@link #update}, {@link #close}), so an open is never counted twice nor
-     * taken as lost.
+     * taken as lost. Returns whether the opens lost {@code keep} are in its markers now (true for none).
      */
-    void countOpen(String chartId, String viewer, long at, Lost keep) throws Exception {
+    boolean countOpen(String chartId, String viewer, long at, Lost keep) throws Exception {
         long day = ChartUsage.dayOf(at);
         String id = ChartStore.key(chartId, Long.toString(day), viewer);
         Connection c = views.open(true);
         boolean counted = false;
         try {
             if (countingSince == 0) {
-                countingSince = countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at);
-                markersReadAt = clock.getAsLong();
+                keepEarliest(countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at));
             } else if (countingSince > at) {
                 notAfter(c, at);
             }
@@ -157,6 +156,21 @@ final class ChartOpens {
         }
         close(c, viewTable);
         ensureIndex();
+        Lost now = marked;
+        return keep == null || now != null && now.covers(keep);
+    }
+
+    /**
+     * The counting start as read or written now, kept unless an earlier one is known already: a read
+     * that began before a count moved it back never moves it forward again. When the markers were read
+     * is noted with it.
+     */
+    private synchronized void keepEarliest(long since) {
+        long known = countingSince;
+        if (known == 0 || since > 0 && since < known) {
+            countingSince = since;
+        }
+        markersReadAt = clock.getAsLong();
     }
 
     /** The counting start moved back to {@code at} when it is later (one counted before it was written). */
@@ -167,9 +181,10 @@ final class ChartOpens {
                 ps.setString(2, COUNTING_SINCE);
                 ps.setLong(3, at);
             });
-        long known = countingSince;
-        if (known > at) {
-            countingSince = at;
+        synchronized (this) {
+            if (countingSince > at) {
+                countingSince = at;
+            }
         }
     }
 
@@ -271,51 +286,72 @@ final class ChartOpens {
 
     /**
      * The opens lost {@code keep} written to this table's markers, on the connection a count just went
-     * through on: each marker keeps the first or the latest of what it held and what is lost. A failure
-     * leaves them for the next count, logged at debug (the open itself was counted).
+     * through on: each marker keeps the first or the latest of what it held and what is lost, each written
+     * whether or not the other could be. A failure leaves them for the next count, logged at debug (the
+     * open itself was counted).
      */
     private void keepLost(Connection c, Lost keep) {
-        try {
-            mark(c, LOST_FIRST, keep.first(), true);
-            mark(c, LOST_LAST, keep.last(), false);
-            marked = keep.with(marked);
-        } catch (SQLException e) {
-            log.debugf("The opens lost in %s were not written to it: %s", viewTable, e.toString());
-        }
-    }
-
-    /** The marker {@code id} set to {@code at}, unless it holds an earlier ({@code first}) or a later time. */
-    private void mark(Connection c, String id, long at, boolean first) throws SQLException {
-        String keep = first ? "last_at > ?" : "last_at < ?";
-        String update = "UPDATE " + viewTable + " SET last_at = CASE WHEN last_at IS NULL OR " + keep
-            + " THEN ? ELSE last_at END WHERE view_id = ?";
-        if (setMark(c, update, id, at)) {
-            return;
-        }
-        try {
-            long day = ChartUsage.dayOf(at);
-            update(c, "INSERT INTO " + viewTable
-                + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, NULL, ?, ?, NULL, 0, ?)",
-                ChartStore.QUERY_TIMEOUT_S, ps -> {
-                    ps.setString(1, id);
-                    ps.setLong(2, day);
-                    ps.setLong(3, ChartUsage.weekOf(day));
-                    ps.setLong(4, at);
-                });
-        } catch (SQLException e) {
-            // (Written at the same moment from another thread: the row is there now.)
-            if (!setMark(c, update, id, at)) {
-                throw e;
+        SQLException failed = null;
+        for (boolean first : new boolean[] {true, false}) {
+            try {
+                mark(c, first ? LOST_FIRST : LOST_LAST, first ? keep.first() : keep.last(), first);
+            } catch (SQLException e) {
+                if (failed == null) {
+                    failed = e;
+                } else {
+                    failed.addSuppressed(e);
+                }
             }
         }
+        if (failed == null) {
+            marked = keep.with(marked);
+        } else {
+            log.debugf("The opens lost in %s were not written to it: %s", viewTable, failed.toString());
+        }
     }
 
-    private static boolean setMark(Connection c, String update, String id, long at) throws SQLException {
-        return update(c, update, ChartStore.QUERY_TIMEOUT_S, ps -> {
-            ps.setLong(1, at);
-            ps.setLong(2, at);
-            ps.setString(3, id);
-        }) > 0;
+    /**
+     * The marker {@code id} set to {@code at}, unless it holds an earlier ({@code first}) or a later time:
+     * made when there is none (read, never told by an update's count: a database that reports the rows an
+     * update changed, not those it found, says none for a marker that keeps its time), then updated.
+     */
+    private void mark(Connection c, String id, long at, boolean first) throws SQLException {
+        if (!markerExists(c, id)) {
+            try {
+                long day = ChartUsage.dayOf(at);
+                update(c, "INSERT INTO " + viewTable
+                    + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, NULL, ?, ?, NULL, 0, ?)",
+                    ChartStore.QUERY_TIMEOUT_S, ps -> {
+                        ps.setString(1, id);
+                        ps.setLong(2, day);
+                        ps.setLong(3, ChartUsage.weekOf(day));
+                        ps.setLong(4, at);
+                    });
+                return;
+            } catch (SQLException e) {
+                // (Written at the same moment from another thread: the row is there now, and updated below.)
+                if (!markerExists(c, id)) {
+                    throw e;
+                }
+            }
+        }
+        String keep = first ? "last_at > ?" : "last_at < ?";
+        update(c, "UPDATE " + viewTable + " SET last_at = CASE WHEN last_at IS NULL OR " + keep
+            + " THEN ? ELSE last_at END WHERE view_id = ?", ChartStore.QUERY_TIMEOUT_S, ps -> {
+                ps.setLong(1, at);
+                ps.setLong(2, at);
+                ps.setString(3, id);
+            });
+    }
+
+    private boolean markerExists(Connection c, String id) throws SQLException {
+        try (PreparedStatement ps = ChartStore.prepare(c, "SELECT 1 FROM " + viewTable + " WHERE view_id = ?",
+                ChartStore.QUERY_TIMEOUT_S)) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     /**
@@ -326,8 +362,11 @@ final class ChartOpens {
     boolean openedSince(String chartId, long since, String exceptViewer, ChartStore.Check step) throws Exception {
         try (Connection c = views.open(false)) {
             step.run();
+            // (Its days from that of {@code since} only, by the index by chart and day: an open at or after
+            // it falls on one of them. The day a number of ours, written in.)
             try (PreparedStatement ps = ChartStore.prepare(c, "SELECT MAX(last_at) FROM " + viewTable
-                    + " WHERE chart_id = ?" + (exceptViewer == null ? "" : " AND viewer <> ?"))) {
+                    + " WHERE chart_id = ? AND view_day >= " + ChartUsage.dayOf(since)
+                    + (exceptViewer == null ? "" : " AND viewer <> ?"))) {
                 ps.setString(1, chartId);
                 if (exceptViewer != null) {
                     ps.setString(2, exceptViewer);
@@ -353,11 +392,25 @@ final class ChartOpens {
         return (TablePrefix.require(prefix) + "view_days").toLowerCase(Locale.ROOT);
     }
 
-    /** Both indexes of the table on {@code c}, each made unless it is there ({@link #ensureIndex}). */
+    /**
+     * The name of the index of the chart table by when a chart was deleted, which the recently deleted list
+     * reads by ({@link ChartStore#deleted}).
+     */
+    static String deletedIndex(String prefix) {
+        return (TablePrefix.require(prefix) + "chart_deleted").toLowerCase(Locale.ROOT);
+    }
+
+    /** Both indexes of the opens table on {@code c}, each made unless it is there ({@link #ensureIndex}). */
     private void ensureIndexes(Connection c, boolean upper) throws SQLException {
         String t = StoreSchema.cased(viewTable, upper);
         ensureIndex(c, t, StoreSchema.cased(viewIndex(prefix), upper), "chart_id, view_day");
         ensureIndex(c, t, StoreSchema.cased(dayIndex(prefix), upper), "view_day");
+    }
+
+    /** The chart table's index by deletion on {@code c}, made unless it is there. */
+    static void ensureDeletedIndex(Connection c, String prefix, boolean upper) throws SQLException {
+        ensureIndex(c, StoreSchema.cased(StoreSchema.chartTable(prefix), upper),
+            StoreSchema.cased(deletedIndex(prefix), upper), "deleted_at");
     }
 
     /**
@@ -403,9 +456,15 @@ final class ChartOpens {
                         + "in use: drop the table to have it made again with them, which forgets its opens.", viewTable,
                         viewIndex(prefix), dayIndex(prefix));
                 }
+                if (!hasIndex(c, StoreSchema.cased(table, upper), StoreSchema.cased(deletedIndex(prefix), upper))) {
+                    log.infof("The table %s lacks its index %s (it was made before it was made with it), so the list "
+                        + "of charts deleted lately reads the whole table. On SQLite it is not added to a table in use.",
+                        table, deletedIndex(prefix));
+                }
                 return;
             }
             ensureIndexes(c, upper);
+            ensureDeletedIndex(c, prefix, upper);
             indexed = true;
         } catch (Exception | AbstractMethodError e) {
             indexProblem(e);
@@ -535,10 +594,8 @@ final class ChartOpens {
         }
         budget.run();
         try (Connection c = views.open(false)) {
-            since = countingSince(c, timeoutS, step, Long.MAX_VALUE);
-            countingSince = since;
-            markersReadAt = clock.getAsLong();
-            return since;
+            keepEarliest(countingSince(c, timeoutS, step, Long.MAX_VALUE));
+            return countingSince;
         }
     }
 
@@ -775,7 +832,7 @@ final class ChartOpens {
      */
     List<UnusedChart> unused(long since, int limit, ChartStore.Check step) throws Exception {
         String sql = "SELECT * FROM (SELECT " + ChartStore.SUMMARY_COLUMNS + ", (SELECT MAX(v.last_at) FROM " + viewTable
-            + " v WHERE v.chart_id = c.chart_id AND " + newestDay("c.chart_id") + ") AS last_open FROM " + table
+            + " v WHERE v.chart_id = c.chart_id AND " + newestDay("v.chart_id") + ") AS last_open FROM " + table
             + " c WHERE " + ChartStore.NOT_DELETED + " AND COALESCE(created_at, 0) < ? AND COALESCE(updated_at, 0) < ? AND NOT EXISTS (SELECT 1 FROM "
             + viewTable + " v WHERE v.chart_id = c.chart_id AND v.view_day >= ? AND v.last_at >= ?)) u "
             + "ORDER BY CASE WHEN last_open IS NULL THEN 0 ELSE 1 END, last_open, created_at, chart_id";

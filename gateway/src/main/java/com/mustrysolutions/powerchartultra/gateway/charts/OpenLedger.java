@@ -21,13 +21,19 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * opens that could not be counted (lost) and the counts still waiting for the counting thread, by chart
  * table ({@link ChartOpens#usageTable}). Held by {@link ChartViews}, one for the gateway. The opens lost
  * are kept over a restart in a file of the gateway's own ({@link #save}, {@link #load}), and those older
- * than any clean-up asks about are forgotten ({@link #KEEP_MS}).
+ * than any clean-up asks about are forgotten ({@link #KEEP_MS}). Past {@link #MAX_TABLES} tables only those
+ * already written to their table's markers are forgotten ({@link #written}): an open lost that no marker
+ * holds yet is kept however many tables there are. A table whose counts all ended is no longer kept in
+ * {@link #waiting}.
  */
 final class OpenLedger {
 
     private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
-    /** Most chart tables whose lost opens are remembered; past it all are forgotten. */
+    /**
+     * Most chart tables whose lost opens are remembered; past it those whose markers hold them are
+     * forgotten, never one whose markers do not yet.
+     */
     static final int MAX_TABLES = 1_000;
     /**
      * How long an open lost is remembered after it: no clean-up asks about opens older than
@@ -36,12 +42,13 @@ final class OpenLedger {
     static final long KEEP_MS = (ChartUsage.UNUSED_DAYS + 1) * ChartUsage.DAY_MS;
 
     private final Map<String, ChartOpens.Lost> lost = new ConcurrentHashMap<>();
+    /** The tables whose opens lost, as {@link #lost} holds them now, their markers hold too. */
+    private final Map<String, ChartOpens.Lost> written = new ConcurrentHashMap<>();
     private final Map<String, Waiting> waiting = new ConcurrentHashMap<>();
     /** Where the opens lost are kept over a restart (null: nowhere). */
     private final Path file;
-    /** When the file was last written by {@link #saveSoon} (epoch ms), and whether opens lost since wait. */
+    /** When the file was last written (epoch ms). */
     private long savedAt;
-    private boolean unsaved;
 
     /** With the opens lost kept in {@code file} (null: nowhere), those it kept taken back now. */
     OpenLedger(Path file) {
@@ -75,6 +82,10 @@ final class OpenLedger {
             return v != null && v.keySet().stream().anyMatch(viewer -> !viewer.equals(exceptViewer));
         }
 
+        synchronized boolean isEmpty() {
+            return charts.isEmpty() && times.isEmpty();
+        }
+
         synchronized long earliest(long otherwise) {
             return times.isEmpty() ? otherwise : Math.min(otherwise, times.firstKey());
         }
@@ -83,12 +94,35 @@ final class OpenLedger {
     // ----- lost -----
 
     /** An open of {@code table} at {@code at} that could not be counted, at {@code now}. */
-    void lost(String table, long at, long now) {
+    synchronized void lost(String table, long at, long now) {
         forgetOld(now);
         if (lost.size() >= MAX_TABLES && !lost.containsKey(table)) {
-            lost.clear();
+            // (Only what the markers hold already: an open lost that none holds is never forgotten here.)
+            written.forEach((t, l) -> lost.remove(t, l));
+            written.clear();
+            if (lost.size() >= MAX_TABLES && !overLogged) {
+                overLogged = true;
+                log.infof("The opens lost of more than %d chart tables are not in their tables yet; all are kept.",
+                    MAX_TABLES);
+            }
         }
-        lost.merge(table, new ChartOpens.Lost(at, at), (a, b) -> a.and(at));
+        ChartOpens.Lost l = lost.merge(table, new ChartOpens.Lost(at, at), (a, b) -> a.and(at));
+        if (!l.equals(written.get(table))) {
+            written.remove(table);
+        }
+    }
+
+    private boolean overLogged;
+
+    /**
+     * The opens lost {@code keep} of {@code table} are in its markers now: forgotten first past
+     * {@link #MAX_TABLES}, unless more were lost since.
+     */
+    synchronized void written(String table, ChartOpens.Lost keep) {
+        ChartOpens.Lost l = lost.get(table);
+        if (l != null && keep != null && keep.covers(l)) {
+            written.put(table, l);
+        }
     }
 
     /** The opens lost in {@code table} that its next count writes to its markers (null: none). */
@@ -108,17 +142,18 @@ final class OpenLedger {
     }
 
     /** Forgets the opens lost longer than {@link #KEEP_MS} before {@code now}. */
-    void forgetOld(long now) {
+    synchronized void forgetOld(long now) {
         lost.entrySet().removeIf(e -> e.getValue().last() < now - KEEP_MS);
+        written.keySet().retainAll(lost.keySet());
     }
 
     /**
      * The opens lost written to the file (one line per table: the first and the latest, then the table),
-     * for the next start: at shutdown, and when a count could not be written to its table. Best effort: a
-     * file that cannot be written is logged at debug.
+     * for the next start: at shutdown, and soon after an open was lost ({@link ChartViews}, on a thread of
+     * its own, never a request's). Best effort: a file that cannot be written is logged at debug.
      */
     synchronized void save() {
-        unsaved = false;
+        savedAt = System.currentTimeMillis();
         if (file == null) {
             return;
         }
@@ -135,28 +170,12 @@ final class OpenLedger {
         }
     }
 
-    /** How often {@link #saveSoon} writes the file at most. */
+    /** How often the file is written at most while opens keep being lost. */
     static final long SAVE_EVERY_MS = 1_000;
 
-    /**
-     * The opens lost written to the file now, as {@link #save}, unless it was written in the last
-     * {@link #SAVE_EVERY_MS}: then left to {@link #saveIfDue}, so opens refused one after another write it
-     * once a second at most.
-     */
-    synchronized void saveSoon(long now) {
-        if (now - savedAt >= SAVE_EVERY_MS || now < savedAt) {
-            savedAt = now;
-            save();
-        } else {
-            unsaved = true;
-        }
-    }
-
-    /** The file written when opens lost wait for it ({@link #saveSoon}). */
-    synchronized void saveIfDue() {
-        if (unsaved) {
-            save();
-        }
+    /** How long a save asked for at {@code now} waits so the file is written once a {@link #SAVE_EVERY_MS} at most. */
+    synchronized long saveDueIn(long now) {
+        return savedAt == 0 || now < savedAt ? 0 : Math.max(0, savedAt + SAVE_EVERY_MS - now);
     }
 
     /**
@@ -192,15 +211,29 @@ final class OpenLedger {
 
     /** A count of an open of {@code chartId} by {@code viewer} at {@code at} handed to the counting thread. */
     void queued(String table, String chartId, String viewer, long at) {
-        waiting.computeIfAbsent(table, k -> new Waiting()).add(chartId, viewer, at);
+        waiting.compute(table, (k, w) -> {
+            Waiting held = w == null ? new Waiting() : w;
+            held.add(chartId, viewer, at);
+            return held;
+        });
     }
 
-    /** That count made, failed or dropped. */
+    /** That count made, failed or dropped: its table no longer kept once none of its counts waits. */
     void dequeued(String table, String chartId, String viewer, long at) {
-        Waiting w = waiting.get(table);
-        if (w != null) {
+        waiting.computeIfPresent(table, (k, w) -> {
             w.remove(chartId, viewer, at);
-        }
+            return w.isEmpty() ? null : w;
+        });
+    }
+
+    /** How many tables have counts waiting (tests). */
+    int tablesWaiting() {
+        return waiting.size();
+    }
+
+    /** How many tables' opens lost are remembered (tests). */
+    int tablesLost() {
+        return lost.size();
     }
 
     /**

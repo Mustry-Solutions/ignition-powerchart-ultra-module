@@ -101,6 +101,16 @@ public final class ChartStore {
      */
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
             String ownerKey, TableClaims.Owners otherExists) {
+        this(tablePrefix, connections, installer, owner, ownerKey, otherExists, null);
+    }
+
+    /**
+     * As above, for the chart table {@code storage} names (its database connection and prefix, as one
+     * text; null: by its table names alone), which the gateway's bookkeeping of its opens is kept under
+     * ({@link ChartOpens#usageTable}), so two tables of one name in two databases never share it.
+     */
+    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
+            String ownerKey, TableClaims.Owners otherExists, String storage) {
         this.owner = owner;
         this.ownerKey = ownerKey;
         this.otherExists = otherExists;
@@ -114,7 +124,8 @@ public final class ChartStore {
         // (The opens table's index made with it, while it is new and empty: ChartOpens.made.)
         this.views = new SideTable(viewTable, StoreSchema.VIEW_COLUMNS, "Usage counts", this::viewsMade);
         this.opens = new ChartOpens(tablePrefix, table, viewTable, views, () -> clock.getAsLong(),
-            (ownerKey != null ? ownerKey : owner == null ? "" : owner) + "|" + viewTable);
+            (ownerKey != null ? ownerKey : owner == null ? "" : owner) + "|" + (storage == null ? "" : storage) + "|"
+                + viewTable);
     }
 
     private void viewsMade(Connection c, boolean upper) {
@@ -148,7 +159,17 @@ public final class ChartStore {
     public synchronized Optional<TableClaims.Claim> ensureSchema() throws Exception {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
+            boolean existed = TableClaims.exists(c, StoreSchema.cased(table, upper));
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
+            if (!existed) {
+                // (New and empty: its index by deletion made now; a table from before gets it on the counting
+                // thread, ChartOpens.ensureIndex.)
+                try {
+                    ChartOpens.ensureDeletedIndex(c, prefix, upper);
+                } catch (SQLException | AbstractMethodError e) {
+                    log.debugf("The index by deletion of %s was not made with it: %s", table, e.toString());
+                }
+            }
             TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, otherExists::names, true);
             favourites.ensure(c, upper);
             views.ensure(c, upper);
@@ -600,17 +621,18 @@ public final class ChartStore {
      * passed right before. Its row stays whole (its state too), so a link to it says "removed" and it can
      * be restored ({@link #restore}). False when it was changed or deleted first. {@code made} runs the moment it is deleted.
      */
-    public boolean markDeleted(String id, long expectedRevision, long now, String by, Check check, Runnable made)
+    public boolean markDeleted(String id, long expectedRevision, long now, ChartUser by, Check check, Runnable made)
             throws Exception {
-        String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ? "
+        String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ?, deleted_by_key = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
         try (Writing w = new Writing()) {
             PreparedStatement ps = w.prepare(sql);
             ps.setLong(1, now);
             ps.setLong(2, now);
-            ps.setString(3, by);
-            ps.setString(4, id);
-            ps.setLong(5, expectedRevision);
+            ps.setString(3, by.userName());
+            ps.setString(4, deleterKey(by));
+            ps.setString(5, id);
+            ps.setLong(6, expectedRevision);
             check.run();
             return written(w, ps.executeUpdate() == 1, made);
         }
@@ -620,12 +642,23 @@ public final class ChartStore {
     public record DeletedAfter(long deletedAt, String id) {}
 
     /**
+     * Who deleted a chart as its row keeps it ({@code deleted_by_key}): their identity provider and
+     * username as one key, an empty provider and none alike, as {@link ChartUser#owns} has them.
+     */
+    public static String deleterKey(ChartUser user) {
+        return key("deleted-by", user.source() == null ? "" : user.source(), user.userName());
+    }
+
+    /** A deleted chart as the list reads it, with who deleted it ({@link #deleterKey}; null: not kept). */
+    public record DeletedRow(ChartRecord chart, String deletedByKey) {}
+
+    /**
      * One page of the charts deleted at or after {@code since} (epoch ms), without their state, the last
      * deleted first (then by id), after {@code after} (null: from the last deleted), at most {@code limit}:
      * of {@code owner} only (as the candidates match an owner; a database that compares text without case
      * gives others' too, which the caller leaves out and reads on past), or every one (null, for an admin).
      */
-    public List<ChartRecord> deleted(ChartUser owner, long since, DeletedAfter after, int limit) throws Exception {
+    public List<DeletedRow> deleted(ChartUser owner, long since, DeletedAfter after, int limit) throws Exception {
         List<Object> params = new ArrayList<>();
         StringBuilder where = new StringBuilder("deleted_at >= ?");
         params.add(Math.max(1, since));
@@ -641,9 +674,9 @@ public final class ChartStore {
             params.add(owner.source());
             params.add(owner.userName());
         }
-        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + where
+        String sql = "SELECT " + SUMMARY_COLUMNS + ", deleted_by_key FROM " + table + " WHERE " + where
             + " ORDER BY deleted_at DESC, chart_id";
-        List<ChartRecord> out = new ArrayList<>();
+        List<DeletedRow> out = new ArrayList<>();
         try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
             ps.setMaxRows(limit);
             for (int i = 0; i < params.size(); i++) {
@@ -655,7 +688,7 @@ public final class ChartStore {
             }
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next() && out.size() < limit) {
-                    out.add(read(rs, false));
+                    out.add(new DeletedRow(read(rs, false), rs.getString("deleted_by_key")));
                 }
             }
         }
@@ -666,13 +699,14 @@ public final class ChartStore {
      * Restores a deleted chart while it is still the one the restore was allowed on: deleted at
      * {@code deletedAt} and at {@code expectedRevision}, {@code check} passed right before. It is not
      * deleted again, its revision {@code revision} (one more), saved now by {@code by}: everything else as
-     * it was when it was deleted. False when it was restored or changed meanwhile. {@code made} runs the
-     * moment it is restored.
+     * it was when it was deleted. Only while that deletion is at or after {@code restorableSince}, read right
+     * after {@code check} passed and held by the statement itself. False when it was restored or changed
+     * meanwhile, or was deleted before then. {@code made} runs the moment it is restored.
      */
     public boolean restore(String id, long deletedAt, long expectedRevision, long revision, long now, String by,
-            Check check, Runnable made) throws Exception {
+            Check check, LongSupplier restorableSince, Runnable made) throws Exception {
         String sql = "UPDATE " + table + " SET deleted_at = 0, updated_at = ?, updated_by = ?, revision = ? "
-            + "WHERE chart_id = ? AND deleted_at = ? AND (revision = ? OR revision IS NULL)";
+            + "WHERE chart_id = ? AND deleted_at = ? AND deleted_at >= ? AND (revision = ? OR revision IS NULL)";
         try (Writing w = new Writing()) {
             PreparedStatement ps = w.prepare(sql);
             ps.setLong(1, now);
@@ -680,8 +714,9 @@ public final class ChartStore {
             ps.setLong(3, revision);
             ps.setString(4, id);
             ps.setLong(5, deletedAt);
-            ps.setLong(6, expectedRevision);
+            ps.setLong(7, expectedRevision);
             check.run();
+            ps.setLong(6, restorableSince.getAsLong());
             return written(w, ps.executeUpdate() == 1, made);
         }
     }

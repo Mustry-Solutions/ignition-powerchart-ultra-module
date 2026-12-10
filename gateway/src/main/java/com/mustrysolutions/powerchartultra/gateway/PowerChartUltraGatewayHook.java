@@ -63,6 +63,8 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     /** The thread the opens of saved charts are counted on, and the threads the lists' counts are read on. */
     private ExecutorService counting;
     private ExecutorService usage;
+    /** Writes the file of the opens lost, never on a request's thread ({@link ChartViews}). */
+    private ExecutorService saving;
     /** Counts the opens of saved charts, on {@link #counting}. */
     private ChartViews views;
 
@@ -126,11 +128,13 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         // settings, never in a chart database: data/config/local/<module id>/viewer-key.)
         // (The opens lost kept over a restart beside it: opens-lost.)
         java.nio.file.Path local = context.getSystemManager().getModuleConfigLocalDir(PowerChartUltraModule.MODULE_ID);
-        // (The opens counted on one thread of the hook's, the lists' open counts read on two more.)
+        // (The opens counted on one thread of the hook's, the file of those lost written on another, the
+        // lists' open counts read on two more.)
         counting = pool("powerchart-ultra-opens", 1, ChartViews.MAX_WAITING);
+        saving = pool("powerchart-ultra-opens-lost", 1, 1);
         usage = pool("powerchart-ultra-usage", UsageThreads.THREADS, UsageThreads.QUEUE);
-        views = new ChartViews(counting, new UsageThreads(usage), KeyedHash.fromFile(local.resolve("viewer-key")),
-            local.resolve("opens-lost"));
+        views = new ChartViews(counting, saving, new UsageThreads(usage),
+            KeyedHash.fromFile(local.resolve("viewer-key")), local.resolve("opens-lost"));
         Services services = new Services(context, configurations, requests, scheduler,
             reads, workQueues, lookups, queryThreads, views);
         componentRegistry = perspective.getComponentRegistry();
@@ -171,7 +175,8 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
                 Thread.currentThread().interrupt();
             }
         }
-        for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler, counting, usage}) {
+        for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler, counting, saving,
+            usage}) {
             if (e != null) {
                 e.shutdownNow();
             }

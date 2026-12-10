@@ -703,7 +703,8 @@ public final class SavedChartRequests {
             o.addProperty("mine", n.user().owns(r.ownerSource(), r.ownerUser()));
             o.addProperty("revision", r.revision());
             o.addProperty("deletedAt", r.deletedAt());
-            o.addProperty("deletedByYou", n.user().authenticated() && n.user().userName().equals(r.updatedBy()));
+            // (By identity provider and username both; to anyone but an admin, a delete not theirs is an admin's.)
+            o.addProperty("deletedByYou", d.deletedBy(n.user()));
             if (admin) {
                 o.addProperty("deletedBy", r.updatedBy());
             }

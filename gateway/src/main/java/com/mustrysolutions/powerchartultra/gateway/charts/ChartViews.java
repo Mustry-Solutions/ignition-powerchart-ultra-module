@@ -10,6 +10,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -20,7 +21,9 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * sent, at the time it was sent, best effort, on the hook's one counting thread with a bounded queue
  * ({@link #MAX_WAITING}), so an open never waits for it nor fails by it. A count that cannot be made (the
  * queue full, the write failed) is logged at debug, remembered as lost for its chart table
- * ({@link OpenLedger#lost}), kept in the file at once ({@link OpenLedger#saveSoon}) and takes no minute: the next open of that chart by that person is counted. Once
+ * ({@link OpenLedger#lost}), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
+ * request's, at once and then once a second at most) and takes no minute: the next open of that chart by
+ * that person is counted; an {@link Error} while counting too. Once
  * per person, chart and minute ({@link #SAME_OPEN_MS}; an anonymous session: per session): a page
  * loaded again, or a chart opened twice in a row, is one open. A person is kept as a keyed code
  * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
@@ -55,6 +58,10 @@ public final class ChartViews {
     static final long DRAIN_MS = 2_000;
 
     private final Executor executor;
+    /** Where the file of the opens lost is written ({@link #saveSoon}): never a request's thread. */
+    private final Executor saver;
+    /** Whether a save of that file is asked for and not begun yet. */
+    private final AtomicBoolean saveAsked = new AtomicBoolean();
     private final KeyedHash viewers;
     /** When each person's (or anonymous session's) chart was last counted, the oldest first. */
     private final LinkedHashMap<String, Long> counted = new LinkedHashMap<>();
@@ -70,13 +77,15 @@ public final class ChartViews {
 
     /**
      * Counting on {@code counting}, the hook's one thread with a queue of {@link #MAX_WAITING} (drained by
-     * {@link #shutdown}, then shut down by the hook), the lists' open counts read on {@code usage}, viewers
-     * kept as codes under {@code viewers}, the opens lost kept in {@code lostFile} over a restart (those it
-     * kept taken back now).
+     * {@link #shutdown}, then shut down by the hook), the opens lost written to {@code lostFile} on
+     * {@code saver} (the hook's one thread for it; those the file kept taken back now), the lists' open
+     * counts read on {@code usage}, viewers kept as codes under {@code viewers}.
      */
-    public ChartViews(ExecutorService counting, UsageThreads usage, KeyedHash viewers, Path lostFile) {
+    public ChartViews(ExecutorService counting, Executor saver, UsageThreads usage, KeyedHash viewers,
+            Path lostFile) {
         this.own = counting;
         this.executor = counting;
+        this.saver = saver;
         this.usage = usage;
         this.viewers = viewers;
         this.ledger = new OpenLedger(lostFile);
@@ -89,8 +98,14 @@ public final class ChartViews {
 
     /** On {@code executor}, the opens lost kept in {@code lostFile} (tests). */
     ChartViews(Executor executor, KeyedHash viewers, Path lostFile) {
+        this(executor, Runnable::run, viewers, lostFile);
+    }
+
+    /** On {@code executor}, the file of the opens lost written on {@code saver} (tests). */
+    ChartViews(Executor executor, Executor saver, KeyedHash viewers, Path lostFile) {
         this.own = null;
         this.executor = executor;
+        this.saver = saver;
         this.usage = UsageThreads.forTests();
         this.viewers = viewers;
         this.ledger = new OpenLedger(lostFile);
@@ -124,8 +139,38 @@ public final class ChartViews {
             // (Shut down, or the queue is full: this open goes uncounted.)
             log.debugf("An open of chart %s was not counted: too many opens wait to be counted", chartId);
             count.drop();
-            // (Kept in the file at once, or within a second while opens keep being refused.)
-            ledger.saveSoon(at);
+            // (Kept in the file on the saver's thread: never written here, on the request's.)
+            saveSoon();
+        }
+    }
+
+    /**
+     * The opens lost written to the file on the saver's thread: at once, and once a second at most while
+     * opens keep being lost ({@link OpenLedger#SAVE_EVERY_MS}), the losses of that second in one write.
+     * Never blocks: a save asked while one waits is that one; one the saver refuses (shut down) is left to
+     * {@link #shutdown}, which writes the file in any case.
+     */
+    private void saveSoon() {
+        if (!saveAsked.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            saver.execute(() -> {
+                long wait = ledger.saveDueIn(System.currentTimeMillis());
+                if (wait > 0) {
+                    try {
+                        Thread.sleep(wait);
+                    } catch (InterruptedException e) {
+                        saveAsked.set(false);
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                saveAsked.set(false);
+                ledger.save();
+            });
+        } catch (RejectedExecutionException e) {
+            saveAsked.set(false);
         }
     }
 
@@ -152,19 +197,24 @@ public final class ChartViews {
         @Override
         public void run() {
             running.add(this);
+            ChartOpens.Lost keep = ledger.toKeep(table());
             try {
-                opens.countOpen(chartId, viewer, at, ledger.toKeep(table()));
-            } catch (Exception e) {
+                if (opens.countOpen(chartId, viewer, at, keep)) {
+                    ledger.written(table(), keep);
+                }
+            } catch (Throwable e) {
+                // (An Error too: the open is lost and its minute given back, then the Error goes on.)
                 log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
                 lost(this);
                 // (Its table could not be written: the lost open kept in the file meanwhile.)
-                ledger.save();
+                saveSoon();
+                if (e instanceof Error x) {
+                    throw x;
+                }
                 return;
             } finally {
                 running.remove(this);
                 ledger.dequeued(table(), chartId, viewer, at);
-                // (Opens refused meanwhile and not kept in the file yet: kept now.)
-                ledger.saveIfDue();
             }
             prune(opens, at);
         }

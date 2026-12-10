@@ -38,7 +38,10 @@ public final class StoreSchema {
         new Column("deleted_at", DataType.Int8),
         // (A JSON array of the chart's tags; NULL on a chart saved before tags, whose folder then
         // reads as its one tag, ChartTags.of.)
-        new Column("tags", DataType.Text));
+        new Column("tags", DataType.Text),
+        // (Who deleted the chart, its identity provider and username as one key, ChartStore.deleterKey:
+        // NULL on a chart deleted before it, or never deleted.)
+        new Column("deleted_by_key", DataType.String));
 
     /**
      * Which configuration a chart table belongs to: one row (slot 1). Two configurations

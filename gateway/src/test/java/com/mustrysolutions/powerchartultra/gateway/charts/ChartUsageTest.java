@@ -765,7 +765,7 @@ class ChartUsageTest {
         ChartService s = service(db);
         ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         countingSince(s);
-        ChartViews views = new ChartViews(java.util.concurrent.Executors.newSingleThreadExecutor(), UsageThreads.forTests(), KEY, file);
+        ChartViews views = new ChartViews(java.util.concurrent.Executors.newSingleThreadExecutor(), Runnable::run, UsageThreads.forTests(), KEY, file);
         views.opened(s, "s1", BOB, c.id(), NOW);
         views.opened(s, "s1", ALICE, c.id(), NOW);
         views.shutdown();
@@ -790,7 +790,7 @@ class ChartUsageTest {
             List.of()), clock::get, () -> "held" + ids.incrementAndGet());
         countingSince(held);
         hold.set(true);
-        ChartViews stuck = new ChartViews(java.util.concurrent.Executors.newSingleThreadExecutor(), UsageThreads.forTests(), KEY, file);
+        ChartViews stuck = new ChartViews(java.util.concurrent.Executors.newSingleThreadExecutor(), Runnable::run, UsageThreads.forTests(), KEY, file);
         stuck.opened(held, "s2", BOB, c.id(), NOW + 1_000);
         stuck.opened(held, "s2", ALICE, c.id(), NOW + 2_000);
         long start = System.nanoTime();
@@ -1086,22 +1086,185 @@ class ChartUsageTest {
     }
 
     @Test
-    void anOpenTheQueueRefusesIsKeptInTheFileAtOnce(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
-            throws Exception {
+    void anOpenTheQueueRefusesIsKeptInTheFileOnTheSaversThreadNeverTheRequests(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         java.nio.file.Path file = dir.resolve("opens-lost");
+        List<Runnable> saves = new java.util.ArrayList<>();
         ChartViews views = new ChartViews(r -> {
             throw new java.util.concurrent.RejectedExecutionException("full");
-        }, KEY, file);
+        }, saves::add, KEY, file);
         TestDb db = TestDb.h2("refused" + System.nanoTime());
         ChartService s = service(db);
         ChartRecord c = Charts.create(s, ALICE, "Refused", "", Visibility.EVERYONE, List.of(), "{}");
         views.opened(s, "s1", BOB, c.id(), NOW);
-        assertTrue(java.nio.file.Files.readString(file).startsWith(NOW + " " + NOW + " "), "kept at once");
-        // Another a moment later waits for the next write (at most one a second), which the next count makes.
+        assertFalse(java.nio.file.Files.exists(file), "not written on the request's thread");
+        assertEquals(1, saves.size(), "handed to the saver");
+        // Another lost before that save began is in the same one.
         views.opened(s, "s2", ALICE, c.id(), NOW + 10);
-        assertTrue(java.nio.file.Files.readString(file).startsWith(NOW + " " + NOW + " "));
+        assertEquals(1, saves.size());
+        saves.remove(0).run();
+        assertTrue(java.nio.file.Files.readString(file).startsWith(NOW + " " + (NOW + 10) + " "), "both kept");
+        // One lost after that save began asks for the next.
+        views.opened(s, "s3", BOB, c.id(), NOW + DAY);
+        assertEquals(1, saves.size());
         ChartViews next = new ChartViews(Runnable::run, KEY, file);
         assertEquals(NOW, next.lostSince(s.opens(), NOW - DAY));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void anErrorWhileCountingLosesTheOpenAndGivesItsMinuteBack(TestDb db) throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean fail = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartStore store = Charts.store("pcu_", () -> {
+            if (fail.get()) {
+                throw new StackOverflowError("while counting");
+            }
+            return db.open();
+        }, db);
+        store.clock(clock::get);
+        ChartService s = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "err" + ids.incrementAndGet());
+        ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        List<Throwable> thrown = new java.util.ArrayList<>();
+        ChartViews views = new ChartViews(r -> {
+            try {
+                r.run();
+            } catch (Error e) {
+                thrown.add(e);
+            }
+        }, KEY);
+        fail.set(true);
+        views.opened(s, "s1", BOB, c.id(), NOW);
+        assertEquals(1, thrown.size(), "the Error goes on");
+        assertEquals(NOW, views.lostSince(s.opens(), NOW - DAY), "the open is lost");
+        fail.set(false);
+        views.opened(s, "s1", BOB, c.id(), NOW + 1_000);
+        assertEquals(1, opensRows(db), "its minute given back: the next open is counted");
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void theMarkersOfOpensLostAreWrittenWhereAnUpdateCountsOnlyRowsChanged(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        s.opens().countOpen(c.id(), viewer(BOB), NOW, new ChartOpens.Lost(NOW - 5_000, NOW - 4_000));
+        // A database that says an update of a marker that keeps its time changed no row: the first one keeps
+        // NOW - 5000, the latest moves on all the same.
+        ChartStore store = Charts.store("pcu_", () -> {
+            java.sql.Connection real = db.open();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, m, args) -> {
+                    Object out = m.invoke(real, args);
+                    if (out instanceof java.sql.PreparedStatement ps && args != null
+                            && String.valueOf(args[0]).contains("SET last_at = CASE")) {
+                        return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                            new Class<?>[] {java.sql.PreparedStatement.class}, (p2, m2, a2) -> {
+                                Object r = m2.invoke(ps, a2);
+                                return m2.getName().equals("executeUpdate") ? 0 : r;
+                            });
+                    }
+                    return out;
+                });
+        }, db);
+        store.clock(clock::get);
+        assertTrue(store.opens().countOpen(c.id(), viewer(ALICE), NOW + 1, new ChartOpens.Lost(NOW - 3_000, NOW - 1_000)),
+            "the opens lost are in the markers");
+        ChartService again = service(db);
+        countingSince(again);
+        assertEquals(new ChartOpens.Lost(NOW - 5_000, NOW - 1_000), again.opens().marked());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void theCountingStartKnownIsNeverMovedLaterByAnotherRead(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
+        assertEquals(NOW, countingSince(s));
+        s.opens().countOpen(c.id(), viewer(BOB), NOW - 1_000, null);
+        assertEquals(NOW - 1_000, s.opens().countingSinceKnown());
+        // Its marker read later than that (as a read begun before the count would have it) moves nothing.
+        db.exec("UPDATE pcu_chart_view SET last_at = " + (NOW + 5_000) + " WHERE view_id = '"
+            + ChartOpens.COUNTING_SINCE + "'");
+        clock.addAndGet(ChartOpens.MARKERS_MAX_AGE_MS + 1);
+        assertEquals(NOW - 1_000, countingSince(s), "the earliest kept");
+    }
+
+    @Test
+    void theLedgerForgetsPastItsBoundOnlyWhatTheMarkersHoldAndNoTableWithNothingWaiting() {
+        OpenLedger ledger = new OpenLedger(null);
+        for (int i = 0; i < OpenLedger.MAX_TABLES; i++) {
+            ledger.lost("t" + i, NOW, NOW);
+        }
+        ledger.lost("one more", NOW, NOW);
+        assertEquals(OpenLedger.MAX_TABLES + 1, ledger.tablesLost(), "none forgotten: no marker holds them");
+        ledger.written("t0", ledger.toKeep("t0"));
+        ledger.written("t1", ledger.toKeep("t1"));
+        ledger.lost("t1", NOW + 1, NOW + 1);
+        ledger.lost("another", NOW, NOW);
+        assertEquals(OpenLedger.MAX_TABLES + 1, ledger.tablesLost(), "only t0 forgotten: t1 lost more since");
+        assertEquals(null, ledger.toKeep("t0"));
+        assertEquals(new ChartOpens.Lost(NOW, NOW + 1), ledger.toKeep("t1"));
+        ledger.queued("t", "c", "v", NOW);
+        ledger.queued("t", "c", "w", NOW + 1);
+        ledger.dequeued("t", "c", "v", NOW);
+        assertEquals(1, ledger.tablesWaiting());
+        ledger.dequeued("t", "c", "w", NOW + 1);
+        assertEquals(0, ledger.tablesWaiting(), "a table with nothing waiting is not kept");
+    }
+
+    @Test
+    void theOpensOfTwoTablesOfOneNameInTwoDatabasesAreKeptApart() throws Exception {
+        TestDb db = TestDb.h2("apart" + System.nanoTime());
+        ChartStore one = new ChartStore("pcu_", db, db, "Charts", "key", TableClaims.Owners.NONE, "a1");
+        ChartStore two = new ChartStore("pcu_", db, db, "Charts", "key", TableClaims.Owners.NONE, "b2");
+        assertNotEquals(one.opens().usageTable(), two.opens().usageTable());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aRestoreIsRefusedWhenItsThirtyDaysEndBeforeTheWrite(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Just in time", "", Visibility.PRIVATE, List.of(), "{}");
+        s.delete(() -> new ChartService.Rights(ALICE, s.permissions()), c.id(), c.revision(), null, () -> { });
+        JsonObject row = as(s, ALICE).handle("charts.deleted", new JsonObject()).getAsJsonArray("items").get(0)
+            .getAsJsonObject();
+        long deletedAt = row.get("deletedAt").getAsLong();
+        clock.set(deletedAt + ChartUsage.RESTORE_DAYS * DAY - 1);
+        AtomicInteger asked = new AtomicInteger();
+        ChartService.Guard guard = () -> {
+            if (asked.incrementAndGet() == 2) {
+                clock.addAndGet(2);
+            }
+            return new ChartService.Rights(ALICE, s.permissions());
+        };
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> s.restore(guard, c.id(), deletedAt, row.get("revision").getAsLong(), r -> { }));
+        assertEquals(ChartException.Code.CONFLICT, e.code());
+        assertTrue(e.getMessage().contains("can no longer be restored"), e.getMessage());
+        assertEquals(ReadStatus.REMOVED, s.open(ALICE, c.id()).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void whoDeletedIsYouOnlyByIdentityProviderAndUsernameBoth(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartUser otherRoot = ChartUser.of("other", "root", List.of("Administrator"));
+        ChartUser root = ChartUser.of("default", "root", List.of("Operator"));
+        ChartRecord c = Charts.create(s, root, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
+        s.delete(() -> new ChartService.Rights(otherRoot, s.permissions()), c.id(), c.revision(), null, () -> { });
+        JsonObject row = as(s, root).handle("charts.deleted", new JsonObject()).getAsJsonArray("items").get(0)
+            .getAsJsonObject();
+        assertFalse(row.get("deletedByYou").getAsBoolean(), "the same username of another identity provider");
+        assertFalse(row.has("deletedBy"), "no login name to an owner who is not an admin");
+        JsonObject asDeleter = as(s, otherRoot).handle("charts.deleted", new JsonObject()).getAsJsonArray("items")
+            .get(0).getAsJsonObject();
+        assertTrue(asDeleter.get("deletedByYou").getAsBoolean());
+        // A row from before the column: not "you" for anyone.
+        db.exec("UPDATE pcu_chart SET deleted_by_key = NULL WHERE chart_id = '" + c.id() + "'");
+        assertFalse(as(s, otherRoot).handle("charts.deleted", new JsonObject()).getAsJsonArray("items").get(0)
+            .getAsJsonObject().get("deletedByYou").getAsBoolean());
     }
 
     @ParameterizedTest
