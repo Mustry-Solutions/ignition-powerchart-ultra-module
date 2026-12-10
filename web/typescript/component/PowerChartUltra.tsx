@@ -2098,6 +2098,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         state: () => this.state,
         update: (patch) => this.setState(patch as Pick<State, keyof DialogState>),
         generation: () => this.gens.shown,
+        askedGeneration: () => this.gens.asked,
         configGeneration: () => this.configLink.generation,
         mounted: () => this.mounted,
         savedCharts: this.savedCharts,
@@ -2762,7 +2763,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onMoreDeleted={() => void this.savedCharts.loadMoreDeleted()}
                             onRestore={(c) => void this.savedCharts.restore(c)}
                             onDeleteChart={(c, unused) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner,
-                                unused && s.unused ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}
+                                // (A chart of the clean-up list, from whichever list it is deleted: its read and what it lost go with it.)
+                                s.unused && (unused || s.unused.items?.some((x) => x.id === c.id))
+                                    ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}
                             onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}

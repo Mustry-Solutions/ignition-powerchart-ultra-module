@@ -118,6 +118,8 @@ export interface DialogHost {
     update(patch: Partial<DialogState>): void;
     /** Changes whenever another chart is put on screen (see `stillAsked`). */
     generation(): number;
+    /** Changes whenever another chart is asked for, also one still on its way (see `editor.ChartGenerations`). */
+    askedGeneration(): number;
     /** Changes whenever the chart switches to another configuration. */
     configGeneration(): number;
     mounted(): boolean;
@@ -373,7 +375,10 @@ export class SavedChartDialogs {
             this.host.toast(`"${target.title}" was deleted.`);
             this.host.fire('onChartDeleted', { chartId: target.id });
         } else if (r.ok && !r.current) {
+            // (Another chart was opened before the answer came: the delete said, with its Undo.)
             if (open) this.host.update({ dialog: null, dialogBusy: false });
+            this.host.toast(`"${target.title}" was deleted.`, this.undo(r.value, false));
+            this.host.fire('onChartDeleted', { chartId: target.id });
             void this.host.savedCharts.load();
         } else if (r.ok) {
             this.host.update({ saved: null, ...(open ? { dialog: null, dialogBusy: false } : {}) });
@@ -391,22 +396,40 @@ export class SavedChartDialogs {
     }
 
     /**
-     * A delete's Undo (none when the gateway did not say what it deleted): a restore of that deletion,
-     * under the configuration it was made in only. `reopen`: it was the chart on screen, opened again once
-     * restored while what is on screen is still the unsaved copy the delete left.
+     * A delete's Undo (none when the gateway did not say what it deleted, or the view is read-only): a
+     * restore of that deletion, under the configuration it was made in only, and not once the view is
+     * read-only (asked when it is clicked). It only restores. `reopen`: the deleted chart was on screen, and
+     * it is opened again once restored only while what is on screen is still the unsaved copy the delete
+     * left, as it was (not edited, no other chart asked for or shown meanwhile); else the toast says where
+     * to find it.
      */
     private undo(d: Deletion | null, reopen: boolean): { label: string; run: () => void } | undefined {
         if (!d || this.host.readOnly()) return undefined;
         const config = this.host.configGeneration();
         const generation = this.host.generation();
+        const asked = this.host.askedGeneration();
+        const chart = this.host.state().chart;
+        const unchanged = () => reopen && this.host.mounted() && config === this.host.configGeneration()
+            && generation === this.host.generation() && asked === this.host.askedGeneration()
+            && !this.host.state().saved && this.host.state().chart === chart;
         return {
             label: 'Undo',
             run: () => void (async () => {
-                if (config !== this.host.configGeneration()) return;
-                const ok = await this.host.savedCharts.restore(d);
-                if (ok && reopen && this.host.mounted() && config === this.host.configGeneration()
-                        && generation === this.host.generation() && !this.host.state().saved) {
+                if (this.host.readOnly()) {
+                    this.host.toast(`"${d.title}" was not restored: the chart is read-only now.`);
+                    return;
+                }
+                if (config !== this.host.configGeneration()) {
+                    this.host.toast(`"${d.title}" was not restored: the chart uses another configuration now.`);
+                    return;
+                }
+                const ok = await this.host.savedCharts.restore(d, false);
+                if (!ok || !this.host.mounted()) return;
+                if (unchanged()) {
+                    this.host.toast(`"${d.title}" was restored.`);
                     this.host.openChart(d.id);
+                } else {
+                    this.host.toast(`"${d.title}" was restored: open it from the Charts tab.`);
                 }
             })()
         };

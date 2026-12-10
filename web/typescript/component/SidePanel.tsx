@@ -596,8 +596,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const now = Date.now();
         // (The admins' clean-up: never without counted opens, so no chart is called unused without them.)
         const unusedInfo = unusedChip(p.countingSince, p.usageProblem, p.tz, now);
-        // (Shown while the component holds it: one place, put away by a configuration change, a switch and the panel's close.)
-        const unusedOnly = !!p.unused && !!p.isAdmin && !unusedInfo.disabled;
+        // (Shown while the component holds it: one place, put away by a configuration change, a switch, the panel's
+        // close, the user and the admin role gone or counting too young; never by a list that could not read its
+        // counts this time, which only keeps the chip from being turned on.)
+        const unusedOnly = !!p.unused && !!p.isAdmin;
         // (The clean-up is one flat list in the gateway's order: least recently opened first.)
         const sort: ListSort = this.state.chartSort;
         const group = this.state.chartGroup;
@@ -805,8 +807,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <div className="pcu-tagfilter" role="group" aria-label="Show the charts with these tags" data-testid="pcu-tag-filter">
                         {p.isAdmin && all.length > 0 && (
                             <button type="button" className={`pcu-tagchip pcu-tagchip--filter pcu-tagchip--unused${unusedOnly ? ' pcu-tagchip--on' : ''}`}
-                                aria-pressed={unusedOnly} data-testid="pcu-chart-unused" disabled={unusedInfo.disabled}
-                                title={unusedInfo.title}
+                                aria-pressed={unusedOnly} data-testid="pcu-chart-unused" disabled={unusedInfo.disabled && !unusedOnly}
+                                title={unusedOnly && unusedInfo.disabled ? 'Show every chart again' : unusedInfo.title}
                                 onClick={() => p.onUnused?.(!unusedOnly)}>{unusedInfo.label}</button>
                         )}
                         {chipsShown.map((c) => {
@@ -882,7 +884,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         <span data-testid="pcu-deleted-count">{count}</span></button>
                 </h4>
                 {d && d.error && <div className="pcu-error pcu-small" data-testid="pcu-deleted-error">{d.error}</div>}
-                {d && !d.error && !d.items && <p className="pcu-muted pcu-small">Reading the charts deleted lately…</p>}
+                {open && (!d || !d.error && !d.items) && <p className="pcu-muted pcu-small" data-testid="pcu-deleted-reading"
+                    role="status">Reading the charts deleted lately…</p>}
                 {d && d.items && (d.items.length === 0
                     ? <p className="pcu-muted pcu-small" data-testid="pcu-deleted-empty">None deleted in the last {days} days.</p>
                     : <ul className="pcu-charts">{d.items.map((c) => {

@@ -237,6 +237,8 @@ export class SavedCharts {
     private checkedAt = 0;
     /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
     private lists = new ReplyOrder();
+    /** Moves on with every read of the deleted charts' list asked from its start: a "Show more" asked before it is dropped. */
+    private deletedVersion = 0;
     /**
      * The order of what the gateway says the user may do with the saved chart on screen, from a list
      * and from a check alike: the newest asked wins (`accessKey`).
@@ -362,27 +364,46 @@ export class SavedCharts {
 
     /**
      * The charts deleted lately, read on the gateway while the Charts tab shows (and again with every list
-     * read meanwhile), their first page; `off`: put away.
+     * read meanwhile), as many as it lists then (the pages "Show more" added read again too, a page at a
+     * time); `off`: put away.
      */
     async loadDeleted(off = false): Promise<void> {
         const generation = this.generation;
         const seq = this.lists.issue();
+        const version = ++this.deletedVersion;
         if (off) {
             this.lists.accept('deleted', seq);
             this.host.update(() => ({ deleted: null }));
             return;
         }
+        // (As many as it lists now are read again, a page at a time: the pages "Show more" added stay.)
+        const want = this.host.state().deleted?.items?.length ?? 0;
         // (Read again: what it listed stays until the answer comes.)
         this.host.update((s) => ({ deleted: s.deleted ? { ...s.deleted, error: null }
             : { items: null, more: false, restoreDays: RESTORE_DAYS, error: null, restoring: [] } }));
         try {
-            const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean; restoreDays?: number }>('charts.deleted', {});
-            if (!this.host.mounted() || generation !== this.generation) return;
+            let items: DeletedChart[] = [];
+            let more = false;
+            let restoreDays = RESTORE_DAYS;
+            let after: { deletedAt: number; id: string } | null = null;
+            do {
+                const r: { items?: DeletedChart[]; more?: boolean; restoreDays?: number } = await this.host.request(
+                    'charts.deleted', after ? { after } : {});
+                if (!this.host.mounted() || generation !== this.generation || version !== this.deletedVersion) return;
+                const page = Array.isArray(r.items) ? r.items : [];
+                const have = new Set(items.map((x) => x.id));
+                items = [...items, ...page.filter((x) => !have.has(x.id))];
+                more = r.more === true;
+                if (typeof r.restoreDays === 'number') restoreDays = r.restoreDays;
+                const last = page[page.length - 1];
+                after = last ? { deletedAt: last.deletedAt, id: last.id } : null;
+            } while (more && after && items.length < want);
             if (!this.lists.accept('deleted', seq) || !this.host.state().deleted) return;
-            this.host.update((s) => ({ deleted: { items: Array.isArray(r.items) ? r.items : [], more: r.more === true,
-                restoreDays: typeof r.restoreDays === 'number' ? r.restoreDays : RESTORE_DAYS, error: null, restoring: s.deleted?.restoring ?? [] } }));
+            this.host.update((s) => ({ deleted: { items, more, restoreDays, error: null, loadingMore: false,
+                restoring: s.deleted?.restoring ?? [] } }));
         } catch (e) {
-            if (this.host.mounted() && generation === this.generation && this.lists.accept('deleted', seq) && this.host.state().deleted) {
+            if (this.host.mounted() && generation === this.generation && version === this.deletedVersion
+                    && this.lists.accept('deleted', seq) && this.host.state().deleted) {
                 this.host.update((s) => ({ deleted: { items: null, more: false, restoreDays: s.deleted?.restoreDays ?? RESTORE_DAYS, error: errorText(e),
                     restoring: s.deleted?.restoring ?? [] } }));
             }
@@ -391,19 +412,20 @@ export class SavedCharts {
 
     /**
      * The next page of the charts deleted lately, after the last one shown (`charts.deleted {after}`),
-     * added below them. A list read again meanwhile (which starts from the first page) wins.
+     * added below them. Dropped once the list was asked again meanwhile (`deletedVersion`): it reads as many
+     * as it listed then, and its answer wins.
      */
     async loadMoreDeleted(): Promise<void> {
         const d = this.host.state().deleted;
         const last = d?.items?.[d.items.length - 1];
         if (!d || !last || !d.more || d.loadingMore) return;
         const generation = this.generation;
-        const seq = this.lists.issue();
+        const version = this.deletedVersion;
         this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
         try {
             const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean }>('charts.deleted',
                 { after: { deletedAt: last.deletedAt, id: last.id } });
-            if (!this.host.mounted() || generation !== this.generation || !this.lists.accept('deleted', seq)) return;
+            if (!this.host.mounted() || generation !== this.generation || version !== this.deletedVersion) return;
             this.host.update((s) => {
                 if (!s.deleted?.items) return null;
                 const have = new Set(s.deleted.items.map((x) => x.id));
@@ -411,7 +433,7 @@ export class SavedCharts {
                 return { deleted: { ...s.deleted, items: [...s.deleted.items, ...added], more: r.more === true, loadingMore: false } };
             });
         } catch (e) {
-            if (this.host.mounted() && generation === this.generation && this.lists.accept('deleted', seq)) {
+            if (this.host.mounted() && generation === this.generation && version === this.deletedVersion) {
                 this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: false } } : null));
                 this.host.toast(`More deleted charts could not be listed: ${errorText(e)}`);
             }
@@ -423,7 +445,7 @@ export class SavedCharts {
      * `deletedAt` and `revision`: the gateway restores only that deletion, whole, a revision on); the lists
      * are read again either way, and what happened is said.
      */
-    async restore(c: { id: string; title: string; deletedAt: number; revision: number }): Promise<boolean> {
+    async restore(c: { id: string; title: string; deletedAt: number; revision: number }, sayDone = true): Promise<boolean> {
         const generation = this.generation;
         const restoring = (on: boolean) => this.host.update((s) => s.deleted ? { deleted: { ...s.deleted,
             restoring: on ? [...s.deleted.restoring.filter((id) => id !== c.id), c.id] : s.deleted.restoring.filter((id) => id !== c.id) } } : null);
@@ -440,7 +462,7 @@ export class SavedCharts {
             return false;
         }
         if (!this.host.mounted()) return true;
-        this.host.toast(`"${c.title}" was restored.`);
+        if (sayDone) this.host.toast(`"${c.title}" was restored.`);
         // (Answered after a switch of configuration: the lists shown are another configuration's.)
         if (generation !== this.generation) return true;
         this.host.update((s) => s.deleted ? { deleted: { ...s.deleted, items: s.deleted.items?.filter((x) => x.id !== c.id) ?? null,

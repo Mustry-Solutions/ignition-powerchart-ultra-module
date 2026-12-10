@@ -31,6 +31,7 @@ function harness() {
     const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[],
         actions: [] as Array<{ label: string; run: () => void } | undefined>, opened: [] as string[] };
     let gen = 0;
+    let asked = 0;
     let config = 0;
     let readOnly = false;
     const request = <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
@@ -46,6 +47,7 @@ function harness() {
         state: () => state,
         update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
         generation: () => gen,
+        askedGeneration: () => asked,
         configGeneration: () => config,
         mounted: () => true,
         savedCharts,
@@ -65,7 +67,9 @@ function harness() {
         state, sent, said, dialogs, savedOf, savedCharts,
         ops: (op: string) => sent.filter((s) => s.op === op),
         /** Another chart put on screen (opened, new, browser Back or Forward): a new chart generation. */
-        show: (saved: SavedChart | null) => { gen++; Object.assign(state, { saved }); dialogs.changed(); },
+        show: (saved: SavedChart | null) => { gen++; asked++; Object.assign(state, { saved }); dialogs.changed(); },
+        /** Another chart asked for, still on its way. */
+        ask: () => { asked++; },
         /** The view's `readOnly` prop turned on or off. */
         setReadOnly: (on: boolean) => { readOnly = on; dialogs.changed(); },
         /** The chart switched to another configuration. */
@@ -234,11 +238,20 @@ describe('answers', () => {
         const p = h.dialogs.submitDelete();
         expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1 });
         h.show(h.savedOf('b'));
-        h.ops('charts.delete')[0].resolve({});
+        h.ops('charts.delete')[0].resolve({ id: 'a', revision: 1, deletedAt: T0 - 5 });
         await p;
         expect(h.state.saved!.id).toBe('b');
         expect(h.said.nav).toEqual([]);
-        expect(h.said.events).toEqual([]);
+        expect(h.said.events).toEqual(['onChartDeleted']);
+        // (Said all the same, with its Undo, which restores and opens nothing over the chart on screen.)
+        expect(h.said.toasts).toContain('"a" was deleted.');
+        const undo = h.said.actions[h.said.actions.length - 1];
+        expect(undo?.label).toBe('Undo');
+        undo!.run();
+        h.ops('charts.restore')[0].resolve({ id: 'a' });
+        await settle();
+        expect(h.said.opened).toEqual([]);
+        expect(h.said.toasts).toContain('"a" was restored: open it from the Charts tab.');
     });
 
     test('the roles to share with are shown only while the dialog that asked is open', async () => {
@@ -724,6 +737,65 @@ describe('recently deleted', () => {
         await settle();
         expect(h.said.toasts).toContain('"Kiln" was restored.');
         expect(h.said.opened).toEqual(['a']);
+    });
+
+    test('Undo only restores once the copy on screen was edited or another chart was asked for', async () => {
+        for (const meanwhile of ['edited', 'asked'] as const) {
+            const h = harness();
+            h.state.saved = { ...h.savedOf('a', 3), title: 'Kiln' };
+            h.dialogs.openDelete();
+            const p = h.dialogs.submitDelete();
+            h.ops('charts.delete')[0].resolve({ id: 'a', revision: 3, deletedAt: T0 - 50 });
+            await p;
+            await settle();
+            const undo = h.said.actions[h.said.actions.length - 1];
+            if (meanwhile === 'edited') h.state.chart = { ...h.state.chart };
+            else h.ask();
+            undo!.run();
+            h.ops('charts.restore')[0].resolve({ id: 'a' });
+            await settle();
+            expect(h.said.opened).toEqual([]);
+            expect(h.said.toasts[h.said.toasts.length - 1]).toBe('"Kiln" was restored: open it from the Charts tab.');
+        }
+    });
+
+    test('Undo is refused once the view is read-only, asked when it is clicked', async () => {
+        const h = harness();
+        h.state.saved = { ...h.savedOf('a', 3), title: 'Kiln' };
+        h.dialogs.openDelete();
+        const p = h.dialogs.submitDelete();
+        h.ops('charts.delete')[0].resolve({ id: 'a', revision: 3, deletedAt: T0 - 50 });
+        await p;
+        const undo = h.said.actions[h.said.actions.length - 1];
+        h.setReadOnly(true);
+        undo!.run();
+        await settle();
+        expect(h.ops('charts.restore')).toHaveLength(0);
+        expect(h.said.toasts[h.said.toasts.length - 1]).toBe('"Kiln" was not restored: the chart is read-only now.');
+    });
+
+    test('a list read again keeps the pages "Show more" added, and drops a "Show more" asked before it', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
+        await settle();
+        void h.savedCharts.loadMoreDeleted();
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('c', { deletedAt: T0 - 3000 })], more: true });
+        await settle();
+        // Read again: as many as it lists, a page at a time.
+        void h.savedCharts.loadDeleted();
+        // A "Show more" asked now, before that answer, is dropped.
+        void h.savedCharts.loadMoreDeleted();
+        expect(h.ops('charts.deleted')).toHaveLength(4);
+        h.ops('charts.deleted')[2].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], more: true });
+        await settle();
+        expect(h.ops('charts.deleted')[4].payload).toEqual({ after: { deletedAt: T0 - 2000, id: 'b' } });
+        h.ops('charts.deleted')[3].resolve({ items: [deleted('z', { deletedAt: T0 - 9000 })], more: false });
+        h.ops('charts.deleted')[4].resolve({ items: [deleted('c', { deletedAt: T0 - 3000 })], more: true });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.id)).toEqual(['a', 'b', 'c']);
+        expect(h.state.deleted!.more).toBe(true);
+        expect(h.state.deleted!.loadingMore).toBe(false);
     });
 
     test('a delete answered without the deletion offers no Undo', async () => {
