@@ -500,11 +500,13 @@ class SavedChartRequestsTest {
         assertEquals(1, said.size(), said.toString());
         assertTrue(said.get(0).contains("\"starred\":true"), said.toString());
         assertTrue(sent(st, true).get("starred").getAsBoolean());
-        // A delete: acknowledged by its id.
+        // A delete: acknowledged by its id and the deletion a restore names (the revision and when).
         said.clear();
         long revision = s.open(ALICE, c.id()).chart().revision();
         r.write("charts.delete", json("{\"id\":\"" + c.id() + "\",\"revision\":" + revision + "}"));
-        assertEquals(List.of("{\"id\":\"" + c.id() + "\"}"), said);
+        assertEquals(1, said.size(), said.toString());
+        assertTrue(said.get(0).startsWith("{\"id\":\"" + c.id() + "\",\"revision\":" + revision + ",\"deletedAt\":"),
+            said.toString());
         // A refused write is never acknowledged.
         said.clear();
         assertThrows(ChartException.class, () -> r.write("charts.update", json("{\"id\":\"" + c.id()

@@ -22,6 +22,7 @@ import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
 import com.mustrysolutions.powerchartultra.gateway.charts.TestDb;
+import com.mustrysolutions.powerchartultra.gateway.charts.UsageThreads;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
@@ -32,6 +33,13 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
  * refused as stale, never written for the next user.
  */
 class ChartRequestTest {
+
+    /** The threads the lists read their open counts on. */
+    private static final UsageThreads USAGE = new UsageThreads(java.util.concurrent.Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "usage-test");
+        t.setDaemon(true);
+        return t;
+    }));
 
     private static final ChartUser ALICE = ChartUser.of("default", "alice", List.of("Operator"));
     private static final ChartUser BOB = ChartUser.of("default", "bob", List.of("Operator"));
@@ -103,7 +111,7 @@ class ChartRequestTest {
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
             () -> new SavedChartRequests(auth.charts(create), Long.MAX_VALUE).handle("charts.create",
                 json("{\"title\":\"Mine\",\"visibility\":\"everyone\",\"state\":{}}"))).code());
-        assertTrue(charts.listing(BOB, SavedChartRequests.MAX_LISTED, () -> { }).rows().stream().noneMatch(c -> c.title().equals("Mine")));
+        assertTrue(charts.listing(BOB, SavedChartRequests.MAX_LISTED, () -> { }, USAGE).rows().stream().noneMatch(c -> c.title().equals("Mine")));
         // (A star and a delete, too.)
         user.set(ALICE);
         ChartRequest star = sent();
@@ -115,7 +123,7 @@ class ChartRequestTest {
             () -> new SavedChartRequests(auth.charts(delete), Long.MAX_VALUE).handle("charts.delete",
                 json("{\"id\":\"" + id + "\",\"revision\":" + revision + "}"))).code());
         assertEquals("Line 1", charts.open(ALICE, id).chart().title());
-        assertTrue(charts.listing(ALICE, SavedChartRequests.MAX_LISTED, () -> { }).stars().isEmpty());
+        assertTrue(charts.listing(ALICE, SavedChartRequests.MAX_LISTED, () -> { }, USAGE).stars().isEmpty());
         // (At dispatch already: the delegate asks before it starts the request.)
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class, () -> auth.sameUser(delete)).code());
     }

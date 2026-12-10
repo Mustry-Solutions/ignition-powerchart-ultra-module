@@ -196,20 +196,29 @@ class FavouritesTest {
 
     @ParameterizedTest
     @MethodSource("databases")
-    void deletingAChartTakesOffOnlyTheDeletersStar(TestDb db) throws Exception {
+    void deletingAChartKeepsEveryStarAndARestoreBringsThemBack(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
         ChartRecord c = Charts.create(s, ALICE, "Going", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.star(s, ALICE, c.id(), true);
         Charts.star(s, BOB, c.id(), true);
         Charts.delete(s, ALICE, c.id());
-        // Alice deleted it: no "removed" star of her own. Bob keeps his, saying why.
-        assertTrue(Charts.favourites(s, ALICE).isEmpty());
-        List<ChartService.Favourite> bobs = Charts.favourites(s, BOB);
-        assertEquals(List.of(c.id()), bobs.stream().map(ChartService.Favourite::chartId).toList());
-        assertEquals(ReadStatus.REMOVED, bobs.get(0).status());
-        // When it was deleted, so two removed stars can be told apart; never its title.
-        assertNull(bobs.get(0).chart());
-        assertTrue(bobs.get(0).removedAt() > bobs.get(0).starredAt());
+        // Alice deleted it and Bob did not: both keep their star, which says it was removed.
+        for (ChartUser u : List.of(ALICE, BOB)) {
+            List<ChartService.Favourite> favs = Charts.favourites(s, u);
+            assertEquals(List.of(c.id()), favs.stream().map(ChartService.Favourite::chartId).toList());
+            assertEquals(ReadStatus.REMOVED, favs.get(0).status());
+            // When it was deleted, so two removed stars can be told apart; never its title.
+            assertNull(favs.get(0).chart());
+            assertTrue(favs.get(0).removedAt() > favs.get(0).starredAt());
+        }
+        // Restored: both stars are there again, with the chart.
+        Charts.restore(s, ALICE, c.id());
+        for (ChartUser u : List.of(ALICE, BOB)) {
+            List<ChartService.Favourite> favs = Charts.favourites(s, u);
+            assertEquals(ReadStatus.OK, favs.get(0).status());
+            assertEquals("Going", favs.get(0).chart().title());
+        }
+        assertEquals(2, Charts.starCounts(s).get(c.id()));
     }
 
     @ParameterizedTest

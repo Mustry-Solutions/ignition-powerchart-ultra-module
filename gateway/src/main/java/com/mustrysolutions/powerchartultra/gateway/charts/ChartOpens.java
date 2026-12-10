@@ -117,41 +117,78 @@ final class ChartOpens {
     /**
      * Counts one open of a chart by a viewer ({@link ChartViews#viewerOf}) at {@code at}: its row for
      * that UTC day and viewer gets one more, or is made with one. The marker is written first when the
-     * table has none, the opens lost {@code keep} (null: none) written to their markers once it went
-     * through ({@link #keepLost}), and the indexes tried when they are due. Throws when the open could not
-     * be counted.
+     * table has none, never later than the open ({@link #countingSince(Connection, IntSupplier,
+     * ChartStore.Check, long)}), and moved back to it when a guarded read wrote it later than an open
+     * counted after ({@link #notAfter}); the opens lost {@code keep} (null: none) written to their markers
+     * once it went through ({@link #keepLost}), and the indexes tried when they are due. Throws when the
+     * open could not be counted; once its statement went through, a failure closing a statement or the
+     * connection is only logged ({@link #update}, {@link #close}), so an open is never counted twice nor
+     * taken as lost.
      */
     void countOpen(String chartId, String viewer, long at, Lost keep) throws Exception {
         long day = ChartUsage.dayOf(at);
         String id = ChartStore.key(chartId, Long.toString(day), viewer);
-        try (Connection c = views.open(true)) {
+        Connection c = views.open(true);
+        boolean counted = false;
+        try {
             if (countingSince == 0) {
-                countingSince = countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE);
+                countingSince = countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at);
                 markersReadAt = clock.getAsLong();
+            } else if (countingSince > at) {
+                notAfter(c, at);
             }
             if (!addOpen(c, id, at)) {
                 insertOpen(c, id, chartId, day, viewer, at);
             }
+            counted = true;
             if (keep != null && (marked == null || !marked.covers(keep))) {
                 keepLost(c, keep);
             }
+        } catch (Exception | Error e) {
+            if (!counted) {
+                try {
+                    c.close();
+                } catch (SQLException s) {
+                    e.addSuppressed(s);
+                }
+                throw e;
+            }
+            log.debugf("An open was counted in %s, but what followed failed: %s", viewTable, e.toString());
         }
+        close(c, viewTable);
         ensureIndex();
+    }
+
+    /** The counting start moved back to {@code at} when it is later (one counted before it was written). */
+    private void notAfter(Connection c, long at) throws SQLException {
+        update(c, "UPDATE " + viewTable + " SET last_at = ? WHERE view_id = ? AND last_at > ?",
+            ChartStore.QUERY_TIMEOUT_S, ps -> {
+                ps.setLong(1, at);
+                ps.setString(2, COUNTING_SINCE);
+                ps.setLong(3, at);
+            });
+        long known = countingSince;
+        if (known > at) {
+            countingSince = at;
+        }
     }
 
     private void insertOpen(Connection c, String id, String chartId, long day, String viewer, long at)
             throws SQLException {
-        try (PreparedStatement ps = ChartStore.prepare(c, "INSERT INTO " + viewTable
-                + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, ?, ?, ?, ?, 1, ?)")) {
-            ps.setString(1, id);
-            ps.setString(2, chartId);
-            ps.setLong(3, day);
-            ps.setLong(4, ChartUsage.weekOf(day));
-            ps.setString(5, viewer);
-            ps.setLong(6, at);
-            ps.executeUpdate();
+        try {
+            update(c, "INSERT INTO " + viewTable
+                + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
+                ChartStore.QUERY_TIMEOUT_S, ps -> {
+                    ps.setString(1, id);
+                    ps.setString(2, chartId);
+                    ps.setLong(3, day);
+                    ps.setLong(4, ChartUsage.weekOf(day));
+                    ps.setString(5, viewer);
+                    ps.setLong(6, at);
+                });
         } catch (SQLException e) {
-            // (Counted at the same moment from another gateway thread: the row is there now.)
+            // (Counted at the same moment from another gateway thread: the row is there now. Only the
+            // statement's own failure gets here: one closing it after it went through is only logged.)
             if (!addOpen(c, id, at)) {
                 throw e;
             }
@@ -160,13 +197,54 @@ final class ChartOpens {
 
     private boolean addOpen(Connection c, String id, long at) throws SQLException {
         // (The latest of the opens: one counted late never moves it back.)
-        try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + viewTable
-                + " SET opens = COALESCE(opens, 0) + 1, last_at = CASE WHEN last_at IS NULL OR last_at < ? THEN ? "
-                + "ELSE last_at END WHERE view_id = ?")) {
-            ps.setLong(1, at);
-            ps.setLong(2, at);
-            ps.setString(3, id);
-            return ps.executeUpdate() > 0;
+        return update(c, "UPDATE " + viewTable
+            + " SET opens = COALESCE(opens, 0) + 1, last_at = CASE WHEN last_at IS NULL OR last_at < ? THEN ? "
+            + "ELSE last_at END WHERE view_id = ?", ChartStore.QUERY_TIMEOUT_S, ps -> {
+                ps.setLong(1, at);
+                ps.setLong(2, at);
+                ps.setString(3, id);
+            }) > 0;
+    }
+
+    /** What a statement is given before it runs. */
+    @FunctionalInterface
+    interface Binder {
+        void bind(PreparedStatement ps) throws SQLException;
+    }
+
+    /**
+     * One write statement: how many rows it changed, by the statement's own result. A failure of the
+     * statement is thrown; once it went through (the pool's connections commit each statement), a failure
+     * closing it is only logged, so a caller never takes a write that was made for one that failed.
+     */
+    static int update(Connection c, String sql, int timeoutS, Binder bind) throws SQLException {
+        PreparedStatement ps = ChartStore.prepare(c, sql, timeoutS);
+        int n;
+        try {
+            bind.bind(ps);
+            n = ps.executeUpdate();
+        } catch (SQLException | RuntimeException e) {
+            try {
+                ps.close();
+            } catch (SQLException s) {
+                e.addSuppressed(s);
+            }
+            throw e;
+        }
+        try {
+            ps.close();
+        } catch (SQLException e) {
+            log.debugf("A statement on %s went through, but closing it failed: %s", sql, e.toString());
+        }
+        return n;
+    }
+
+    /** The connection of a write that went through closed; a failure doing so only logged. */
+    private static void close(Connection c, String table) {
+        try {
+            c.close();
+        } catch (SQLException e) {
+            log.debugf("An open was counted in %s, but closing its connection failed: %s", table, e.toString());
         }
     }
 
@@ -214,14 +292,16 @@ final class ChartOpens {
         if (setMark(c, update, id, at)) {
             return;
         }
-        try (PreparedStatement ps = ChartStore.prepare(c, "INSERT INTO " + viewTable
-                + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, NULL, ?, ?, NULL, 0, ?)")) {
+        try {
             long day = ChartUsage.dayOf(at);
-            ps.setString(1, id);
-            ps.setLong(2, day);
-            ps.setLong(3, ChartUsage.weekOf(day));
-            ps.setLong(4, at);
-            ps.executeUpdate();
+            update(c, "INSERT INTO " + viewTable
+                + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, NULL, ?, ?, NULL, 0, ?)",
+                ChartStore.QUERY_TIMEOUT_S, ps -> {
+                    ps.setString(1, id);
+                    ps.setLong(2, day);
+                    ps.setLong(3, ChartUsage.weekOf(day));
+                    ps.setLong(4, at);
+                });
         } catch (SQLException e) {
             // (Written at the same moment from another thread: the row is there now.)
             if (!setMark(c, update, id, at)) {
@@ -231,12 +311,11 @@ final class ChartOpens {
     }
 
     private static boolean setMark(Connection c, String update, String id, long at) throws SQLException {
-        try (PreparedStatement ps = ChartStore.prepare(c, update)) {
+        return update(c, update, ChartStore.QUERY_TIMEOUT_S, ps -> {
             ps.setLong(1, at);
             ps.setLong(2, at);
             ps.setString(3, id);
-            return ps.executeUpdate() > 0;
-        }
+        }) > 0;
     }
 
     /**
@@ -394,14 +473,44 @@ final class ChartOpens {
     /**
      * Whether the database lists an index {@code index} (ignoring case) of exactly the table {@code table}
      * in the connection's own catalog and schema (another database or schema on the same server, as
-     * MySQL's, may have a table of that name with such an index).
+     * MySQL's, may have a table of that name with such an index). On Oracle from its catalog view of the
+     * connection's schema ({@link #oracleIndex}), since its driver's index list reads the table's
+     * statistics; elsewhere from the driver's index list without them.
      */
     static boolean hasIndex(Connection c, String table, String index) throws SQLException {
+        if (productHas(c, "oracle")) {
+            return oracleIndex(c, table, index);
+        }
         try (ResultSet rs = c.getMetaData().getIndexInfo(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table,
                 false, true)) {
             while (rs.next()) {
                 if (table.equals(rs.getString("TABLE_NAME")) && index.equalsIgnoreCase(rs.getString("INDEX_NAME"))) {
                     return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether Oracle's catalog lists the index for the table in the connection's own schema
+     * ({@code ALL_INDEXES} by owner, or {@code USER_INDEXES} when the connection names no schema): one
+     * small query, given up after {@link #INDEX_TIMEOUT_S}.
+     */
+    private static boolean oracleIndex(Connection c, String table, String index) throws SQLException {
+        String schema = TableClaims.schemaOf(c);
+        String sql = schema == null ? "SELECT index_name FROM user_indexes WHERE table_name = ?"
+            : "SELECT index_name FROM all_indexes WHERE table_name = ? AND table_owner = ?";
+        try (PreparedStatement ps = ChartStore.prepare(c, sql, INDEX_TIMEOUT_S)) {
+            ps.setString(1, table);
+            if (schema != null) {
+                ps.setString(2, schema);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    if (index.equalsIgnoreCase(rs.getString(1))) {
+                        return true;
+                    }
                 }
             }
         }
@@ -426,7 +535,7 @@ final class ChartOpens {
         }
         budget.run();
         try (Connection c = views.open(false)) {
-            since = countingSince(c, timeoutS, step);
+            since = countingSince(c, timeoutS, step, Long.MAX_VALUE);
             countingSince = since;
             markersReadAt = clock.getAsLong();
             return since;
@@ -440,16 +549,23 @@ final class ChartOpens {
 
     /**
      * The counting start on {@code c}: its marker and those of the opens lost read in one statement; when
-     * there is none, the earliest open counted, then the marker written (or, written meanwhile, read
-     * again). {@code step} runs before each statement.
+     * there is none, the earliest of now, {@code open} (the time of the open being counted, which may have
+     * been captured a moment before; {@link Long#MAX_VALUE}: none) and the earliest open counted, then the
+     * marker written (or, written meanwhile, read again). So no open counted is ever before it.
+     * {@code step} runs before each statement.
      */
-    private long countingSince(Connection c, IntSupplier timeoutS, ChartStore.Check step) throws Exception {
+    private long countingSince(Connection c, IntSupplier timeoutS, ChartStore.Check step, long open)
+            throws Exception {
         step.run();
         Long since = readMarkers(c, timeoutS.getAsInt());
         if (since != null) {
+            if (since > open) {
+                notAfter(c, open);
+                return open;
+            }
             return since;
         }
-        long first = clock.getAsLong();
+        long first = Math.min(clock.getAsLong(), open);
         step.run();
         try (PreparedStatement ps = ChartStore.prepare(c, "SELECT MIN(last_at) FROM " + viewTable
                 + " WHERE chart_id IS NOT NULL", timeoutS.getAsInt()); ResultSet rs = ps.executeQuery()) {
@@ -461,20 +577,26 @@ final class ChartOpens {
             }
         }
         step.run();
-        try (PreparedStatement ps = ChartStore.prepare(c, "INSERT INTO " + viewTable
+        long day = ChartUsage.dayOf(first);
+        long start = first;
+        try {
+            update(c, "INSERT INTO " + viewTable
                 + " (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES (?, NULL, ?, ?, NULL, 0, ?)",
-                timeoutS.getAsInt())) {
-            long day = ChartUsage.dayOf(first);
-            ps.setString(1, COUNTING_SINCE);
-            ps.setLong(2, day);
-            ps.setLong(3, ChartUsage.weekOf(day));
-            ps.setLong(4, first);
-            ps.executeUpdate();
+                timeoutS.getAsInt(), ps -> {
+                    ps.setString(1, COUNTING_SINCE);
+                    ps.setLong(2, day);
+                    ps.setLong(3, ChartUsage.weekOf(day));
+                    ps.setLong(4, start);
+                });
         } catch (SQLException e) {
             step.run();
             Long stored = readMarkers(c, timeoutS.getAsInt());
             if (stored == null) {
                 throw e;
+            }
+            if (stored > open) {
+                notAfter(c, open);
+                return open;
             }
             return stored;
         }
@@ -520,7 +642,8 @@ final class ChartOpens {
     /**
      * Of each of these charts that was opened: its opens and distinct viewers from {@code firstDay} on,
      * read by chart and day ({@code view_day >= firstDay} in the WHERE, so the index bounds it), and
-     * when it was last opened (any day kept), each in statements of at most {@link ChartStore#MAX_IDS}
+     * when it was last opened (any day kept, read from its newest day's rows only, {@link #newestDay}),
+     * each in statements of at most {@link ChartStore#MAX_IDS}
      * ids. {@code budget} runs before the connection is taken and after the last statement, {@code step}
      * before each statement (either throws to stop the read there), and each statement is given up after
      * {@code timeoutS} seconds.
@@ -550,8 +673,8 @@ final class ChartOpens {
                     }
                 }
                 step.run();
-                String latest = "SELECT chart_id, MAX(last_at) FROM " + viewTable + " WHERE "
-                    + ChartStore.in("chart_id", part.size()) + " GROUP BY chart_id";
+                String latest = "SELECT chart_id, MAX(last_at) FROM " + viewTable + " v WHERE "
+                    + ChartStore.in("chart_id", part.size()) + " AND " + newestDay("v.chart_id") + " GROUP BY chart_id";
                 try (PreparedStatement ps = ChartStore.prepare(c, latest, timeoutS.getAsInt())) {
                     bind(ps, part);
                     try (ResultSet rs = ps.executeQuery()) {
@@ -570,54 +693,74 @@ final class ChartOpens {
         return out;
     }
 
+    /**
+     * The rows of a chart's newest day of opens: an open's {@code last_at} falls on its row's day, so the
+     * latest open is among them. Found by the index by chart and day ({@link #viewIndex}), so when a chart
+     * was last opened reads one day's rows, never all its days.
+     */
+    private String newestDay(String chartColumn) {
+        return "view_day = (SELECT MAX(w.view_day) FROM " + viewTable + " w WHERE w.chart_id = " + chartColumn + ")";
+    }
+
     private static void bind(PreparedStatement ps, List<String> ids) throws SQLException {
         for (int i = 0; i < ids.size(); i++) {
             ps.setString(i + 1, ids.get(i));
         }
     }
 
+    /** How many rows {@link #weeklyOpens} reads at most: its weeks, their total and the latest open. */
+    static final int WEEKLY_ROWS = ChartUsage.WEEKS + 3;
+
     /**
      * A chart's opens per week from {@code firstWeek} on (each week's opens and distinct viewers), over
-     * those weeks together, and when it was last opened (any day kept), all worked out from the rows of
-     * one statement, so the weeks and their total are of the same rows whatever the isolation: its rows by
-     * week and viewer from {@code firstWeek} on, and the weeks before as one row (week -1) for the latest
-     * open alone.
+     * those weeks together, and when it was last opened (any day kept), all from one statement, so the
+     * weeks and their total are read together: a row per week, one of the weeks together (week -1) and one
+     * of the newest day ({@link #newestDay}, week -2), grouped in the database, so at most
+     * {@link #WEEKLY_ROWS} rows come back however many people opened it. {@code step} runs once the
+     * connection is taken, right before the statement (it throws to stop the read). The viewers of the
+     * weeks together are kept within what the weeks say (at least the most of one week, at most all of
+     * them added up).
      */
-    ChartUsage.Report weeklyOpens(String chartId, long firstWeek, long now) throws Exception {
-        Map<Long, long[]> byWeek = new HashMap<>();
-        Map<Long, java.util.Set<String>> viewersByWeek = new HashMap<>();
-        java.util.Set<String> viewers = new java.util.HashSet<>();
+    ChartUsage.Report weeklyOpens(String chartId, long firstWeek, long now, ChartStore.Check step) throws Exception {
+        Map<Long, ChartUsage.Counts> weeks = new HashMap<>();
         long opens = 0;
+        long most = 0;
+        long added = 0;
+        long viewers = 0;
         long last = 0;
-        // (The week a number of ours, written in, so the grouping is the selection itself on every database.)
-        String recent = "CASE WHEN view_week >= " + firstWeek + " THEN ";
-        String sql = "SELECT " + recent + "view_week ELSE -1 END, " + recent + "viewer ELSE NULL END, SUM(opens), "
-            + "MAX(last_at) FROM " + viewTable + " WHERE chart_id = ? GROUP BY " + recent + "view_week ELSE -1 END, "
-            + recent + "viewer ELSE NULL END";
-        try (Connection c = views.open(false); PreparedStatement ps = ChartStore.prepare(c, sql)) {
-            ps.setString(1, chartId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    long week = rs.getLong(1);
-                    String viewer = rs.getString(2);
-                    long n = rs.getLong(3);
-                    last = Math.max(last, rs.getLong(4));
-                    if (week < 0) {
-                        continue;
-                    }
-                    byWeek.computeIfAbsent(week, k -> new long[1])[0] += n;
-                    opens += n;
-                    if (viewer != null) {
-                        viewersByWeek.computeIfAbsent(week, k -> new java.util.HashSet<>()).add(viewer);
-                        viewers.add(viewer);
+        // (The week a number of ours, written in.)
+        String recent = " FROM " + viewTable + " WHERE chart_id = ? AND view_week >= " + firstWeek;
+        String sql = "SELECT view_week, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at)" + recent
+            + " GROUP BY view_week UNION ALL SELECT -1, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at)" + recent
+            + " UNION ALL SELECT -2, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at) FROM " + viewTable
+            + " v WHERE v.chart_id = ? AND " + newestDay("v.chart_id");
+        try (Connection c = views.open(false)) {
+            step.run();
+            try (PreparedStatement ps = ChartStore.prepare(c, sql)) {
+                ps.setMaxRows(WEEKLY_ROWS);
+                ps.setString(1, chartId);
+                ps.setString(2, chartId);
+                ps.setString(3, chartId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        long week = rs.getLong(1);
+                        long people = rs.getLong(2);
+                        long n = rs.getLong(3);
+                        last = Math.max(last, rs.getLong(4));
+                        if (week == -1) {
+                            viewers = people;
+                        } else if (week >= 0) {
+                            weeks.put(week, new ChartUsage.Counts(n, people, 0));
+                            opens += n;
+                            most = Math.max(most, people);
+                            added += people;
+                        }
                     }
                 }
             }
         }
-        Map<Long, ChartUsage.Counts> weeks = new HashMap<>();
-        byWeek.forEach((w, n) -> weeks.put(w, new ChartUsage.Counts(n[0],
-            viewersByWeek.getOrDefault(w, java.util.Set.of()).size(), 0)));
-        return new ChartUsage.Report(ChartUsage.weeks(weeks, now), new ChartUsage.Counts(opens, viewers.size(), last));
+        viewers = Math.max(most, Math.min(added, viewers));
+        return new ChartUsage.Report(ChartUsage.weeks(weeks, now), new ChartUsage.Counts(opens, viewers, last));
     }
 
     /** A chart nobody opened lately ({@link #unused}), with when it was last opened (0: not in the days kept). */
@@ -627,27 +770,31 @@ final class ChartOpens {
      * The charts, not deleted, made and last saved before {@code since} (epoch ms: saving is use) that
      * nobody opened since then: least recently opened first (those not opened in the days kept first),
      * then the oldest made, then by id; at most {@code limit}. One statement: each chart's recent opens
-     * looked up by the index of chart and day.
+     * looked up by the index of chart and day, and its last open from its newest day ({@link #newestDay}).
+     * {@code step} runs once the connection is taken, right before the statement (it throws to stop it).
      */
-    List<UnusedChart> unused(long since, int limit) throws Exception {
+    List<UnusedChart> unused(long since, int limit, ChartStore.Check step) throws Exception {
         String sql = "SELECT * FROM (SELECT " + ChartStore.SUMMARY_COLUMNS + ", (SELECT MAX(v.last_at) FROM " + viewTable
-            + " v WHERE v.chart_id = c.chart_id) AS last_open FROM " + table + " c WHERE " + ChartStore.NOT_DELETED
-            + " AND COALESCE(created_at, 0) < ? AND COALESCE(updated_at, 0) < ? AND NOT EXISTS (SELECT 1 FROM "
+            + " v WHERE v.chart_id = c.chart_id AND " + newestDay("c.chart_id") + ") AS last_open FROM " + table
+            + " c WHERE " + ChartStore.NOT_DELETED + " AND COALESCE(created_at, 0) < ? AND COALESCE(updated_at, 0) < ? AND NOT EXISTS (SELECT 1 FROM "
             + viewTable + " v WHERE v.chart_id = c.chart_id AND v.view_day >= ? AND v.last_at >= ?)) u "
             + "ORDER BY CASE WHEN last_open IS NULL THEN 0 ELSE 1 END, last_open, created_at, chart_id";
         List<UnusedChart> out = new ArrayList<>();
-        try (Connection c = views.open(false); PreparedStatement ps = ChartStore.prepare(c, sql)) {
-            ps.setMaxRows(limit);
-            ps.setFetchSize(Math.min(limit, 1000));
-            ps.setLong(1, since);
-            ps.setLong(2, since);
-            ps.setLong(3, ChartUsage.dayOf(since));
-            ps.setLong(4, since);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next() && out.size() < limit) {
-                    ChartRecord r = ChartStore.read(rs, false);
-                    long lastOpen = rs.getLong("last_open");
-                    out.add(new UnusedChart(r, rs.wasNull() ? 0 : lastOpen));
+        try (Connection c = views.open(false)) {
+            step.run();
+            try (PreparedStatement ps = ChartStore.prepare(c, sql)) {
+                ps.setMaxRows(limit);
+                ps.setFetchSize(Math.min(limit, 1000));
+                ps.setLong(1, since);
+                ps.setLong(2, since);
+                ps.setLong(3, ChartUsage.dayOf(since));
+                ps.setLong(4, since);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next() && out.size() < limit) {
+                        ChartRecord r = ChartStore.read(rs, false);
+                        long lastOpen = rs.getLong("last_open");
+                        out.add(new UnusedChart(r, rs.wasNull() ? 0 : lastOpen));
+                    }
                 }
             }
         }

@@ -39,6 +39,9 @@ final class OpenLedger {
     private final Map<String, Waiting> waiting = new ConcurrentHashMap<>();
     /** Where the opens lost are kept over a restart (null: nowhere). */
     private final Path file;
+    /** When the file was last written by {@link #saveSoon} (epoch ms), and whether opens lost since wait. */
+    private long savedAt;
+    private boolean unsaved;
 
     /** With the opens lost kept in {@code file} (null: nowhere), those it kept taken back now. */
     OpenLedger(Path file) {
@@ -114,7 +117,8 @@ final class OpenLedger {
      * for the next start: at shutdown, and when a count could not be written to its table. Best effort: a
      * file that cannot be written is logged at debug.
      */
-    void save() {
+    synchronized void save() {
+        unsaved = false;
         if (file == null) {
             return;
         }
@@ -128,6 +132,30 @@ final class OpenLedger {
             Files.move(made, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | RuntimeException e) {
             log.debugf("The opens lost were not kept in %s: %s", file, e.toString());
+        }
+    }
+
+    /** How often {@link #saveSoon} writes the file at most. */
+    static final long SAVE_EVERY_MS = 1_000;
+
+    /**
+     * The opens lost written to the file now, as {@link #save}, unless it was written in the last
+     * {@link #SAVE_EVERY_MS}: then left to {@link #saveIfDue}, so opens refused one after another write it
+     * once a second at most.
+     */
+    synchronized void saveSoon(long now) {
+        if (now - savedAt >= SAVE_EVERY_MS || now < savedAt) {
+            savedAt = now;
+            save();
+        } else {
+            unsaved = true;
+        }
+    }
+
+    /** The file written when opens lost wait for it ({@link #saveSoon}). */
+    synchronized void saveIfDue() {
+        if (unsaved) {
+            save();
         }
     }
 

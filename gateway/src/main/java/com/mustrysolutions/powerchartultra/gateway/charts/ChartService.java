@@ -182,10 +182,16 @@ public final class ChartService {
      * star counts of those and of the starred charts, with the rows the answer is built from read
      * last, each chart once ({@link ChartList}: its scan, its second read of the charts saved
      * meanwhile and its statement budget, {@code scan} asked before every statement but the first).
-     * When favourites are unavailable the charts are read without them and the listing says why.
+     * When favourites are unavailable the charts are read without them and the listing says why. The
+     * open counts are read on {@code usage}, the hook's threads for them.
      */
-    public Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
-        return new ChartList(store, permissions, clock).read(user, listed, scan);
+    public Listing listing(ChartUser user, int listed, Scan scan, UsageThreads usage) throws ChartException {
+        return new ChartList(store, permissions, clock, usage).read(user, listed, scan);
+    }
+
+    /** {@link #listing(ChartUser, int, Scan, UsageThreads)} on threads for tests. */
+    Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
+        return listing(user, listed, scan, UsageThreads.forTests());
     }
 
     /** Of these charts, the newest {@code max} (by when they were last saved, then by id), in the order given. */
@@ -411,7 +417,7 @@ public final class ChartService {
 
     /**
      * As above, {@code made} run the moment the chart is deleted (its statement succeeded, before the
-     * connection is closed), before the user's own star is taken off.
+     * connection is closed).
      */
     public void delete(Guard guard, String id, long expectedRevision, Runnable made) throws ChartException {
         delete(guard, id, expectedRevision, null, made);
@@ -430,9 +436,19 @@ public final class ChartService {
      * other than the user opened the chart since the list was read (an open counted at or after
      * {@code listedAt}, or one still waiting to be counted; the user's own opens, to look at it before
      * deleting it, are no use), or when that cannot be read; and, unless {@code confirmed}, when opens
-     * since the list was read were lost ({@code UNCONFIRMED}).
+     * since the list was read were lost ({@code UNCONFIRMED}, asked again right before the write). No
+     * star is taken off: a restore brings the chart back with them.
      */
     public void delete(Guard guard, String id, long expectedRevision, CleanUp from, Runnable made)
+            throws ChartException {
+        delete(guard, id, expectedRevision, from, (Deletion d) -> made.run());
+    }
+
+    /** What a delete made: the chart's id, the revision it was deleted at and when (a restore names both). */
+    public record Deletion(String id, long revision, long deletedAt) {}
+
+    /** As above, {@code made} told the deletion the moment it is made. */
+    public void delete(Guard guard, String id, long expectedRevision, CleanUp from, Consumer<Deletion> made)
             throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
@@ -466,9 +482,19 @@ public final class ChartService {
                 throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
             }
         }
+        // (Right before the statement, on its connection: the grant, and for a clean-up delete the opens
+        // lost since the list was read once more, which the user confirmed or not.)
+        ChartStore.Check check = () -> {
+            mayEdit(sameUser(guard.now(), user), current);
+            if (from != null && from.listedAt() > 0 && !from.confirmed() && from.views() != null
+                    && from.views().lostSince(store.opens(), from.listedAt()) > 0) {
+                throw new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED);
+            }
+        };
         try {
-            if (!store.markDeleted(current.id(), current.revision(), clock.getAsLong(), user.userName(),
-                    () -> mayEdit(sameUser(guard.now(), user), current), made)) {
+            long now = clock.getAsLong();
+            if (!store.markDeleted(current.id(), current.revision(), now, user.userName(), check,
+                    () -> made.accept(new Deletion(current.id(), current.revision(), now)))) {
                 throw new ChartException(Code.CONFLICT,
                     "This chart was changed or deleted since it was read: nothing was deleted. Open it again to see "
                     + "its current version.");
@@ -478,14 +504,8 @@ public final class ChartService {
         } catch (Exception e) {
             throw storage("delete the chart", e);
         }
-        // The one who deleted it knows it is gone: their own star goes with it. Everyone else
-        // keeps theirs, which says the chart was removed. (The chart is deleted either way: a
-        // star that could not be taken off stays and can be taken off by hand.)
-        try {
-            store.unstar(user.source(), user.userName(), current.id(), ChartStore.Check.NONE, () -> { });
-        } catch (Exception ignored) {
-            // Favourites unavailable: their own problem is shown in the chart list.
-        }
+        // (Every star stays, the deleting user's too: Favourites says the chart was removed, and a
+        // restore brings them back with it.)
     }
 
     /** The chart as stored now, for a user who may change it under these rights. */
@@ -520,37 +540,59 @@ public final class ChartService {
 
     // ----- recently deleted -----
 
-    /** Most charts the recently deleted list holds. */
+    /** Most charts one page of the recently deleted list holds; the browser asks for the next page. */
     public static final int MAX_DELETED = 500;
 
     /** A deleted chart as the recently deleted list tells it, and whether the user may restore it. */
     public record Deleted(ChartRecord chart, boolean canRestore) {}
 
+    /** A page of the recently deleted list, and whether more come after it. */
+    public record DeletedPage(List<Deleted> items, boolean more) {}
+
     /**
-     * The charts deleted in the last {@link ChartUsage#RESTORE_DAYS} days that the user may see there
-     * ({@link ChartPermissions#canSeeDeleted}: their own, or every one for an admin), the last deleted first,
-     * at most {@link #MAX_DELETED}. Read under {@code rights}, the grant then decides each row once more.
+     * One page of the charts deleted in the last {@link ChartUsage#RESTORE_DAYS} days that the user may
+     * see there ({@link ChartPermissions#canSeeDeleted}: their own, or every one for an admin), the last
+     * deleted first, after {@code after} (null: from the last deleted), at most {@link #MAX_DELETED}, and
+     * whether more come after. The database is asked for the user's own in pages of {@link #MAX_DELETED}
+     * and each row checked exactly, reading on until a page holds one more than it lists or none are left,
+     * so the charts of owners a database that compares text without case takes for the user's never hide
+     * theirs; {@code scan} asked before every page after the first. Read under {@code rights}, the grant
+     * then decides each row once more.
      */
-    public List<Deleted> recentlyDeleted(Rights rights) throws ChartException {
+    public DeletedPage recentlyDeleted(Rights rights, ChartStore.DeletedAfter after, Scan scan)
+            throws ChartException {
         ChartUser user = rights.user();
         if (!user.authenticated()) {
-            return List.of();
+            return new DeletedPage(List.of(), false);
         }
-        List<ChartRecord> rows;
+        ChartUser owner = rights.permissions().isAdmin(user) ? null : user;
+        long since = restorableSince();
+        List<Deleted> out = new ArrayList<>();
+        ChartStore.DeletedAfter from = after;
         try {
-            rows = store.deleted(rights.permissions().isAdmin(user) ? null : user, restorableSince(), MAX_DELETED);
+            while (out.size() <= MAX_DELETED) {
+                if (from != after) {
+                    scan.check();
+                }
+                List<ChartRecord> rows = store.deleted(owner, since, from, MAX_DELETED);
+                for (ChartRecord r : rows) {
+                    if (rights.permissions().canSeeDeleted(user, r)) {
+                        out.add(new Deleted(r, rights.permissions().canRestore(user, r)));
+                    }
+                }
+                if (rows.size() < MAX_DELETED) {
+                    break;
+                }
+                ChartRecord last = rows.get(rows.size() - 1);
+                from = new ChartStore.DeletedAfter(last.deletedAt(), last.id());
+            }
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
             throw storage("list the charts deleted lately", e);
         }
-        List<Deleted> out = new ArrayList<>();
-        for (ChartRecord r : rows) {
-            if (rights.permissions().canSeeDeleted(user, r)) {
-                out.add(new Deleted(r, rights.permissions().canRestore(user, r)));
-            }
-        }
-        return out;
+        boolean more = out.size() > MAX_DELETED;
+        return new DeletedPage(List.copyOf(more ? out.subList(0, MAX_DELETED) : out), more);
     }
 
     /** From when a deleted chart can still be restored (epoch ms). */
@@ -559,13 +601,18 @@ public final class ChartService {
     }
 
     /**
-     * Restores a chart deleted in the last {@link ChartUsage#RESTORE_DAYS} days: looked up, allowed
-     * ({@link ChartPermissions#canRestore}) and allowed again right before the write, written only while it
-     * is still deleted as read; its revision one more, everything else as it was. {@code made} told the
-     * chart the moment it is restored. Refused when it is not deleted, deleted too long ago, or restored or
-     * changed meanwhile.
+     * Restores the deletion the user saw ({@code deletedAt} and {@code revision}, as the recently deleted
+     * list showed it) of a chart deleted in the last {@link ChartUsage#RESTORE_DAYS} days: looked up,
+     * allowed ({@link ChartPermissions#canRestore}) and allowed again right before the write, written only
+     * while it is still deleted as read. Its revision one more, saved now by the user who restores it (a
+     * restore counts as a save: the clean-up leaves it out for {@link ChartUsage#UNUSED_DAYS} days), everything
+     * else as it was, its stars too. {@code made} told the chart the moment it is restored. A chart the user
+     * may not see (missing, a live chart they may not open, a deleted one not theirs) is not found, before
+     * anything else is said of it; refused as a conflict when it is not deleted, deleted again or changed
+     * since that deletion, deleted too long ago, or restored or changed meanwhile.
      */
-    public ChartRecord restore(Guard guard, String id, Consumer<ChartRecord> made) throws ChartException {
+    public ChartRecord restore(Guard guard, String id, long deletedAt, long revision, Consumer<ChartRecord> made)
+            throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         storable(user);
@@ -578,11 +625,16 @@ public final class ChartService {
             throw storage("restore the chart", e);
         }
         ChartRecord current = found.orElse(null);
-        if (current == null || current.deleted() && !first.permissions().canSeeDeleted(user, current)) {
+        if (current == null || (current.deleted() ? !first.permissions().canSeeDeleted(user, current)
+                : !first.permissions().canRead(user, current))) {
             throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
         }
         if (!current.deleted()) {
             throw new ChartException(Code.CONFLICT, "This chart is not deleted: there is nothing to restore.");
+        }
+        if (current.deletedAt() != deletedAt || current.revision() != revision) {
+            throw new ChartException(Code.CONFLICT, "This chart was restored, changed or deleted again since the "
+                + "list was read: nothing was restored. Look at Recently deleted again.");
         }
         if (current.deletedAt() < restorableSince()) {
             throw new ChartException(Code.CONFLICT, "This chart was deleted more than " + ChartUsage.RESTORE_DAYS
@@ -644,8 +696,8 @@ public final class ChartService {
         String problem = null;
         long since = 0;
         try {
-            scan.check();
-            report = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now);
+            // (The scan asked once the connection is taken, right before the statement.)
+            report = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, scan::check);
             since = store.opens().countingSince(scan::check, scan::check, () -> ChartStore.QUERY_TIMEOUT_S);
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
@@ -692,7 +744,7 @@ public final class ChartService {
             }
             since = ChartUsage.unusedSince(countingSince, clock.getAsLong());
             scan.check();
-            found = store.opens().unused(since, max + 1);
+            found = store.opens().unused(since, max + 1, scan::check);
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;

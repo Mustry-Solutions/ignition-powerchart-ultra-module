@@ -5,11 +5,10 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -18,10 +17,10 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 
 /**
  * Counts the opens of saved charts over the gateway ({@link ChartUsage}): once a chart's answer was
- * sent, at the time it was sent, best effort, on a thread of its own with a bounded queue, so an open
- * never waits for it nor fails by it. A count that cannot be made (the queue full, the write failed) is
- * logged at debug, remembered as lost for its chart table ({@link OpenLedger#lost}) and takes no
- * minute: the next open of that chart by that person is counted. Once
+ * sent, at the time it was sent, best effort, on the hook's one counting thread with a bounded queue
+ * ({@link #MAX_WAITING}), so an open never waits for it nor fails by it. A count that cannot be made (the
+ * queue full, the write failed) is logged at debug, remembered as lost for its chart table
+ * ({@link OpenLedger#lost}), kept in the file at once ({@link OpenLedger#saveSoon}) and takes no minute: the next open of that chart by that person is counted. Once
  * per person, chart and minute ({@link #SAME_OPEN_MS}; an anonymous session: per session): a page
  * loaded again, or a chart opened twice in a row, is one open. A person is kept as a keyed code
  * ({@link #viewerOf}), never who; every anonymous session of a day is one viewer. It also prunes the
@@ -29,10 +28,14 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * by the table, so a configuration made again over the same table does not prune it again. Pruning
  * follows a count: a table nobody opens a chart of keeps its old rows until one is. The opens lost are
  * kept over a restart: written to their table's markers by its next count that goes through, and to a
- * file of the gateway's own ({@link OpenLedger#save}) when a count fails and at shutdown, which first
+ * file of the gateway's own ({@link OpenLedger#save}) when a count fails or is refused and at shutdown,
+ * which first
  * gives the counts waiting {@link #DRAIN_MS} to be made and takes those it could not make, the one in
  * hand too, as lost. Its {@link OpenLedger} also tells a clean-up the counts still waiting
- * ({@link #listedAt}, {@link #openedSince}).
+ * ({@link #listedAt}, {@link #openedSince}), and it hands the lists the hook's threads for open counts
+ * ({@link #usage}). The viewer key and the opens lost are this gateway's own: a redundant pair's backup
+ * counts a person as another viewer after a failover, and knows only the opens it lost itself and those
+ * the tables' markers hold.
  */
 public final class ChartViews {
 
@@ -42,8 +45,8 @@ public final class ChartViews {
     public static final long SAME_OPEN_MS = 60_000;
     /** Most recent opens remembered for {@link #SAME_OPEN_MS}; past it the oldest are forgotten. */
     static final int MAX_REMEMBERED = 20_000;
-    /** Most counts waiting for the thread; past it an open is not counted. */
-    static final int MAX_WAITING = 1_000;
+    /** Most counts waiting for the counting thread (the hook's pool); past it an open is not counted. */
+    public static final int MAX_WAITING = 1_000;
     /** Most chart tables whose last prune is remembered; past it all are forgotten (each prunes once more). */
     static final int MAX_TABLES = 1_000;
     /** The viewer every anonymous session is counted as: one a day per chart, however often it opens. */
@@ -57,26 +60,24 @@ public final class ChartViews {
     private final LinkedHashMap<String, Long> counted = new LinkedHashMap<>();
     /** The UTC day each chart table's opens were last pruned on, by {@link ChartOpens#usageTable}. */
     private final Map<String, Long> prunedOn = new ConcurrentHashMap<>();
-    private final ThreadPoolExecutor own;
+    /** The counting thread when it is the hook's (null in tests): drained at {@link #shutdown}. */
+    private final ExecutorService own;
+    private final UsageThreads usage;
     /** The opens lost and the counts waiting, by chart table. */
     private final OpenLedger ledger;
     /** The counts the counting thread is making now. */
     private final Set<Count> running = ConcurrentHashMap.newKeySet();
 
     /**
-     * On a thread of its own ({@link #shutdown} stops it), viewers kept as codes under {@code viewers}, the
-     * opens lost kept in {@code lostFile} over a restart (those it kept taken back now).
+     * Counting on {@code counting}, the hook's one thread with a queue of {@link #MAX_WAITING} (drained by
+     * {@link #shutdown}, then shut down by the hook), the lists' open counts read on {@code usage}, viewers
+     * kept as codes under {@code viewers}, the opens lost kept in {@code lostFile} over a restart (those it
+     * kept taken back now).
      */
-    public ChartViews(KeyedHash viewers, Path lostFile) {
-        ThreadPoolExecutor t = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(MAX_WAITING),
-            r -> {
-                Thread th = new Thread(r, "PowerChartUltra-chart-opens");
-                th.setDaemon(true);
-                return th;
-            }, new ThreadPoolExecutor.AbortPolicy());
-        t.allowCoreThreadTimeOut(true);
-        this.own = t;
-        this.executor = t;
+    public ChartViews(ExecutorService counting, UsageThreads usage, KeyedHash viewers, Path lostFile) {
+        this.own = counting;
+        this.executor = counting;
+        this.usage = usage;
         this.viewers = viewers;
         this.ledger = new OpenLedger(lostFile);
     }
@@ -90,8 +91,14 @@ public final class ChartViews {
     ChartViews(Executor executor, KeyedHash viewers, Path lostFile) {
         this.own = null;
         this.executor = executor;
+        this.usage = UsageThreads.forTests();
         this.viewers = viewers;
         this.ledger = new OpenLedger(lostFile);
+    }
+
+    /** The threads the lists read their open counts on. */
+    public UsageThreads usage() {
+        return usage;
     }
 
     /**
@@ -117,6 +124,8 @@ public final class ChartViews {
             // (Shut down, or the queue is full: this open goes uncounted.)
             log.debugf("An open of chart %s was not counted: too many opens wait to be counted", chartId);
             count.drop();
+            // (Kept in the file at once, or within a second while opens keep being refused.)
+            ledger.saveSoon(at);
         }
     }
 
@@ -154,6 +163,8 @@ public final class ChartViews {
             } finally {
                 running.remove(this);
                 ledger.dequeued(table(), chartId, viewer, at);
+                // (Opens refused meanwhile and not kept in the file yet: kept now.)
+                ledger.saveIfDue();
             }
             prune(opens, at);
         }

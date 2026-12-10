@@ -10,11 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.IntSupplier;
@@ -50,30 +48,11 @@ final class ChartList {
     /** What a list says when its open counts took longer than {@link #USAGE_BUDGET_MS}. */
     static final String OVER_BUDGET = "Counting the opens took too long this time, so the list shows none.";
 
-    /** What a list says when the threads that read open counts are all taken. */
-    static final String COUNTS_BUSY = "The gateway is reading many open counts at once, so the list shows none this time.";
-
     /**
-     * The threads the open counts of the lists are read on ({@link #USAGE_THREADS}, a queue of
-     * {@link #USAGE_QUEUE}), so a list waits for them {@link #USAGE_BUDGET_MS} at most whatever holds them:
-     * a connection the pool is slow to give, the chart table's ownership read, a statement. One past the
-     * budget is left to end on its own (its statements stop at their timeout) and the list goes on without
-     * counts. Daemon threads that end once idle.
+     * What a list says when the threads that read open counts are all taken, or its chart table's read is
+     * still running ({@link UsageThreads#PER_TABLE}).
      */
-    static final int USAGE_THREADS = 2;
-    static final int USAGE_QUEUE = 16;
-    private static final ThreadPoolExecutor USAGE = usageThreads();
-
-    private static ThreadPoolExecutor usageThreads() {
-        ThreadPoolExecutor t = new ThreadPoolExecutor(USAGE_THREADS, USAGE_THREADS, 30, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(USAGE_QUEUE), r -> {
-                Thread th = new Thread(r, "PowerChartUltra-open-counts");
-                th.setDaemon(true);
-                return th;
-            }, new ThreadPoolExecutor.AbortPolicy());
-        t.allowCoreThreadTimeOut(true);
-        return t;
-    }
+    static final String COUNTS_BUSY = "The gateway is reading many open counts at once, so the list shows none this time.";
 
     /** What the open counts of a list came to: when counting started and the counts. */
     private record Counted(long countingSince, Map<String, ChartUsage.Counts> opens) {}
@@ -81,11 +60,14 @@ final class ChartList {
     private final ChartStore store;
     private final ChartPermissions permissions;
     private final LongSupplier clock;
+    private final UsageThreads usage;
 
-    ChartList(ChartStore store, ChartPermissions permissions, LongSupplier clock) {
+    /** Its open counts read on {@code usage} ({@link UsageThreads}). */
+    ChartList(ChartStore store, ChartPermissions permissions, LongSupplier clock, UsageThreads usage) {
         this.store = store;
         this.permissions = permissions;
         this.clock = clock;
+        this.usage = usage;
     }
 
     /**
@@ -212,7 +194,7 @@ final class ChartList {
                 if (wait <= 0) {
                     throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
                 }
-                Future<Counted> read = USAGE.submit(() -> {
+                Future<Counted> read = usage.submit(store.opens().usageTable(), () -> {
                     long since = store.opens().countingSince(budget, step, left);
                     return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
                 });

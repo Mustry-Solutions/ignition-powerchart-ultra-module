@@ -616,15 +616,25 @@ public final class ChartStore {
         }
     }
 
+    /** Where a page of the deleted charts goes on from: after this one, the last deleted first. */
+    public record DeletedAfter(long deletedAt, String id) {}
+
     /**
-     * The charts deleted at or after {@code since} (epoch ms), without their state, the last deleted
-     * first, at most {@code limit}: of {@code owner} only (as the candidates match an owner), or every
-     * one (null, for an admin).
+     * One page of the charts deleted at or after {@code since} (epoch ms), without their state, the last
+     * deleted first (then by id), after {@code after} (null: from the last deleted), at most {@code limit}:
+     * of {@code owner} only (as the candidates match an owner; a database that compares text without case
+     * gives others' too, which the caller leaves out and reads on past), or every one (null, for an admin).
      */
-    public List<ChartRecord> deleted(ChartUser owner, long since, int limit) throws Exception {
+    public List<ChartRecord> deleted(ChartUser owner, long since, DeletedAfter after, int limit) throws Exception {
         List<Object> params = new ArrayList<>();
         StringBuilder where = new StringBuilder("deleted_at >= ?");
         params.add(Math.max(1, since));
+        if (after != null) {
+            where.append(" AND (deleted_at < ? OR (deleted_at = ? AND chart_id > ?))");
+            params.add(after.deletedAt());
+            params.add(after.deletedAt());
+            params.add(after.id());
+        }
         if (owner != null) {
             where.append(owner.source().isEmpty() ? " AND (owner_source = ? OR owner_source IS NULL) AND owner_user = ?"
                 : " AND owner_source = ? AND owner_user = ?");

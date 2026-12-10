@@ -16,11 +16,12 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  * A saved chart's tags: what a chart may carry and how they are stored. Pure.
  *
  * <p>Tags replace folders. A chart stored before tags (its {@code tags} column NULL) reads its folder
- * path, as written, as its one tag ({@link #of}), so nothing is lost and no row is migrated; a chart
- * saved again writes its tags and leaves its folder as it was. A tag is trimmed, its runs of white
- * space (any Unicode white space, a no-break space too) made one space, without a comma (a comma separates tags where they are typed, and the
- * configuration's tags have none, {@code ChartConfiguration.validate}), 1 to {@link #MAX_TAG} characters (and at most {@link ChartService#MAX_TEXT_BYTES}
- * UTF-8 bytes, as a title), at most {@link #MAX_TAGS} on a chart; two tags that differ only in case
+ * path as its one tag ({@link #of}), cleaned of white space as any tag ({@link #squeeze}), so nothing is
+ * lost, no row is migrated, and a save keeps it in the form it was read in; a chart saved again writes
+ * its tags and leaves its folder as it was. A tag is trimmed, its runs of white space (any Unicode white
+ * space, a no-break space too) made one space, without a comma (a comma separates tags where they are
+ * typed, and the configuration's tags have none, {@code ChartConfiguration.validate}), 1 to
+ * {@link #MAX_TAG} characters, at most {@link #MAX_TAGS} on a chart; two tags that differ only in case
  * are one, the first spelling kept, and a tag the configuration offers takes the configuration's
  * spelling ({@link Policy}). A tag the chart carries already (one read from its folder, longer than
  * a tag may be now, or one the configuration no longer offers) may stay on it as it is.
@@ -114,9 +115,12 @@ public final class ChartTags {
         return List.copyOf(out);
     }
 
-    /** A folder path as the one tag of a chart from before tags (none for none), as written. */
+    /**
+     * A folder path as the one tag of a chart from before tags (none for none), its white space as a
+     * tag's ({@link #squeeze}): the form a save then writes, so saving never changes it.
+     */
     public static List<String> fromFolder(String folder) {
-        String f = folder == null ? "" : folder.strip();
+        String f = squeeze(folder);
         return f.isEmpty() ? List.of() : List.of(f);
     }
 

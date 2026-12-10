@@ -59,6 +59,13 @@ final class Charts {
         s.delete(as(s, user), id, now == null ? 0 : now.revision());
     }
 
+    /** Restores the deletion of the chart that Recently deleted shows the user now. */
+    static ChartRecord restore(ChartService s, ChartUser user, String id) throws ChartException {
+        ChartRecord d = s.recentlyDeleted(new ChartService.Rights(user, s.permissions()), null, () -> { }).items()
+            .stream().map(ChartService.Deleted::chart).filter(r -> r.id().equals(id)).findFirst().orElseThrow();
+        return s.restore(as(s, user), id, d.deletedAt(), d.revision(), r -> { });
+    }
+
     static String star(ChartService s, ChartUser user, String id, boolean on) throws ChartException {
         return s.star(as(s, user), id, on);
     }
