@@ -755,16 +755,29 @@ public final class SavedChartRequests {
     Made star(JsonObject req) throws Exception {
         String id = str(req, "id", "").trim();
         boolean on = bool(req, "on", true);
+        // (Clear removed: the gateway decides which stars go, ChartService.keepsStar.)
+        boolean removedOnly = !on && bool(req, "removedOnly", false);
         Grant g = authority.now();
         Committed[] ack = {null};
         // (Stored: acknowledged at once, without a count, before the count and the chart are read.)
-        String own = g.charts().star(guard(g, null), id, on, chartId -> {
+        String own = g.charts().star(guard(g, null), id, on, removedOnly, chartId -> {
             JsonObject stored = new JsonObject();
             stored.addProperty("id", chartId);
             stored.addProperty("starred", on);
             stored.addProperty("stars", (Number) null);
             ack[0] = committed(stored);
         });
+        // (Left on, as its chart can still come back: nothing was written, and the star is as it was.)
+        boolean kept = removedOnly && ack[0] == null;
+        boolean starred = on || kept;
+        if (kept) {
+            JsonObject stays = new JsonObject();
+            stays.addProperty("id", own);
+            stays.addProperty("starred", true);
+            stays.addProperty("stars", (Number) null);
+            stays.addProperty("kept", true);
+            ack[0] = committed(stays);
+        }
         // The count only for a chart the user may still open: the count first, then the chart.
         ChartRecord chart = null;
         Integer count = null;
@@ -784,7 +797,10 @@ public final class SavedChartRequests {
         return new Made(g, n -> {
             JsonObject out = new JsonObject();
             out.addProperty("id", own);
-            out.addProperty("starred", on);
+            out.addProperty("starred", starred);
+            if (kept) {
+                out.addProperty("kept", true);
+            }
             boolean readable = read != null && n.permissions().canRead(n.user(), read);
             out.addProperty("stars", readable && counted != null ? ChartService.shownStars(read, counted) : null);
             if (problem != null) {

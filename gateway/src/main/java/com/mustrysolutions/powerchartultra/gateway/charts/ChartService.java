@@ -484,43 +484,47 @@ public final class ChartService {
         }
         long window = 0;
         if (from != null && from.listedAt() > 0) {
-            // (The list's basis first: the opens it was built from are still the table's.)
+            // (The list's basis first: the opens it was built from are still the table's. Both reads on the usage
+            // threads in the table's database turn, as the list's own.)
             long since;
+            boolean opened;
             try {
-                since = store.opens().countingSince(() -> guard.now(), () -> guard.now(),
-                    () -> ChartStore.QUERY_TIMEOUT_S, true);
+                long[] read = inUsageTurn(from.views(), () -> guard.now(), DELETE_BUSY, step -> () -> {
+                    step.run();
+                    long start;
+                    try {
+                        start = store.opens().countingSince(step, step, () -> ChartStore.QUERY_TIMEOUT_S, true);
+                    } catch (ChartException e) {
+                        throw e;
+                    } catch (Exception e) {
+                        throw cannotTell(storage("read when counting started", e).getMessage());
+                    }
+                    if (ChartUsage.unusedFrom(start) > from.listedAt()) {
+                        throw new ChartException(Code.STALE, COUNTED_AGAIN_SINCE_LISTED);
+                    }
+                    try {
+                        boolean seen = from.views() == null
+                            ? store.opens().openedSince(current.id(), from.listedAt(), null, step)
+                            : from.views().openedSince(store.opens(), current.id(), from.listedAt(), user, step);
+                        return new long[] {start, seen ? 1 : 0};
+                    } catch (ChartException e) {
+                        throw e;
+                    } catch (Exception e) {
+                        throw cannotTell(storage("read whether the chart was opened", e).getMessage());
+                    }
+                });
+                since = read[0];
+                opened = read[1] != 0;
             } catch (ChartException e) {
-                if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
+                if (e.code() == Code.TIMEOUT || e.code() == Code.STALE || String.valueOf(e.getMessage()).startsWith(CANNOT_TELL)) {
                     throw e;
                 }
-                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
-                    + "cannot be told, so nothing was deleted: " + e.getMessage());
+                throw cannotTell(e.getMessage());
             } catch (Exception e) {
-                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
-                    + "cannot be told, so nothing was deleted: "
-                    + storage("read when counting started", e).getMessage());
-            }
-            if (ChartUsage.unusedFrom(since) > from.listedAt()) {
-                throw new ChartException(Code.STALE, COUNTED_AGAIN_SINCE_LISTED);
+                throw cannotTell(storage("read whether the chart was opened", e).getMessage());
             }
             // (The list's days: from its own cut-off, as it said opens were lost within them.)
             window = from.unusedSince() > 0 ? from.unusedSince() : ChartUsage.unusedSince(since, from.listedAt());
-            boolean opened;
-            try {
-                opened = from.views() == null
-                    ? store.opens().openedSince(current.id(), from.listedAt(), null, () -> guard.now())
-                    : from.views().openedSince(store.opens(), current.id(), from.listedAt(), user, () -> guard.now());
-            } catch (ChartException e) {
-                if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
-                    throw e;
-                }
-                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
-                    + "cannot be told, so nothing was deleted: " + e.getMessage());
-            } catch (Exception e) {
-                throw new ChartException(Code.CONFLICT, "Whether this chart was opened since the list was read "
-                    + "cannot be told, so nothing was deleted: "
-                    + storage("read whether the chart was opened", e).getMessage());
-            }
             if (opened) {
                 throw new ChartException(Code.CONFLICT, OPENED_SINCE_LISTED);
             }
@@ -586,6 +590,18 @@ public final class ChartService {
      */
     public static final String COUNTED_AGAIN_SINCE_LISTED = "Opens are counted afresh since the list was read, so "
         + "what it was built from is gone: nothing was deleted. Read the list again.";
+
+    /** What a clean-up delete says when whether its chart was opened since the list cannot be read. */
+    private static final String CANNOT_TELL = "Whether this chart was opened since the list was read cannot be told, "
+        + "so nothing was deleted: ";
+
+    private static ChartException cannotTell(String why) {
+        return new ChartException(Code.CONFLICT, CANNOT_TELL + why);
+    }
+
+    /** What a clean-up delete says when its reads of the opens did not get their turn in time. */
+    static final String DELETE_BUSY = "The chart database did not answer in time while this chart's opens were read: "
+        + "nothing was deleted. Try again in a moment.";
 
     /** What a delete from the clean-up list is refused with when opens since the list was read were lost. */
     public static final String LOST_SINCE_LISTED = "Some opens could not be recorded that the list did not warn of, so "
@@ -903,17 +919,7 @@ public final class ChartService {
         long listedAt = views == null ? now0 : views.listedAt(store.opens(), now0);
         List<ChartOpens.UnusedChart> found;
         try {
-            long until = clock.getAsLong() + ChartList.CLEAN_UP_BUDGET_MS;
-            java.util.concurrent.atomic.AtomicBoolean given = new java.util.concurrent.atomic.AtomicBoolean();
-            // (As a chart's weeks: the budget, and the request's deadline and grant, asked when the task starts,
-            // before its connection is taken, and before each statement; never once this thread stopped waiting.)
-            ChartStore.Check step = () -> {
-                if (given.get() || clock.getAsLong() >= until) {
-                    throw new ChartException(Code.TIMEOUT, ChartList.CLEAN_UP_BUSY);
-                }
-                scan.check();
-            };
-            java.util.concurrent.Callable<CleanUpRead> read = () -> {
+            CleanUpRead r = inUsageTurn(views, scan::check, ChartList.CLEAN_UP_BUSY, step -> () -> {
                 step.run();
                 // (Read from the database the list is read from now: never a start kept from another.)
                 long start = store.opens().countingSince(step, step, () -> ChartStore.QUERY_TIMEOUT_S, true);
@@ -932,31 +938,7 @@ public final class ChartService {
                     max + 1 + opened.size(), step));
                 rows.removeIf(u -> opened.contains(u.chart().id()));
                 return new CleanUpRead(start, cutOff, rows);
-            };
-            CleanUpRead r;
-            try {
-                if (views == null || views.usage() == null) {
-                    r = read.call();
-                } else {
-                    // (On the usage threads in its database's turn, as the lists' counts and a chart's weeks: a
-                    // slow chart database holds one of them, never a work thread past the budget.)
-                    scan.check();
-                    java.util.concurrent.Future<CleanUpRead> f = views.usage().submit(store.opens().countingLane(),
-                        Math.max(0, until - clock.getAsLong()), read);
-                    try {
-                        r = f.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
-                    } catch (java.util.concurrent.ExecutionException e) {
-                        throw e.getCause() instanceof Exception x ? x : e;
-                    }
-                }
-            } catch (java.util.concurrent.TimeoutException | java.util.concurrent.RejectedExecutionException e) {
-                throw new ChartException(Code.TIMEOUT, ChartList.CLEAN_UP_BUSY);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new ChartException(Code.TIMEOUT, ChartList.CLEAN_UP_BUSY);
-            } finally {
-                given.set(true);
-            }
+            });
             countingSince = r.countingSince();
             since = r.since();
             found = r.rows();
@@ -1011,6 +993,48 @@ public final class ChartService {
             views == null ? 0 : views.lostSince(store.opens(), since), listedAt);
     }
 
+    /**
+     * A clean-up read on the hook's {@link UsageThreads} in its database's turn ({@link ChartOpens#countingLane}),
+     * as the lists' counts and a chart's weeks, within {@link ChartList#CLEAN_UP_BUDGET_MS}: a slow chart
+     * database holds one of those threads, never a work thread past the budget. {@code before} (the request's
+     * deadline and grant) is asked before it is handed over, and the task's step asks the budget and
+     * {@code before} again as it starts, before its connection is taken and before each statement; past the
+     * budget, or once this thread stopped waiting, it does nothing more. Without the usage threads (tests) it
+     * runs here. Past the budget, or with their queue full, a timeout saying {@code busy}.
+     */
+    private <T> T inUsageTurn(ChartViews views, ChartStore.Check before, String busy,
+            java.util.function.Function<ChartStore.Check, java.util.concurrent.Callable<T>> task) throws Exception {
+        long until = clock.getAsLong() + ChartList.CLEAN_UP_BUDGET_MS;
+        java.util.concurrent.atomic.AtomicBoolean given = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartStore.Check step = () -> {
+            if (given.get() || clock.getAsLong() >= until) {
+                throw new ChartException(Code.TIMEOUT, busy);
+            }
+            before.run();
+        };
+        java.util.concurrent.Callable<T> read = task.apply(step);
+        try {
+            if (views == null || views.usage() == null) {
+                return read.call();
+            }
+            before.run();
+            java.util.concurrent.Future<T> f = views.usage().submit(store.opens().countingLane(),
+                Math.max(0, until - clock.getAsLong()), read);
+            try {
+                return f.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.ExecutionException e) {
+                throw e.getCause() instanceof Exception x ? x : e;
+            }
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.RejectedExecutionException e) {
+            throw new ChartException(Code.TIMEOUT, busy);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ChartException(Code.TIMEOUT, busy);
+        } finally {
+            given.set(true);
+        }
+    }
+
     /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */
     private record CleanUpRead(long countingSince, long since, List<ChartOpens.UnusedChart> rows) {}
 
@@ -1032,6 +1056,14 @@ public final class ChartService {
 
     // ----- favourites -----
 
+    /**
+     * Whether Clear removed leaves a star on this chart: it is there, or deleted lately enough to be
+     * restored (with every star) by the gateway's clock.
+     */
+    boolean keepsStar(ChartRecord chart) {
+        return !chart.deleted() || chart.deletedAt() > clock.getAsLong() - ChartUsage.RESTORE_DAYS * ChartUsage.DAY_MS;
+    }
+
     /** How often a star is tried again when its chart changed while it was allowed. */
     static final int STAR_ATTEMPTS = 3;
 
@@ -1052,6 +1084,15 @@ public final class ChartService {
      * anything else is read or written.
      */
     public String star(Guard guard, String id, boolean on, Consumer<String> made) throws ChartException {
+        return star(guard, id, on, false, made);
+    }
+
+    /**
+     * As above; with {@code removedOnly} (Clear removed) a star is taken off only when its chart cannot
+     * come back ({@link #keepsStar}: no such chart, or deleted more than {@link ChartUsage#RESTORE_DAYS}
+     * days ago by the gateway's clock). Else it stays, nothing is written and {@code made} is not told.
+     */
+    public String star(Guard guard, String id, boolean on, boolean removedOnly, Consumer<String> made) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         if (!user.authenticated()) {
@@ -1067,7 +1108,11 @@ public final class ChartService {
             try {
                 // The star is on the chart's own id; a database that compares ids without case
                 // finds the chart by another spelling too.
-                String own = store.find(chartId).map(ChartRecord::id).orElse(chartId);
+                Optional<ChartRecord> chart = store.find(chartId);
+                String own = chart.map(ChartRecord::id).orElse(chartId);
+                if (removedOnly && chart.isPresent() && keepsStar(chart.get())) {
+                    return own;
+                }
                 store.unstar(user.source(), user.userName(), own, same, () -> made.accept(own));
                 if (!own.equals(chartId)) {
                     store.unstar(user.source(), user.userName(), chartId, same, () -> { });

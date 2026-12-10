@@ -192,7 +192,7 @@ public record ChartConfiguration(
     @ListType(String.class)
     @Description("Tags offered for saved charts, one per line, such as Line 1 or Quality: listed first when a "
         + "chart is tagged and in the Charts tab's tag filter. At most 200 tags of at most 40 characters each, "
-        + "without commas.")
+        + "without commas. A tag listed twice, in other letters or spacing, is offered once, as first written.")
     List<String> chartTags,
 
     @FormCategory(SAVED_CHARTS)
@@ -299,10 +299,12 @@ public record ChartConfiguration(
         maxExportPoints = clamp(maxExportPoints, 1000, LIMIT_MAX_EXPORT_POINTS);
         noteRoles = clean(noteRoles);
         stateColors = clean(stateColors);
-        // (Cleaned as a chart's tags are, white space included, so an offered tag is always accepted;
-        // not cut at 200 as the other lists: more is refused with why, validate.)
+        // (Cleaned as a chart's tags are, white space included, so an offered tag is always accepted; one per
+        // tag as a chart's are told apart, ignoring case and white space, the first spelling kept; not cut at
+        // 200 as the other lists: more is refused with why, validate.)
+        java.util.Set<String> tagKeys = new java.util.HashSet<>();
         chartTags = chartTags == null ? List.of() : chartTags.stream().filter(Objects::nonNull)
-            .map(ChartTags::squeeze).filter(v -> !v.isEmpty()).distinct().toList();
+            .map(ChartTags::squeeze).filter(v -> !v.isEmpty() && tagKeys.add(ChartTags.key(v))).toList();
         usersCreateTags = usersCreateTags == null || usersCreateTags;
     }
 

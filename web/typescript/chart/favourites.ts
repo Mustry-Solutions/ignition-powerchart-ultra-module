@@ -103,6 +103,8 @@ export interface StarWish {
     config: string;
     id: string;
     on: boolean;
+    /** Taken off by Clear removed: the gateway takes it off only when its chart cannot come back. */
+    removedOnly?: boolean;
     /** When it was asked, ms. */
     at: number;
 }

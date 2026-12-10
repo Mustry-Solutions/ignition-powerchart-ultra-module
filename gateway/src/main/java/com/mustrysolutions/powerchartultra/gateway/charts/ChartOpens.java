@@ -213,8 +213,10 @@ final class ChartOpens {
         try {
             String db = databaseOf(c);
             if (queuedFor != null) {
-                readMarkers(c, ChartStore.QUERY_TIMEOUT_S);
-                if (!queuedFor.equals(tableIdentity())) {
+                // (By the id this very connection read, never the one kept for the table, which another
+                // thread may have read on another connection meanwhile.)
+                Markers here = markersOn(c, ChartStore.QUERY_TIMEOUT_S);
+                if (here.id() == null || !queuedFor.equals(TABLE_ID_KEY + here.id())) {
                     throw new Moved();
                 }
             }
@@ -438,8 +440,8 @@ final class ChartOpens {
 
     /**
      * The opens lost {@code keep} written to this table's markers, on the connection a count just went
-     * through on: each marker keeps the first or the latest of what it held and what is lost, each written
-     * whether or not the other could be; but what they held before the days the opens lost are kept
+     * through on: each marker keeps the first or the latest of what it held and what is lost, both written in
+     * one transaction or neither; but what they held before the days the opens lost are kept
      * ({@link OpenLedger#KEEP_MS}, read first) never widens them: the first moves up to the start of those
      * days, or, when the latest is before it too, both start again from {@code keep}. A failure leaves them
      * for the next count, logged at debug (the open itself was counted).
@@ -456,22 +458,36 @@ final class ChartOpens {
         }
         Lost kept = stored == null ? null : stored.within(window);
         Lost want = kept == null ? keep : keep.with(kept);
-        SQLException failed = null;
-        for (boolean first : new boolean[] {true, false}) {
-            try {
-                mark(c, first ? LOST_FIRST : LOST_LAST, first ? want.first() : want.last(), first, window);
-            } catch (SQLException e) {
-                if (failed == null) {
-                    failed = e;
-                } else {
-                    failed.addSuppressed(e);
+        // (Both markers in one transaction: never one without the other, as a failure between them would leave.)
+        boolean auto = true;
+        try {
+            auto = c.getAutoCommit();
+            if (auto) {
+                c.setAutoCommit(false);
+            }
+            mark(c, LOST_FIRST, want.first(), true, window);
+            mark(c, LOST_LAST, want.last(), false, window);
+            if (auto) {
+                c.commit();
+            }
+            marked = want;
+        } catch (SQLException | RuntimeException e) {
+            if (auto) {
+                try {
+                    c.rollback();
+                } catch (SQLException r) {
+                    e.addSuppressed(r);
                 }
             }
-        }
-        if (failed == null) {
-            marked = want;
-        } else {
-            log.debugf("The opens lost in %s were not written to it: %s", viewTable, failed.toString());
+            log.debugf("The opens lost in %s were not written to it: %s", viewTable, e.toString());
+        } finally {
+            if (auto) {
+                try {
+                    c.setAutoCommit(true);
+                } catch (SQLException e) {
+                    log.debugf("The connection to %s could not be given back as it was: %s", viewTable, e.toString());
+                }
+            }
         }
     }
 
@@ -803,6 +819,17 @@ final class ChartOpens {
      * {@code viewer}: null when it has none yet).
      */
     private Long readMarkers(Connection c, int timeoutS) throws SQLException {
+        return markersOn(c, timeoutS).since();
+    }
+
+    /**
+     * The table's markers as read on {@code c} now: when it started counting (null: no marker), the opens
+     * lost they keep and the table's id (null: none yet). Kept for the table too ({@link #marked},
+     * {@link #tableId}). A marker of the opens lost without the other (one written before both were written
+     * in one transaction) errs safe: a lone first is opens lost from then until now, a lone latest opens lost
+     * up to it from as early as any.
+     */
+    private Markers markersOn(Connection c, int timeoutS) throws SQLException {
         Long since = null;
         long first = 0;
         long last = 0;
@@ -833,10 +860,17 @@ final class ChartOpens {
                 }
             }
         }
-        marked = first > 0 && last >= first ? new Lost(first, last) : null;
+        Lost lost = first > 0 && last >= first ? new Lost(first, last)
+            : first > 0 ? new Lost(first, Math.max(first, clock.getAsLong()))
+            : last > 0 ? new Lost(1, last)
+            : null;
+        marked = lost;
         tableId = named;
-        return since;
+        return new Markers(since, lost, named);
     }
+
+    /** What the markers hold as read on one connection ({@link #markersOn}). */
+    private record Markers(Long since, Lost lost, String id) {}
 
     // ----- reads -----
 

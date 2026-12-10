@@ -170,7 +170,8 @@ export interface ShareRoles {
 }
 
 /** Where a star click was: the chart says what it did only for the one beside its title. */
-export type StarFrom = 'list' | 'title' | 'replay';
+/** Where a star change was asked: a star clicked, one sent again after a reload, or Clear removed (`clear`). */
+export type StarFrom = 'list' | 'title' | 'replay' | 'clear';
 
 export interface SavedHost {
     request<T = unknown>(op: string, payload: Record<string, unknown>): Promise<T>;
@@ -302,7 +303,9 @@ export class SavedCharts {
     private starQueue(): StarQueue {
         const generation = this.generation;
         const clicks = this.starFrom;
-        return new StarQueue((id, on) => this.host.request<StarReply>('charts.star', { id, on }),
+        // (Clear removed asks the gateway to take a star off only when its chart cannot come back.)
+        return new StarQueue((id, on) => this.host.request<StarReply>('charts.star',
+            { id, on, ...(!on && clicks.get(id)?.from === 'clear' ? { removedOnly: true } : {}) }),
             (id, o) => this.starSettled(id, o, generation, clicks));
     }
 
@@ -852,7 +855,7 @@ export class SavedCharts {
         }
         this.showStar(id, on);
         this.setStarStatus(id, { pending: true });
-        this.keepWish(id, on);
+        this.keepWish(id, on, from === 'clear');
         this.starFrom.set(id, { from, config: this.host.configName() });
         this.stars.set(id, on);
     }
@@ -862,7 +865,7 @@ export class SavedCharts {
         const who = this.who();
         if (!this.host.state().user.canStar || !who) return;
         for (const w of wishesFor(this.wishes(), who, this.host.configName())) {
-            if (!this.stars.pending(w.id)) this.star(w.id, w.on, 'replay');
+            if (!this.stars.pending(w.id)) this.star(w.id, w.on, w.removedOnly && !w.on ? 'clear' : 'replay');
         }
     }
 
@@ -939,9 +942,10 @@ export class SavedCharts {
         } catch { /* private mode: nothing kept */ }
     }
 
-    private keepWish(id: string, on: boolean) {
+    private keepWish(id: string, on: boolean, removedOnly = false) {
         const who = this.who();
-        if (who) this.storeWishes(withWish(this.wishes(), { ...who, config: this.host.configName(), id, on, at: Date.now() }));
+        if (who) this.storeWishes(withWish(this.wishes(), { ...who, config: this.host.configName(), id, on,
+            ...(removedOnly ? { removedOnly: true } : {}), at: Date.now() }));
     }
 
     private dropWish(id: string, config = this.host.configName()) {

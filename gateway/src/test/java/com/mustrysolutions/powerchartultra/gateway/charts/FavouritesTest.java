@@ -223,6 +223,42 @@ class FavouritesTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void clearRemovedTakesOffOnlyTheStarsOfChartsThatCannotComeBackByTheGatewaysClock(TestDb db) throws Exception {
+        AtomicLong now = new AtomicLong(1_000_000);
+        AtomicInteger ids = new AtomicInteger();
+        ChartService s = new ChartService(Charts.store("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), now::get, () -> "pcu_chart" + ids.incrementAndGet());
+        ChartRecord live = Charts.create(s, ALICE, "Live", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord old = Charts.create(s, ALICE, "Old", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord lately = Charts.create(s, ALICE, "Lately", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord gone = Charts.create(s, ALICE, "Gone", "", Visibility.EVERYONE, List.of(), "{}");
+        for (ChartRecord c : List.of(live, old, lately, gone)) {
+            Charts.star(s, BOB, c.id(), true);
+        }
+        Charts.delete(s, ALICE, old.id());
+        now.addAndGet(ChartUsage.RESTORE_DAYS * ChartUsage.DAY_MS + 1);
+        Charts.delete(s, ALICE, lately.id());
+        // (A chart no longer in the table at all.)
+        db.exec("DELETE FROM pcu_chart WHERE chart_id = '" + gone.id() + "'");
+        java.util.List<String> told = new java.util.ArrayList<>();
+        for (ChartRecord c : List.of(live, old, lately, gone)) {
+            s.star(Charts.as(s, BOB), c.id(), false, true, told::add);
+        }
+        // Only the stars of the chart deleted over 30 days ago and of the one not there were taken off; the
+        // live chart's and the one deleted lately (a restore brings it back with every star) stay, nothing written.
+        assertEquals(List.of(old.id(), gone.id()), told);
+        assertEquals(java.util.Set.of(live.id(), lately.id()), java.util.Set.copyOf(favouriteIds(s, BOB)));
+        // Restored, its star is there with it.
+        Charts.restore(s, ALICE, lately.id());
+        assertEquals(ReadStatus.OK, Charts.favourites(s, BOB).stream().filter(f -> f.chartId().equals(lately.id())).findFirst()
+            .orElseThrow().status());
+        // A plain unstar takes a live chart's star off as before.
+        Charts.star(s, BOB, live.id(), false);
+        assertEquals(List.of(lately.id()), favouriteIds(s, BOB));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void aStarWithoutAccessSaysNoDeletionTime(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
         ChartRecord c = Charts.create(s, ALICE, "Made private", "", Visibility.EVERYONE, List.of(), "{}");

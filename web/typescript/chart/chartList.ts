@@ -229,6 +229,17 @@ export function shownChips(chips: TagChip[], picked: string[], expanded: boolean
     return { shown, hidden: chips.length - shown.length };
 }
 
+/**
+ * The one button that shows the tag chips past the first ones and puts them away again: its words ("N more",
+ * or "Fewer" while they are shown) and whether they are shown (`aria-expanded`); null when there is nothing
+ * to show or put away (the picked ones always show).
+ */
+export function chipToggle(chips: TagChip[], picked: string[], expanded: boolean, max = CHIPS_SHOWN): { label: string; expanded: boolean } | null {
+    const folded = shownChips(chips, picked, false, max);
+    if (folded.hidden === 0) return null;
+    return expanded ? { label: 'Fewer', expanded: true } : { label: `${folded.hidden.toLocaleString('en')} more`, expanded: false };
+}
+
 /** A heading of the list and its charts. */
 export interface Section<T extends Listed> {
     key: string;

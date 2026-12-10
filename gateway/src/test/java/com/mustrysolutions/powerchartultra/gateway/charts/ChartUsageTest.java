@@ -1664,6 +1664,79 @@ class ChartUsageTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void theTwoMarkersOfOpensLostAreWrittenTogetherOrNotAtAll(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        // The second marker's insert fails: the first is not left without it.
+        java.util.concurrent.atomic.AtomicInteger inserts = new java.util.concurrent.atomic.AtomicInteger();
+        ChartStore store = Charts.store("pcu_", () -> {
+            java.sql.Connection real = db.open();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, m, args) -> {
+                    Object out;
+                    try {
+                        out = m.invoke(real, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                    if (out instanceof java.sql.PreparedStatement ps && args != null
+                            && String.valueOf(args[0]).contains("VALUES (?, NULL, ?, ?, NULL, 0, ?)")) {
+                        return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                            new Class<?>[] {java.sql.PreparedStatement.class}, (p2, m2, a2) -> {
+                                if (m2.getName().equals("executeUpdate") && inserts.incrementAndGet() == 2) {
+                                    throw new java.sql.SQLException("disk full");
+                                }
+                                try {
+                                    return m2.invoke(ps, a2);
+                                } catch (java.lang.reflect.InvocationTargetException e) {
+                                    throw e.getCause();
+                                }
+                            });
+                    }
+                    return out;
+                });
+        }, db);
+        store.clock(clock::get);
+        assertFalse(store.opens().countOpen(c.id(), viewer(ALICE), NOW + 1, new ChartOpens.Lost(NOW - 3_000, NOW - 1_000)),
+            "the opens lost are not in the markers");
+        assertEquals(2, inserts.get());
+        ChartService again = service(db);
+        countingSince(again);
+        assertNull(again.opens().marked(), "neither marker written");
+        // The next count writes both.
+        assertTrue(again.opens().countOpen(c.id(), viewer(BOB), NOW + 2, new ChartOpens.Lost(NOW - 3_000, NOW - 1_000)));
+        ChartService third = service(db);
+        countingSince(third);
+        assertEquals(new ChartOpens.Lost(NOW - 3_000, NOW - 1_000), third.opens().marked());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aLoneMarkerOfOpensLostErrsSafe(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        s.opens().countOpen(c.id(), viewer(ALICE), NOW + 1, new ChartOpens.Lost(NOW - 3_000, NOW - 1_000));
+        // (Its latest gone, as a write from before both were written together could leave it.)
+        db.exec("DELETE FROM pcu_chart_view WHERE view_id = '" + ChartOpens.LOST_LAST + "'");
+        clock.addAndGet(ChartOpens.MARKERS_MAX_AGE_MS + 1);
+        ChartService again = service(db);
+        countingSince(again);
+        // A lone first: opens lost from then until now.
+        assertEquals(new ChartOpens.Lost(NOW - 3_000, clock.get()), again.opens().marked());
+        // A lone latest: opens lost up to it, from as early as any.
+        db.exec("DELETE FROM pcu_chart_view WHERE view_id = '" + ChartOpens.LOST_FIRST + "'");
+        s.opens().countOpen(c.id(), viewer(BOB), NOW + 2, null);
+        db.exec("INSERT INTO pcu_chart_view (view_id, chart_id, view_day, view_week, viewer, opens, last_at) VALUES ('"
+            + ChartOpens.LOST_LAST + "', NULL, 0, 0, NULL, 0, " + (NOW - 500) + ")");
+        ChartService third = service(db);
+        countingSince(third);
+        assertEquals(new ChartOpens.Lost(1, NOW - 500), third.opens().marked());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void markersOfOpensLostBeforeTheDaysKeptStartAgainOrFromTheirStart(TestDb db) throws Exception {
         ChartService s = service(db);
         ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
@@ -1773,6 +1846,39 @@ class ChartUsageTest {
         db.exec("UPDATE pcu_chart SET deleted_by_key = NULL WHERE chart_id = '" + c.id() + "'");
         assertFalse(as(s, otherRoot).handle("charts.deleted", new JsonObject()).getAsJsonArray("items").get(0)
             .getAsJsonObject().get("deletedByYou").getAsBoolean());
+    }
+
+    @Test
+    void aCleanUpDeletesReadsOfTheOpensAreMadeInTheirDatabasesTurnNeverOnTheRequestsThread() throws Exception {
+        TestDb db = TestDb.h2("delTurn" + System.nanoTime());
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, BOB, "Nobody opens it", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            UsageThreads usage = new UsageThreads(pool);
+            ChartViews views = new ChartViews(java.util.concurrent.Executors.newSingleThreadExecutor(), Runnable::run, usage, KEY,
+                java.nio.file.Files.createTempDirectory("pcu").resolve("opens-lost"));
+            long listedAt = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))
+                .get("listedAt").getAsLong();
+            Thread request = Thread.currentThread();
+            java.util.Set<Thread> readOn = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            ChartService.Guard guard = () -> {
+                if (StackWalker.getInstance().walk(f -> f.anyMatch(x -> x.getMethodName().equals("openedSince")
+                        || x.getMethodName().equals("countingSince")))) {
+                    readOn.add(Thread.currentThread());
+                }
+                return new ChartService.Rights(ADMIN, s.permissions());
+            };
+            s.delete(guard, c.id(), c.revision(), new ChartService.CleanUp(listedAt, false, views), () -> { });
+            assertEquals(ReadStatus.REMOVED, s.open(BOB, c.id()).status());
+            assertFalse(readOn.isEmpty(), "the reads asked the grant");
+            assertFalse(readOn.contains(request), "read on the usage threads");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @ParameterizedTest

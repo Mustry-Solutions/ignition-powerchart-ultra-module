@@ -196,7 +196,7 @@ public final class ChartTags {
     }
 
     /** The tag as tags are compared: ignoring case. */
-    static String key(String tag) {
+    public static String key(String tag) {
         return squeeze(tag).toLowerCase(Locale.ROOT);
     }
 }

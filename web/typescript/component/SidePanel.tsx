@@ -14,7 +14,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    countingTooYoung, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
+    countingTooYoung, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
     sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
@@ -866,7 +866,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
         const clear = clearable(p.favourites ?? [], Date.now(), p.deleted?.restoreDays ?? RESTORE_DAYS);
         const chips = memo.chips;
-        const { shown: chipsShown, hidden: chipsHidden } = shownChips(chips, picked, this.state.chipsExpanded);
+        const { shown: chipsShown } = shownChips(chips, picked, this.state.chipsExpanded);
+        const chipsToggle = chipToggle(chips, picked, this.state.chipsExpanded);
         const setPrefs = (next: Partial<ListPrefs>) => {
             const prefs = { group: this.state.chartGroup, sort: this.state.chartSort, ...next };
             const regroup = prefs.group !== this.state.chartGroup;
@@ -918,11 +919,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                     {c.tag}<span className="pcu-tagchip__n">{c.count}</span></button>
                             );
                         })}
-                        {chipsHidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-more"
-                            aria-expanded={false} onClick={() => this.setState({ chipsExpanded: true })}>{chipsHidden.toLocaleString('en')} more</button>}
-                        {this.state.chipsExpanded && chips.length > shownChips(chips, picked, false).shown.length && (
-                            <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-fewer" aria-expanded={true}
-                                onClick={() => this.setState({ chipsExpanded: false })}>Fewer</button>)}
+                        {chipsToggle && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-more"
+                            aria-expanded={chipsToggle.expanded} onClick={() => this.setState({ chipsExpanded: !chipsToggle.expanded })}>
+                            {chipsToggle.label}</button>}
                         {filtering && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-clear"
                             onClick={() => {
                                 this.setState({ pickedTags: [] });

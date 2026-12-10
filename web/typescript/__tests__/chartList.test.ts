@@ -1,5 +1,5 @@
 import {
-    CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, sortCharts, tagChips, togglePicked,
+    CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, unusedSince, UNUSED_DAYS, UNUSED_FROM_DAYS
 } from '../chart/chartList';
 
@@ -106,6 +106,17 @@ describe('chartList', () => {
         expect(few.hidden).toBe(7);
         expect(shownChips(chips, [], true)).toEqual({ shown: chips, hidden: 0 });
         expect(shownChips(chips.slice(0, 5), [], false).hidden).toBe(0);
+    });
+
+    it('shows and puts away the rest with one button that says whether they are shown', () => {
+        const chips = Array.from({ length: 20 }, (_, i) => ({ tag: `T${i}`, count: 20 - i, offered: false }));
+        expect(chipToggle(chips, ['t18'], false)).toEqual({ label: '7 more', expanded: false });
+        expect(chipToggle(chips, ['t18'], true)).toEqual({ label: 'Fewer', expanded: true });
+        // Nothing behind it: no button, shown or not.
+        expect(chipToggle(chips.slice(0, 5), [], false)).toBeNull();
+        expect(chipToggle(chips.slice(0, 5), [], true)).toBeNull();
+        // (Every chip past the first ones picked: none left to show.)
+        expect(chipToggle(chips.slice(0, 14), ['T12', 'T13'], true)).toBeNull();
     });
 
     it('judges unused charts from 90 days ago, or from when counting started when that is later', () => {

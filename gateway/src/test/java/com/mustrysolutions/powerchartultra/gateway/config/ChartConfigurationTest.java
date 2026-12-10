@@ -81,6 +81,11 @@ class ChartConfigurationTest {
         assertEquals(List.of("Line 1", "Quality"), only.chartTags());
         assertEquals(List.of("Line 1", "Quality"), only.permissions().tags().offered());
         assertTrue(!only.permissions().tags().usersCreate());
+        // One per tag as a chart's are told apart (case and white space), the first spelling kept.
+        ChartConfiguration cased = new ChartConfiguration("db", "pcu_", false, "", List.of(), List.of(), List.of(),
+            List.of(), List.of(), false, 5, 5, "", 5000, List.of(), List.of(), List.of("Shift  report", "quality", "SHIFT report",
+            "Quality"), false);
+        assertEquals(List.of("Shift report", "quality"), cased.chartTags());
         // (Neither is what a chart may read: the read policy stays.)
         assertEquals(Configurations.readRevision(ChartConfiguration.DEFAULT.settled(), false),
             Configurations.readRevision(new ChartConfiguration("", "pcu_", false, "Administrator", List.of(), List.of(),

@@ -420,12 +420,34 @@ interface ConfirmProps {
     error: string | null;
     /** A second confirmation: OK stays off until this box is ticked (its words), and `onOk` is told it was. */
     check?: string;
+    /**
+     * What the box confirms beyond its words (the clean-up list's warning as read: since when opens were
+     * lost and the time the list was read for): when it or the words change, the box is unticked again.
+     */
+    checkKey?: string;
     onOk(sure: boolean): void;
     onClose(): void;
 }
 
-export class ConfirmDialog extends React.Component<ConfirmProps, { sure: boolean }> {
-    state = { sure: false };
+interface ConfirmState {
+    sure: boolean;
+    /** The confirmation the tick was given for (`confirmKey`). */
+    key: string | null;
+}
+
+/** What a tick of the box confirms: its words and `checkKey`; none without a box. */
+export function confirmKey(props: Pick<ConfirmProps, 'check' | 'checkKey'>): string | null {
+    return props.check ? `${props.checkKey ?? ''}\n${props.check}` : null;
+}
+
+export class ConfirmDialog extends React.Component<ConfirmProps, ConfirmState> {
+    state: ConfirmState = { sure: false, key: confirmKey(this.props) };
+
+    /** A tick holds only for the warning it was given for: another one (an earlier loss, say) unticks it. */
+    static getDerivedStateFromProps(props: ConfirmProps, state: ConfirmState): Partial<ConfirmState> | null {
+        const key = confirmKey(props);
+        return key === state.key ? null : { sure: false, key };
+    }
 
     render() {
         const props = this.props;

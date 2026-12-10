@@ -120,6 +120,28 @@ describe('stars', () => {
         expect(same.ops('charts.star').map((s) => s.payload)).toEqual([{ id: 'a', on: true }]);
     });
 
+    test('Clear removed asks the gateway to take a star off only when its chart cannot come back, also when sent again', () => {
+        const store = storage();
+        const h = harness({ store });
+        h.charts.star('a', false, 'clear');
+        // (A plain unstar names nothing more.)
+        h.charts.star('b', false);
+        expect(h.ops('charts.star').map((o) => o.payload)).toEqual([{ id: 'a', on: false, removedOnly: true }, { id: 'b', on: false }]);
+        // Not answered before a reload: sent again as Clear removed asked it.
+        const again = harness({ store });
+        again.charts.replay();
+        expect(again.ops('charts.star').map((o) => o.payload)).toEqual([{ id: 'a', on: false, removedOnly: true }, { id: 'b', on: false }]);
+    });
+
+    test('a star Clear removed left on (its chart may still be restored) stays on', async () => {
+        const h = harness();
+        h.charts.star('a', false, 'clear');
+        h.ops('charts.star')[0].resolve({ starred: true, stars: null, kept: true });
+        await settle();
+        expect(h.state.charts![0].starred).toBe(true);
+        expect(h.state.starStatus.a).toBeUndefined();
+    });
+
     test('a session that may not star is told why', () => {
         const h = harness();
         h.state.user = { authenticated: false, userName: '' };

@@ -2775,7 +2775,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
-                            onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false))}
+                            onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false, 'clear'))}
                             hideTagsWithoutHistory={p.hideTagsWithoutHistory}
                             browse={(path) => this.request<TagListing>('browse', path ? { path } : {})}
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
@@ -3043,13 +3043,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             : undefined;
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
-                check={lostCheck(d.opensLostSince)}
+                check={lostCheck(d.opensLostSince)} checkKey={`${d.opensLostSince ?? ''}:${d.listedAt ?? ''}`}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDelete(sure)} onClose={close} />;
         }
         if (d.kind === 'deleteListed') {
             const whose = d.owner ? ` by ${d.owner}` : '';
             return <ConfirmDialog title="Delete chart" text={`Delete "${d.target.title}"${whose}? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
-                check={lostCheck(d.opensLostSince)}
+                check={lostCheck(d.opensLostSince)} checkKey={`${d.opensLostSince ?? ''}:${d.listedAt ?? ''}`}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDeleteListed(sure)} onClose={close} />;
         }
         if (d.kind === 'usage') {
