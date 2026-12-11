@@ -193,6 +193,12 @@ export interface SavedHost {
     countsOpens?(): boolean;
 }
 
+/**
+ * How long after a list whose open counts were busy (`usageBusy`: another read of its database's counts held
+ * their turn, as when two charts load together) the list is read once more; a second busy answer is left as it says.
+ */
+export const COUNTS_BUSY_RETRY_MS = 3_000;
+
 /** How far into a UTC day a session's daily open of the chart on screen may wait: the first hour. */
 export const DAILY_SPREAD_MS = 3_600_000;
 
@@ -262,6 +268,9 @@ export class SavedCharts {
     private dailyAsked = false;
     private dailyFailures = 0;
     private dailyRetryAt = 0;
+    /** Whether the list was read once more for counts that were busy, since a list last had them (`usageBusy`). */
+    private countsRetried = false;
+    private countsRetry: ReturnType<typeof setTimeout> | null = null;
     /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
     private lists = new ReplyOrder();
     /**
@@ -322,6 +331,8 @@ export class SavedCharts {
         this.lists.reset();
         this.access.reset();
         this.checkedAt = 0;
+        this.countsAgain(false);
+        this.countsRetried = false;
         this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {},
             usageProblem: null, countingSince: null, unused: null, deleted: null }));
     }
@@ -344,7 +355,7 @@ export class SavedCharts {
         const accessSeq = this.access.issue();
         try {
             const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; usageProblem?: string;
-                countingSince?: number; truncated?: boolean }>('charts.list', {});
+                usageBusy?: boolean; countingSince?: number; truncated?: boolean }>('charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
             // The open chart's star and what the user may do with it follow the list, the gateway's word on
@@ -359,6 +370,12 @@ export class SavedCharts {
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
                 usageProblem: r.usageProblem ?? null, countingSince: typeof r.countingSince === 'number' ? r.countingSince : null,
                 chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
+            // (Counts busy: the list read once more soon, so two charts loading together both get them.)
+            if (r.usageBusy !== true) this.countsRetried = false;
+            else if (!this.countsRetried) {
+                this.countsRetried = true;
+                this.countsAgain(true);
+            }
             // (The clean-up list, while it is shown, is read again with the list: a chart saved, opened or
             // deleted since is no longer listed.)
             if (withUnused && this.host.state().unused) void this.loadUnused();
@@ -376,6 +393,21 @@ export class SavedCharts {
                 if (this.host.state().deleted) void this.loadDeleted();
             }
         }
+    }
+
+    /**
+     * The list read once more after `COUNTS_BUSY_RETRY_MS` (`on`), else that read no longer asked; only under the
+     * configuration it was asked under.
+     */
+    private countsAgain(on: boolean): void {
+        if (this.countsRetry !== null) clearTimeout(this.countsRetry);
+        this.countsRetry = null;
+        if (!on) return;
+        const generation = this.generation;
+        this.countsRetry = setTimeout(() => {
+            this.countsRetry = null;
+            if (this.host.mounted() && generation === this.generation) void this.load(false);
+        }, COUNTS_BUSY_RETRY_MS);
     }
 
     /** Refresh: the list read again, and the clean-up list while it is shown once the list answered. */

@@ -57,6 +57,32 @@ final class ChartList {
     static final String COUNTS_BUSY = "Open counts are being read already, so the list shows none this time.";
 
     /**
+     * The start of what a list or a chart's usage says when the time the table started counting could not be
+     * read or written ({@link #countingStart}): no counts are told then, nor a counting start, so nothing reads
+     * as not opened since a day it does not know.
+     */
+    static final String START_UNKNOWN = "When this chart table started counting opens is not known (its marker could "
+        + "not be read or written), so no open counts are shown: ";
+
+    /**
+     * The counting start read for a list or a chart's usage ({@link ChartOpens#countingSince(ChartStore.Check,
+     * ChartStore.Check, IntSupplier)}); a statement that failed (the marker could not be read or written, as
+     * for a user without the right to insert) thrown as {@link #START_UNKNOWN} with why. The module's own
+     * refusals (the table unavailable, the budget, the deadline, the grant) go on as they are.
+     */
+    static long countingStart(ChartStore store, ChartStore.Check budget, ChartStore.Check step, IntSupplier left)
+            throws Exception {
+        try {
+            return store.opens().countingSince(budget, step, left);
+        } catch (ChartException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ChartException(ChartException.Code.STORAGE, START_UNKNOWN
+                + ChartService.storage("read when counting started", e).getMessage(), e);
+        }
+    }
+
+    /**
      * How long the reads of the list of the charts nobody opens may take on the usage threads
      * ({@link ChartService#unused}).
      */
@@ -211,7 +237,7 @@ final class ChartList {
                 }
                 // (Only in its database's turn now: while another read of it holds that, no counts this time.)
                 Future<Counted> read = usage.submit(store.opens().countingLane(), () -> {
-                    long since = store.opens().countingSince(budget, step, left);
+                    long since = countingStart(store, budget, step, left);
                     sinceRead.set(since);
                     return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
                 });
@@ -239,10 +265,12 @@ final class ChartList {
                     throw (ChartException) e;
                 }
                 opens = Map.of();
-                // (Read before the counts failed, else as last read on this gateway: 0 when never.)
-                countingSince = sinceRead.get() > 0 ? sinceRead.get() : store.opens().knownCountingSince();
                 usageProblem = e instanceof ChartException ? e.getMessage()
                     : ChartService.storage("read how often the charts were opened", e).getMessage();
+                // (Read before the counts failed, else as last read on this gateway: 0 when never; none when it
+                // could not be read now.)
+                countingSince = usageProblem.startsWith(START_UNKNOWN) ? 0
+                    : sinceRead.get() > 0 ? sinceRead.get() : store.opens().knownCountingSince();
             }
         }
         // (The rows the answer tells, read last: what the scan saw of them may have changed since.)

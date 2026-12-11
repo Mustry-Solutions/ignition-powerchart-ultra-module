@@ -52,11 +52,15 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
     after opens are counted; when that fails, the configuration's status on the gateway page says why.
   - Counting never slows a chart down: a chart database that is slow or down loses only its own opens,
-    and the clean-up list warns when opens may be missing.
+    and the clean-up list warns when opens may be missing. When two charts load together and the open
+    counts are busy, the list reads them once more a few seconds later.
+  - When the gateway cannot record when counting started (for example, the database user may not insert
+    into the opens table), the list and the opens dialog show no counts and say why, and the clean-up list
+    is not offered.
   - **My charts**, the ungrouped list and the clean-up list show their first 20 charts with **Show all**,
     as a group does.
   - For integrators: the list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and
-    `tags` per chart and `countingSince`; `charts.usage` reads a chart's weeks under the same checks as
+    `tags` per chart, `countingSince` and `usageBusy`; `charts.usage` reads a chart's weeks under the same checks as
     opening it.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
   tab (on a touch screen from the row's ⋯ menu, which works from the keyboard as the toolbar's menus
@@ -92,7 +96,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   brings back the deletion it shows whole, stars included, as a new revision saved by the one who
   restored it (`charts.restore {id, deletedAt, revision}`, refused as a conflict when the chart was
   deleted again or changed since, or once its 30 days ended before the write). It stays shown when
-  the list of charts fails. The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
+  the list of charts fails. Restored from the keyboard, the focus moves to the next row's **Restore**,
+  else the one before, else the heading. The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
   made by the store's check of its tables in the first use after the upgrade, but not on SQLite,
   where building it would hold every chart write: the log says once that it is missing. A restore
   forgets who deleted the chart. **Clear removed** under Favourites leaves the stars of charts that

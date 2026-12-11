@@ -748,7 +748,8 @@ public final class ChartService {
      * their statements (the request's deadline, the grant), then the chart read again, which decides
      * what goes out (a sharing change made while the counts were read applies). Anyone else gets the
      * chart's status alone. Counts that cannot be read (their table is unavailable, the database
-     * failed) leave the report out and say why. With the report, when the table started counting. The
+     * failed) leave the report out and say why, as does a counting start that cannot be read or written
+     * ({@link ChartList#START_UNKNOWN}). With the report, when the table started counting. The
      * counts are read on {@code usage} in their database's turn, as a list's are (never waited for), and
      * waited for {@link ChartList#USAGE_BUDGET_MS} at most: past it, while another read holds that turn, or
      * with its queue full, the report is left out and says why ({@link ChartList#OVER_BUDGET},
@@ -784,18 +785,8 @@ public final class ChartService {
             java.util.concurrent.Future<Weekly> read = usage.submit(store.opens().countingLane(), () -> {
                     step.run();
                     ChartUsage.Report r = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, step);
-                    long s;
-                    try {
-                        s = store.opens().countingSince(step, step, left);
-                    } catch (ChartException e) {
-                        if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
-                            throw e;
-                        }
-                        s = 0;
-                    } catch (Exception e) {
-                        s = 0;
-                    }
-                    return new Weekly(r, s);
+                    // (Not known, no weeks told: nothing reads as not opened since a day it does not know.)
+                    return new Weekly(r, ChartList.countingStart(store, step, step, left));
                 });
             Weekly w;
             try {

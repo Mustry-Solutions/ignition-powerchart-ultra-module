@@ -173,7 +173,11 @@ describe('chartList', () => {
         expect(opensText(chart('a', { opens30: 0, lastOpened: null }), 'UTC', NOW, NOW - 20 * DAY))
             .toBe('0 opens in the last 30 days, not opened since Fri 20 Nov');
         expect(notOpenedSince(NOW - 900 * DAY, 'UTC', NOW)).toBe('not opened since Wed 5 Nov 2025');
-        expect(notOpenedSince(undefined, 'UTC', NOW)).toBe('not opened since Wed 5 Nov 2025');
+        // (The counting start not known, the gateway could not read it: no day guessed.)
+        expect(notOpenedSince(undefined, 'UTC', NOW)).toBe('no open counted');
+        expect(notOpenedSince(null, 'UTC', NOW)).toBe('no open counted');
+        expect(opensText(chart('a', { opens30: 0, lastOpened: null }), 'UTC', NOW))
+            .toBe('0 opens in the last 30 days, no open counted');
         expect(opensText(chart('a', { opens30: 1, viewers30: 1, lastOpened: NOW - 3_600_000 }), 'UTC', NOW))
             .toMatch(/^1 open by 1 person in the last 30 days, last opened .+11:00/);
         expect(opensText(chart('a', { opens30: 12, viewers30: 3, lastOpened: NOW }), 'UTC', NOW)).toMatch(/^12 opens by 3 people/);
@@ -224,6 +228,7 @@ describe('chartList', () => {
         expect(never[1]).toBe(`Never opened since ${notOpenedSince(NOW - 300 * DAY, 'UTC', NOW).replace('not opened since ', '')}`);
         // (Counting older than the days kept: since the oldest day kept.)
         expect(unusedFacts(chart('a'), NOW - 900 * DAY, 'UTC', NOW)[1]).toBe('Never opened since Wed 5 Nov 2025');
+        expect(unusedFacts(chart('a'), undefined, 'UTC', NOW)[1]).toBe('No open counted');
     });
 
     it('draws a bounded number of rows grouped by tag, at 5,000 charts with 10 tags each, quickly', () => {

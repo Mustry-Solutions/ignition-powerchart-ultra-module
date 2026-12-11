@@ -320,7 +320,8 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
 
 /** What the usage dialog and the manual say of how opens are counted. */
 export const USAGE_NOTE = 'Opens are counted per day. A person is kept as a keyed code, so the count of people is known but not who '
-    + 'they are. Opening a chart again within a minute counts once; all anonymous sessions together count as one person.';
+    + 'they are. A person opening a chart again in the same minute of the clock (UTC) counts once; all anonymous sessions '
+    + 'together count as one person.';
 
 const capitalised = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 

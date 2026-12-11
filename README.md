@@ -499,14 +499,18 @@ an open counted (an open from before a read wrote it moves it back), so a chart 
 for days nobody counted. Its start is the one of the database the connection reads now: a connection
 of the same name set to another database counts from that database's start, and the clean-up reads it
 from there each time, as the table holds it then: a table wiped or made again counts its 30 days
-again. Opens that could not be counted (the table could not be written, its counting queue was
-full, or they were still waiting 2 s into a shutdown) are remembered in two more rows without a chart,
-written together by the next open counted (both or neither; one found without the other, as an earlier
-version could leave it, is taken as opens lost from its time on, or up to it), and meanwhile in the
-gateway's memory, forgotten 91 days after the last one and, past 1,000 tables, once the table's rows hold
-them. That is best effort: a restart forgets the opens lost that no open counted since wrote to the
-table's rows, and the clean-up list then cannot warn of them. A clean-up list warns of the opens lost it
-knows of, and Restore, for 30 days, is the way back from a delete that should not have been made.
+again.
+
+Opens that could not be counted (the table could not be written, or its counting queue was full) are
+remembered in two more rows without a chart, written together by the next open counted (both or
+neither; one found without the other, as an earlier version could leave it, is taken as opens lost from
+its time on, or up to it), and meanwhile in the gateway's memory, forgotten 91 days after the last one
+and, past 1,000 tables, once the table's rows hold them. Opens still waiting 2 s into a shutdown are
+dropped and forgotten with the rest of the gateway's memory. That is best effort: a restart forgets the
+opens lost that no open counted since wrote to the table's rows, and the clean-up list then cannot warn
+of them. A clean-up list warns of the opens lost it knows of, and Restore, for 30 days, is the way back
+from a delete that should not have been made.
+
 Opens are counted on four threads of the module's own, one count of a
 database at a time (a database as its connection's URL, brought to one form (the scheme, the hosts in
 lower case with their ports, the database; never a user, password or other option), catalog and schema
@@ -694,7 +698,10 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
   queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
   counted from this version on: a chart's opens dialog (its eye) says since when, and a row of a chart
-  not opened says "not opened since" that day, or the first of the 400 days kept when later.
+  not opened says "not opened since" that day, or the first of the 400 days kept when later. When the
+  gateway cannot read or write when the table started counting (its marker row, for example for a
+  database user without the right to insert), the list and the dialog show no counts and say why,
+  never a day guessed, and the clean-up is not offered.
 - The owner of a chart and the admin role delete it from its row, after a confirmation naming
   that row's chart (at the revision the list showed: a chart saved since is not deleted); the
   chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
@@ -731,7 +738,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   keeps it off the clean-up list for 90 days. The owner restores while they may save charts; the
   admin role restores any. A chart deleted longer ago is no longer offered, and a restore that
   reaches the gateway past its 30 days is refused. Deleting keeps the chart's row, so nothing is lost
-  before then.
+  before then. Restored from the keyboard, the focus moves to the next row's **Restore**, else the
+  one before, else the heading.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
   holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not
   opened in 90 days** filter reads from the gateway the charts made more than 90 days ago that

@@ -277,9 +277,13 @@ test('a row\'s tag filters the list; a deleted chart comes back by Undo and whol
     const row = alice.page.locator(`[data-testid=pcu-deleted-row][data-id="${id}"]`);
     await expect(row).toContainText(title, { timeout: 30_000 });
     await expect(row.getByTestId('pcu-deleted-facts')).toContainText(/Deleted .* by you/);
-    await row.getByTestId('pcu-deleted-restore').click();
+    // Restored from the keyboard: the focus moves on to another row's Restore, else the heading.
+    await row.getByTestId('pcu-deleted-restore').focus();
+    await alice.page.keyboard.press('Enter');
     await expect(alice.page.getByTestId('pcu-toast')).toContainText('was restored');
     await expect(row).toHaveCount(0);
+    await expect.poll(() => alice.page.evaluate(() => document.activeElement?.getAttribute('data-testid')))
+        .toMatch(/^pcu-deleted-(restore|toggle)$/);
     await expect(rowOf(alice.page, id).first()).toBeVisible({ timeout: 30_000 });
     await expect(rowOf(alice.page, id).first().getByTestId('pcu-chart-tags')).toContainText(tag);
     await expect(alice.page.locator(`[data-testid=pcu-chart-row][data-id="${id}"][data-section=favourites]`)).toHaveCount(1);

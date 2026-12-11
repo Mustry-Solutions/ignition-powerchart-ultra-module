@@ -404,6 +404,10 @@ public final class SavedChartRequests {
         }
         if (!used) {
             out.addProperty("usageProblem", l.usageProblem());
+            // (Another read of the database's counts held its turn: the browser reads the list once more soon.)
+            if (ChartList.COUNTS_BUSY.equals(l.usageProblem())) {
+                out.addProperty("usageBusy", true);
+            }
         }
         // (Also beside a usage problem: read first on its own, or as last known, so the clean-up chip does
         // not hang on the counts.)

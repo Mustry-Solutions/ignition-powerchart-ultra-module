@@ -62,11 +62,13 @@ keyed code, so the count of people is known but not who they are. A saved chart 
 into another day, such as a display left open, counts as opened once on each such day, at a moment
 of that day's first hour (UTC); all anonymous displays together count such an open once a day. A
 chart opened in the Designer is never counted. Opening a
-chart again within a minute of the same day (UTC) counts once, and the first open of a new day always
+chart again in the same minute of the clock (UTC) counts once, and the first open of a new day always
 counts; all anonymous sessions together count as one person, though each session's
 minute is its own. Opens are counted since the version that brought them: the
 dialog says since when, and the tooltip of a chart not opened says "not opened since" that day (or
-the first of the 400 days of opens kept, when later).
+the first of the 400 days of opens kept, when later). When the gateway cannot read or write when counting
+started (for example, its database user may not insert into the opens table), the list and the dialog
+show no counts and say why.
 
 ![A chart's opens per week](../../../assets/chart-usage.png)
 

@@ -1,4 +1,4 @@
-import { FocusStack, focusBack, menuStep, pickOpener } from '../chart/focusStack';
+import { afterRestore, FocusStack, focusBack, menuStep, pickOpener } from '../chart/focusStack';
 
 describe('focus stack', () => {
     const chart1 = { name: 'chart 1' };
@@ -77,5 +77,23 @@ describe('where the focus goes as a dialog opened from a row of the Charts list 
     });
     test('a dialog opened elsewhere (a toolbar menu item gone): the chart\'s own place, as before', () => {
         expect(focusBack(null, false, null, null, toolbar)).toBe(toolbar);
+    });
+});
+
+describe('where the focus goes once a chart of Recently deleted was restored by its Restore', () => {
+    const rows = ['a', 'b', 'c'];
+    test('the next row\'s Restore', () => {
+        expect(afterRestore(rows, 'b', ['a', 'c'])).toBe('c');
+    });
+    test('the last row restored: the one before', () => {
+        expect(afterRestore(rows, 'c', ['a', 'b'])).toBe('b');
+    });
+    test('the next one cannot take the focus (not the user\'s to restore, or gone meanwhile): the one after it', () => {
+        expect(afterRestore(['a', 'b', 'c', 'd'], 'b', ['a', 'd'])).toBe('d');
+        expect(afterRestore(['a', 'b', 'c'], 'b', ['a'])).toBe('a');
+    });
+    test('none left: null, the heading', () => {
+        expect(afterRestore(['a'], 'a', [])).toBeNull();
+        expect(afterRestore(rows, 'b', [])).toBeNull();
     });
 });

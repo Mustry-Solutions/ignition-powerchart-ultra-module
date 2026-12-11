@@ -100,6 +100,11 @@ final class ChartOpens {
      */
     private volatile String countingDb;
     /**
+     * The table id {@link #countingSince} was read for (its marker's, {@link #tableId}; null: none yet): a table
+     * emptied in place or made again has another marker with another id, whose start is its own.
+     */
+    private volatile String countingId;
+    /**
      * The database this table was last reached on ({@link #databaseOf}), learned by the store's check of its
      * tables and by every count; null until then. {@link ChartViews} counts one open of a database at a time.
      */
@@ -111,13 +116,6 @@ final class ChartOpens {
     private volatile String tableId;
     /** When the markers were last read (the clock's ms), so that a list reads them again after a while. */
     private volatile long markersReadAt;
-    /**
-     * What the markers of the opens lost hold, as read or written so far (null: none): only ever widened
-     * ({@link #widen}), never set back by a read that began before another, so an older read never hides a
-     * loss a newer one found. A clean-up decides on what its own request read ({@link #freshMarkers}), never
-     * on this.
-     */
-    private volatile Lost marked;
     /** Why the last prune of this table failed (null: none failed since one went through). */
     private volatile String pruneProblem;
     /** Whether the index is there; when it was last tried; whether its failure was logged. */
@@ -217,8 +215,7 @@ final class ChartOpens {
         String id = ChartStore.key(chartId, Long.toString(day), viewer);
         Connection c = views.open(true);
         boolean counted = false;
-        // (Whether the opens lost are in the markers as read or written on this very connection: never the
-        // markers kept for the table, which another read may have widened meanwhile.)
+        // (Whether the opens lost are in the markers as read or written on this very connection.)
         boolean inMarkers = false;
         try {
             String db = databaseOf(c);
@@ -229,10 +226,10 @@ final class ChartOpens {
             Markers here = seen[0];
             String now = here == null ? null : here.id();
             if (before != null && !before.equals(now)) {
-                // (Another table than the one known: its own counting start and markers only.)
-                restart(since, db, here == null ? null : here.lost());
+                // (Another table than the one known: its own counting start only.)
+                replace(since, db, now);
             } else {
-                keepEarliest(since, db);
+                keepEarliest(since, db, now);
             }
             // (By the id this very connection read, never the one kept for the table, which another thread
             // may have read on another connection meanwhile.)
@@ -277,46 +274,42 @@ final class ChartOpens {
     }
 
     /**
-     * The counting start as read or written now on database {@code db}, kept unless an earlier one of that
-     * same database is known already: a read that began before a count moved it back never moves it
-     * forward again; one of another database (the connection set to another) is taken as it is. When the
+     * The counting start as read or written now on database {@code db} for the table of id {@code id}, kept
+     * unless an earlier one of that same table is known already: a read that began before a count moved it
+     * back never moves it forward again; one of another table (emptied in place or made again, so its marker
+     * has another id) or of another database (the connection set to another) is taken as it is. When the
      * markers were read is noted with it.
      */
-    private synchronized void keepEarliest(long since, String db) {
+    private synchronized void keepEarliest(long since, String db, String id) {
         long known = countingSince;
-        if (known == 0 || !db.equals(countingDb) || since > 0 && since < known) {
+        if (known == 0 || !sameTable(db, id) || since > 0 && since < known) {
             countingSince = since;
             countingDb = db;
+            countingId = id;
         }
         markersReadAt = clock.getAsLong();
     }
 
-    /**
-     * The table is another than the one known (emptied in place or made again): its counting start
-     * {@code since} on database {@code db} and its markers {@code lost} taken as they are, nothing kept of
-     * the one before.
-     */
-    private synchronized void restart(long since, String db, Lost lost) {
-        countingSince = since;
-        countingDb = db;
-        marked = lost;
-        markersReadAt = clock.getAsLong();
+    /** Whether the counting start known was read from this database for the table of id {@code id}. */
+    private boolean sameTable(String db, String id) {
+        return db.equals(countingDb) && java.util.Objects.equals(id, countingId);
     }
 
-    /** The counting start as just read from database {@code db}, taken as it is. */
-    private synchronized void replace(long since, String db) {
+    /** The counting start as just read from database {@code db} for the table of id {@code id}, taken as it is. */
+    private synchronized void replace(long since, String db, String id) {
         countingSince = since;
         countingDb = db;
+        countingId = id;
         markersReadAt = clock.getAsLong();
     }
 
     /**
-     * Which database {@code c} is on, as a key that names nothing ({@link TableIdentity#database}): for the
+     * Which database {@code c} is on, as a key that names nothing ({@link DatabaseLane#database}): for the
      * counting lanes and for which database a counting start was read from, never what the opens lost are
      * kept under ({@link #tableIdentity}).
      */
     static String databaseOf(Connection c) {
-        return TableIdentity.database(c);
+        return DatabaseLane.database(c);
     }
 
     /** The counting start moved back to {@code at} when it is later (one counted before it was written). */
@@ -453,14 +446,6 @@ final class ChartOpens {
     }
 
     /**
-     * What the markers of the opens lost have held, as read or written on this gateway so far, widened only
-     * ({@link #widen}; null: none, or not read yet).
-     */
-    Lost marked() {
-        return marked;
-    }
-
-    /**
      * The opens lost {@code keep} written to this table's markers, on the connection a count just went
      * through on: each marker keeps the first or the latest of what it held and what is lost, both written in
      * one transaction or neither; but what they held before the days the opens lost are kept
@@ -489,7 +474,6 @@ final class ChartOpens {
             if (auto) {
                 c.commit();
             }
-            widen(want);
             return true;
         } catch (SQLException | RuntimeException e) {
             if (auto) {
@@ -686,8 +670,8 @@ final class ChartOpens {
     private synchronized void forget() {
         countingSince = 0;
         countingDb = null;
+        countingId = null;
         markersReadAt = 0;
-        marked = null;
         tableId = null;
         indexed = false;
         indexTried = false;
@@ -730,19 +714,20 @@ final class ChartOpens {
         try (Connection c = views.open(false)) {
             String db = databaseOf(c);
             database = db;
-            long read = countingSince(c, timeoutS, step, Long.MAX_VALUE, null);
-            keepEarliest(read, db);
-            // (The start of this database: the earlier one kept only when it is of this database too.)
+            Markers[] seen = new Markers[1];
+            long read = countingSince(c, timeoutS, step, Long.MAX_VALUE, seen);
+            String id = seen[0] == null ? null : seen[0].id();
+            keepEarliest(read, db, id);
+            // (The start of this table on this database: the earlier one kept only when it is of both too.)
             synchronized (this) {
-                return db.equals(countingDb) ? countingSince : read;
+                return sameTable(db, id) ? countingSince : read;
             }
         }
     }
 
     /**
      * The counting start and the opens lost as one request reads them ({@link #freshMarkers}): what a clean-up
-     * list or delete decides on, never the markers kept for the table, which another request's read may change
-     * while it runs.
+     * list or delete decides on. Nothing of the opens lost is kept for the table: each request reads its own.
      */
     record Read(long since, Lost lost) {}
 
@@ -751,7 +736,7 @@ final class ChartOpens {
      * is now, on a connection of its own, as {@link #countingSince(ChartStore.Check, ChartStore.Check,
      * IntSupplier)} reads them (a table without a marker gets it now), and the start taken as it is, never an
      * earlier one kept from before, so a table wiped or made again counts its days again. The opens lost are
-     * as this read found them (the table's own kept ones only widened by them).
+     * as this read found them.
      */
     Read freshMarkers(ChartStore.Check budget, ChartStore.Check step, IntSupplier timeoutS) throws Exception {
         budget.run();
@@ -760,14 +745,9 @@ final class ChartOpens {
             database = db;
             Markers[] seen = new Markers[1];
             long read = countingSince(c, timeoutS, step, Long.MAX_VALUE, seen);
-            replace(read, db);
+            replace(read, db, seen[0] == null ? null : seen[0].id());
             return new Read(read, seen[0] == null ? null : seen[0].lost());
         }
-    }
-
-    /** The counting start once read, else 0 (nothing is read). */
-    long countingSinceKnown() {
-        return countingSince;
     }
 
     /**
@@ -855,7 +835,7 @@ final class ChartOpens {
 
     /**
      * The table's markers in one statement: when it started counting (null: no marker), the opens lost that
-     * its markers keep ({@link #marked}) and its id ({@link #tableId}, the counting start marker's
+     * its markers keep and its id ({@link #tableId}, the counting start marker's
      * {@code viewer}: null when it has none yet); {@code seen} (null: not asked) given what was read.
      */
     private Long readMarkers(Connection c, int timeoutS, Markers[] seen) throws SQLException {
@@ -868,8 +848,8 @@ final class ChartOpens {
 
     /**
      * The table's markers as read on {@code c} now: when it started counting (null: no marker), the opens
-     * lost they keep and the table's id (null: none yet). Kept for the table too ({@link #tableId}; the opens
-     * lost only widening what {@link #marked} holds). A marker of the opens lost without the other (one written before both were written
+     * lost they keep and the table's id (null: none yet), which is kept for the table too ({@link #tableId}). A
+     * marker of the opens lost without the other (one written before both were written
      * in one transaction) errs safe: a lone first is opens lost from then until now, a lone latest opens lost
      * up to it from as early as any.
      */
@@ -908,20 +888,8 @@ final class ChartOpens {
             : first > 0 ? new Lost(first, Math.max(first, clock.getAsLong()))
             : last > 0 ? new Lost(1, last)
             : null;
-        widen(lost);
         tableId = named;
         return new Markers(since, lost, named);
-    }
-
-    /**
-     * The opens lost kept for the table widened by {@code lost} (null: nothing): the earliest first and the
-     * latest last of both, so a read that began before another and ends after it never narrows what is kept.
-     */
-    private synchronized void widen(Lost lost) {
-        if (lost != null) {
-            Lost was = marked;
-            marked = was == null ? lost : was.with(lost);
-        }
     }
 
     /** What the markers hold as read on one connection ({@link #markersOn}). */

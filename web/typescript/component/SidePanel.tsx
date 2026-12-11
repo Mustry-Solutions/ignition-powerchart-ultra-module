@@ -9,7 +9,7 @@ import { formatBoxTime, formatLong } from '../chart/format';
 import { NOTE_COLOR, themedCss } from '../chart/ink';
 import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './pageCover';
-import { menuStep } from '../chart/focusStack';
+import { afterRestore, menuStep } from '../chart/focusStack';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
@@ -292,6 +292,41 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const p = this.props;
         if (p.unused && (!p.isAdmin || countingTooYoung(p.countingSince, Date.now()))) p.onUnused?.(false);
         this.askDeleted();
+        this.focusAfterRestore();
+    }
+
+    /**
+     * A restore pressed while its Restore had the focus: the rows as they were then, and whether it was seen on
+     * its way (so a state before the restore started is not taken for its end).
+     */
+    private restoreFocus: { id: string; rows: string[]; started: boolean } | null = null;
+    private deletedSection = React.createRef<HTMLDivElement>();
+
+    /**
+     * Once a restore pressed from the keyboard's focus is done: restored (its row gone), the focus goes to the
+     * next row's Restore, else the one before, else the heading (`afterRestore`); failed, it stays where it is.
+     * Only while the focus is not elsewhere by then (on the page, or still in Recently deleted).
+     */
+    private focusAfterRestore(): void {
+        const r = this.restoreFocus;
+        const d = this.props.deleted;
+        if (!r || !d?.items) return;
+        if (d.restoring.includes(r.id)) {
+            r.started = true;
+            return;
+        }
+        if (!r.started) return;
+        this.restoreFocus = null;
+        const section = this.deletedSection.current;
+        if (!section || d.items.some((c) => c.id === r.id)) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && !section.contains(active)) return;
+        const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>('[data-testid="pcu-deleted-restore"]'))
+            .filter((b) => !b.disabled);
+        const id = afterRestore(r.rows, r.id, buttons.map((b) => b.dataset.id ?? ''));
+        const target = id === null ? section.querySelector<HTMLButtonElement>('[data-testid="pcu-deleted-toggle"]')
+            : buttons.find((b) => b.dataset.id === id);
+        target?.focus();
     }
 
     /** The configuration generation Recently deleted was last asked for: asked once for each. */
@@ -981,7 +1016,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const items = p.deleted?.items;
         const count = items ? ` (${items.length}${p.deleted?.more ? '+' : ''})` : '';
         return (
-            <div className="pcu-section pcu-deleted" data-testid="pcu-charts-deleted">
+            <div className="pcu-section pcu-deleted" data-testid="pcu-charts-deleted" ref={this.deletedSection}>
                 <h4 className="pcu-h">
                     <button type="button" className="pcu-disclosure" aria-expanded={open} data-testid="pcu-deleted-toggle"
                         onClick={() => this.setState({ deletedOpen: !open })}>
@@ -1007,7 +1042,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 </div>
                                 <button type="button" className="pcu-btn pcu-deleted__restore" data-testid="pcu-deleted-restore" data-id={c.id}
                                     disabled={busy || !!why} aria-busy={busy || undefined} title={why || `Restore "${c.title}" as it was saved`}
-                                    aria-label={`Restore ${c.title}`} onClick={() => p.onRestore?.(c)}>{busy ? 'Restoring…' : 'Restore'}</button>
+                                    aria-label={`Restore ${c.title}`} onClick={(e) => {
+                                        // (From the focus, as the keyboard presses it: once restored, the focus moves on.)
+                                        this.restoreFocus = document.activeElement === e.currentTarget
+                                            ? { id: c.id, rows: (d.items ?? []).map((x) => x.id), started: false } : null;
+                                        p.onRestore?.(c);
+                                    }}>{busy ? 'Restoring…' : 'Restore'}</button>
                             </li>
                         );
                     })}</ul>)}

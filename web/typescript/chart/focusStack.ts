@@ -57,6 +57,19 @@ export function focusBack<E>(opener: E | null, fromRow: boolean, row: E | null, 
 }
 
 /**
+ * Where the focus goes once a chart of Recently deleted was restored from its row's Restore: the Restore of
+ * the row after it (in `before`, the rows as they were when it was pressed) that can still take the focus
+ * (`now`), else of the nearest row before it, else null: the list's heading.
+ */
+export function afterRestore(before: readonly string[], restored: string, now: readonly string[]): string | null {
+    const at = before.indexOf(restored);
+    const there = new Set(now);
+    for (let i = at + 1; at >= 0 && i < before.length; i++) if (there.has(before[i])) return before[i];
+    for (let i = (at >= 0 ? at : before.length) - 1; i >= 0; i--) if (there.has(before[i])) return before[i];
+    return null;
+}
+
+/**
  * The item of an open menu of `count` items a key moves the focus to from item `index` (-1: none
  * focused): the arrows to the next or the one before, round, Home and End to the first and the last; null for
  * any other key, or a menu without items.

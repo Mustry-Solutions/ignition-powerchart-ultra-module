@@ -1,7 +1,7 @@
 import { chartActions, savedTarget, stillAsked } from '../chart/actions';
 import { STAR_WISHES_KEY } from '../chart/favourites';
 import { ChartState, defaultState } from '../chart/state';
-import { SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
+import { COUNTS_BUSY_RETRY_MS, SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -632,6 +632,48 @@ describe('the charts nobody opens', () => {
         expect(h.state.unused).toBeNull();
         expect(h.state.usageProblem).toBeNull();
         expect(h.state.countingSince).toBeNull();
+    });
+
+    test('counts busy (another chart\'s read held their turn): the list is read once more soon, then says so', async () => {
+        const h = harness();
+        void h.charts.load();
+        const busy = { items: [summary('a')], usageProblem: 'Open counts are being read already', usageBusy: true };
+        h.ops('charts.list')[0].resolve(busy);
+        await settle();
+        expect(h.state.usageProblem).toContain('being read already');
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS - 1);
+        expect(h.ops('charts.list')).toHaveLength(1);
+        jest.advanceTimersByTime(1);
+        expect(h.ops('charts.list')).toHaveLength(2);
+        expect(h.ops('charts.list')[1].payload).toEqual({});
+        // Busy again: left as it says, no further read.
+        h.ops('charts.list')[1].resolve(busy);
+        await settle();
+        jest.advanceTimersByTime(10 * COUNTS_BUSY_RETRY_MS);
+        expect(h.ops('charts.list')).toHaveLength(2);
+        expect(h.state.usageProblem).toContain('being read already');
+        // Once a list had its counts, a later busy one is read once more again.
+        void h.charts.load();
+        h.ops('charts.list')[2].resolve({ items: [summary('a')] });
+        await settle();
+        expect(h.state.usageProblem).toBeNull();
+        void h.charts.load();
+        h.ops('charts.list')[3].resolve(busy);
+        await settle();
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS);
+        expect(h.ops('charts.list')).toHaveLength(5);
+        // A switch of configuration: a read once more asked before it is not made.
+        h.ops('charts.list')[4].resolve(busy);
+        await settle();
+        void h.charts.load();
+        h.ops('charts.list')[5].resolve({ items: [] });
+        await settle();
+        void h.charts.load();
+        h.ops('charts.list')[6].resolve(busy);
+        await settle();
+        h.switchTo('other');
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS);
+        expect(h.ops('charts.list')).toHaveLength(7);
     });
 
     test('the list keeps when counting started', async () => {

@@ -336,26 +336,32 @@ export function opensText(c: Listed, tz: string, now: number, countingSince?: nu
 
 /**
  * What is known of a chart no open was kept of: "not opened since <date>", from when the chart table
- * started counting opens, or the oldest day the gateway keeps (`KEEP_DAYS`) when that is later.
+ * started counting opens, or the oldest day the gateway keeps (`KEEP_DAYS`) when that is later; "no open
+ * counted" when the counting start is not known (the gateway could not read it), never a day guessed.
  */
 export function notOpenedSince(countingSince: number | null | undefined, tz: string, now: number): string {
-    return `not opened since ${formatBoxDate(knownFrom(countingSince, now), tz, now)}`;
+    const from = knownFrom(countingSince, now);
+    return from === null ? 'no open counted' : `not opened since ${formatBoxDate(from, tz, now)}`;
 }
 
-/** From when the gateway's opens say whether a chart was opened: its counting start, or the oldest day kept when later. */
-function knownFrom(countingSince: number | null | undefined, now: number): number {
-    const kept = now - KEEP_DAYS * DAY;
-    return typeof countingSince === 'number' && countingSince > kept ? countingSince : kept;
+/**
+ * From when the gateway's opens say whether a chart was opened: its counting start, or the oldest day kept
+ * when later; null when the counting start is not known.
+ */
+function knownFrom(countingSince: number | null | undefined, now: number): number | null {
+    if (typeof countingSince !== 'number' || !(countingSince > 0)) return null;
+    return Math.max(countingSince, now - KEEP_DAYS * DAY);
 }
 
 /**
  * What a row of the admins' clean-up list says beside its title: whose it is, when it was last opened
  * ("Never opened since <date>": from when the chart table counts opens, or the oldest day kept when
- * that is later), and when it was last saved.
+ * that is later; "No open counted" without a counting start), and when it was last saved.
  */
 export function unusedFacts(c: Listed, countingSince: number | null | undefined, tz: string, now: number): string[] {
+    const from = knownFrom(countingSince, now);
     const opened = c.lastOpened ? `Last opened ${formatBoxTime(c.lastOpened, tz, now)}`
-        : `Never opened since ${formatBoxDate(knownFrom(countingSince, now), tz, now)}`;
+        : from === null ? 'No open counted' : `Never opened since ${formatBoxDate(from, tz, now)}`;
     return [c.owner, opened, `Last saved ${formatBoxTime(c.updatedAt, tz, now)}`];
 }
 

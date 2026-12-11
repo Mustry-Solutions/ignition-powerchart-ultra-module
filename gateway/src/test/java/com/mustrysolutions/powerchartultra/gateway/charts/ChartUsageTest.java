@@ -93,6 +93,19 @@ class ChartUsageTest {
         return s.opens().countingSince(ChartStore.Check.NONE, ChartStore.Check.NONE, () -> ChartStore.QUERY_TIMEOUT_S);
     }
 
+    /** The opens lost the table's markers hold, as a clean-up list or delete reads them (null: none). */
+    private static ChartOpens.Lost markersOf(ChartService s) throws Exception {
+        return s.opens().freshMarkers(ChartStore.Check.NONE, ChartStore.Check.NONE, () -> ChartStore.QUERY_TIMEOUT_S).lost();
+    }
+
+    /**
+     * Since when a clean-up list with the cut-off {@code since} warns that opens were lost (0: none), as it puts
+     * that together: the markers it reads and what the gateway remembers.
+     */
+    private static long warned(ChartViews views, ChartService s, long since) throws Exception {
+        return views.lostSince(s.opens(), markersOf(s), since);
+    }
+
     @Test
     void weeksStartOnMondayInUtc() {
         long day = ChartUsage.dayOf(NOW);
@@ -202,6 +215,10 @@ class ChartUsageTest {
             assertEquals(ChartList.COUNTS_BUSY, busy.problem());
             assertEquals(ReadStatus.OK, busy.opened().status(), "the chart itself is told");
             assertTrue(System.currentTimeMillis() - started < 3_000, "no wait for the turn");
+            // A list then: no counts, and marked busy, so the browser reads it once more soon.
+            JsonObject list = as(s, ALICE, new ChartViews(pool, usage, KEY)).handle("charts.list", new JsonObject());
+            assertEquals(ChartList.COUNTS_BUSY, list.get("usageProblem").getAsString());
+            assertTrue(list.get("usageBusy").getAsBoolean());
             held.countDown();
         } finally {
             pool.shutdownNow();
@@ -379,7 +396,7 @@ class ChartUsageTest {
         ChartService s = service(db);
         ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         // (Not made with the tables: written by the first read or count that needs it.)
-        assertEquals(0, s.opens().countingSinceKnown());
+        assertEquals(0, s.opens().knownCountingSince());
         assertEquals(NOW - 10 * DAY, countingSince(s));
         clock.set(NOW);
         count(s, c.id(), BOB);
@@ -464,6 +481,43 @@ class ChartUsageTest {
         assertTrue(list.has("usageProblem"), list.toString());
         assertFalse(list.getAsJsonArray("items").get(0).getAsJsonObject().has("opens30"));
         assertEquals(countingSince(s), list.get("countingSince").getAsLong(), "the clean-up chip does not hang on them");
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aCountingStartThatCannotBeWrittenIsAProblemNeverADayGuessed(TestDb db) throws Exception {
+        // (As a connection's user without the right to insert: the counting start marker is never written.)
+        ChartStore store = Charts.store("pcu_", () -> {
+            java.sql.Connection real = db.open();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, m, args) -> {
+                    if (m.getName().equals("prepareStatement") && String.valueOf(args[0]).startsWith("INSERT INTO pcu_chart_view")
+                            && String.valueOf(args[0]).contains("VALUES (?, NULL,")) {
+                        throw new java.sql.SQLException("permission denied for table pcu_chart_view");
+                    }
+                    try {
+                        return m.invoke(real, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        }, db);
+        ChartService s = serviceOn(store, "nomarker");
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        JsonObject list = as(s, ALICE).handle("charts.list", new JsonObject());
+        assertEquals(1, list.getAsJsonArray("items").size(), "the list itself goes on");
+        assertTrue(list.get("usageProblem").getAsString().startsWith(ChartList.START_UNKNOWN), list.toString());
+        assertFalse(list.has("countingSince"), "no start told, so no day guessed");
+        assertFalse(list.getAsJsonArray("items").get(0).getAsJsonObject().has("opens30"));
+        JsonObject usage = as(s, ALICE).handle("charts.usage", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
+        assertEquals("ok", usage.get("status").getAsString());
+        assertTrue(usage.get("problem").getAsString().startsWith(ChartList.START_UNKNOWN), usage.toString());
+        assertFalse(usage.has("weeks"));
+        assertFalse(usage.has("countingSince"));
+        // The clean-up stays unavailable.
+        clock.addAndGet(200 * DAY);
+        org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}")));
     }
 
     @ParameterizedTest
@@ -622,8 +676,9 @@ class ChartUsageTest {
         ChartRecord other = Charts.create(s, ALICE, "Other", "", Visibility.EVERYONE, List.of(), "{}");
         db.exec("DROP TABLE pcu_chart_view");
         views.opened(s, "s1", BOB, other.id(), NOW + 5_000);
-        assertEquals(NOW - 1_000, views.lostSince(s.opens(), s.opens().marked(), NOW - 90 * DAY), "since the first lost");
-        assertEquals(0, views.lostSince(s.opens(), s.opens().marked(), NOW + 6_000), "none lost after a later cut-off");
+        // (What the gateway remembers: the table, and so its markers, is gone.)
+        assertEquals(NOW - 1_000, views.lostSince(s.opens(), null, NOW - 90 * DAY), "since the first lost");
+        assertEquals(0, views.lostSince(s.opens(), null, NOW + 6_000), "none lost after a later cut-off");
     }
 
     @ParameterizedTest
@@ -855,7 +910,7 @@ class ChartUsageTest {
                 }
             }, () -> ChartStore.QUERY_TIMEOUT_S));
         assertEquals(ChartException.Code.TIMEOUT, late.code());
-        assertEquals(0, fresh.opens().countingSinceKnown());
+        assertEquals(0, fresh.opens().knownCountingSince());
     }
 
     @ParameterizedTest
@@ -894,8 +949,8 @@ class ChartUsageTest {
         ChartViews run3 = new ChartViews(maybe, KEY);
         ChartService third = service(db);
         countingSince(third);
-        assertEquals(NOW - 5_000, run3.lostSince(third.opens(), third.opens().marked(), NOW - 90 * DAY));
-        assertEquals(NOW + 30_000, run3.lostSince(third.opens(), third.opens().marked(), NOW + 30_000), "one lost after it");
+        assertEquals(NOW - 5_000, warned(run3, third, NOW - 90 * DAY));
+        assertEquals(NOW + 30_000, warned(run3, third, NOW + 30_000), "one lost after it");
         assertEquals(2, opensRows(db), "the markers are no opens");
     }
 
@@ -910,7 +965,7 @@ class ChartUsageTest {
         views.opened(s, "s1", ALICE, c.id(), NOW);
         views.shutdown();
         assertEquals(2, opensRows(db), "both made within the time given");
-        assertEquals(0, views.lostSince(s.opens(), s.opens().marked(), 0));
+        assertEquals(0, warned(views, s, 0));
         // A count that cannot end in that time: it and those behind it are lost.
         java.util.concurrent.CountDownLatch never = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean hold = new java.util.concurrent.atomic.AtomicBoolean();
@@ -936,7 +991,8 @@ class ChartUsageTest {
         long start = System.nanoTime();
         stuck.shutdown();
         assertTrue((System.nanoTime() - start) / 1_000_000 < ChartViews.DRAIN_MS + 2_000, "it does not wait longer");
-        assertTrue(stuck.lostSince(held.opens(), held.opens().marked(), NOW) > 0, "lost");
+        hold.set(false);
+        assertTrue(warned(stuck, held, NOW) > 0, "lost");
     }
 
     @ParameterizedTest
@@ -1051,7 +1107,8 @@ class ChartUsageTest {
                 views.opened(i % 2 == 0 ? hung : beside, "h" + i, ChartUser.ANONYMOUS, i % 2 == 0 ? h.id() : b.id(),
                     NOW + i);
             }
-            assertTrue(views.lostSince(hung.opens(), hung.opens().marked(), NOW) > 0 || views.lostSince(beside.opens(), beside.opens().marked(), NOW) > 0,
+            // (What the gateway remembers: the hung database's markers cannot be read.)
+            assertTrue(views.lostSince(hung.opens(), null, NOW) > 0 || views.lostSince(beside.opens(), null, NOW) > 0,
                 "the hung database's opens past its queue are lost");
             // The other database's opens are still counted.
             views.opened(fine, "s1", BOB, f.id(), NOW);
@@ -1060,7 +1117,7 @@ class ChartUsageTest {
                 Thread.sleep(20);
             }
             assertEquals(1, opensRows(other, "pcu_"), "counted beside the hung database");
-            assertEquals(0, views.lostSince(fine.opens(), fine.opens().marked(), 0));
+            assertEquals(0, warned(views, fine, 0));
             assertEquals(1, held.get(), "the hung database holds one counting thread, however many tables it has");
         } finally {
             never.countDown();
@@ -1354,7 +1411,7 @@ class ChartUsageTest {
         };
         views.opened(s, "s1", BOB, c.id(), NOW);
         assertEquals(0, opensRows(db), "the first is not counted");
-        assertEquals(NOW, views.lostSince(s.opens(), s.opens().marked(), NOW - DAY), "but lost");
+        assertEquals(NOW, warned(views, s, NOW - DAY), "but lost");
         views.opened(s, "s2", ALICE, c.id(), NOW + 1_000);
         assertEquals(1, opensRows(db), "its database's turn handed on: the next is counted");
     }
@@ -1378,7 +1435,7 @@ class ChartUsageTest {
         assertEquals(NOW, countingSince(s), "a list wrote it now");
         // An open taken before the list, counted after it.
         s.opens().countOpen(c.id(), viewer(BOB), NOW - 5_000, null);
-        assertEquals(NOW - 5_000, s.opens().countingSinceKnown());
+        assertEquals(NOW - 5_000, s.opens().knownCountingSince());
         clock.set(NOW + 2 * ChartOpens.MARKERS_MAX_AGE_MS);
         assertEquals(NOW - 5_000, countingSince(s), "as stored");
     }
@@ -1440,8 +1497,8 @@ class ChartUsageTest {
         fail.set(true);
         views.opened(s, "s1", BOB, c.id(), NOW);
         assertEquals(1, thrown.size(), "the Error goes on");
-        assertEquals(NOW, views.lostSince(s.opens(), s.opens().marked(), NOW - DAY), "the open is lost");
         fail.set(false);
+        assertEquals(NOW, warned(views, s, NOW - DAY), "the open is lost");
         views.opened(s, "s1", BOB, c.id(), NOW + 1_000);
         assertEquals(1, opensRows(db), "its minute given back: the next open is counted");
     }
@@ -1476,7 +1533,7 @@ class ChartUsageTest {
             "the opens lost are in the markers");
         ChartService again = service(db);
         countingSince(again);
-        assertEquals(new ChartOpens.Lost(NOW - 5_000, NOW - 1_000), again.opens().marked());
+        assertEquals(new ChartOpens.Lost(NOW - 5_000, NOW - 1_000), markersOf(again));
     }
 
     @ParameterizedTest
@@ -1520,12 +1577,12 @@ class ChartUsageTest {
         assertEquals(2, inserts.get());
         ChartService again = service(db);
         countingSince(again);
-        assertNull(again.opens().marked(), "neither marker written");
+        assertNull(markersOf(again), "neither marker written");
         // The next count writes both.
         assertTrue(again.opens().countOpen(c.id(), viewer(BOB), NOW + 2, new ChartOpens.Lost(NOW - 3_000, NOW - 1_000)));
         ChartService third = service(db);
         countingSince(third);
-        assertEquals(new ChartOpens.Lost(NOW - 3_000, NOW - 1_000), third.opens().marked());
+        assertEquals(new ChartOpens.Lost(NOW - 3_000, NOW - 1_000), markersOf(third));
     }
 
     @ParameterizedTest
@@ -1541,7 +1598,7 @@ class ChartUsageTest {
         ChartService again = service(db);
         countingSince(again);
         // A lone first: opens lost from then until now.
-        assertEquals(new ChartOpens.Lost(NOW - 3_000, clock.get()), again.opens().marked());
+        assertEquals(new ChartOpens.Lost(NOW - 3_000, clock.get()), markersOf(again));
         // A lone latest: opens lost up to it, from as early as any.
         db.exec("DELETE FROM pcu_chart_view WHERE view_id = '" + ChartOpens.LOST_FIRST + "'");
         s.opens().countOpen(c.id(), viewer(BOB), NOW + 2, null);
@@ -1549,7 +1606,7 @@ class ChartUsageTest {
             + ChartOpens.LOST_LAST + "', NULL, 0, 0, NULL, 0, " + (NOW - 500) + ")");
         ChartService third = service(db);
         countingSince(third);
-        assertEquals(new ChartOpens.Lost(1, NOW - 500), third.opens().marked());
+        assertEquals(new ChartOpens.Lost(1, NOW - 500), markersOf(third));
     }
 
     @ParameterizedTest
@@ -1564,14 +1621,14 @@ class ChartUsageTest {
         s.opens().countOpen(c.id(), viewer(ALICE), NOW, new ChartOpens.Lost(NOW - 1_000, NOW - 1_000));
         ChartService again = service(db);
         countingSince(again);
-        assertEquals(new ChartOpens.Lost(NOW - 1_000, NOW - 1_000), again.opens().marked());
+        assertEquals(new ChartOpens.Lost(NOW - 1_000, NOW - 1_000), markersOf(again));
         // A first before them with a latest within: the first moves up to their start.
         db.exec("UPDATE pcu_chart_view SET last_at = " + (NOW - 200 * day) + " WHERE view_id = '"
             + ChartOpens.LOST_FIRST + "'");
         s.opens().countOpen(c.id(), viewer(ADMIN), NOW + 1, new ChartOpens.Lost(NOW, NOW));
         ChartService third = service(db);
         countingSince(third);
-        assertEquals(new ChartOpens.Lost(NOW - OpenLedger.KEEP_MS, NOW), third.opens().marked());
+        assertEquals(new ChartOpens.Lost(NOW - OpenLedger.KEEP_MS, NOW), markersOf(third));
     }
 
     @ParameterizedTest
@@ -1581,12 +1638,30 @@ class ChartUsageTest {
         ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
         assertEquals(NOW, countingSince(s));
         s.opens().countOpen(c.id(), viewer(BOB), NOW - 1_000, null);
-        assertEquals(NOW - 1_000, s.opens().countingSinceKnown());
+        assertEquals(NOW - 1_000, s.opens().knownCountingSince());
         // Its marker read later than that (as a read begun before the count would have it) moves nothing.
         db.exec("UPDATE pcu_chart_view SET last_at = " + (NOW + 5_000) + " WHERE view_id = '"
             + ChartOpens.COUNTING_SINCE + "'");
         clock.addAndGet(ChartOpens.MARKERS_MAX_AGE_MS + 1);
         assertEquals(NOW - 1_000, countingSince(s), "the earliest kept");
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aTableEmptiedInPlaceShowsItsNewCountingStartAtItsNextRead(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Counted", "", Visibility.EVERYONE, List.of(), "{}");
+        s.opens().countOpen(c.id(), viewer(BOB), NOW - 1_000, null);
+        assertEquals(NOW - 1_000, countingSince(s));
+        // Emptied in place: its marker goes, so the next read writes another with another id, from then.
+        db.exec("DELETE FROM pcu_chart_view");
+        clock.addAndGet(ChartOpens.MARKERS_MAX_AGE_MS + 1);
+        long later = clock.get();
+        assertEquals(later, countingSince(s), "the new table's own start, never the earlier one of the table before");
+        assertEquals(later, s.opens().knownCountingSince());
+        assertEquals(later, as(s, ALICE).handle("charts.list", new JsonObject()).get("countingSince").getAsLong());
+        JsonObject usage = as(s, ALICE).handle("charts.usage", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
+        assertEquals(later, usage.get("countingSince").getAsLong());
     }
 
     @Test
@@ -1901,7 +1976,7 @@ class ChartUsageTest {
             throw new java.util.concurrent.RejectedExecutionException("full");
         }, KEY);
         views.opened(before, "s1", ALICE, "chart1", NOW);
-        assertEquals(NOW, views.lostSince(after.opens(), after.opens().marked(), NOW - DAY), "the new owner's clean-up still warns");
+        assertEquals(NOW, warned(views, after, NOW - DAY), "the new owner's clean-up still warns");
     }
 
     @ParameterizedTest
@@ -1953,7 +2028,7 @@ class ChartUsageTest {
             r.run();
         }, KEY);
         views.opened(plant, "s1", ALICE, "chart1", NOW);
-        assertEquals(NOW, views.lostSince(renamed.opens(), renamed.opens().marked(), NOW - DAY), "the connection renamed still warns");
+        assertEquals(NOW, warned(views, renamed, NOW - DAY), "the connection renamed still warns");
         // Lost before the table was reached: kept by the connection's name, then under where it is too.
         ChartService early = serviceOn(new ChartStore("pcu2_", db, db, "Early", "key-e", TableClaims.Owners.NONE,
             "plant|pcu2_"), "c");
@@ -1963,9 +2038,9 @@ class ChartUsageTest {
         ChartService later = serviceOn(new ChartStore("pcu2_", db, db, "Early", "key-e", TableClaims.Owners.NONE,
             "plant-renamed|pcu2_"), "d");
         countingSince(later);
-        assertEquals(NOW + 1_000, views.lostSince(early.opens(), early.opens().marked(), NOW - DAY), "by its name and where it is");
+        assertEquals(NOW + 1_000, warned(views, early, NOW - DAY), "by its name and where it is");
         // (Kept by that name only until the table was reached, in memory: another name does not ask for it.)
-        assertEquals(0, views.lostSince(later.opens(), later.opens().marked(), NOW - DAY));
+        assertEquals(0, warned(views, later, NOW - DAY));
     }
 
     @Test
@@ -2027,7 +2102,7 @@ class ChartUsageTest {
             throw new java.util.concurrent.RejectedExecutionException("full");
         }, KEY);
         run1.opened(one, "s1", ALICE, "chart1", NOW);
-        assertEquals(NOW, run1.lostSince(two.opens(), two.opens().marked(), NOW - DAY), "the other form sees the loss");
+        assertEquals(NOW, warned(run1, two, NOW - DAY), "the other form sees the loss");
         // Another database, even of the very same URL: an id of its own, so not its loss.
         TestDb elsewhere = TestDb.h2("elsewhere" + System.nanoTime())
             .reportingUrl("jdbc:postgresql://charts-db.example/trends");
@@ -2035,7 +2110,7 @@ class ChartUsageTest {
             TableClaims.Owners.NONE, "elsewhere|pcu_"), "c");
         countingSince(other);
         assertNotEquals(one.opens().tableIdentity(), other.opens().tableIdentity());
-        assertEquals(0, run1.lostSince(other.opens(), other.opens().marked(), NOW - DAY), "another database: not its loss");
+        assertEquals(0, warned(run1, other, NOW - DAY), "another database: not its loss");
         try (var conn = db.open(); var st = conn.createStatement();
                 var rs = st.executeQuery("SELECT viewer FROM pcu_chart_view WHERE view_id = 'counting-since'")) {
             rs.next();

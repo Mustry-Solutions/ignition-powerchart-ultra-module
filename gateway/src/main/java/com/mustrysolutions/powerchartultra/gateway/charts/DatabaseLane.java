@@ -27,9 +27,9 @@ import java.util.TreeSet;
  * database two lanes, never loses or mixes an open; what the opens lost are kept under is the table's own id
  * ({@link ChartOpens#tableIdentity}), never this. No password in a URL reaches memory beyond the read.
  */
-final class TableIdentity {
+final class DatabaseLane {
 
-    private TableIdentity() {
+    private DatabaseLane() {
     }
 
     /** The default ports of the drivers whose URLs name a host without one. */

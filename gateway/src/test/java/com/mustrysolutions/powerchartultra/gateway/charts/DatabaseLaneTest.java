@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-class TableIdentityTest {
+class DatabaseLaneTest {
 
     /** Two URLs of one database that differ only in their user, password, options or spelling: one form. */
     @ParameterizedTest
@@ -38,9 +38,9 @@ class TableIdentityTest {
         "jdbc:sqlserver://sql01;portNumber=1500;databaseName=Charts|jdbc:sqlserver://SQL01:1500;databaseName=Charts",
     })
     void urlsOfOneDatabaseHaveOneForm(String one, String other) {
-        assertEquals(TableIdentity.normalUrl(one), TableIdentity.normalUrl(other));
-        assertFalse(TableIdentity.normalUrl(one).contains("s3cret"), TableIdentity.normalUrl(one));
-        assertFalse(TableIdentity.normalUrl(one).contains("ign"), TableIdentity.normalUrl(one));
+        assertEquals(DatabaseLane.normalUrl(one), DatabaseLane.normalUrl(other));
+        assertFalse(DatabaseLane.normalUrl(one).contains("s3cret"), DatabaseLane.normalUrl(one));
+        assertFalse(DatabaseLane.normalUrl(one).contains("ign"), DatabaseLane.normalUrl(one));
     }
 
     /** Another host, port, database, instance or file is another database. */
@@ -62,7 +62,7 @@ class TableIdentityTest {
         "jdbc:mysql://address=(host=db.example)(port=3306)/charts|jdbc:mysql://address=(host=db.example)(port=3307)/charts",
     })
     void anotherDatabaseHasAnotherForm(String one, String other) {
-        assertNotEquals(TableIdentity.normalUrl(one), TableIdentity.normalUrl(other));
+        assertNotEquals(DatabaseLane.normalUrl(one), DatabaseLane.normalUrl(other));
     }
 
     /** A connect descriptor whose timeout changed reaches the same database: the same key. */
@@ -71,7 +71,7 @@ class TableIdentityTest {
         String before = "jdbc:oracle:thin:@(DESCRIPTION=(CONNECT_TIMEOUT=10)(ADDRESS=(PROTOCOL=TCP)(HOST=db.example)"
             + "(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=charts)))";
         String after = before.replace("(CONNECT_TIMEOUT=10)", "(CONNECT_TIMEOUT=90)(RETRY_COUNT=2)");
-        assertEquals(TableIdentity.normalUrl(before), TableIdentity.normalUrl(after));
-        assertEquals("jdbc:oracle:thin:@db.example:1521;service_name=charts", TableIdentity.normalUrl(before));
+        assertEquals(DatabaseLane.normalUrl(before), DatabaseLane.normalUrl(after));
+        assertEquals("jdbc:oracle:thin:@db.example:1521;service_name=charts", DatabaseLane.normalUrl(before));
     }
 }

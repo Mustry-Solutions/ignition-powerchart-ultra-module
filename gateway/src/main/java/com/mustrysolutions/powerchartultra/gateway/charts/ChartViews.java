@@ -23,7 +23,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * sent, at the time it was sent, best effort, on the hook's counting threads ({@link #THREADS}), so an open
  * never waits for it nor fails by it. Each database has a queue of its own ({@link ChartOpens#countingLane}:
  * the database a chart table was reached on, a hash of its connection's URL brought to one form, catalog and
- * schema, {@link TableIdentity}: fairness only;
+ * schema, {@link DatabaseLane}: fairness only;
  * {@link #MAX_WAITING_PER_DATABASE}, {@link #MAX_WAITING} over the gateway) and one count at a time, the
  * databases taking turns, so a chart database that is slow or hangs holds one counting thread at most and
  * loses only the opens of its own tables. A count that cannot be made (its
