@@ -9,7 +9,7 @@ import { formatBoxTime, formatLong } from '../chart/format';
 import { NOTE_COLOR, themedCss } from '../chart/ink';
 import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './pageCover';
-import { afterRestore, menuStep } from '../chart/focusStack';
+import { restoreFocusTarget, menuStep } from '../chart/focusStack';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
@@ -298,17 +298,19 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     /**
-     * A restore pressed while its Restore had the focus: the rows as they were then, and whether it was seen on
-     * its way (so a state before the restore started is not taken for its end).
+     * A restore pressed while its Restore had the focus: the rows as they were then, whether it was seen on its way
+     * (so a state before the restore started is not taken for its end), and once it failed, the list it failed
+     * with (`failedWith`), until the list read after it comes.
      */
-    private restoreFocus: { id: string; rows: string[]; started: boolean } | null = null;
+    private restoreFocus: { id: string; rows: string[]; started: boolean; failedWith?: unknown } | null = null;
     private deletedSection = React.createRef<HTMLDivElement>();
 
     /**
      * Once a restore pressed from the keyboard's focus is done: restored (its row gone), the focus goes to the
      * next row's Restore, else the one before, else the heading; failed (its row still there), back on its own
-     * Restore, which its wait disabled and so took the focus from (`afterRestore`). Only while the focus is not
-     * elsewhere by then (on the page, or still in Recently deleted).
+     * Restore, which its wait disabled and so took the focus from; and when the list read after the failure no
+     * longer has its row (restored elsewhere), on to the next row's Restore or the heading
+     * (`restoreFocusTarget`). Only while the focus is on nothing or on that Restore: never from another control.
      */
     private focusAfterRestore(): void {
         const r = this.restoreFocus;
@@ -319,17 +321,26 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             return;
         }
         if (!r.started) return;
-        this.restoreFocus = null;
+        // (Failed: waiting for the list read after it, which may no longer have the row.)
+        if (r.failedWith !== undefined && r.failedWith === d.items) return;
         const section = this.deletedSection.current;
-        if (!section) return;
+        if (!section) {
+            this.restoreFocus = null;
+            return;
+        }
+        const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>('[data-testid="pcu-deleted-restore"]'));
         const active = document.activeElement;
-        if (active && active !== document.body && !section.contains(active)) return;
-        const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>('[data-testid="pcu-deleted-restore"]'))
-            .filter((b) => !b.disabled);
-        const id = afterRestore(r.rows, r.id, buttons.map((b) => b.dataset.id ?? ''));
-        const target = id === null ? section.querySelector<HTMLButtonElement>('[data-testid="pcu-deleted-toggle"]')
-            : buttons.find((b) => b.dataset.id === id);
-        target?.focus();
+        const on = !active || active === document.body || !active.isConnected ? 'nothing'
+            : buttons.some((b) => b === active && b.dataset.id === r.id) ? 'own' : 'elsewhere';
+        const now = buttons.filter((b) => !b.disabled).map((b) => b.dataset.id ?? '');
+        const to = restoreFocusTarget(on, r.rows, r.id, now);
+        // (Its row still there after the failure: watched once more, for the list read after it.)
+        const watch = r.failedWith === undefined && d.items.some((c) => c.id === r.id) && to !== undefined;
+        this.restoreFocus = watch ? { ...r, failedWith: d.items } : null;
+        if (to === undefined) return;
+        const target = to === null ? section.querySelector<HTMLButtonElement>('[data-testid="pcu-deleted-toggle"]')
+            : buttons.find((b) => b.dataset.id === to);
+        if (target && target !== active) target.focus();
     }
 
     /** The configuration generation Recently deleted was last asked for: asked once for each. */
@@ -1060,7 +1071,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 </div>
                                 <button type="button" className="pcu-btn pcu-deleted__restore" data-testid="pcu-deleted-restore" data-id={c.id}
                                     disabled={busy || !!why} aria-busy={busy || undefined} title={why || `Restore "${c.title}" as it was saved`}
-                                    aria-label={restoreLabel(c)} onClick={(e) => {
+                                    aria-label={restoreLabel(c, p.tz, now)} onClick={(e) => {
                                         // (From the focus, as the keyboard presses it: once restored, the focus moves on.)
                                         this.restoreFocus = document.activeElement === e.currentTarget
                                             ? { id: c.id, rows: (d.items ?? []).map((x) => x.id), started: false } : null;

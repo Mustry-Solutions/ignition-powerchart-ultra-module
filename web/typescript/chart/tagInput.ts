@@ -114,6 +114,26 @@ export function suggestions(current: string[], typed: string, rules: TagRules, u
 }
 
 /**
+ * The tag a key moves to in the list of tags to pick, one tab stop (a roving tabindex, as the usage
+ * dialog's weeks): Right and Down the next, Left and Up the one before, Home and End the first and last,
+ * stopping at either end; null for any other key or an empty list.
+ */
+export function offerStep(index: number, count: number, key: string): number | null {
+    if (count <= 0) return null;
+    const i = Math.min(Math.max(index, 0), count - 1);
+    if (key === 'Home') return 0;
+    if (key === 'End') return count - 1;
+    if (key === 'ArrowRight' || key === 'ArrowDown') return Math.min(i + 1, count - 1);
+    if (key === 'ArrowLeft' || key === 'ArrowUp') return Math.max(i - 1, 0);
+    return null;
+}
+
+/** Whether there is no tag to give a chart: users may not make tags and the configuration offers none. */
+export function noTagsToPick(rules: TagRules): boolean {
+    return !rules.usersCreate && rules.offered.length === 0;
+}
+
+/**
  * The suggestions shown (`suggestions`) and how many more match than are shown: when users make their own
  * tags, those past `MAX_SUGGESTIONS`, which typing finds ("22 more: type to find them"); else none, as every
  * one of the configuration's tags that matches is shown, in a list that scrolls.

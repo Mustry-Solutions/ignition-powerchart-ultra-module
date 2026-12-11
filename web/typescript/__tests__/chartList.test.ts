@@ -359,10 +359,16 @@ describe('chartList', () => {
 });
 
 describe('a deleted chart\'s Restore', () => {
-    test('is named by its title, owner and tags, so two rows of one title are told apart', () => {
-        expect(restoreLabel({ title: 'Shift report', owner: 'alice', tags: ['Line 1', 'Quality'] }))
-            .toBe('Restore Shift report (alice; Line 1, Quality)');
-        expect(restoreLabel({ title: 'Shift report', owner: 'bob', tags: [] })).toBe('Restore Shift report (bob)');
-        expect(restoreLabel({ title: 'Shift report', owner: '', tags: [] })).toBe('Restore Shift report');
+    test('is named by its title, owner, tags and deletion time, so two rows of one title are told apart', () => {
+        const tz = 'UTC';
+        const now = Date.UTC(2026, 11, 11, 12, 0);
+        const at = Date.UTC(2026, 11, 11, 7, 24);
+        const first = restoreLabel({ title: 'Shift report', owner: 'alice', tags: ['Line 1', 'Quality'], deletedAt: at }, tz, now);
+        expect(first).toMatch(/^Restore Shift report \(alice; Line 1, Quality; deleted .*07:24\)$/);
+        // (Two deleted copies of one title, owner and tags: their times tell them apart.)
+        expect(restoreLabel({ title: 'Shift report', owner: 'alice', tags: ['Line 1', 'Quality'], deletedAt: at + 3_600_000 },
+            tz, now)).not.toBe(first);
+        expect(restoreLabel({ title: 'Shift report', owner: 'bob', tags: [], deletedAt: 0 }, tz, now)).toBe('Restore Shift report (bob)');
+        expect(restoreLabel({ title: 'Shift report', owner: '', tags: [], deletedAt: 0 }, tz, now)).toBe('Restore Shift report');
     });
 });

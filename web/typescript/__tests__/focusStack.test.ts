@@ -1,4 +1,4 @@
-import { afterRestore, FocusStack, focusBack, menuStep, pickOpener } from '../chart/focusStack';
+import { afterRestore, FocusStack, focusBack, menuStep, pickOpener, restoreFocusTarget } from '../chart/focusStack';
 
 describe('focus stack', () => {
     const chart1 = { name: 'chart 1' };
@@ -99,5 +99,26 @@ describe('where the focus goes once a chart of Recently deleted was restored by 
     test('none left: null, the heading', () => {
         expect(afterRestore(['a'], 'a', [])).toBeNull();
         expect(afterRestore(rows, 'b', [])).toBeNull();
+    });
+});
+
+describe('restoreFocusTarget: the focus a restore took, given back', () => {
+    const rows = ['a', 'b', 'c'];
+
+    test('failed, the focus on nothing or on its own Restore: back on that Restore', () => {
+        expect(restoreFocusTarget('nothing', rows, 'b', ['a', 'b', 'c'])).toBe('b');
+        expect(restoreFocusTarget('own', rows, 'b', ['a', 'b', 'c'])).toBe('b');
+    });
+
+    test('never taken from another control (Show more, another row, the filter)', () => {
+        expect(restoreFocusTarget('elsewhere', rows, 'b', ['a', 'b', 'c'])).toBeUndefined();
+        expect(restoreFocusTarget('elsewhere', rows, 'b', ['a', 'c'])).toBeUndefined();
+    });
+
+    test('the list read after a failure no longer has its row (restored elsewhere): the next row, else the heading', () => {
+        // (Its button gone with its row, the focus is on nothing.)
+        expect(restoreFocusTarget('nothing', rows, 'b', ['a', 'c'])).toBe('c');
+        expect(restoreFocusTarget('nothing', rows, 'c', ['a', 'b'])).toBe('b');
+        expect(restoreFocusTarget('nothing', ['b'], 'b', [])).toBeNull();
     });
 });

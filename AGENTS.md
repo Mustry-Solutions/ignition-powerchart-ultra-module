@@ -306,7 +306,8 @@ Perspective session.
       (`deleted`, `restore`; a delete keeps the whole row and who deleted it, `markDeleted`,
       `deleterKey`); a request's remaining time as its statements' timeout where it has one (`IntSupplier
       timeoutS` overloads, the claim's statements too; a clean-up's, `CleanUpTime`, never sets tables up:
-      on tables not known to be ready it is refused `busy`, `CHECKING`, `readyFor`); each write's `made`
+      on tables not known to be ready it is refused `busy`, `CHECKING`, and starts their check on the usage
+      threads, once, under the store's lock, with the usual timeouts, `readyFor`, `checkSoon`); each write's `made`
       run the moment its statement succeeded, a failure closing it then logged, never thrown (`Writing`).
     - `ChartOpens` (package-private, through `ChartService` and `ChartViews`): the opens table, SQL only:
       a count per chart, UTC day and viewer (`countOpen`; a daily one writes nothing when the viewer's row
@@ -342,7 +343,8 @@ Perspective session.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol); one rule of
       the restore days for restore and stars (`restorable`); the clean-up's reads on the usage threads in
       their database's turn (`inUsageTurn`; a busy delete `Code.BUSY`, `DELETE_BUSY`), every clean-up
-      statement given what is left of its request (`secondsLeft`, `cleanUpLeft`).
+      statement given what is left of its request (`secondsLeft`, `cleanUpLeft`, with the usage threads a check of
+      tables not ready runs on, `UsageThreads.checks`).
     - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
       read of the charts saved meanwhile (`Meanwhile`), the counting start and open counts on the usage
       threads within `USAGE_BUDGET_MS` (else `usageProblem`: `OVER_BUDGET`, `COUNTS_BUSY`,
@@ -754,7 +756,8 @@ Perspective session.
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus; where the
     focus goes back to as a dialog closes (`focusBack`: its opener, else its Charts row, the next row or
     the list's filter, never the toolbar) or a Restore restored its chart (`afterRestore`); the item of an
-    open menu a key moves to (`menuStep`).
+    open menu a key moves to (`menuStep`); a restore's own focus given back only from nothing or its own Restore,
+    also once the list read after a failure took its row away (`restoreFocusTarget`).
   - `layout.ts`: the pixel geometry of plots, lanes and axes, and a condition's row above the
     plots (`CONDITION_ROW`, `Geometry.conditions`).
   - `marks.ts`: bars and points at one spacing.
@@ -769,12 +772,14 @@ Perspective session.
     whose counts are not known last, `countsUnknown`, and the sorts by counts disabled with why while the
     list cannot read them, `sortUnavailable`), filters (`matchesText`, `hasTags`, `togglePicked`), the tag
     chips (`tagChips`, bounded, `shownChips`), recently deleted rows' words (`deletedFacts`,
-    `deletedByText`), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
+    `deletedByText`, a Restore's accessible name with the deletion time, `restoreLabel`), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
     `CleanUpTimes`, never this clock), a chart's opens in words (`opensText`), the groups drawn bounded
     (`shownSections`) and the choices the browser keeps (`readPrefs`).
   - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`squeeze`, `addTags` split at
     commas, full-width and ideographic ones too, `addTag`, `enterPick`, `startTags`, `suggestions`,
-    `savable`); an input method's Enter, comma or Backspace left to it (`composing`, `endsTags`).
+    `savable`, every offered tag when users may not make their own, `tagOffers`, one tab stop over them,
+    `offerStep`, none to pick, `noTagsToPick`); an input method's Enter, comma or Backspace left to it
+    (`composing`, `endsTags`).
   - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
     chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
@@ -977,8 +982,9 @@ Perspective session.
     unsaved one by its view and place in it, the height going with it when it is first saved).
   - `Dialogs.tsx`: the modal dialogs (save with its tags, confirm with an optional warning, note,
     comparison, a chart's opens per week, `UsageDialog`, `USAGE_NOTE`).
-  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions; a suggestion picked or a tag
-    removed puts the focus back on the input (`refocus`), so Escape still reaches the dialog.
+  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions as one tab stop (`step`); a suggestion
+    picked or a tag removed puts the focus back on the input (`refocus`), so Escape still reaches the dialog;
+    with no tags to pick, no input and a line saying so.
   - `DerivedEditor.tsx`: the editor sheet of a calculated pen or a condition (its inputs with
     their reference names, dragged or clicked into the expression and renamed there, a pen that
     would make a cycle refused; Start from, the Functions reference, the result over the chart's

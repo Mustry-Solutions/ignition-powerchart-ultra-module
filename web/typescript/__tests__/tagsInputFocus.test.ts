@@ -79,3 +79,56 @@ describe('the tags input keeps the focus in the dialog', () => {
         expect(focus).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('the tags to pick are one tab stop', () => {
+    const many = Array.from({ length: 30 }, (_, i) => `Area ${i + 1}`);
+    const key = (k: string) => ({ key: k, preventDefault: jest.fn() });
+
+    test('one of them takes Tab; the arrow keys, Home and End move it and the focus', () => {
+        const { input } = live({ rules: { offered: many, usersCreate: false } });
+        const stops = () => byTestId(input.render(), 'pcu-tag-suggestion').map((b: any) => b.props.tabIndex);
+        expect(stops().filter((t: number) => t === 0)).toHaveLength(1);
+        expect(stops()[0]).toBe(0);
+        const offers = many.map(() => ({ focus: jest.fn() }));
+        input.offers = offers;
+        const press = (k: string) => {
+            const i = stops().indexOf(0);
+            const e = key(k);
+            byTestId(input.render(), 'pcu-tag-suggestion')[i].props.onKeyDown(e);
+            return e;
+        };
+        expect(press('ArrowRight').preventDefault).toHaveBeenCalled();
+        expect(stops().indexOf(0)).toBe(1);
+        expect(offers[1].focus).toHaveBeenCalled();
+        press('End');
+        expect(stops().indexOf(0)).toBe(29);
+        expect(offers[29].focus).toHaveBeenCalled();
+        press('ArrowDown');
+        expect(stops().indexOf(0)).toBe(29);
+        press('Home');
+        expect(stops().indexOf(0)).toBe(0);
+        press('ArrowLeft');
+        expect(stops().indexOf(0)).toBe(0);
+        // (Another key is left to the button: Enter and Space click it, which picks the tag.)
+        expect(press('a').preventDefault).not.toHaveBeenCalled();
+    });
+
+    test('picked from the keyboard: the tag is the chart\'s and the focus goes back to the input', () => {
+        const { input, props, focus } = live({ rules: { offered: many, usersCreate: false } });
+        byTestId(input.render(), 'pcu-tag-suggestion')[2].props.onClick();
+        expect(props.tags).toEqual(['Area 3']);
+        expect(focus).toHaveBeenCalled();
+    });
+
+    test('nothing to pick and none to make: no input, a line that says so', () => {
+        const { input } = live({ rules: { offered: [], usersCreate: false } });
+        const tree = input.render();
+        expect(byTestId(tree, 'pcu-dialog-tags')).toEqual([]);
+        expect(byTestId(tree, 'pcu-tag-suggestions')).toEqual([]);
+        expect(byTestId(tree, 'pcu-tags-none')).toHaveLength(1);
+        expect(byTestId(tree, 'pcu-tags-only-offered')).toEqual([]);
+        // (A chart's tags from before are still shown, and can be taken off.)
+        const kept = live({ rules: { offered: [], usersCreate: false }, tags: ['Old'] });
+        expect(byTestId(kept.input.render(), 'pcu-tag-chosen')).toHaveLength(1);
+    });
+});

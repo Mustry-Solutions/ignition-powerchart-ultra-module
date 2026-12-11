@@ -1,4 +1,4 @@
-import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, tagOffers, usedTags } from '../chart/tagInput';
+import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, tagOffers, usedTags, noTagsToPick, offerStep } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -139,5 +139,27 @@ describe('an input method composing', () => {
         expect(endsTags('\u7EBF\u4E00\u3001', true)).toBe(false);
         expect(addTags([], 'Line 1\uFF0CLine 2\u3001Kiln', OPEN)).toEqual({ tags: ['Line 1', 'Line 2', 'Kiln'], rest: '' });
         expect(addTags([], 'Line 1\uFF0C', OPEN)).toEqual({ tags: ['Line 1'], rest: '' });
+    });
+});
+
+describe('offerStep: the one tab stop of the tags to pick', () => {
+    test('arrows step and stop at the ends, Home and End jump, other keys are not its', () => {
+        expect(offerStep(0, 3, 'ArrowRight')).toBe(1);
+        expect(offerStep(1, 3, 'ArrowDown')).toBe(2);
+        expect(offerStep(2, 3, 'ArrowRight')).toBe(2);
+        expect(offerStep(1, 3, 'ArrowLeft')).toBe(0);
+        expect(offerStep(0, 3, 'ArrowUp')).toBe(0);
+        expect(offerStep(1, 3, 'Home')).toBe(0);
+        expect(offerStep(0, 3, 'End')).toBe(2);
+        expect(offerStep(0, 3, 'Enter')).toBeNull();
+        expect(offerStep(0, 0, 'End')).toBeNull();
+        // (A stop past a list that shrank as the user typed: from its last.)
+        expect(offerStep(9, 3, 'ArrowLeft')).toBe(1);
+    });
+
+    test('no tags to pick only when none are offered and none may be made', () => {
+        expect(noTagsToPick({ offered: [], usersCreate: false })).toBe(true);
+        expect(noTagsToPick({ offered: ['Energy'], usersCreate: false })).toBe(false);
+        expect(noTagsToPick({ offered: [], usersCreate: true })).toBe(false);
     });
 });

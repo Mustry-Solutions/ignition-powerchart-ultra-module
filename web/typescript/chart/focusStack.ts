@@ -71,6 +71,20 @@ export function afterRestore(before: readonly string[], restored: string, now: r
     return null;
 }
 
+/** Where the focus is as a restore settles: on nothing (the page), on that row's own Restore, or elsewhere. */
+export type RestoreFocusOn = 'nothing' | 'own' | 'elsewhere';
+
+/**
+ * What a restore pressed from a row's Restore does with the focus as it settles, and again as the list read after
+ * a failed one comes (`afterRestore`'s row, the next one's or the heading): only where its wait took the focus,
+ * so the focus on nothing or still on that Restore; never from another control (undefined: left where it is).
+ */
+export function restoreFocusTarget(on: RestoreFocusOn, before: readonly string[], restored: string,
+    now: readonly string[]): string | null | undefined {
+    if (on === 'elsewhere') return undefined;
+    return afterRestore(before, restored, now);
+}
+
 /**
  * The item of an open menu of `count` items a key moves the focus to from item `index` (-1: none
  * focused): the arrows to the next or the one before, round, Home and End to the first and the last; null for

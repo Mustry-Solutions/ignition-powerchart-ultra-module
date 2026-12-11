@@ -40,7 +40,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
   configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to
   those (**Users May Create Tags**, on by default): then the dialog lists all of them, narrowed as
-  you type; else it suggests 8 and says how many more typing finds. A chart saved before shows its folder as its
+  you type, one tab stop moved with the arrow keys, Home and End (Enter or Space picks), and says when
+  there are none to pick; else it suggests 8 and says how many more typing finds. A chart saved before shows its folder as its
   one tag. A tag the configuration refuses stops a save with why; a copy says which tags it left
   out.
 - **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
@@ -107,7 +108,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   gone (the table counts afresh since it was read, wiped or made again); the list is then read again.
   The chart menu's **Delete** of a chart that the clean-up list on screen shows is checked the same
   way. While the chart tables are being checked again after a database error, the clean-up list and
-  its delete answer busy (nothing changed, try again) rather than check them themselves. Once on, it
+  its delete answer busy (nothing changed, try again in a moment) and start that check on the gateway's
+  own, with its usual timeouts, one at a time, so the next try goes through. Once on, it
   stays on until the user turns it off, counting is too young or the admin role is gone, also when a
   list could not read its counts this time; a change of the configuration taken in place and closing
   the side panel put it away. Its 30 days are read from the opens table as it is then, so a table
@@ -123,7 +125,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   restored it (`charts.restore {id, deletedAt, revision}`, refused as a conflict when the chart was
   deleted again or changed since, or once its 30 days ended before the write). It stays shown when
   the list of charts fails. Restored from the keyboard, the focus moves to the next row's **Restore**,
-  else the one before, else the heading. The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
+  else the one before, else the heading; a restore that failed puts it back on its own **Restore**, or
+  on the next row's when the list read after it no longer has the row, and never takes it from another
+  control. Each **Restore** is named for a screen reader by the chart's title, owner, tags and the
+  time it was deleted, and a row's tags are a list. The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
   made by the store's check of its tables in the first use after the upgrade, but not on SQLite,
   where building it would hold every chart write: the log says once that it is missing. A restore
   forgets who deleted the chart. **Clear removed** under Favourites leaves the stars of charts that

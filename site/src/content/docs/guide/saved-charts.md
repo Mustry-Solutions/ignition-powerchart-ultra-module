@@ -10,7 +10,9 @@ Enter or a comma (a full-width or ideographic one too), or pick a suggestion; th
 carry that a save would take), and pick **Who can open
 it** (see [Sharing and links](/guide/sharing/)). A chart has up to 10 tags. When the configuration
 offers only its own tags, the dialog says so and lists every one of them (a list you can scroll, narrowed
-as you type), and Enter picks the one you typed (else the first in the list). Otherwise it suggests 8 at a
+as you type, and one stop of the Tab key: the arrow keys, Home and End move in it, Enter or Space picks),
+and Enter in the tags input picks the one you typed (else the first in the list). When it offers none,
+the dialog says there are no tags to pick. Otherwise it suggests 8 at a
 time and says how many more you can find by typing. A tag the configuration does not
 allow keeps the chart from being saved, and the dialog says why. **Save a copy** starts with the
 chart's tags and says which it left out.
