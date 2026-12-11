@@ -10,6 +10,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import com.inductiveautomation.ignition.common.sqltags.history.ReturnFormat;
+import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryFlags;
 import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryParams;
 import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 
@@ -67,7 +68,8 @@ final class AggregatingHistorian {
     private boolean ignition2027;
     /** Its raw reads fail. */
     private boolean rawFails;
-    private boolean aggregatesFail;
+    private int aggregatesFail;
+    private boolean bounds;
     /** Rows written by raw reads. */
     final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
 
@@ -113,7 +115,21 @@ final class AggregatingHistorian {
 
     /** Its reads of several aggregates fail with an error of the historian. */
     AggregatingHistorian failingAggregateReads() {
-        aggregatesFail = true;
+        return failingAggregateReads(Integer.MAX_VALUE);
+    }
+
+    /** Its first {@code n} reads of several aggregates fail with an error of the historian. */
+    AggregatingHistorian failingAggregateReads(int n) {
+        aggregatesFail = n;
+        return this;
+    }
+
+    /**
+     * Its raw reads asked for bounding values give them, as the TimescaleDB historian does: the
+     * last value before the read and the first after it.
+     */
+    AggregatingHistorian boundingValues() {
+        bounds = true;
         return this;
     }
 
@@ -144,7 +160,8 @@ final class AggregatingHistorian {
                 long from = p.getStartDate().getTime();
                 long to = p.getEndDate().getTime();
                 if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && !p.getAliases().isEmpty()) {
-                    if (aggregatesFail) {
+                    if (aggregatesFail > 0) {
+                        aggregatesFail--;
                         w.finishWithError(new IllegalStateException("The historian did not aggregate."));
                         return null;
                     }
@@ -161,11 +178,30 @@ final class AggregatingHistorian {
                     w.initialize(new String[] {"path", "value", "quality", "timestamp"},
                         new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, samples.size());
                     QualityCode[] q = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
+                    boolean bounded = bounds && p.getQueryFlags().hasFlag(TagHistoryQueryFlags.BOUNDING_VALUES_YES);
+                    Sample before = null;
+                    Sample after = null;
+                    for (Sample s : samples) {
+                        if (s.t() < from && (before == null || s.t() >= before.t())) {
+                            before = s;
+                        }
+                        if (s.t() > to && (after == null || s.t() < after.t())) {
+                            after = s;
+                        }
+                    }
+                    if (bounded && before != null) {
+                        rawRows.incrementAndGet();
+                        w.write(new Object[] {"Line1/Flow", before.v(), before.q(), new Date(before.t())}, q);
+                    }
                     for (Sample s : samples) {
                         if (s.t() >= from && s.t() <= to) {
                             rawRows.incrementAndGet();
                             w.write(new Object[] {"Line1/Flow", s.v(), s.q(), new Date(s.t())}, q);
                         }
+                    }
+                    if (bounded && after != null) {
+                        rawRows.incrementAndGet();
+                        w.write(new Object[] {"Line1/Flow", after.v(), after.q(), new Date(after.t())}, q);
                     }
                 }
                 w.finish();

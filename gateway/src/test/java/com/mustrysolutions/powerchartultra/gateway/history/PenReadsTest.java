@@ -156,7 +156,7 @@ class PenReadsTest {
         long from = 100_000;
         long readFrom = from - HistoryService.NEAR_MS;
         // (A historian that gives the bounding value before the read: as when the range was read alone.)
-        HistoryService.TallWriter bounded = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom);
+        HistoryService.TallWriter bounded = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom, false);
         bounded.point(readFrom - 1, 1.0, GOOD);
         for (int i = 0; i < 5; i++) {
             bounded.point(from + i, 1.0, GOOD);
@@ -164,13 +164,20 @@ class PenReadsTest {
         assertTrue(bounded.limited);
         // (Values of the minute before the range: none of the range's, only the last kept.)
         Series out = new Series(Series.Mode.RAW);
-        HistoryService.TallWriter near = new HistoryService.TallWriter(out, 5, from, readFrom);
+        HistoryService.TallWriter near = new HistoryService.TallWriter(out, 5, from, readFrom, false);
         near.point(from - 2_000, 1.0, GOOD);
         near.point(from - 1_000, 2.0, GOOD);
         for (int i = 0; i < 5; i++) {
             near.point(from + i, 1.0, GOOD);
         }
         assertFalse(near.limited);
+        // (A historian that gives bounding values: the last of them was the range's bounding value.)
+        HistoryService.TallWriter bounds = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom, true);
+        bounds.point(from - 1_000, 2.0, GOOD);
+        for (int i = 0; i < 5; i++) {
+            bounds.point(from + i, 1.0, GOOD);
+        }
+        assertTrue(bounds.limited);
         assertEquals(5, out.size());
         assertEquals(from - 1_000, near.before.t());
     }
@@ -186,8 +193,15 @@ class PenReadsTest {
     /** The series of a pen read with and without the browser's guess, which must be the same. */
     private static void assertSameWithTheGuess(java.util.function.Supplier<AggregatingHistorian> data, long from, long to,
             int rawLimit, int buckets, boolean apart, String what) throws Exception {
-        AggregatingHistorian a = data.get();
-        AggregatingHistorian b = data.get();
+        assertSameWithTheGuess(data, data, from, to, rawLimit, buckets, apart, what);
+    }
+
+    /** As above, the counted read from {@code countedData}, the guessed one from {@code guessedData}. */
+    private static void assertSameWithTheGuess(java.util.function.Supplier<AggregatingHistorian> countedData,
+            java.util.function.Supplier<AggregatingHistorian> guessedData, long from, long to, int rawLimit, int buckets,
+            boolean apart, String what) throws Exception {
+        AggregatingHistorian a = countedData.get();
+        AggregatingHistorian b = guessedData.get();
         if (apart) {
             a.shuffled();
             b.shuffled();
@@ -246,5 +260,40 @@ class PenReadsTest {
                     .failingAggregateReads(), DAY + H, DAY + 2 * H, rawLimit, 24, false, kind + " rawLimit " + rawLimit);
             }
         }
+    }
+
+    @Test
+    void aGuessDrawsWhatTheCountDrawsWhereASliceHasNoCountRow() throws Exception {
+        // (Each aggregate read on its own, before 8.3.3: a time without a Count row is left out.)
+        for (int rawLimit = 56; rawLimit <= 63; rawLimit++) {
+            assertSameWithTheGuess(() -> new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, M, 4, GOOD)
+                .withhold("count", DAY + H + 30 * M), DAY + H, DAY + 2 * H, rawLimit, 24, true, "rawLimit " + rawLimit);
+        }
+    }
+
+    @Test
+    void aGuessWhoseAggregatesFailOnceReadsThemAgainOnceCounted() throws Exception {
+        // (Its mean and the average after it fail, then the historian answers again.)
+        assertSameWithTheGuess(() -> new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, M, 4, GOOD),
+            () -> new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, M, 4, GOOD).failingAggregateReads(2),
+            DAY + H, DAY + 2 * H, 30, 24, false, "after two failed reads");
+    }
+
+    @Test
+    void aBoundingValueInTheMinuteBeforeTheRangeTakesItsPlaceWithinTheLimitWhereTheHistorianGivesThem() throws Exception {
+        // (The TimescaleDB historian counts no bad value: 10 good and 2 bad in the range, one 30 s
+        // before it and none before that. Read alone, that one was the range's bounding value.)
+        java.util.function.IntFunction<AggregatingHistorian> data = bad -> {
+            AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).boundingValues().add(DAY + H - 30_000, 1, GOOD);
+            for (int i = 1; i <= 10; i++) {
+                h.add(DAY + H + i * M, i, GOOD);
+            }
+            for (int i = 1; i <= bad; i++) {
+                h.add(DAY + H + (10 + i) * M, 0, AggregatingHistorian.BAD);
+            }
+            return h;
+        };
+        assertEquals(Series.Mode.AGGREGATED, read(data.apply(2), DAY + H, DAY + H + 20 * M, 10, 0, false).series().mode());
+        assertEquals(Series.Mode.RAW, read(data.apply(1), DAY + H, DAY + H + 20 * M, 10, 0, false).series().mode());
     }
 }

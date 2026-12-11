@@ -56,7 +56,8 @@ final class WideWriter extends HistoryService.Writer {
      * the slices at the edges reach past the range, an upper bound), {@link #known} only while every
      * slice had a count the historian vouches for. Each bound holds to within one: a value stored
      * at {@code end} itself, which no slice holds when {@code end} is on their grid and which a
-     * historian's count of the range may leave out (the TimescaleDB historian's).
+     * historian's count of the range may leave out (the TimescaleDB historian's). Not known either
+     * when a slice planned had no row (see {@link #planned}).
      */
     static final class Counts {
         private final long start;
@@ -64,6 +65,8 @@ final class WideWriter extends HistoryService.Writer {
         long inside;
         long all;
         boolean known = true;
+        /** The rows counted, usable or not. */
+        private int rows;
 
         Counts(long start, long end) {
             this.start = start;
@@ -71,6 +74,7 @@ final class WideWriter extends HistoryService.Writer {
         }
 
         void add(long from, long width, long count) {
+            rows++;
             if (count < 0) {
                 known = false;
                 return;
@@ -85,6 +89,18 @@ final class WideWriter extends HistoryService.Writer {
             inside = 0;
             all = 0;
             known = true;
+            rows = 0;
+        }
+
+        /**
+         * The read planned {@code slices} slices: one without a row has values no count summed
+         * here (a read of each aggregate on its own leaves out a time without a Count row), unless
+         * the historian leaves out a slice with nothing stored ({@code omitsEmpty}).
+         */
+        void planned(int slices, boolean omitsEmpty) {
+            if (rows < slices && !omitsEmpty) {
+                known = false;
+            }
         }
     }
 

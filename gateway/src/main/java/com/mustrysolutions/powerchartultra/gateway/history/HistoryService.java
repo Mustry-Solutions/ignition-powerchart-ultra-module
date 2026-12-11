@@ -272,7 +272,8 @@ public final class HistoryService {
             } catch (Exception e) {
                 // (Not every historian aggregates: counted and read as any other pen.)
             }
-            aggRead = true;
+            // (Read: else the aggregates are read again once counted, as when not guessed.)
+            aggRead = wide != null;
             count = wide != null && counts.inside > rawLimit + 1L ? counts.inside
                 : wide != null && counts.known && counts.all < rawLimit ? counts.all : countPoints(tag, start, end, type);
         } else {
@@ -348,7 +349,7 @@ public final class HistoryService {
         // Room for the bounding value on each side, so a pen of exactly rawLimit points
         // is not cut off. (More than that, values stored since the count or a historian that
         // cannot count: read and left out, never stopped for.)
-        TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - NEAR_MS);
+        TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - NEAR_MS, type.givesBoundingValues());
         run(tag, rawParams(tag, start - NEAR_MS, end, true), w);
         if (w.limited) {
             return null;
@@ -722,6 +723,9 @@ public final class HistoryService {
         w.sharesMayBeMissing = apart;
         w.counts = counts;
         runAggregates(tag, params, w);
+        if (counts != null) {
+            counts.planned(plan.count(), type.omitsEmptySlices());
+        }
         return new Wide(out, w, width);
     }
 
@@ -1184,26 +1188,33 @@ public final class HistoryService {
          * the limit as it did when the range was read alone, so the same ranges are read raw.
          */
         private final long readFrom;
+        /**
+         * The historian gives a bounding value ({@link HistorianType#givesBoundingValues}): then any
+         * value before {@link #from} takes that place, as the range read alone had the last of them
+         * as its bounding value. (Else only one before {@link #readFrom} shows that it gives them.)
+         */
+        private final boolean bounds;
         private int bounding;
         boolean limited;
         /** The last value read before {@link #from} (null: none). */
         Point before;
 
         TallWriter(Series out, int limit) {
-            this(out, limit, Long.MIN_VALUE, Long.MIN_VALUE);
+            this(out, limit, Long.MIN_VALUE, Long.MIN_VALUE, false);
         }
 
-        TallWriter(Series out, int limit, long from, long readFrom) {
+        TallWriter(Series out, int limit, long from, long readFrom, boolean bounds) {
             this.out = out;
             this.limit = limit;
             this.from = from;
             this.readFrom = readFrom;
+            this.bounds = bounds;
         }
 
         @Override
         void point(long t, Object v, int q) {
             if (t < from) {
-                if (t < readFrom && bounding == 0) {
+                if ((t < readFrom || bounds) && bounding == 0) {
                     bounding = 1;
                 }
                 if (before == null || t >= before.t()) {
