@@ -442,6 +442,11 @@ export interface DeletedChart {
     /** Deleted before who deleted a chart was kept: whether it was the user is not known. */
     deleterUnknown?: boolean;
     canRestore: boolean;
+    /**
+     * The browser's own: when, on its monotonic clock, its restore days end, by the gateway's clock as it listed the
+     * page (`restoreEndsAt`); none when the gateway said no time.
+     */
+    restoreEnds?: number;
 }
 
 /**
@@ -478,41 +483,69 @@ export function restorableEnd(deletedAt: number, restoreDays: number): number {
 }
 
 /**
- * Why a deleted chart's Restore is disabled, said in its row, else ''. Read only here, a user who may not restore it,
- * or its restore days ended by the browser's clock since the list was read at `readAt` (by that clock too: the panel
- * left open overnight). A row whose end the browser's clock had passed already when the list was read stays
- * restorable (the gateway listed it by its own clock, so this one runs ahead), and without `readAt` none is disabled
- * by time. The gateway stays the judge: a Restore it refuses says why.
+ * When, on the browser's monotonic clock (`performance.now()`), a row's restore days end: what the gateway's clock
+ * said was left of them as it put the page together (`now`), counted from when the page came (`arrivedAt`, on that
+ * same monotonic clock). The workstation's wall clock plays no part, so one that runs ahead or behind never moves
+ * it. Undefined when the gateway said no time (a gateway from before), then nothing is disabled by time.
  */
-export function restoreWhy(c: Pick<DeletedChart, 'deletedAt' | 'canRestore'>, restoreDays: number, now: number,
-    readOnly?: boolean, readAt?: number): string {
+export function restoreEndsAt(deletedAt: number, restoreDays: number, gatewayNow: unknown, arrivedAt: number): number | undefined {
+    if (typeof gatewayNow !== 'number' || !Number.isFinite(gatewayNow)) return undefined;
+    return arrivedAt + (restorableEnd(deletedAt, restoreDays) - gatewayNow);
+}
+
+/** The rows of a page with when each one's restore days end on the monotonic clock (`restoreEndsAt`). */
+export function withRestoreEnds<T extends Pick<DeletedChart, 'deletedAt'>>(items: readonly T[], restoreDays: number,
+    gatewayNow: unknown, arrivedAt: number): Array<T & { restoreEnds?: number }> {
+    return items.map((c) => ({ ...c, restoreEnds: restoreEndsAt(c.deletedAt, restoreDays, gatewayNow, arrivedAt) }));
+}
+
+/**
+ * Why a deleted chart's Restore is disabled, said in its row, else ''. Read only here, a user who may not restore it,
+ * or its restore days ended: once the monotonic time since its page came (`mono`, `performance.now()`) reaches what
+ * the gateway's clock said was left (`restoreEnds`), the panel left open overnight. The workstation's wall clock is
+ * not asked, and the gateway stays the judge: a Restore it refuses says why.
+ */
+export function restoreWhy(c: Pick<DeletedChart, 'canRestore' | 'restoreEnds'>, restoreDays: number, mono: number,
+    readOnly?: boolean): string {
     if (readOnly) return 'Read only here';
     if (!c.canRestore) return 'Only its owner, while they may save charts, or an admin can restore it';
-    const end = restorableEnd(c.deletedAt, restoreDays);
-    if (typeof readAt === 'number' && readAt < end && now >= end) return `Its ${restoreDays} days ended: it can no longer be restored`;
+    if (typeof c.restoreEnds === 'number' && mono >= c.restoreEnds) return `Its ${restoreDays} days ended: it can no longer be restored`;
     return '';
 }
 
 /**
- * When the rows shown must be drawn again for a Restore to be disabled as its days end: in ms from `now`, at the
- * next row's end (a second after it), at most `max`; null when no row is still restorable.
+ * When the rows shown must be drawn again for a Restore to be disabled as its days end: in ms from `mono` (the
+ * monotonic clock), at the next row's end (a second after it), at most `max`; null when no row's end is ahead.
  */
-export function nextRestoreEnd(items: readonly Pick<DeletedChart, 'deletedAt'>[], restoreDays: number, now: number,
+export function nextRestoreEnd(items: readonly Pick<DeletedChart, 'restoreEnds'>[], mono: number,
     max = 3_600_000): number | null {
     let next: number | null = null;
     for (const c of items) {
-        const end = restorableEnd(c.deletedAt, restoreDays);
-        if (end > now && (next === null || end < next)) next = end;
+        const end = c.restoreEnds;
+        if (typeof end === 'number' && end > mono && (next === null || end < next)) next = end;
     }
-    return next === null ? null : Math.min(max, next - now + 1_000);
+    return next === null ? null : Math.min(max, next - mono + 1_000);
 }
 
 /** How long Recently deleted, read once, is shown again as it was when it is opened: read again after that. */
 export const DELETED_FRESH_MS = 5 * 60_000;
 
-/** Whether Recently deleted, read at `readAt`, is read again as it is opened: never read, or read too long ago. */
+/**
+ * Whether Recently deleted, read at `readAt`, is read again as it is opened: never read, or read too long ago (both on
+ * the monotonic clock).
+ */
 export function deletedStale(readAt: number | undefined, now: number): boolean {
     return typeof readAt !== 'number' || now - readAt >= DELETED_FRESH_MS;
+}
+
+/**
+ * Whether opening Recently deleted reads it again: once it was read too long ago (`deletedStale`), and never while a
+ * read of it is on its way, the whole list's (`reading`: the first, or one after a failure) or a page of Show more
+ * (`loadingMore`).
+ */
+export function readsOnOpen(d: { reading?: boolean; loadingMore?: boolean; readAt?: number } | null | undefined,
+    mono: number): boolean {
+    return !!d && !d.reading && !d.loadingMore && deletedStale(d.readAt, mono);
 }
 
 /**

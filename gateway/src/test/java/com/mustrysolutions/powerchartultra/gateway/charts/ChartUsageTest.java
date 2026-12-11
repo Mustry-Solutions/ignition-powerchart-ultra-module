@@ -1429,6 +1429,8 @@ class ChartUsageTest {
         assertFalse(row.has("deletedBy"));
         assertEquals("Line 1", row.getAsJsonArray("tags").get(0).getAsString());
         assertEquals(ChartUsage.RESTORE_DAYS, mine.get("restoreDays").getAsInt());
+        // (The gateway's clock as the page is put together: the browser counts the rest down from it.)
+        assertEquals(NOW, mine.get("now").getAsLong());
         assertEquals(List.of(), ids(as(s, BOB).handle("charts.deleted", new JsonObject())), "not Bob's");
         JsonObject admin = as(s, ADMIN).handle("charts.deleted", new JsonObject());
         assertEquals(List.of(c.id()), ids(admin));

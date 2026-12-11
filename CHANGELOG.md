@@ -137,10 +137,12 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   second (with the UTC offset when that time happens twice as the clocks go back), and until when it
   can be restored; the row says the same, the deletion to the second and the end with its time
   ("Restorable until Sun 10 Jan 2027 09:00", with the UTC offset when that time happens twice), and
-  its tags are a list. Once that end passes by the browser's clock after the list was read (a panel
-  left open overnight), its **Restore** is disabled with why; a row the list showed already past it by
-  that clock (a clock running ahead) stays restorable. Opened again 5 minutes or more after it was read,
-  Recently deleted is read again, unless a read of it is on its way (the gateway still decides). A restore or an Undo that timed out says only that it may still have been made; the lists
+  its tags are a list. Once that end passes (a panel left open
+  overnight), its **Restore** is disabled with why: `charts.deleted` answers with the gateway's `now`,
+  and the browser counts down what that clock said was left on its monotonic clock, each page of
+  **Show more** by its own `now`, so a computer clock running ahead or behind changes nothing. Opened
+  again 5 minutes or more after it was read, Recently deleted is read again, unless a read of it, or a
+  page of **Show more**, is on its way (the gateway still decides). A restore or an Undo that timed out says only that it may still have been made; the lists
   read again show where the chart is. **Restore** is offered for 30 days; the deleted chart's row
   stays in the database after that (it is not removed). The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
   made by the store's check of its tables in the first use after the upgrade, but not on SQLite,

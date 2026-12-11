@@ -736,8 +736,9 @@ public final class SavedChartRequests {
      * tags, revision, when it was deleted, whether the user deleted it ({@code deletedByYou}; the login
      * name of who did, {@code deletedBy}, to an admin only: anyone else is told an admin did; {@code
      * deleterUnknown} for a row deleted before that was kept) and whether the
-     * user may restore it ({@code canRestore}); with {@code restoreDays}. Put together under the grant when
-     * it is sent.
+     * user may restore it ({@code canRestore}); with {@code restoreDays} and this gateway's clock as the answer is
+     * put together ({@code now}), from which the browser counts down each row's restore days on its monotonic
+     * clock, never its own wall clock. Put together under the grant when it is sent.
      */
     Read deleted(JsonObject req) throws Exception {
         Grant g = authority.now();
@@ -783,6 +784,7 @@ public final class SavedChartRequests {
         out.add("items", items);
         out.addProperty("more", page.more());
         out.addProperty("restoreDays", ChartUsage.RESTORE_DAYS);
+        out.addProperty("now", clock.getAsLong());
         return new Read(g, n, out);
     }
 

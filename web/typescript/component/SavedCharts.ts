@@ -13,7 +13,7 @@ import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarUser, StarWish, wishesFor,
     withoutWish, withWish
 } from '../chart/favourites';
-import { cleanUpOf, type CleanUpTimes, type DeletedChart } from '../chart/chartList';
+import { cleanUpOf, type CleanUpTimes, type DeletedChart, withRestoreEnds } from '../chart/chartList';
 import { ReplyOrder } from '../chart/replyOrder';
 import { ChartState } from '../chart/state';
 import { codeOf, errorText } from './errors';
@@ -147,7 +147,7 @@ export interface DeletedCharts {
     restoreDays: number;
     error: string | null;
     restoring: string[];
-    /** When the browser last read it whole (its clock): opened again after a while, it is read again. */
+    /** When the browser last read it whole (its monotonic clock): opened again after a while, it is read again. */
     readAt?: number;
     /** Whether a read of it is on its way (the first, or one after a failure too): opening it asks no other. */
     reading?: boolean;
@@ -581,21 +581,24 @@ export class SavedCharts {
             let restoreDays = RESTORE_DAYS;
             let after: { deletedAt: number; id: string } | null = null;
             do {
-                const r: { items?: DeletedChart[]; more?: boolean; restoreDays?: number } = await this.host.request(
+                const r: { items?: DeletedChart[]; more?: boolean; restoreDays?: number; now?: number } = await this.host.request(
                     'charts.deleted', after ? { after } : {});
+                const arrived = this.monotonic();
                 if (!this.host.mounted() || generation !== this.generation || version < this.deletedTaken) return;
-                const page = Array.isArray(r.items) ? r.items : [];
+                if (typeof r.restoreDays === 'number') restoreDays = r.restoreDays;
+                // (Each page's rows end by the gateway's clock as it put that page together, counted on this one's
+                // monotonic clock from when the page came: the workstation's wall clock is never asked.)
+                const page = withRestoreEnds(Array.isArray(r.items) ? r.items : [], restoreDays, r.now, arrived);
                 const have = new Set(items.map((x) => x.id));
                 items = [...items, ...page.filter((x) => !have.has(x.id))];
                 more = r.more === true;
-                if (typeof r.restoreDays === 'number') restoreDays = r.restoreDays;
                 const last = page[page.length - 1];
                 after = last ? { deletedAt: last.deletedAt, id: last.id } : null;
             } while (more && after && items.length < want());
             if (version < this.deletedTaken || !this.lists.accept('deleted', seq) || !this.host.state().deleted) return;
             this.deletedTaken = version;
             this.host.update((s) => ({ deleted: { items, more, restoreDays, error: null, loadingMore: s.deleted?.loadingMore === true
-                && this.deletedVersion > version, restoring: s.deleted?.restoring ?? [], readAt: Date.now() } }));
+                && this.deletedVersion > version, restoring: s.deleted?.restoring ?? [], readAt: this.monotonic() } }));
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && version >= this.deletedTaken
                     && this.lists.accept('deleted', seq) && this.host.state().deleted) {
@@ -634,8 +637,9 @@ export class SavedCharts {
         const version = ++this.deletedVersion;
         if (!d.loadingMore) this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
         try {
-            const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean }>('charts.deleted',
+            const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean; restoreDays?: number; now?: number }>('charts.deleted',
                 { after: { deletedAt: last.deletedAt, id: last.id } });
+            const arrived = this.monotonic();
             if (!this.host.mounted() || generation !== this.generation) return;
             // (Taken while no read asked after it was answered, or while the list still ends where it read on.)
             const shown = this.host.state().deleted?.items;
@@ -644,7 +648,9 @@ export class SavedCharts {
             this.host.update((s) => {
                 if (!s.deleted?.items) return null;
                 const have = new Set(s.deleted.items.map((x) => x.id));
-                const added = (Array.isArray(r.items) ? r.items : [])
+                // (This page's own time from the gateway: its rows end by it.)
+                const days = typeof r.restoreDays === 'number' ? r.restoreDays : s.deleted.restoreDays;
+                const added = withRestoreEnds(Array.isArray(r.items) ? r.items : [], days, r.now, arrived)
                     .filter((x) => !have.has(x.id) && (this.restoredAt.get(x.id) ?? 0) <= version);
                 return { deleted: { ...s.deleted, items: [...s.deleted.items, ...added], more: r.more === true, loadingMore: false } };
             });

@@ -774,11 +774,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   reaches the gateway past its 30 days is refused. Deleting only marks the chart's row deleted:
   **Restore** is offered for 30 days, and after that the row stays in the database (the module never
   removes it). Each row says until when, with the time ("Restorable until Sun 10 Jan 2027 09:00", the
-  UTC offset added when that time happens twice as the clocks go back); once that passes by the
-  browser's clock after the list was read (the panel left open overnight), its **Restore** is disabled
-  with why (a row the list showed already past it by that clock, one running ahead, stays restorable),
-  and Recently deleted opened again 5 minutes or more after it was read is read again, unless a read of
-  it is on its way. On a read-only view **Restore** shows disabled, with "Read only here". The gateway
+  UTC offset added when that time happens twice as the clocks go back); once that passes (the panel
+  left open overnight), its **Restore** is disabled with why. The browser counts down what the gateway's
+  clock said was left when each page of the list was read, on its own monotonic clock, so a computer
+  clock running ahead or behind changes nothing. Recently deleted opened again 5 minutes or more after it
+  was read is read again, unless a read of it, or a page of **Show more**, is on its way. On a read-only view **Restore** shows disabled, with "Read only here". The gateway
   still decides every restore. Restored from the keyboard, the focus moves to the next row's **Restore**, else the
   one before, else the heading.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list

@@ -1,5 +1,5 @@
 import {
-    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, DELETED_FRESH_MS, deletedStale, nextRestoreEnd, restorableUntil, restoreLabel, restoreWhy, GROUP_ROWS, GROUP_STEP, groupCharts, moreRows, moreRowsText, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
+    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, DELETED_FRESH_MS, deletedStale, nextRestoreEnd, readsOnOpen, restorableUntil, restoreLabel, restoreWhy, withRestoreEnds, GROUP_ROWS, GROUP_STEP, groupCharts, moreRows, moreRowsText, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, UNUSED_DAYS, cleanUpOf, countingTooYoung, countsUnknown, type CleanUpTimes
 } from '../chart/chartList';
 
@@ -424,29 +424,63 @@ describe('a deleted chart\'s Restore', () => {
         expect(restoreLabel(row, tz, fold, 30)).toMatch(/, restorable until Sun 25 Oct 02:30 \+01:00\)$/);
     });
 
-    test('is disabled with why once its days end by the browser\'s clock, and drawn again then', () => {
+    test('is disabled with why once its days end by the gateway\'s clock, counted on the monotonic clock', () => {
         const at = Date.UTC(2026, 11, 11, 7, 24);
         const end = at + 30 * DAY;
-        const row = { deletedAt: at, canRestore: true };
-        // (Read before its end: disabled once that end passed by this clock, the panel left open.)
-        const readAt = end - 3_600_000;
-        expect(restoreWhy(row, 30, end - 1, false, readAt)).toBe('');
-        expect(restoreWhy(row, 30, end, false, readAt)).toBe('Its 30 days ended: it can no longer be restored');
-        expect(restoreWhy(row, 30, end + DAY, false, readAt)).toBe('Its 30 days ended: it can no longer be restored');
-        // (A clock running ahead: the gateway listed a row this clock says has ended already. It stays restorable,
-        // the gateway judging the restore.)
-        expect(restoreWhy(row, 30, end + 60_000, false, end + 30_000)).toBe('');
-        expect(restoreWhy(row, 30, end, false, end)).toBe('');
-        // (Never read whole: nothing disabled by time.)
-        expect(restoreWhy(row, 30, end + DAY)).toBe('');
+        // (The gateway put the page together an hour before the end; it came at 5,000 on the monotonic clock.)
+        const gatewayNow = end - 3_600_000;
+        const arrived = 5_000;
+        const [row] = withRestoreEnds([{ deletedAt: at, canRestore: true }], 30, gatewayNow, arrived);
+        expect(row.restoreEnds).toBe(arrived + 3_600_000);
+        // (The workstation's wall clock 10 minutes ahead, right or 10 minutes behind: it is never asked, so Restore
+        // stays until the hour the gateway said is left has passed on the monotonic clock, and not a minute before.)
+        for (const skew of [10 * 60_000, 0, -10 * 60_000]) {
+            const wall = gatewayNow + skew;
+            expect(restorableUntil(at, 30, 'UTC', wall)).toBe('Sun 10 Jan 07:24');
+            expect(restoreWhy(row, 30, arrived + 3_600_000 - 50 * 60_000)).toBe('');
+            expect(restoreWhy(row, 30, arrived + 3_600_000 - 1)).toBe('');
+            expect(restoreWhy(row, 30, arrived + 3_600_000)).toBe('Its 30 days ended: it can no longer be restored');
+        }
+        // (Left open overnight: disabled, with why.)
+        expect(restoreWhy(row, 30, arrived + DAY)).toBe('Its 30 days ended: it can no longer be restored');
+        // (A gateway that said no time: nothing disabled by time.)
+        const [old] = withRestoreEnds([{ deletedAt: at, canRestore: true }], 30, undefined, arrived);
+        expect(old.restoreEnds).toBeUndefined();
+        expect(restoreWhy(old, 30, arrived + 400 * DAY)).toBe('');
         // (Read only and a user who may not restore it say so first.)
-        expect(restoreWhy(row, 30, end, true, readAt)).toBe('Read only here');
-        expect(restoreWhy({ ...row, canRestore: false }, 30, at)).toMatch(/^Only its owner/);
-        // (The panel is drawn again a second after the next row's end, waiting an hour at most at a time.)
-        expect(nextRestoreEnd([row, { deletedAt: at + 60_000 }], 30, end - 10_000)).toBe(11_000);
-        expect(nextRestoreEnd([row], 30, at)).toBe(3_600_000);
-        expect(nextRestoreEnd([row], 30, end)).toBeNull();
-        expect(nextRestoreEnd([], 30, at)).toBeNull();
+        expect(restoreWhy(row, 30, arrived, true)).toBe('Read only here');
+        expect(restoreWhy({ ...row, canRestore: false }, 30, arrived)).toMatch(/^Only its owner/);
+    });
+
+    test('takes each page\'s own time from the gateway, and draws the panel again at the next end', () => {
+        const at = Date.UTC(2026, 11, 11, 7, 24);
+        const end = at + 30 * DAY;
+        // (A first page answered at 1,000 an hour before the end; a Show more page of the same row's neighbour, its
+        // own gateway time ten minutes later, answered at 601,000.)
+        const [a] = withRestoreEnds([{ deletedAt: at }], 30, end - 3_600_000, 1_000);
+        const [b] = withRestoreEnds([{ deletedAt: at + 60_000 }], 30, end - 3_000_000, 601_000);
+        expect(a.restoreEnds).toBe(3_601_000);
+        expect(b.restoreEnds).toBe(601_000 + 3_060_000);
+        // (A second after the next end, an hour at most at a time.)
+        expect(nextRestoreEnd([a, b], 3_591_000)).toBe(11_000);
+        expect(nextRestoreEnd([a, b], 1_000)).toBe(3_600_000);
+        expect(nextRestoreEnd([a, b], 3_601_000)).toBe(60_000 + 1_000);
+        expect(nextRestoreEnd([a, b], 4_000_000)).toBeNull();
+        expect(nextRestoreEnd([{}], 0)).toBeNull();
+        expect(nextRestoreEnd([], 0)).toBeNull();
+    });
+
+    test('opening it again reads it only when stale and no read of it, a page of Show more too, is on its way', () => {
+        const mono = 10 * DELETED_FRESH_MS;
+        const stale = { readAt: mono - DELETED_FRESH_MS };
+        expect(readsOnOpen(stale, mono)).toBe(true);
+        expect(readsOnOpen({ readAt: mono - 1_000 }, mono)).toBe(false);
+        expect(readsOnOpen({ ...stale, reading: true }, mono)).toBe(false);
+        expect(readsOnOpen({ ...stale, loadingMore: true }, mono)).toBe(false);
+        // (After a failure, nothing read whole: read again, unless that read is on its way.)
+        expect(readsOnOpen({}, mono)).toBe(true);
+        expect(readsOnOpen({ reading: true }, mono)).toBe(false);
+        expect(readsOnOpen(null, mono)).toBe(false);
     });
 
     test('Recently deleted opened again a while after it was read is read again', () => {

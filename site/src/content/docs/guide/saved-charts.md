@@ -133,10 +133,10 @@ before who deleted it was kept). **Restore** brings a chart back as it was saved
 stars, under its old link, if it was not deleted again or changed since the list was read. A restore
 counts as a save, so the chart stays off the clean-up list for 90 days. Owners restore while they
 may save charts; the admin role restores any. Each row says until when it can be restored, with the
-time ("Restorable until Sun 10 Jan 2027 09:00"). When that time passes after the list was read, its
-**Restore** is disabled and says why, also when the panel stayed open (a row the list showed already past
-it, by a computer clock running ahead, stays restorable and the gateway decides); Recently deleted opened again after a few
-minutes is read again. **Restore** is offered for 30 days. After that the
+time ("Restorable until Sun 10 Jan 2027 09:00"). When that time passes, its
+**Restore** is disabled and says why, also when the panel stayed open. The time left is the gateway's, counted
+down in the browser, so a computer clock running ahead or behind changes nothing, and the gateway still decides.
+Recently deleted opened again after a few minutes is read again. **Restore** is offered for 30 days. After that the
 deleted chart's row stays in the chart database (it is not removed), but it can no longer be restored
 from the Charts tab.
 

@@ -14,7 +14,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, deletedStale, nextRestoreEnd, restoreLabel, restoreWhy, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, moreRows, moreRowsText, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
+    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, readsOnOpen, nextRestoreEnd, restoreLabel, restoreWhy, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, moreRows, moreRowsText, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
     sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
@@ -407,13 +407,14 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     /**
      * Opens or closes Recently deleted; opened again a while after it was read (`chartList.deletedStale`), it is read
-     * again, what it showed staying until the answer comes, unless a read of it is on its way (`DeletedCharts.reading`).
+     * again, what it showed staying until the answer comes, unless a read of it is on its way, a page too (`chartList.readsOnOpen`).
      */
     private toggleDeleted(open: boolean) {
         this.setState({ deletedOpen: open });
-        // (Not while a read of it is on its way: the first, or one after a failure, already reads it.)
+        // (Not while a read of it is on its way, a page of Show more too: the first, or one after a failure, already
+        // reads it.)
         const d = this.props.deleted;
-        if (open && d && !d.reading && deletedStale(d.readAt, Date.now())) this.props.onDeleted?.(true);
+        if (open && readsOnOpen(d, performance.now())) this.props.onDeleted?.(true);
     }
 
     /** The group whose "Show more" was clicked and the rows it drew before: its first new row takes the focus. */
@@ -433,7 +434,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         this.restoreEndTimer = null;
         const d = this.props.deleted;
         if (!this.mounted || !this.state.deletedOpen || !d?.items) return;
-        const wait = nextRestoreEnd(d.items, d.restoreDays ?? RESTORE_DAYS, Date.now());
+        const wait = nextRestoreEnd(d.items, performance.now());
         if (wait === null) return;
         this.restoreEndTimer = window.setTimeout(() => {
             this.restoreEndTimer = null;
@@ -1098,6 +1099,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const open = !!this.state.deletedOpen;
         const d = open ? p.deleted : null;
         const now = Date.now();
+        // (Whether a row's restore days ended: the monotonic clock against what the gateway said was left.)
+        const mono = performance.now();
         const days = p.deleted?.restoreDays ?? RESTORE_DAYS;
         const items = p.deleted?.items;
         const count = items ? ` (${items.length}${p.deleted?.more ? '+' : ''})` : '';
@@ -1116,7 +1119,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     ? <p className="pcu-muted pcu-small" data-testid="pcu-deleted-empty">None deleted in the last {days} days.</p>
                     : <ul className="pcu-charts">{d.items.map((c) => {
                         const busy = d.restoring.includes(c.id);
-                        const why = restoreWhy(c, days, now, p.readOnly, d.readAt);
+                        const why = restoreWhy(c, days, mono, p.readOnly);
                         return (
                             <li key={c.id} className="pcu-chartrow" data-testid="pcu-deleted-row" data-id={c.id}>
                                 <div className="pcu-chart pcu-chart--gone">

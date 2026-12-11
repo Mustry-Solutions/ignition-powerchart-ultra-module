@@ -780,9 +780,10 @@ Perspective session.
     chips (`tagChips`, bounded, `shownChips`), recently deleted rows' words (`deletedFacts`,
     `deletedByText`, the deletion to the second, its offset in a fold, `format.formatBoxSecond`, until when
     with its time and its offset in a fold, `restorableUntil`, `format.formatBoxMinute`, both in a Restore's
-    accessible name too, `restoreLabel`; a Restore disabled with why once that end passed by this clock after
-    the list was read, never one the list showed past it already (a clock ahead), `restoreWhy`, the panel drawn again then, `nextRestoreEnd`, and the list read again as it opens a while
-    after it was read, `deletedStale`; the gateway decides), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
+    accessible name too, `restoreLabel`; a Restore disabled with why once the time the gateway's clock
+    left it (`charts.deleted`'s `now`, each page its own) has passed on the monotonic clock since its answer came, never by the
+    workstation's clock (`restoreEndsAt`, `withRestoreEnds`, `restoreWhy`), the panel drawn again then, `nextRestoreEnd`, and the list
+    read again as it opens a while after it was read, unless a read or a page of it is on its way, `readsOnOpen`; the gateway decides), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
     `CleanUpTimes`, never this clock), a chart's opens in words (`opensText`), the groups drawn bounded
     (`shownSections`, a group's next `GROUP_STEP` rows each "Show more", `moreRows`) and the choices the browser keeps (`readPrefs`).
   - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`squeeze`, `addTags` split at
@@ -895,7 +896,7 @@ Perspective session.
     a delete's rows gone at once from every list (`remove`, `removeListed`; after `busy` no list read
     again, so the retry gets the turn); the clean-up list (`loadUnused`, `refresh`, `cleanUpOf`,
     `CleanUpOrigin`); Recently deleted in pages and restore (`loadDeleted`, `loadMoreDeleted`,
-    `deletedVersion`, `restore`, a read on its way said as `reading`, `deletedReads`); a chart's weeks (`usage`); a list whose counts were busy read again
+    `deletedVersion`, `restore`, a read on its way said as `reading`, `deletedReads`, each page's rows given their monotonic restore end by its own `now`, `withRestoreEnds`); a chart's weeks (`usage`); a list whose counts were busy read again
     after `COUNTS_BUSY_RETRY_MS`, what it showed kept meanwhile (`keptCounts`, `busyWait`); a saved
     chart left on screen in a visible tab sent as a daily open (`daily`, never while the document is
     hidden, one due sent as it shows again, `visible`, `onVisibility`, `DAILY_EVERY_MS` and up to `DAILY_JITTER_MS`
@@ -973,7 +974,7 @@ Perspective session.
     bounded, `groupsShown`, `groupRows`; the admins' clean-up list, `onUnused`, `cleanUpSection`, its chip's why under
     the chips, `pcu-unused-why`; **Recently deleted** at the bottom, `renderDeleted`, each row's tags as
     chips, `DeletedTags`, a disabled Restore's why in its row, `pcu-deleted-why`, its end watched,
-    `watchRestoreEnds`, read again when opened a while after it was read and none is on its way, `toggleDeleted`;
+    `watchRestoreEnds`, read again when opened a while after it was read and no read nor page of it is on its way, `toggleDeleted`;
     after a group's Show more the focus on the first row it drew, `showMore`, `focusNewRow`; the focus after a Restore,
     `focusAfterRestore`, given up once the list read after a failure fails or is `RESTORE_FOCUS_WAIT_MS` late); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
@@ -1213,7 +1214,7 @@ Protocol:
   off and is acknowledged `{id, revision, deletedAt}`, the deletion a toast's Undo restores.
   `charts.deleted {after?}` answers a page of the charts deleted in the last 30 days (the user's own, an
   admin's all) `{items: [{id, title, tags, owner, mine, revision, deletedAt, deletedByYou, deletedBy?,
-  deleterUnknown?, canRestore}], more, restoreDays}`, `deletedBy` to an admin only. `charts.restore
+  deleterUnknown?, canRestore}], more, restoreDays, now}` (`now` the gateway's clock as the answer is put together), `deletedBy` to an admin only. `charts.restore
   {id, deletedAt, revision}` (a write) clears that deletion within its 30 days, a revision on, saved by
   who restored it; `notFound` for anyone who may not see it, a conflict when it changed since.
   `charts.star {id, on: false, removedOnly: true}` (Clear removed) takes the star off only when its chart

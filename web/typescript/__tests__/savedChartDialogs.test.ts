@@ -3,6 +3,7 @@ import { emptyHistory } from '../chart/timeModel';
 import { DialogState, hiddenWrite, SavedChartDialogs, SavedDialog, USAGE_BUSY_AGAIN, USAGE_BUSY_LATER } from '../component/SavedChartDialogs';
 import { COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, DAILY_EVERY_MS, SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
 import { timeoutText } from '../component/errors';
+import { readsOnOpen } from '../chart/chartList';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -829,6 +830,32 @@ describe('recently deleted', () => {
         await settle();
         expect(h.state.deleted!.reading).toBeFalsy();
         expect(h.state.deleted!.readAt).toEqual(expect.any(Number));
+    });
+
+    test('counts each row\'s restore days down from its own page\'s gateway time, on the monotonic clock', async () => {
+        const h = harness();
+        const end = T0 - 1000 + 30 * 86_400_000;
+        void h.savedCharts.loadDeleted();
+        // (The gateway put the first page together an hour before the end; it came at 1,000 on the monotonic clock.)
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a')], more: true, restoreDays: 30, now: end - 3_600_000 });
+        await settle();
+        expect(h.state.deleted!.items![0].restoreEnds).toBe(1_000 + 3_600_000);
+        // (Ten minutes on, a page of Show more with its own gateway time.)
+        h.wait(600_000);
+        void h.savedCharts.loadMoreDeleted();
+        await settle();
+        // (Reopened long after it was read while that page is on its way: no second read.)
+        expect(h.state.deleted!.loadingMore).toBe(true);
+        expect(readsOnOpen(h.state.deleted, 1_000 + 3_600_000 * 24)).toBe(false);
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('b', { deletedAt: T0 - 2000 })], more: false, now: end - 3_000_000 });
+        await settle();
+        const b = h.state.deleted!.items!.find((c) => c.id === 'b')!;
+        expect(b.restoreEnds).toBe(601_000 + (end - 1000) - (end - 3_000_000));
+        // (A gateway that says no time: its rows are never disabled by time.)
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[2].resolve({ items: [deleted('a'), deleted('b', { deletedAt: T0 - 2000 })], restoreDays: 30 });
+        await settle();
+        expect(h.state.deleted!.items!.map((c) => c.restoreEnds)).toEqual([undefined, undefined]);
     });
 
     test('restores a chart: gone from the list at once, the lists read again, said', async () => {
