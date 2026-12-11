@@ -2721,6 +2721,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const labels = this.penLabels();
         // (Range brushes: their table under the chart, a phone's in the legend's place. None on a clean display.)
         const groups = !clean && chart.brushes?.length ? this.brushGroups(pens, penRows) : [];
+        // (On a phone a pinned trace's values, or a range brush's statistics, take the legend's place,
+        // and with it the pens' spinners: the toolbar then shows "Loading".)
+        const phoneReadout = phone ? this.renderReadout(pens) : null;
+        const legendAway = phone && (groups.length > 0 || !!phoneReadout);
         // (A range prop bound to a Time Range component: the tile follows it, which says the range.)
         const followsRange = Object.keys(p.range ?? {}).length > 0;
         const box = editorBox(s.rootSize.w || s.size.w, p.panel.width);
@@ -2778,7 +2782,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     markers={real.markers} band={real.band} alarms={real.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} dragTool={s.dragTool} noteMode={s.noteMode}
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={this.viewPlan() ? this.viewCanBack(this.viewPlan()!) : s.history.stack.length > 0}
-                    tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0 || Object.values(s.loads).some((l) => l.loading)} panelOpen={s.panelOpen}
+                    tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0 || Object.values(s.loads).some((l) => l.loading)} loadingSeen={legendAway} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
                     exporting={!!s.exporting} narrow={toolbarNarrow} medium={(s.rootSize.w || s.size.w) < 1000}
                     tight={(s.rootSize.w || s.size.w) < 760}
@@ -2950,7 +2954,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         {(() => {
                             // On a phone a pinned trace's values, or a range brush's statistics (the one added
                             // last), take the legend's place.
-                            const readout = phone ? this.renderReadout(pens) : null;
+                            const readout = phoneReadout;
                             if (phone && groups.length && (!readout || s.phoneShows !== 'trace')) {
                                 const index = Math.min(groups.length - 1, s.brushPin ?? groups.length - 1);
                                 return <BrushReadout groups={groups} columns={shownColumns(chart.brushColumns, p.brushColumns)} index={index} onRemove={this.onRemoveBrush} onClear={this.onClearBrushes}

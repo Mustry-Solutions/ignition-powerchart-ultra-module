@@ -64,7 +64,7 @@ public final class HistoryService {
     /** No platform read starts after this time (ms); a running one gives up its rows. */
     private final long deadline;
     private final Threads threads;
-    /** The time its platform reads took, from the historian's start to their last row (see {@link #queryMs}). */
+    /** The time its platform reads took, from the historian's start until it ended them (see {@link #queryMs}). */
     private final AtomicLong queriedNanos = new AtomicLong();
     /** Each aggregate of a read of several read on its own (see {@link #runAggregates}). */
     private boolean apart;
@@ -261,8 +261,8 @@ public final class HistoryService {
         if (!discrete && type != HistorianType.UNKNOWN && likelyMore(start, end, rawLimit, gapAfter, wasAggregated)) {
             // Surely more points than it may draw raw: read aggregated at once, with no count
             // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
-            // more than rawLimit in the slices inside the range keeps the aggregates, at most
-            // rawLimit over every slice is read raw after all, and only in between is it counted.
+            // more than rawLimit + 2 in the slices inside the range keeps the aggregates, fewer
+            // than rawLimit over every slice is read raw after all, and only in between is it counted.
             // A value stored at the end itself, which a count of the range leaves out (the Core
             // and the TimescaleDB historian's, 8.3.6, measured), is in a slice inside the range
             // when the last ends right after it, and in none when the end is on their grid: so
@@ -1064,7 +1064,7 @@ public final class HistoryService {
 
     /**
      * How long this reader's platform reads took so far, in ms: from each read's start on the
-     * historian to its last row, summed; neither its place on the query threads (which may read the
+     * historian until it ended the read (its last row and its end both), summed; neither its place on the query threads (which may read the
      * tag's historian) nor the work on the rows after them. The pen's {@code queryMs}.
      */
     public long queryMs() {

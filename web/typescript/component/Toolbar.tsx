@@ -85,6 +85,8 @@ export interface ToolbarProps extends ViewChoice {
     quickRanges?: QuickRange[];
     /** A read on its way: the chart's history or any pen's (chart/loadTimes.ts). */
     loading: boolean;
+    /** No legend shows the pens' spinners (a phone's readout in its place): "Loading" is seen here too. */
+    loadingSeen?: boolean;
     panelOpen: boolean;
     exporting: boolean;
     narrow: boolean;
@@ -183,9 +185,10 @@ export const LOADING_SAID_MS = 250;
 
 /**
  * "Loading" to a screen reader, once a read has run `LOADING_SAID_MS`, and cleared when none runs
- * (a live region always there, so each change is said).
+ * (a live region always there, so each change is said); seen too while no legend shows the pens'
+ * spinners (`seen`).
  */
-export class LoadingStatus extends React.Component<{ loading: boolean }, { said: boolean }> {
+export class LoadingStatus extends React.Component<{ loading: boolean; seen?: boolean }, { said: boolean }> {
     state = { said: false };
     private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -215,7 +218,12 @@ export class LoadingStatus extends React.Component<{ loading: boolean }, { said:
     }
 
     render() {
-        return <span className="pcu-sr" role="status" data-testid="pcu-loading">{this.state.said ? 'Loading' : ''}</span>;
+        const said = this.state.said;
+        return (
+            <span className={this.props.seen ? 'pcu-loading' : 'pcu-sr'} role="status" data-testid="pcu-loading">
+                {said && this.props.seen ? <span className="pcu-spinner" aria-hidden="true" /> : null}{said ? 'Loading' : ''}
+            </span>
+        );
     }
 }
 
@@ -575,8 +583,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             title="The chart on screen differs from the saved one">Changed</span>}
                         {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? `Shared with ${p.roles.join(', ')}` : VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
-                    {/* (Each pen's spinner in the legend shows its load; this says it to a screen reader.) */}
-                    <LoadingStatus loading={p.loading} />
+                    {/* (Each pen's spinner in the legend shows its load; this says it to a screen reader, and
+                        shows it while the legend is away.) */}
+                    <LoadingStatus loading={p.loading} seen={p.loadingSeen} />
                     <div className="pcu-spacer" />
                     {(p.narrow || p.medium) && tools}
                     {this.renderChartActions()}

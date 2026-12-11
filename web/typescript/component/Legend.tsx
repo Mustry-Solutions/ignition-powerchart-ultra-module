@@ -177,6 +177,12 @@ interface Layout {
     items: Map<string, { fit: FittedLabel; qualifier?: string }>;
 }
 
+/** Where the keyboard focus was before an update (`Legend.getSnapshotBeforeUpdate`). */
+interface Focused {
+    grid: boolean;
+    sheet: boolean;
+}
+
 /**
  * The legend, under the time axis: a grid whose columns follow the pens' labels and the width only
  * (never a value or the time), so pointing at the chart or live data never changes its size.
@@ -226,22 +232,32 @@ export class Legend extends React.Component<Props, State> {
         document.removeEventListener('keydown', this.onEscape, true);
     }
 
-    /** Whether the keyboard focus was in the grid before an update, which may fold its item away. */
-    getSnapshotBeforeUpdate(): boolean {
-        return !!this.grid()?.contains(document.activeElement);
+    /**
+     * Where the keyboard focus was before an update: in the grid, which may fold its item away, or
+     * in the phone's Pens sheet, which may close.
+     */
+    getSnapshotBeforeUpdate(): Focused {
+        const a = document.activeElement;
+        return { grid: !!this.grid()?.contains(a), sheet: !!this.root?.querySelector('.pcu-legend-sheet')?.contains(a) };
     }
 
     private grid(): HTMLElement | null {
         return this.root?.querySelector<HTMLElement>('.pcu-legend__grid') ?? null;
     }
 
-    componentDidUpdate(prev: Props, _prevState: State, hadFocus?: boolean): void {
+    componentDidUpdate(prev: Props, prevState: State, was?: Focused): void {
         // (An item with the focus folded away, as a phone's first load time does to its last pen:
-        // the focus goes to the button that shows it, else the tab stop, never out of the legend.)
+        // the focus goes to the button that shows it, else the tab stop, never out of the legend. Only
+        // a focus dropped: one an editor took as it opened stays there.)
         const grid = this.grid();
-        if (hadFocus && grid && !grid.contains(document.activeElement)) {
-            (grid.querySelector<HTMLElement>('.pcu-legend__more') ?? grid.querySelectorAll<HTMLElement>('[data-legend-key]')[this.tabStop])?.focus();
-        }
+        const dropped = !document.activeElement || document.activeElement === document.body;
+        const back = () => (grid?.querySelector<HTMLElement>('.pcu-legend__more')
+            ?? grid?.querySelectorAll<HTMLElement>('[data-legend-key]')[this.tabStop])?.focus();
+        if (was?.grid && grid && dropped) back();
+        // (The phone's Pens sheet is modal: opened, the focus goes to its Close; closed with the
+        // focus in it, back to the button that opened it.)
+        if (this.state.sheet && !prevState.sheet) this.root?.querySelector<HTMLElement>('[data-testid="pcu-legend-sheet-close"]')?.focus();
+        if (!this.state.sheet && prevState.sheet && was?.sheet && dropped) back();
         this.tellHeight();
         if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {
@@ -254,6 +270,17 @@ export class Legend extends React.Component<Props, State> {
         const t = e.target as Element | null;
         if (t && t.closest && (t.closest('.pcu-legend-pop') || t.closest('.pcu-legend__more'))) return;
         this.setState({ pop: false });
+    };
+
+    /** Tab and Shift+Tab go round the sheet's controls, never to the chart behind it. */
+    private onSheetKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.key !== 'Tab') return;
+        const stops = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button, input'));
+        if (!stops.length) return;
+        const at = stops.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at < 0 || at === stops.length - 1 ? 0 : at + 1);
+        e.preventDefault();
+        stops[next].focus();
     };
 
     private onEscape = (e: KeyboardEvent) => {
@@ -532,7 +559,8 @@ export class Legend extends React.Component<Props, State> {
         let group: string | undefined;
         return (
             <div className="pcu-sheet-scrim" onClick={() => this.setState({ sheet: false })}>
-                <div className="pcu-legend-sheet" role="dialog" aria-label="Pens" data-testid="pcu-legend-sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="pcu-legend-sheet" role="dialog" aria-modal="true" aria-label="Pens" data-testid="pcu-legend-sheet"
+                    onClick={(e) => e.stopPropagation()} onKeyDown={this.onSheetKey}>
                     <div className="pcu-legend-sheet__head">
                         <span>Pens</span>
                         <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-legend-sheet-close"

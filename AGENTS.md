@@ -484,8 +484,9 @@ Perspective session.
       queue (`queued`) and a note write (`written`: its `Committed` once made, at its deadline or
       a later failure too; one started and not known to be made times out saying that it may still
       be, `OverlayRequests.MAY_BE_DONE`); each pen's series and bars say how long its historian
-      reads took (`queryMs`, `HistoryService.queryMs`: from each platform read's start to its last
-      row, not its place on the query threads, the tag reads or the work on the rows).
+      reads took (`queryMs`, `HistoryService.queryMs`: from each platform read's start until the
+      historian has ended it, its last row and its end both, not its place on the query threads, the
+      tag reads or the work on the rows).
     - `ReadQueue`: each session's share of the query threads (`READS_RUNNING`, 6 of 8) with its
       bounded wait, and of the work threads for saved charts, browse, search and tag info
       (`RUNNING`, 3), each place given back once at
@@ -1015,7 +1016,8 @@ Perspective session.
     Capsule Time under Compare with and Chain View under Time, and a chip beside it says the view on
     (`ViewChoice`, `renderViewChip`); View's **Load times** (`PowerChartUltra` `LOAD_TIMES_KEY`, in the
     browser's storage); a read on its way (history or any pen's) said to a screen reader only once it
-    has run `LOADING_SAID_MS` (`LoadingStatus`), the legend's spinners showing it.
+    has run `LOADING_SAID_MS` (`LoadingStatus`), the legend's spinners showing it, and shown there too
+    while a phone's readout takes the legend's place (`loadingSeen`).
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
@@ -1096,7 +1098,8 @@ Perspective session.
     the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet, opened
     while they are on and a pen has times to say by a **Load times** button in a free cell, else by
     "+N more" in its last pen's place (`timesSheet`; the grid's tab stop and the focus kept on what
-    it still shows, `tabStop`).
+    it still shows, `tabStop`); that sheet modal for the keyboard (the focus on its Close as it
+    opens, Tab kept in it, `onSheetKey`, and back to its opener as it closes).
   - `ChartSettings.tsx`: the chart's settings sheet (what the Plots and View menus set).
   - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the
     keyboard) and its sections.

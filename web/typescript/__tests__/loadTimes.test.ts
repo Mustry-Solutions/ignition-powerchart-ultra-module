@@ -1,3 +1,4 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { LOADING_SAID_MS, LoadingStatus } from '../component/Toolbar';
 import { abandon, arrived, asking, ended, loadOf, loadText, loadTip, penLoading, queryMsOf, seconds } from '../chart/loadTimes';
 
@@ -66,11 +67,12 @@ describe('each pen\'s load', () => {
 
 describe('the toolbar\'s status', () => {
     /** The status as React holds it, its props set by hand. */
-    function status(loading: boolean) {
-        const st: any = new LoadingStatus({ loading });
+    function status(loading: boolean, seen = false) {
+        const st: any = new LoadingStatus({ loading, seen });
         st.setState = (u: any) => { st.state = { ...st.state, ...u }; };
-        const text = () => st.render().props.children;
-        return { st, text };
+        const html = () => renderToStaticMarkup(st.render());
+        const text = () => html().replace(/<[^>]*>/g, '');
+        return { st, text, html };
     }
 
     beforeEach(() => jest.useFakeTimers());
@@ -86,6 +88,17 @@ describe('the toolbar\'s status', () => {
         st.props = { loading: false };
         st.componentDidUpdate({ loading: true });
         expect(text()).toBe('');
+    });
+
+    test('is seen, with a spinner, while no legend shows the pens\' spinners', () => {
+        const { st, text, html } = status(true, true);
+        expect(html()).toContain('class="pcu-loading"');
+        st.componentDidMount();
+        jest.advanceTimersByTime(LOADING_SAID_MS);
+        expect(text()).toBe('Loading');
+        expect(html()).toContain('pcu-spinner');
+        expect(status(true).html()).toContain('class="pcu-sr"');
+        st.componentWillUnmount();
     });
 
     test('a quick read (the clock\'s) is never said', () => {
