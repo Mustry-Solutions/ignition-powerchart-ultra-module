@@ -9,7 +9,7 @@ import java.util.Locale;
 
 /**
  * The module's indexes ({@link StoreSchema#viewIndex}, {@link StoreSchema#dayIndex},
- * {@link StoreSchema#deletedIndex}): whether a table has one, and one made where it has none, by plain SQL
+ * {@link StoreSchema#deletedIndex}, and a key index where a table has no primary key, {@link #ensureKey}): whether a table has one, and one made where it has none, by plain SQL
  * every database takes, each statement given up after {@link #INDEX_TIMEOUT_S} and on PostgreSQL its lock
  * after {@link #INDEX_LOCK_TIMEOUT}. The tables that need them make them ({@link ChartStore},
  * {@link ChartOpens}).
@@ -30,6 +30,39 @@ final class TableIndexes {
      * {@code DBTableSchema} made them and only this is added.
      */
     static void ensure(Connection c, String table, String index, String columns) throws SQLException {
+        ensure(c, table, index, columns, false);
+    }
+
+    /**
+     * The unique index {@code index} on the key {@code column} of {@code table}, unless the table has a primary
+     * key: a translator whose primary key definition is empty (the platform's SQLITE) makes the table without
+     * one, so nothing else keeps two rows of one key apart and every read by the key reads the whole table.
+     * A table that holds two rows of one key already is refused it (the caller says so).
+     */
+    static void ensureKey(Connection c, String table, String index, String column) throws SQLException {
+        if (hasPrimaryKey(c, table)) {
+            return;
+        }
+        ensure(c, table, index, column, true);
+    }
+
+    /** Whether the database lists a primary key for exactly the table {@code table} in the connection's own schema. */
+    static boolean hasPrimaryKey(Connection c, String table) throws SQLException {
+        java.sql.DatabaseMetaData meta = c.getMetaData();
+        boolean byDatabase = resolvesNames(c);
+        try (ResultSet rs = meta.getPrimaryKeys(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table)) {
+            while (rs.next()) {
+                String listed = rs.getString("TABLE_NAME");
+                if (byDatabase ? table.equalsIgnoreCase(listed) : TableClaims.sameName(meta, table, listed)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void ensure(Connection c, String table, String index, String columns, boolean unique)
+            throws SQLException {
         if (has(c, table, index)) {
             return;
         }
@@ -44,7 +77,8 @@ final class TableIndexes {
                 st.execute("SET lock_timeout = '" + INDEX_LOCK_TIMEOUT + "'");
             }
             try {
-                st.execute("CREATE INDEX " + index + " ON " + table + " (" + columns + ")");
+                st.execute("CREATE " + (unique ? "UNIQUE " : "") + "INDEX " + index + " ON " + table + " (" + columns
+                    + ")");
             } finally {
                 if (postgres) {
                     st.execute("RESET lock_timeout");

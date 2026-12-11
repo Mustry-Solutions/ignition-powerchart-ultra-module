@@ -209,7 +209,7 @@ final class ChartOpens {
                 throw new Moved();
             }
             if (daily ? !hasRow(c, id) : !addOpen(c, id, at)) {
-                insertOpen(c, id, chartId, day, viewer, at);
+                insertOpen(c, id, chartId, day, viewer, at, daily);
             }
             counted = true;
             // (Only what falls within the days the opens lost are kept: older ones never widen the markers.)
@@ -263,7 +263,7 @@ final class ChartOpens {
             });
     }
 
-    private void insertOpen(Connection c, String id, String chartId, long day, String viewer, long at)
+    private void insertOpen(Connection c, String id, String chartId, long day, String viewer, long at, boolean daily)
             throws SQLException {
         try {
             update(c, "INSERT INTO " + viewTable
@@ -277,9 +277,10 @@ final class ChartOpens {
                     ps.setLong(6, at);
                 });
         } catch (SQLException e) {
-            // (Counted at the same moment from another gateway thread: the row is there now. Only the
-            // statement's own failure gets here: one closing it after it went through is only logged.)
-            if (!addOpen(c, id, at)) {
+            // (Counted at the same moment elsewhere, another gateway on the table say: the row is there now, and
+            // a daily open adds nothing to it. Only the statement's own failure gets here: one closing it after it
+            // went through is only logged.)
+            if (daily ? !hasRow(c, id) : !addOpen(c, id, at)) {
                 throw e;
             }
         }
@@ -496,7 +497,7 @@ final class ChartOpens {
      */
     boolean openedSince(String chartId, long since, String exceptViewer, ChartStore.Check step, IntSupplier timeoutS)
             throws Exception {
-        try (Connection c = views.open(false)) {
+        try (Connection c = views.open(false, timeoutS)) {
             step.run();
             // (Its days from that of {@code since} only, by the index by chart and day: an open at or after
             // it falls on one of them. The day a number of ours, written in.)
@@ -654,7 +655,7 @@ final class ChartOpens {
      */
     Read freshMarkers(ChartStore.Check budget, ChartStore.Check step, IntSupplier timeoutS) throws Exception {
         budget.run();
-        try (Connection c = views.open(false)) {
+        try (Connection c = views.open(false, timeoutS)) {
             database = databaseOf(c);
             return startOn(c, timeoutS, step);
         }
@@ -919,7 +920,7 @@ final class ChartOpens {
         Map<String, Long> last = new HashMap<>();
         long since;
         budget.run();
-        try (Connection c = views.open(false)) {
+        try (Connection c = views.open(false, timeoutS)) {
             database = databaseOf(c);
             since = startOn(c, timeoutS, step).since();
             started.accept(since);
@@ -1014,7 +1015,7 @@ final class ChartOpens {
             + " UNION ALL SELECT -2, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at) FROM " + viewTable
             + " v WHERE v.chart_id = ? AND " + newestDay("v.chart_id");
         long since;
-        try (Connection c = views.open(false)) {
+        try (Connection c = views.open(false, timeoutS)) {
             database = databaseOf(c);
             since = startOn(c, timeoutS, step).since();
             step.run();
@@ -1067,7 +1068,7 @@ final class ChartOpens {
             + viewTable + " v WHERE v.chart_id = c.chart_id AND v.view_day >= ? AND v.last_at >= ?)) u "
             + "ORDER BY CASE WHEN last_open IS NULL THEN 0 ELSE 1 END, last_open, created_at, chart_id";
         List<UnusedChart> out = new ArrayList<>();
-        try (Connection c = views.open(false)) {
+        try (Connection c = views.open(false, timeoutS)) {
             step.run();
             try (PreparedStatement ps = ChartStore.prepare(c, sql, timeoutS.getAsInt())) {
                 ps.setMaxRows(limit);

@@ -11,11 +11,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import com.inductiveautomation.ignition.common.datasource.DatabaseVendor;
 import com.inductiveautomation.ignition.common.sqltags.model.types.DataType;
+import com.inductiveautomation.ignition.gateway.datasource.config.DbTranslatorResource;
+import com.inductiveautomation.ignition.gateway.db.DBTranslator;
+import com.inductiveautomation.ignition.gateway.db.DefaultDBTranslator;
+
+import com.mustrysolutions.powerchartultra.gateway.config.SchemaSetup;
 
 /**
- * A real in-memory database for the store tests, with a schema installer that does what
- * DBTableSchema does on a gateway: create the table, or add the columns it lacks.
+ * A real in-memory database for the store tests. Its schema installer is the gateway's own
+ * ({@link SchemaSetup#install}: {@code DBTableSchema} with the platform's translator for the database,
+ * {@link #ignition}), or one that does what DBTableSchema does with types of its own (create the table,
+ * or add the columns it lacks), for the variants no translator has (text compared without case).
  */
 public final class TestDb implements ChartStore.ConnectionSource, ChartStore.SchemaInstaller {
 
@@ -28,6 +36,8 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
     private final Set<String> refused = new HashSet<>();
     /** The URL its connections say they were made with (null: their own), as another driver's would. */
     private String reportedUrl;
+    /** The platform's translator its tables are made through ({@link SchemaSetup#install}); null: its own types. */
+    private DBTranslator translator;
 
     private TestDb(String url, boolean sqlite, boolean noCase) throws SQLException {
         this.url = url;
@@ -40,8 +50,30 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
         return new TestDb("jdbc:h2:mem:" + name + ";DB_CLOSE_DELAY=-1", false, false);
     }
 
+    /** SQLite, its tables made by the gateway's installer through the platform's SQLITE translator. */
     public static TestDb sqlite(String name) throws SQLException {
-        return new TestDb("jdbc:sqlite:file:" + name + "?mode=memory&cache=shared", true, false);
+        return new TestDb("jdbc:sqlite:file:" + name + "?mode=memory&cache=shared", true, false)
+            .ignition(DatabaseVendor.SQLITE);
+    }
+
+    /** H2, its tables made by the gateway's installer through the platform's GENERIC translator. */
+    static TestDb h2Generic(String name) throws SQLException {
+        return h2(name).ignition(DatabaseVendor.GENERIC);
+    }
+
+    /**
+     * From now on its tables are made and extended as on a gateway: {@link SchemaSetup#install} through
+     * the platform's own translator for {@code vendor} ({@code DbTranslatorResource.createForVendor}).
+     */
+    TestDb ignition(DatabaseVendor vendor) {
+        translator = new DefaultDBTranslator(DbTranslatorResource.Companion.createForVendor(vendor));
+        return this;
+    }
+
+    /** From now on its tables are made with its own types (a table as another release made it, say). */
+    TestDb ownTypes() {
+        translator = null;
+        return this;
     }
 
     /** H2 comparing text without case (its IGNORECASE mode). */
@@ -69,6 +101,7 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
     TestDb reportingUrl(String url) throws SQLException {
         TestDb same = new TestDb(this.url, sqlite, noCase);
         same.reportedUrl = url;
+        same.translator = translator;
         return same;
     }
 
@@ -132,6 +165,10 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
             throws Exception {
         if (refused.contains(table.toLowerCase(Locale.ROOT))) {
             throw new SQLException("permission denied for schema public (CREATE TABLE " + table + ")");
+        }
+        if (translator != null) {
+            SchemaSetup.install(c, translator, table, columns, upperCase);
+            return;
         }
         String name = StoreSchema.cased(table, upperCase);
         Set<String> existing = new HashSet<>();

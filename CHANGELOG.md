@@ -6,9 +6,15 @@ All notable changes to PowerChart Ultra. The format follows
 ## [Unreleased]
 
 **Upgrade notes.** The check of each configuration's tables after the restart adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table,
-and makes the table `<prefix>chart_view` with its two indexes; nothing is dropped. On SQLite no index
-is added to a table that exists already (so not `<prefix>chart_del` to a chart table from before, said
-once in the log); a table made new, the opens table always, gets its indexes with it. That check may
+and makes the table `<prefix>chart_view` with its two indexes; nothing is dropped. Each column is added
+in a statement of its own (SQLite takes one at a time). On SQLite no index for reading is added to a table
+that exists already (so not `<prefix>chart_del` to a chart table from before, said once in the log); a
+table made new, the opens table always, gets its indexes with it. Where the connection's translator makes
+no primary key (Ignition's SQLite translator), each of the module's tables gets a unique index on its key
+instead (`<prefix>chart_key`, `<prefix>owner_key`, `<prefix>fav_key`, `<prefix>view_key`), so a key is
+stored once; one that cannot be made (a key stored twice before) is said once in the log. Where the
+translator makes text columns `VARCHAR(255)` (Ignition's GENERIC), a save whose tags, state or roles
+would not fit is refused with why. That check may
 run as the gateway starts, for every enabled configuration (its status and its charts check its
 tables), not only at its first use or its Test Connection: grant the rights before the upgrade. The database account needs `ALTER TABLE` for the columns: without it the configuration
 stops with the database's reason on the gateway page and its saved charts do not load until the right
@@ -47,10 +53,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
     over 26 weeks.
   - An open counts once the chart reached the browser. The same person opening the same chart in the
     same minute of the clock (UTC) counts once, whatever order the requests arrive in; the first open of a new UTC day always counts. Opens in the Designer never count.
-  - A saved chart that stays on screen counts as opened once on each UTC day it is there, so a display
-    left open is never taken for a chart nobody opens: the browser sends a daily open about once an hour
-    and the gateway counts it once per person, chart and UTC day by its own clock. All anonymous sessions
-    together count as one person.
+  - A saved chart left on screen sends a daily open about once an hour, and the gateway counts at most one
+    per person, chart and UTC day (by its own clock) when such a request reaches it, so a display left open
+    is not taken for a chart nobody opens. All anonymous sessions together count as one person.
   - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
     data, never in the chart database.
   - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
@@ -72,8 +77,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
     `tags` per chart, `countingSince`, `usageBusy`, and by the gateway's clock `unusedSince`, `unusedFrom`
     and `cleanUpReady` (whether the clean-up list is offered yet); `charts.usage` reads a chart's weeks under the same checks as
     opening it (`busy` when another read held the counts); `charts.open` with `shown` and `daily` (a chart
-    left on screen, sent about once an hour) is counted once per person, chart and UTC day by the gateway's
-    clock, and answered `alreadyCounted` once it was.
+    left on screen, sent about once an hour) is counted at most once per person, chart and UTC day by the
+    gateway's clock, and answered as any open.
   - Typing a tag with an input method (Japanese, Chinese, Korean): Enter or a comma that picks a
     candidate no longer adds the tag; a comma, full-width or ideographic too, ends it once committed.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts

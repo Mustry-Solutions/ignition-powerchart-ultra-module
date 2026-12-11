@@ -708,15 +708,14 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   view's `chartId`, counted once the chart has gone to the browser, at most once a minute per person
   and chart. **Revert to saved** is not an open: it puts back the saved state the browser holds already,
   of a chart counted when it was opened, and asks the gateway nothing. A saved
-  chart that stays on screen into another day (UTC), such as a display left open, counts as opened
-  once on each such day, so it is never a chart nobody opens. The gateway decides the day: while a saved
-  chart stays on screen the browser sends a daily open about an hour after it was opened, or after the
-  last daily open was answered or failed (an hour and up to 10 minutes more at random, so sessions spread
-  out), on a clock no change of the workstation's time moves, and the gateway counts it once per person,
-  chart and UTC day by its own clock at most: one it has counted that day is answered `alreadyCounted`
-  and counts nothing, and after a restart the person's row of that day decides. So a lost answer counts
-  nothing twice and a workstation clock set wrong skips no day. All anonymous sessions together are one
-  person, so a wall of anonymous displays counts once a chart and day. The daily open also checks that the user may still open the
+  chart left on screen, such as a display left open, sends a daily open about once an hour (an hour after
+  it was opened, or after the last daily open was answered or failed, and up to 10 minutes more at random,
+  so sessions spread out), on a clock no change of the workstation's time moves. The gateway counts at most
+  one daily open per person, chart and UTC day (by its own clock) when such a request reaches it, and
+  answers it as any open: the browser is never told whether it counted. After a restart the person's row
+  of that day decides. So a lost answer counts nothing twice and a workstation clock set wrong skips no
+  day, and a display that keeps reaching the gateway is never a chart nobody opens. All anonymous sessions
+  together are one person, so a wall of anonymous displays counts once a chart and day. The daily open also checks that the user may still open the
   chart: a display of a chart deleted or no longer shared with its user says so and keeps what it shows
   as an unsaved chart within about an hour. A chart opened in the Designer is never counted. The
   same person opening the same chart again in the same minute of the clock (UTC, by when its answer

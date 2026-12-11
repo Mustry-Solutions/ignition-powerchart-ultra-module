@@ -510,6 +510,41 @@ describe('Delete from the Charts list', () => {
         expect(h.ops('charts.delete')[2].payload).toEqual({ id: 'c', revision: 2 });
     });
 
+    test('a clean-up delete refused as busy keeps its dialog for a retry and reads no list again, from a row or the toolbar', async () => {
+        const h = harness();
+        h.state.unused = { items: [record('b') as any], since: T0, countingSince: T0, truncated: false, error: null, listedAt: T0 - 5 };
+        const busy = () => Object.assign(new Error('The chart database was busy or did not answer in time while this chart\'s '
+            + 'opens were read: nothing was deleted. Try again in a moment.'), { code: 'busy' });
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5 });
+        const lists = h.ops('charts.list').length;
+        const p = h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].reject(busy());
+        await p;
+        await settle();
+        // (Nothing was written: the dialog stays with why, ready to try again, and no list read takes the turn.)
+        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed' });
+        expect(h.state.dialogBusy).toBe(false);
+        expect(h.state.dialogError).toContain('Try again in a moment');
+        expect(h.ops('charts.list')).toHaveLength(lists);
+        expect(h.state.unused!.items).toHaveLength(1);
+        // The retry goes through: deleted, and the lists read again then.
+        const q = h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')[1].payload).toEqual({ id: 'b', revision: 4, listedAt: T0 - 5 });
+        h.ops('charts.delete')[1].resolve({ id: 'b', revision: 4, deletedAt: T0 });
+        await q;
+        expect(h.ops('charts.list').length).toBeGreaterThan(lists);
+        // The toolbar's Delete of a chart the clean-up list names: the same.
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openDeleteListed({ id: 'a', title: 'a', revision: 1 }, null, { opensLostSince: null, listedAt: T0 - 5 });
+        const before = h.ops('charts.list').length;
+        const r = h.dialogs.submitDelete();
+        h.ops('charts.delete')[2].reject(busy());
+        await r;
+        await settle();
+        expect(h.state.dialogError).toContain('Try again in a moment');
+        expect(h.ops('charts.list')).toHaveLength(before);
+    });
+
     test('the toolbar\'s Delete of a chart the clean-up list on screen lists is checked as one from its row', async () => {
         const h = harness();
         h.state.saved = h.savedOf('a');
@@ -697,6 +732,18 @@ describe('the usage dialog', () => {
         expect(h.state.dialog).toMatchObject({ usage: { problem: USAGE_BUSY_LATER } });
         jest.advanceTimersByTime(10 * 31_000);
         expect(h.ops('charts.usage')).toHaveLength(4);
+    });
+
+    test('counts busy, then a read again that fails: only its error, the busy line gone', async () => {
+        const h = harness();
+        h.dialogs.openUsage('b', 'Kiln');
+        h.ops('charts.usage')[0].resolve({ status: 'ok', owner: 'bob', problem: 'busy', busy: true });
+        await settle();
+        expect(h.state.dialog).toMatchObject({ usage: { problem: USAGE_BUSY_AGAIN } });
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0] + COUNTS_BUSY_JITTER_MS);
+        h.ops('charts.usage')[1].reject(new Error('The gateway did not answer.'));
+        await settle();
+        expect(h.state.dialog).toMatchObject({ usage: null, error: expect.stringContaining('did not answer') });
     });
 
     test('counts busy, then read: the weeks shown', async () => {

@@ -60,7 +60,10 @@ public final class ChartViews {
      * clock (whole minutes since 1970, UTC) count once.
      */
     public static final long SAME_OPEN_MS = 60_000;
-    /** Most minutes of opens remembered ({@link #SAME_OPEN_MS}); past it the earliest are forgotten. */
+    /**
+     * Most minutes of opens remembered ({@link #SAME_OPEN_MS}), and most daily opens noted for the day
+     * ({@code dailies}); past either the earliest are forgotten (a daily open then decided by the opens table).
+     */
     static final int MAX_REMEMBERED = 20_000;
     /** Most counts waiting over the gateway; past it an open is not counted. */
     public static final int MAX_WAITING = 1_000;
@@ -611,17 +614,6 @@ public final class ChartViews {
     /** The key of a viewer's daily open of a chart in the chart table {@code slots} ({@link ChartOpens#usageTable}). */
     private static String dailyKey(String slots, String viewer, String chartId) {
         return slots + "\u0000" + viewer + "\u0000" + chartId;
-    }
-
-    /**
-     * Whether a daily open of {@code chartId} by {@code user} at {@code at} is counted, or on its way, already that
-     * UTC day on this gateway (as {@link #opened} would find it now, reading nothing): its answer says so, and it
-     * is not handed to {@link #opened}. False when it is not noted (a restart, or past {@link #MAX_REMEMBERED}):
-     * the count then finds the viewer's row of that day and writes nothing.
-     */
-    public synchronized boolean dailyCounted(ChartService charts, ChartUser user, String chartId, long at) {
-        return charts != null && ChartUsage.dayOf(at) == dailyDay
-            && dailies.contains(dailyKey(charts.opens().usageTable(), viewerOf(user), chartId));
     }
 
     /**

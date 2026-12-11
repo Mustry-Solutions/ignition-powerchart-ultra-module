@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.IntSupplier;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -75,8 +76,13 @@ public final class TableClaims {
      * there is none (no owner table, no row).
      */
     public static Optional<Claim> claimOf(Connection c, String tablePrefix) throws SQLException {
+        return claimOf(c, tablePrefix, ChartStore.QUERY_TIMEOUT_S);
+    }
+
+    /** As {@link #claimOf(Connection, String)}, its statement given up after {@code seconds}. */
+    static Optional<Claim> claimOf(Connection c, String tablePrefix, int seconds) throws SQLException {
         try (PreparedStatement ps = ChartStore.prepare(c, "SELECT config_name, claim_id, config_key FROM "
-                + StoreSchema.ownerTable(tablePrefix) + " WHERE owner_slot = 1");
+                + StoreSchema.ownerTable(tablePrefix) + " WHERE owner_slot = 1", seconds);
              ResultSet rs = ps.executeQuery()) {
             return rs.next() && rs.getString(1) != null
                 ? Optional.of(new Claim(rs.getString(1), rs.getString(2), rs.getString(3))) : Optional.empty();
@@ -272,14 +278,20 @@ public final class TableClaims {
      * records. Its own claim is brought up to date on use (its name after a rename, its key, an
      * id for a claim from before ids); one from before keys only when it is this configuration's by
      * {@link Owners#names} (else it is used as it is, and changed by no one until that is clear).
-     * (The store claims on every use, {@link ChartStore}.)
+     * (The store claims on every use, {@link ChartStore}.) Each statement is given up after
+     * {@code timeoutS}, asked as it is made.
      */
     static void claim(Connection c, String tablePrefix, String configName, String configKey, Owners otherExists)
             throws Exception {
+        claim(c, tablePrefix, configName, configKey, otherExists, () -> ChartStore.QUERY_TIMEOUT_S);
+    }
+
+    static void claim(Connection c, String tablePrefix, String configName, String configKey, Owners otherExists,
+            IntSupplier timeoutS) throws Exception {
         String ownerTable = StoreSchema.ownerTable(tablePrefix);
         String table = StoreSchema.chartTable(tablePrefix);
         for (int attempt = 0; attempt < 2; attempt++) {
-            Claim current = claimOf(c, tablePrefix).orElse(null);
+            Claim current = claimOf(c, tablePrefix, timeoutS.getAsInt()).orElse(null);
             if (current != null && ownClaim(current, configName, configKey)) {
                 boolean stale = current.id() == null || !current.config().equals(configName)
                     || (configKey != null && current.key() == null);
@@ -288,7 +300,7 @@ public final class TableClaims {
                     // itself unchanged.)
                     try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + ownerTable
                             + " SET config_name = ?, config_key = ?, claim_id = ? WHERE owner_slot = 1 AND config_name = ? AND "
-                            + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"))) {
+                            + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"), timeoutS.getAsInt())) {
                         ps.setString(1, configName);
                         ps.setString(2, configKey != null ? configKey : current.key());
                         ps.setString(3, current.id() == null ? newClaimId() : current.id());
@@ -313,7 +325,8 @@ public final class TableClaims {
             try {
                 if (current == null) {
                     try (PreparedStatement ps = ChartStore.prepare(c, "INSERT INTO " + ownerTable
-                            + " (owner_slot, config_name, claimed_at, claim_id, config_key) VALUES (1, ?, ?, ?, ?)")) {
+                            + " (owner_slot, config_name, claimed_at, claim_id, config_key) VALUES (1, ?, ?, ?, ?)",
+                            timeoutS.getAsInt())) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
                         ps.setString(3, newClaimId());
@@ -323,7 +336,7 @@ public final class TableClaims {
                 } else {
                     try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + ownerTable
                             + " SET config_name = ?, claimed_at = ?, claim_id = ?, config_key = ? WHERE owner_slot = 1 "
-                            + "AND config_name = ? AND " + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"))) {
+                            + "AND config_name = ? AND " + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"), timeoutS.getAsInt())) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
                         ps.setString(3, newClaimId());

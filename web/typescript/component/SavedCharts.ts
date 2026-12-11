@@ -693,13 +693,12 @@ export class SavedCharts {
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
      * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
      * neither once a list asked after this check has said it already. One read of that chart,
-     * nothing else; `shown`: a daily open of it, which the gateway counts once a day at most, else not. What
-     * came of it: `answered` (the gateway answered), else `failed` (not reachable now).
+     * nothing else; `shown`: a daily open of it, which the gateway counts once a day at most, else not.
      */
-    async check(shown = false): Promise<'answered' | 'failed'> {
+    async check(shown = false): Promise<void> {
         shown = shown && this.counts();
         const saved = this.host.state().saved;
-        if (!saved) return 'answered';
+        if (!saved) return;
         this.checkedAt = Date.now();
         const gen = this.host.generation();
         const accessKey = this.accessKey();
@@ -707,19 +706,17 @@ export class SavedCharts {
         try {
             const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open',
                 shown ? { id: saved.id, shown: true, daily: true } : { id: saved.id });
-            if (!this.host.mounted() || gen !== this.host.generation()) return 'answered';
+            if (!this.host.mounted() || gen !== this.host.generation()) return;
             const lost = LOST_STATUSES.has(r.status);
-            if (!lost && (r.status !== 'ok' || !r.chart)) return 'answered';
-            if (!this.takesAccess(accessKey, accessSeq)) return 'answered';
+            if (!lost && (r.status !== 'ok' || !r.chart)) return;
+            if (!this.takesAccess(accessKey, accessSeq)) return;
             if (lost) this.host.lost(saved.id, r.status, true);
             else if (r.chart) {
                 const c = r.chart;
                 this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
             }
-            return 'answered';
         } catch {
             // (Not reachable now: the next request says so.)
-            return 'failed';
         }
     }
 
@@ -906,13 +903,14 @@ export class SavedCharts {
     /**
      * Deletes a chart from the list (not the one on screen) at the revision the list showed, then
      * reads the list again (and the clean-up list while it is shown, a refused delete too: one opened since
-     * the clean-up list was read, `listedAt`, leaves it).
+     * the clean-up list was read, `listedAt`, leaves it). Not after `busy`: nothing was written, and a read
+     * of the lists would take the turn the admin's retry needs.
      */
     async removeListed(target: SavedTarget, from: CleanUpOrigin | null = null): Promise<Outcome<Deletion | null>> {
         const generation = this.generation;
         const r = await this.remove(target, from);
         // (Answered after a switch of configuration: the list shown is another configuration's.)
-        if (generation === this.generation) void this.load();
+        if (generation === this.generation && (r.ok || codeOf(r.error) !== 'busy')) void this.load();
         return r;
     }
 

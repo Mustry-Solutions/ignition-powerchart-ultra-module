@@ -9,11 +9,14 @@ import java.sql.SQLException;
 import java.util.EnumSet;
 import java.util.List;
 
+import com.inductiveautomation.ignition.common.db.schema.Column;
 import com.inductiveautomation.ignition.common.db.schema.ColumnProperty;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.inductiveautomation.ignition.gateway.datasource.SRConnection;
 import com.inductiveautomation.ignition.gateway.db.DBTranslator;
+import com.inductiveautomation.ignition.gateway.db.schema.ColumnList;
 import com.inductiveautomation.ignition.gateway.db.schema.DBTableSchema;
+import com.inductiveautomation.ignition.gateway.db.schema.TableState;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
@@ -32,6 +35,10 @@ import com.mustrysolutions.powerchartultra.gateway.charts.StoreSchema;
  * connection's own schema (where an unqualified {@code CREATE TABLE} puts the table), so a table of
  * that name in another schema is not taken for ours; as any schema only where the connection names
  * none. Any other database's connection is given as it is.
+ *
+ * <p>Missing columns are added one {@code ALTER TABLE} each: {@code DBTableSchema}'s own update puts every
+ * missing column in one statement ({@code ADD COLUMN a ..., ADD COLUMN b ...}, 8.3.6), which SQLite refuses
+ * and the GENERIC translator's H2 too, so an upgrade adding two would fail there.
  */
 public final class SchemaSetup implements ChartStore.SchemaInstaller {
 
@@ -40,7 +47,15 @@ public final class SchemaSetup implements ChartStore.SchemaInstaller {
     @Override
     public void ensure(Connection c, String table, List<StoreSchema.Column> columns, boolean upperCase)
             throws Exception {
-        DBTranslator translator = ((SRConnection) c).getParentDatasource().getTranslator();
+        install(c, ((SRConnection) c).getParentDatasource().getTranslator(), table, columns, upperCase);
+    }
+
+    /**
+     * The table created through {@code translator}, or its missing columns added one statement each, through
+     * {@link DBTableSchema} as on a gateway (the tests give it the platform's own translators).
+     */
+    public static void install(Connection c, DBTranslator translator, String table, List<StoreSchema.Column> columns,
+            boolean upperCase) throws Exception {
         DBTableSchema schema = new DBTableSchema(StoreSchema.cased(table, upperCase), translator);
         for (StoreSchema.Column col : columns) {
             String name = StoreSchema.cased(col.name(), upperCase);
@@ -50,11 +65,18 @@ public final class SchemaSetup implements ChartStore.SchemaInstaller {
                 schema.addRequiredColumn(name, col.type());
             }
         }
-        SRConnection own = forTables((SRConnection) c);
-        boolean existed = schema.refreshTableState(own).getTableExists();
-        schema.verifyAndUpdate(own);
-        if (!existed) {
+        Connection own = c instanceof SRConnection sr ? forTables(sr) : c;
+        TableState state = schema.refreshTableState(own);
+        if (!state.getTableExists()) {
+            schema.createTable(own);
             log.infof("Created table %s.", table);
+            return;
+        }
+        for (Column missing : List.copyOf(state.getMissingColumns())) {
+            ColumnList one = new ColumnList();
+            one.add(missing);
+            schema.addColumnsToTable(own, one);
+            log.infof("Added the column %s to the table %s.", missing.getName(), table);
         }
     }
 

@@ -138,6 +138,26 @@ public final class StoreSchema {
     }
 
     /**
+     * Name of the unique index on the key column of one of the module's tables of a (validated) prefix,
+     * made where the database gave the table no primary key ({@link TableIndexes#ensureKey}).
+     */
+    public static String keyIndex(String prefix, String table) {
+        String t = table.substring(TablePrefix.require(prefix).length()).toLowerCase(Locale.ROOT);
+        return named(prefix, switch (t) {
+            case "chart" -> "chart_key";
+            case "owner" -> "owner_key";
+            case "favourite" -> "fav_key";
+            case "chart_view" -> "view_key";
+            default -> throw new IllegalArgumentException("No key index for " + table);
+        });
+    }
+
+    /** The key column of a table's columns (its primary key). */
+    public static String keyColumn(List<Column> columns) {
+        return columns.stream().filter(Column::primaryKey).map(Column::name).findFirst().orElseThrow();
+    }
+
+    /**
      * The longest a table or index name may be: an Oracle before 12.2 refuses longer ones in bytes, and
      * every name here, with the longest prefix ({@link TablePrefix#MAX_LENGTH}), fits.
      */
@@ -146,7 +166,9 @@ public final class StoreSchema {
     /** Every table and index name of a (validated) prefix. */
     public static java.util.List<String> names(String prefix) {
         return java.util.List.of(ownerTable(prefix), chartTable(prefix), favouriteTable(prefix), viewTable(prefix),
-            viewIndex(prefix), dayIndex(prefix), deletedIndex(prefix));
+            viewIndex(prefix), dayIndex(prefix), deletedIndex(prefix), keyIndex(prefix, chartTable(prefix)),
+            keyIndex(prefix, ownerTable(prefix)), keyIndex(prefix, favouriteTable(prefix)),
+            keyIndex(prefix, viewTable(prefix)));
     }
 
     private static String named(String prefix, String table) {

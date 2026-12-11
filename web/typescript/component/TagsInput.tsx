@@ -41,6 +41,14 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
         this.props.onChange(r.tags, r.refused ? this.props.draft : '');
     }
 
+    /**
+     * The focus back on the tags input: a suggestion picked or a tag removed from the keyboard takes away the
+     * button that had it, and a focus left on nothing would keep Escape from the dialog.
+     */
+    private refocus() {
+        this.input?.focus();
+    }
+
     render() {
         const p = this.props;
         const offered = suggestions(p.tags, p.draft, p.rules, p.used);
@@ -50,7 +58,7 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                     {p.tags.map((t) => (
                         <span key={t} className="pcu-tagchip pcu-tagchip--on" data-testid="pcu-tag-chosen">{t}
                             <button type="button" className="pcu-tagchip__x" aria-label={`Remove the tag ${t}`}
-                                onClick={(e) => { e.stopPropagation(); p.onChange(removeTag(p.tags, t), p.draft); }}>×</button></span>
+                                onClick={(e) => { e.stopPropagation(); p.onChange(removeTag(p.tags, t), p.draft); this.refocus(); }}>×</button></span>
                     ))}
                     <input ref={(el) => { this.input = el; }} className="pcu-tagsin__input" value={p.draft} data-testid="pcu-dialog-tags"
                         aria-label="Add a tag" placeholder={p.tags.length ? '' : p.rules.usersCreate ? 'Optional, such as Line 1' : 'Pick a tag'}
@@ -87,7 +95,7 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         {offered.map((t) => (
                             // (A mouse press keeps the input's focus: the suggestion is added, the input stays.)
                             <button key={t} type="button" className="pcu-chip" data-testid="pcu-tag-suggestion"
-                                onMouseDown={(e) => e.preventDefault()} onClick={() => this.pick(t)}>+ {t}</button>
+                                onMouseDown={(e) => e.preventDefault()} onClick={() => { this.pick(t); this.refocus(); }}>+ {t}</button>
                         ))}
                     </div>
                 )}

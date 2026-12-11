@@ -521,8 +521,8 @@ public final class ChartService {
             boolean opened;
             try {
                 // (The grant as the delete needs it, each step: an admin role lost meanwhile is refused as it is.)
-                opened = inUsageTurn(from.views(), () -> mayEdit(sameUser(guard.now(), user), current), DELETE_BUSY,
-                        from.deadline(), (step, timeout) -> () -> {
+                opened = inUsageTurn(from.views(), () -> mayEdit(sameUser(guard.now(), user), current),
+                        Code.BUSY, DELETE_BUSY, from.deadline(), (step, timeout) -> () -> {
                     step.run();
                     ChartOpens.Read start;
                     try {
@@ -563,8 +563,10 @@ public final class ChartService {
         ChartStore.Check check = () -> mayEdit(sameUser(guard.now(), user), current);
         try {
             long now = clock.getAsLong();
+            // (A clean-up delete's within what is left of its request, as its reads of the opens.)
             if (!store.markDeleted(current.id(), current.revision(), now, user, check,
-                    () -> made.accept(new Deletion(current.id(), current.revision(), now)))) {
+                    () -> made.accept(new Deletion(current.id(), current.revision(), now)),
+                    secondsLeft(from == null ? Long.MAX_VALUE : from.deadline()))) {
                 throw new ChartException(Code.CONFLICT,
                     "This chart was changed or deleted since it was read: nothing was deleted. Open it again to see "
                     + "its current version.");
@@ -887,7 +889,7 @@ public final class ChartService {
         ChartOpens.Lost markers;
         String table;
         try {
-            CleanUpRead r = inUsageTurn(views, scan::check, ChartList.CLEAN_UP_BUSY, scan.deadline(),
+            CleanUpRead r = inUsageTurn(views, scan::check, Code.TIMEOUT, ChartList.CLEAN_UP_BUSY, scan.deadline(),
                     (step, timeout) -> () -> {
                 step.run();
                 // (Read from the database the list is read from now: never a start kept from another. The
@@ -934,12 +936,13 @@ public final class ChartService {
         Set<String> starred = new HashSet<>();
         Map<String, Integer> counts = Map.of();
         String problem = null;
+        IntSupplier left = secondsLeft(scan.deadline());
         try {
             scan.check();
             if (user.authenticated()) {
-                store.stars(user.source(), user.userName()).forEach(st -> starred.add(st.chartId()));
+                store.stars(user.source(), user.userName(), left).forEach(st -> starred.add(st.chartId()));
             }
-            counts = store.starCounts(ids, scan::check);
+            counts = store.starCounts(ids, scan::check, left);
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;
@@ -954,7 +957,7 @@ public final class ChartService {
         Map<String, ChartRecord> now = new HashMap<>();
         try {
             scan.check();
-            store.charts(ids, scan::check).forEach(r -> now.put(r.id(), r));
+            store.charts(ids, scan::check, left).forEach(r -> now.put(r.id(), r));
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
@@ -981,11 +984,12 @@ public final class ChartService {
      * {@code before} again as it starts, before its connection is taken and before each statement; past the
      * budget, or once this thread stopped waiting, it does nothing more. Without the usage threads (tests) it
      * runs here. Past the budget, with the turn still held by another read or with their queue full, a
-     * timeout saying {@code busy}. The task is handed each statement's query timeout too: the whole seconds left
-     * of the budget or of the request's {@code deadline}, whichever ends first (at least one), so a clean-up
-     * that starts late holds the usage turn no longer than its request waits.
+     * refusal with {@code busyCode} saying {@code busy} (the clean-up delete's {@link Code#BUSY}: nothing was
+     * written). The task is handed each statement's query timeout too: the whole seconds left of the budget
+     * or of the request's {@code deadline}, whichever ends first (at least one), so a clean-up that starts
+     * late holds the usage turn no longer than its request waits.
      */
-    private <T> T inUsageTurn(ChartViews views, ChartStore.Check before, String busy, long deadline,
+    private <T> T inUsageTurn(ChartViews views, ChartStore.Check before, Code busyCode, String busy, long deadline,
             BiFunction<ChartStore.Check, IntSupplier, Callable<T>> task) throws Exception {
         UsageThreads threads = views == null || views.usage() == null ? UsageThreads.HERE : views.usage();
         if (threads != UsageThreads.HERE) {
@@ -993,16 +997,29 @@ public final class ChartService {
         }
         try {
             return threads.inTurn(store.opens().countingLane(), clock, ChartList.CLEAN_UP_BUDGET_MS,
-                UsageThreads.CLEAN_UP_WAITS, before, () -> new ChartException(Code.TIMEOUT, busy),
-                (budget, step, left) -> task.apply(step, () -> {
-                    long ms = deadline - clock.getAsLong();
-                    int request = deadline == Long.MAX_VALUE ? Integer.MAX_VALUE
-                        : (int) Math.max(1, Math.min(Integer.MAX_VALUE, Math.ceil(ms / 1000.0)));
-                    return Math.min(left.getAsInt(), request);
-                }).call());
+                UsageThreads.CLEAN_UP_WAITS, before, () -> new ChartException(busyCode, busy),
+                (budget, step, left) -> {
+                    IntSupplier request = secondsLeft(deadline);
+                    return task.apply(step, () -> Math.min(left.getAsInt(), request.getAsInt())).call();
+                });
         } catch (RejectedExecutionException e) {
-            throw new ChartException(Code.TIMEOUT, busy);
+            throw new ChartException(busyCode, busy);
         }
+    }
+
+    /**
+     * The whole seconds left until {@code deadline} (at least one; {@link Long#MAX_VALUE}: none, the statement's
+     * own {@link ChartStore#QUERY_TIMEOUT_S}), asked as each statement is made: a clean-up's statement after its
+     * usage turn outlives its request no more than one in it.
+     */
+    private IntSupplier secondsLeft(long deadline) {
+        return () -> {
+            if (deadline == Long.MAX_VALUE) {
+                return ChartStore.QUERY_TIMEOUT_S;
+            }
+            long ms = deadline - clock.getAsLong();
+            return (int) Math.max(1, Math.min(ChartStore.QUERY_TIMEOUT_S, Math.ceil(ms / 1000.0)));
+        };
     }
 
     /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */

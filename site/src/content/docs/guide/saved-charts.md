@@ -61,10 +61,10 @@ without a number, and still opens the chart's opens per week. Click it (or ⋯ >
 for its opens per week over the last 26 weeks (tap a week, or focus the weeks and use the arrow
 keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
-keyed code, so the count of people is known but not who they are. A saved chart that stays on screen
-into another day, such as a display left open, counts as opened once on each such day (UTC, by the
-gateway's clock): it asks about once an hour while it is on screen, and the gateway counts it once a day
-per person; all anonymous displays together count such an open once a day. A
+keyed code, so the count of people is known but not who they are. A saved chart left on screen, such as
+a display left open, sends a daily open about once an hour, and the gateway counts at most one per
+person, chart and UTC day (by its own clock) when such a request reaches it; all anonymous displays
+together count such an open once a day. A
 chart opened in the Designer is never counted. Opening a
 chart again in the same minute of the clock (UTC) counts once, and the first open of a new day always
 counts; all anonymous sessions together count as one person, though each session's

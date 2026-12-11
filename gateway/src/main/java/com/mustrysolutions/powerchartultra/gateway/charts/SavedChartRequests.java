@@ -533,14 +533,9 @@ public final class SavedChartRequests {
             out.add("chart", st.of(o.chart()).on(full(o.chart(), ChartService.access(n.permissions(), n.user(), o.chart()))));
         }
         boolean shown = ok && show;
+        // (A daily open is answered as any open: the gateway alone decides whether it counts, ChartViews.opened.)
         boolean daily = shown && bool(req, "daily", false);
-        // (A daily open counted already today by this gateway's clock: said, and not counted again.)
-        boolean already = daily && views != null && views.dailyCounted(n.charts(), n.user(), id, clock.getAsLong());
-        if (already) {
-            out.addProperty("alreadyCounted", true);
-        }
-        boolean counts = shown && !already;
-        return new Read(g, n, out, counts ? o.chart().id() : null, counts && daily, counts ? o.table() : null);
+        return new Read(g, n, out, shown ? o.chart().id() : null, daily, shown ? o.table() : null);
     }
 
     /**

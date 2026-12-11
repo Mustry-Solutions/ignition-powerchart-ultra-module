@@ -1390,36 +1390,33 @@ class ChartUsageTest {
 
     @ParameterizedTest
     @MethodSource("databases")
-    void aDailyOpenCountsOnceAViewerChartAndDayFromAnySessionAndIsAnsweredAsAlreadyCounted(TestDb db)
-            throws Exception {
+    void aDailyOpenCountsOnceAViewerChartAndDayFromAnySession(TestDb db) throws Exception {
         ChartService s = service(db);
         ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         ChartViews views = new ChartViews(Runnable::run, KEY);
         String daily = "{\"id\":\"" + c.id() + "\",\"shown\":true,\"daily\":true}";
         SavedChartRequests.Read first = as(s, BOB, views).read("charts.open", ChartTagsTest.json(daily));
+        // (Answered as any open: the gateway alone decides whether it counts.)
         assertFalse(first.send(true).has("alreadyCounted"));
         assertTrue(first.daily());
         views.opened(first.charts(), "s1", first.user(), first.shown(), NOW, first.daily(), first.table());
         assertEquals(1, opensOf(db, c.id()));
-        // The same viewer an hour later, and from another session (a second display): said, and counted nothing.
+        // The same viewer an hour later, and from another session (a second display): counted nothing.
         for (String session : List.of("s1", "s2")) {
             clock.set(NOW + 3_600_000);
             SavedChartRequests.Read again = as(s, BOB, views).read("charts.open", ChartTagsTest.json(daily));
-            assertTrue(again.send(true).get("alreadyCounted").getAsBoolean(), session);
-            assertNull(again.shown(), "not handed on to be counted");
-            // (Handed on all the same, as a racing request would be: still counted once.)
-            shown(views, s, session, BOB, c.id(), NOW + 3_600_000, true);
+            assertFalse(again.send(true).has("alreadyCounted"), session);
+            views.opened(again.charts(), session, again.user(), again.shown(), NOW + 3_600_000, again.daily(),
+                again.table());
         }
         assertEquals(1, opensOf(db, c.id()));
-        // An open the user makes is no daily one: counted, and never said to be counted already.
+        // An open the user makes is no daily one.
         SavedChartRequests.Read opened = as(s, BOB, views).read("charts.open",
             ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true}"));
-        assertFalse(opened.send(true).has("alreadyCounted"));
         assertFalse(opened.daily());
         // The next UTC day by the gateway's clock: counted once more.
         clock.set(NOW + DAY);
         SavedChartRequests.Read next = as(s, BOB, views).read("charts.open", ChartTagsTest.json(daily));
-        assertFalse(next.send(true).has("alreadyCounted"));
         views.opened(next.charts(), "s2", next.user(), next.shown(), NOW + DAY, next.daily(), next.table());
         assertEquals(2, opensOf(db, c.id()));
         // A check of the chart on screen is no open, daily or not.
@@ -2009,6 +2006,60 @@ class ChartUsageTest {
             assertEquals(ReadStatus.REMOVED, s.open(BOB, c.id()).status());
             assertFalse(readOn.isEmpty(), "the reads asked the grant");
             assertFalse(readOn.contains(request), "read on the usage threads");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aCleanUpDeleteWhoseReadsOfTheOpensDidNotGetTheirTurnIsRefusedAsBusyWritingNothingAndGoesThroughAfter()
+            throws Exception {
+        TestDb db = TestDb.h2("delBusy" + System.nanoTime());
+        clock.set(NOW - 200 * DAY);
+        ChartStore store = Charts.store("pcu_", db, db);
+        store.clock(clock::get);
+        ChartService s = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+        ChartRecord c = Charts.create(s, BOB, "Nobody opens it", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            UsageThreads usage = new UsageThreads(pool);
+            ChartViews views = new ChartViews(java.util.concurrent.Executors.newSingleThreadExecutor(), usage, KEY);
+            long listedAt = as(s, ADMIN, views).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))
+                .get("listedAt").getAsLong();
+            // (Another read of the database holds its turn throughout the delete's waits.)
+            java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.Future<Object> other = usage.submit(store.opens().countingLane(), () -> {
+                held.await();
+                return null;
+            });
+            ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+                () -> s.delete(Charts.as(s, ADMIN), c.id(), c.revision(), new ChartService.CleanUp(listedAt, views),
+                    () -> { }));
+            // (Its own code: nothing was written, so it is no write that may have been made, and a retry goes.)
+            assertEquals(ChartException.Code.BUSY, e.code());
+            assertEquals("busy", e.key());
+            assertEquals(ChartService.DELETE_BUSY, e.getMessage());
+            assertEquals(ReadStatus.OK, s.open(BOB, c.id()).status(), "nothing deleted");
+            held.countDown();
+            other.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            ChartException again = null;
+            for (int i = 0; i < 50; i++) {
+                try {
+                    s.delete(Charts.as(s, ADMIN), c.id(), c.revision(), new ChartService.CleanUp(listedAt, views),
+                        () -> { });
+                    again = null;
+                    break;
+                } catch (ChartException busy) {
+                    // (The turn is given back as the other read's task ends, a moment after its result.)
+                    again = busy;
+                    Thread.sleep(20);
+                }
+            }
+            assertEquals(null, again);
+            assertEquals(ReadStatus.REMOVED, s.open(BOB, c.id()).status());
         } finally {
             pool.shutdownNow();
         }

@@ -45,11 +45,21 @@ use or its Test Connection, so grant the database account its rights before the 
   counted after the upgrade, or the first chart list that reads the counts and writes that start,
   whichever comes first (not when the table is made), and the clean-up list of charts nobody opens is
   offered 30 days after that.
+- **Key indexes on SQLite.** Ignition's SQLite translator makes tables without a primary key, so each
+  of the module's tables gets a unique index on its key there (`<prefix>chart_key`, `<prefix>owner_key`,
+  `<prefix>fav_key`, `<prefix>view_key`), also a table that exists already, so a key is stored once and
+  read by its index. A table that holds a key twice already keeps working without it, and the log says
+  so once. Other databases' translators make primary keys, and no such index is added.
 - **A file** `data/config/local/com.mustrysolutions.powerchartultra/viewer-key` on the gateway,
   readable by the gateway's own user only (permissions 600, or an access list of that user alone): the
   key that turns a person into a keyed code in the opens table, never in the chart database. Back it up
   with the gateway's data folder; without it the people are counted afresh, the opens stay. On a
   redundant pair each gateway has its own.
+
+Each column is added in a statement of its own, which SQLite needs. On a connection whose translator
+makes text columns `VARCHAR(255)` (Ignition's GENERIC translator), a save whose tags, state or roles
+would not fit is refused with why; use a database whose own translator makes text columns without a
+limit, or widen the columns.
 
 Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
 Charts deleted under the version before in the last 30 days show under **Recently deleted** and can

@@ -64,9 +64,10 @@ re-queries and resamples the whole window, so values do not jitter.
   keep users to those. The Charts tab groups by person or tag and filters on tags.
 - Open counts: each open of a saved chart is counted per day, a person kept as
   a keyed code (never who), so the list shows opens and people over 30 days and
-  a chart's opens per week. A saved chart that stays on screen counts as opened
-  once each UTC day it is there, so a display left open is never unused (the first open of a day
-  always counts). The opens lost follow the chart table by a random id it holds in its counting
+  a chart's opens per week. A saved chart left on screen sends a daily open about
+  once an hour, and the gateway counts at most one per viewer, chart and UTC day
+  (by its own clock) when such a request reaches it, so a display left open is not
+  unused (the first open of a day always counts). The opens lost follow the chart table by a random id it holds in its counting
   start's marker row (written once, never changed), never its owning configuration, the connection's name or its
   URL (Jasper, 2026-12-10: decision AG). The viewer key and the opens lost are one gateway's
   own: a redundant pair's backup counts a person again as another viewer after
@@ -284,245 +285,90 @@ Perspective session.
     - The resource type with its route delegate, status delegate and validating actions (a rename
       asks `TableOwnership`); text lists.
     - `SchemaSetup`: the tables created or their missing columns added through `DBTableSchema`,
-      the names in the case the database keeps unquoted ones.
+      one `ALTER TABLE` per column (`install`: its own update puts them all in one, which SQLite
+      refuses), the names in the case the database keeps unquoted ones.
     - `LimitAdapter`: a configuration's limit read from a number or text (empty: no limit), always
       written as a number or null. `TextListAdapter`: a list read from an array or from text with
       one entry per line, always written as an array.
   - `charts/`:
-    - `ChartStore`: the saved-chart store, with favourites (a favourite table that could not be
-      made tried again after a minute, its lock taken before a connection as everywhere in it, the
-      interval asked again under the lock); the chart list's candidates only (not
+    - `ChartStore`: the saved-chart store, with favourites; the chart list's candidates only (not
       private, the user's own (an empty owner source or NULL for a user of no identity provider
       name, as the stars); an admin all), in pages newest first (`candidates`, `After`), checked
       exactly in `ChartService`; the rows of given charts (`charts`); the star counts of given
-      charts only (`starCounts`); the side tables, favourites and open counts alike, made when the
-      store's tables are first checked (its first use, or Test Connection), one that could not be
-      made tried again on a use a minute later (`SideTable`, `SIDE_TABLE_RETRY_MILLIS`; `open(false)`
-      for a read that must not wait on that retry: the opens table is tried again only by a count),
-      and one a count found may be gone checked again the same way, made again when missing
-      (`checkAgain`, the retry's time noted before its connection is asked for);
-      the opens table's reads and writes in `ChartOpens` (`opens`), named by the chart table's
-      `storage` (connection and prefix, `Configurations.chartTable`) and the table (`usageTable`),
-      never the owner; the database its check reached it on noted for the counting and for where the
-      table is (`ChartOpens.reachedOn`, `tableIdentity`); a restore clears who deleted it; the chart table's index by deletion (`StoreSchema.deletedIndex`)
-      made by the store's own check of its tables, with a new table and for one from before it in the
-      first use after the upgrade (or Test Connection), never on SQLite (said once), a failure logged
-      once by the index's name and tried again at the next check (`deletedIndex`); a page of the deleted charts of the last days after a row
-      (`deleted`, `DeletedAfter`, `DeletedRow` with who deleted it, a user's own as the candidates
-      match an owner, or all) and a restore of one still deleted as read and within its days, the
-      cut-off read right after the write's check and held by the statement, a revision on, saved then
-      by who restored it (`restore`; a delete keeps the whole row and its revision and records who
-      deleted it, `markDeleted`, `deleted_by_key`, `deleterKey`: identity provider and username as one
-      key); each write's `made` run the moment its statement succeeded,
-      before its statement and connection close, a failure closing them then logged, never thrown
-      (`Writing`).
-    - `ChartOpens` (package-private: reached through `ChartService` and `ChartViews` only): the opens
-      table of a chart store, SQL only, handed its `SideTable`: an open counted for a
-      chart, UTC day and viewer at the time its answer went (`countOpen`, an update, else an insert,
-      none when the markers read first on its own connection name another table than the one the chart
-      was read beside (the id that read returned, `markersOn`, never the one kept for the table), `queuedFor`,
-      `Moved`, the open then lost for that one; a marker found gone, the table emptied in place,
-      written anew with a new id and counting from then, so the opens queued for the table as it was are lost, never counted into it,
-      each decided by its statement's own result, a failure closing a statement or the connection after
-      it only logged, `update`; the marker written first when there is none, never later than the
-      open, and moved back to an open counted after a read wrote it later, `notAfter`; the opens lost handed in written to their markers
-      when these do not cover them yet, each marker made when a read finds none and then updated, never
-      told by an update's count, as MySQL's affected rows would, `mark`; whether they are in the
-      markers then, its answer), the table's id as its marker holds it on a connection, read only and best
-      effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`; no
-      statement while the table could not be made, `SideTable.found`), within
-      `TABLE_ON_TIMEOUT_S` (1 s, so a locked opens table holds an open up that long at most; not read then,
-      or the read failed otherwise while the table was found, `SideTable.found`, a second failure as the first,
-      `NOT_READ`: the open not counted, lost; a failed read has the table checked again, `SideTable.checkAgain`,
-      on the counting threads by the next open whose read fails once its minute passed (no timer), `recheck`,
-      `recheckDue`, `ChartViews.recheckSoon` through `enqueue`, so one
-      dropped meanwhile is made again), rows past `ChartUsage.KEEP_DAYS` removed
-      a day at a time (`pruneOldestDay`, its oldest day before the cut-off found and removed, a 10 s
-      statement timeout each, by the index on day); the marker row of when the table started counting (`COUNTING_SINCE`,
-      `countingSince`: chart_id NULL, never pruned or counted, written by the first open counted or
-      the first guarded read, never with the tables, the caller's step before each statement, the
-      markers read in one by every request that tells or decides on them and never kept: a list's and a
-      chart's usage read them first on the very connection of their counts (`startOn`, `openCounts` with its
-      `started`, `Counted`; `weeklyOpens`, `Weekly`), the clean-up's on its own (`freshMarkers`), so a table
-      wiped or made again, or the connection set to another database, counts its days again at once; a
-      statement of them that failed `StartUnknown`; each hands its request the counting start, the opens
-      lost it read and the table's id, `Read`, which the clean-up list and delete decide on and ask
-      `ChartViews` by); the database a table was reached on (`database`, `reachedOn`), its counting turn and
-      its lists' turn for counts (`countingLane`), where it is (`tableIdentity`: that database and
-      the table, whatever the connection is called; null until reached); the index by chart and day and the
-      one by day (`StoreSchema.viewIndex`, `dayIndex`) made with the table while it is new and
-      empty (`made`, from `SideTable`, which first forgets what was read of a table made again,
-      `forget`), for a table that exists without them on the counting threads in a turn of their own
-      after an open was counted (`ChartViews.Upkeep`, `indexDue`), outside the store's table checks,
-      never on SQLite (said once),
-      through `TableIndexes` (a failure, an `AbstractMethodError` too, logged once naming the index that
-      failed, `IndexFailed`, and tried again an hour later, `ensureIndex`); the opens of given
-      charts since a day and when each was last opened, read from its newest day's rows only
-      (`newestDay`, by the index by chart and day, one subquery per chart found by its key in the
-      chart table, each subquery naming only the query right around it, as Oracle before 12c asks) (`openCounts`: two statements per batch, the
-      day in the WHERE written as a number so a batch binds only its ids; a budget check before the
-      connection and after the last statement, the caller's step before each, each statement given
-      what is left of the budget); a chart's opens per week, their total and its last open from one
-      statement grouped in the database, at most `WEEKLY_ROWS` rows, the weeks and their total up to the
-      last week shown only (`ChartUsage.lastWeek`), so the total is the bars' sum (`weeklyOpens`); the charts nobody
-      opened or saved since a time that were made before it, least recently opened first, in one
-      statement (`unused`), each of these two with the caller's step once the connection is taken,
-      right before its statement; the opens lost as its two marker rows hold them (`Lost`,
-      `LOST_FIRST`, `LOST_LAST`, `keepLost`: read and judged on the count's own connection, both written in
-      one transaction or neither; one read without
-      the other errs safe, a lone first opens lost from it to now, a lone latest up to it from 1, `markersOn`; what they held before the 91 days kept never widens them, a
-      first before them moved up to their start, both started again when the latest is before them too,
-      `Lost.within`); the table's own id (the `viewer` of the `COUNTING_SINCE` marker: a random id written
-      in the same statement as the marker, never changed, a marker from before ids given one once,
-      `giveId`; `tableIdentity`, `TABLE_ID_KEY` before it); why its last prune failed, for the configuration's status (`pruneFailed`, `pruneProblem`,
-      `ChartService.upkeepProblem`); whether someone but a viewer opened a chart since a time,
-      its days from that time's only (`openedSince`); the counts of a weekly read with the rest of the
-      budget as its statement's timeout, as a list's.
-    - `OpenLedger` (package-private, `ChartViews`' own): what the gateway keeps in memory of the opens
-      beyond the rows, by the one id a table held as its chart was read (`ChartOpens.tableOn`), never by a
-      connection's name, so nothing of one table is told of another: the opens lost per table, the first and the
-      newest (`lost`, `toKeep`, `lostSince` with what the markers hold, each part from the time asked on
-      only, `Lost.within`), forgotten `KEEP_MS` (91 days) after the newest as another is lost (`forgetOld`),
-      at most `MAX_TABLES` (1,000) tables, the one lost from longest ago forgotten first; a restart forgets
-      those not yet in the markers; the counts still waiting per table, chart and viewer, a
-      table with none no longer kept (`queued`, `dequeued`), so a clean-up list answers for the
-      open of the earliest of them (`listedAt`), leaves the charts with one out (`waitingCharts`), and a
-      delete from it sees one of someone else waiting (`waiting`).
-    - `DatabaseLane` (package-private, `ChartOpens`'): which database a connection is on, for fairness
-      only (the counting and usage lanes, and which database a counting start was read from; a URL in
-      another form only gives a database another lane, never loses or mixes an open), as a key that names
-      nothing: the SHA-256 hash of its connection's URL brought to one form (`normalUrl`:
-      the scheme, the hosts in lower case each with its port, the driver's default written out where it
-      is known, and the database name, for SQL Server from its options (its server too where the URL names
-      none) and Oracle after its `@`; of a key=value descriptor, Oracle's or MySQL's `address=(...)`, only
-      each address's host and port in one order and the service name, SID or instance name,
-      `descriptor`; never a user, password, query, timeout, retry count or other option), catalog and
-      schema (`database`, `d:` and hex). No URL is kept in memory past the read or in the log.
-    - `TableIndexes` (package-private): the module's indexes, whether a table has one of a name
-      (`has`: exactly that table in the connection's own catalog and schema, its name as the database
-      compares names, `TableClaims.sameName`: ignoring case on SQLite, SQL Server (whose driver says it tells
-      names apart by case, whatever the collation that chose the names it lists) and where the driver says it keeps
-      case and does not tell names apart by it; ignoring case always on SQL Server, MySQL and MariaDB, which
-      resolve the table an index list names themselves, `resolvesNames`; on Oracle from
-      `ALL_INDEXES` of the connection's schema, `oracleIndex`) and one made with plain SQL where it has
-      none (`ensure`: a 10 s statement timeout, on PostgreSQL a 2 s lock timeout), for `ChartStore` and
-      `ChartOpens`.
+      charts only (`starCounts`); the side tables (favourites, opens) made at the store's first check of
+      its tables and one that could not be made tried again a minute later (`SideTable`, `checkAgain`);
+      a unique key index where the translator made no primary key (`keyIndex`, the SQLITE translator);
+      the widths of its text columns read at that check, a write that would not fit refused with why
+      (`textWidths`, `fits`: the GENERIC translator makes text `VARCHAR(255)`); the index by deletion
+      (`deletedIndex`, never added to an existing SQLite table); the recently deleted pages and restore
+      (`deleted`, `restore`; a delete keeps the whole row and who deleted it, `markDeleted`,
+      `deleterKey`); a request's remaining time as its statements' timeout where it has one (`IntSupplier
+      timeoutS` overloads, the claim's statements too); each write's `made` run the moment its statement
+      succeeded, a failure closing it then logged, never thrown (`Writing`).
+    - `ChartOpens` (package-private, through `ChartService` and `ChartViews`): the opens table, SQL only:
+      a count per chart, UTC day and viewer (`countOpen`; a daily one writes nothing when the viewer's row
+      of that day is there, `hasRow`); the counting start marker (`COUNTING_SINCE`, never later than an
+      open counted, read fresh by every request that tells or decides on it, `startOn`, `freshMarkers`,
+      `Read`, `StartUnknown`) holding the table's random id (`giveId`, `tableIdentity`), by which opens are
+      counted and lost (`tableOn`, read in `TABLE_ON_TIMEOUT_S` on the chart's own connection, `Moved`);
+      the opens lost in two marker rows (`Lost`, `keepLost`); the list's counts (`openCounts`), a chart's
+      weeks (`weeklyOpens`), the clean-up's reads (`unused`, `openedSince`); its indexes (`made`,
+      `ensureIndex`) and daily prune (`pruneOldestDay`); its database lane (`countingLane`).
+    - `OpenLedger` (package-private, `ChartViews`' own): in memory, by table id: the opens lost (91 days,
+      `MAX_TABLES`) and the counts still waiting (`listedAt`, `waitingCharts`, `waiting`), which the
+      clean-up list and delete read. A restart forgets those not yet in the markers.
+    - `DatabaseLane` (package-private): which database a connection is on, for fairness only, as a
+      SHA-256 of its URL in one form (`normalUrl`, `descriptor`: hosts, ports and database, never a user,
+      password or option). No URL is kept past the read or logged.
+    - `TableIndexes` (package-private): whether a table has an index (`has`, `oracleIndex`) or a primary
+      key (`hasPrimaryKey`), names compared as the database compares them (`TableClaims.sameName`,
+      `resolvesNames`), and one made with plain SQL (`ensure`, `ensureKey` unique; 10 s, on PostgreSQL a
+      2 s lock timeout).
     - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
-      by its owner by `Names`; `Owned`; `exists`, a table by its exact name in the
-      connection's own catalog and schema, compared as the database compares names (`sameName`); `standing`, what the owner row as stored says of a
-      configuration: its key, its exact name, its name in other letters, or not its own);
-      `TableOwnership` decides.
-    - `ChartService`: the service, the one boundary to the chart table (see the protocol); Clear removed's
-      unstar takes a star off only when its chart cannot come back by the gateway's clock (`keepsStar`,
-      `removedOnly`), restore and stars by one rule of the restore days, the cut-off millisecond included
-      (`restorable`); the clean-up reads on the usage threads in their database's turn (`inUsageTurn`,
-      `ChartList.CLEAN_UP_BUSY`, `DELETE_BUSY`), each statement's query timeout the seconds left of the budget or
-      of the request's deadline, whichever ends first (`Scan.deadline`, `CleanUp.deadline`).
+      by its owner by `Names`; `Owned`; `exists`, a table by its exact name in the connection's own
+      catalog and schema, `sameName`: ignoring case on SQLite and SQL Server, whatever SQL Server's
+      driver says; `standing`, what the owner row as stored says of a configuration: its key, its exact
+      name, its name in other letters, or not its own); `TableOwnership` decides.
+    - `ChartService`: the service, the one boundary to the chart table (see the protocol); one rule of
+      the restore days for restore and stars (`restorable`); the clean-up's reads on the usage threads in
+      their database's turn (`inUsageTurn`; a busy delete `Code.BUSY`, `DELETE_BUSY`), every clean-up
+      statement given what is left of its request (`secondsLeft`).
     - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
-      read of the charts saved meanwhile (`Meanwhile`), when the table started counting and the open
-      counts of the charts kept after their star counts within `USAGE_BUDGET_MS` (5 s: read on the
-      hook's `UsageThreads` and waited for that long at most, so a connection slow to come or the
-      ownership read count too; past it, or on a failure, only `usageProblem`, `OVER_BUDGET`, or
-      `COUNTS_BUSY` when the queue is full or its database's turn is taken, never waited for (then no counting
-      start either), with the counting start read first on the counts' own connection, an empty list's too
-      (`ChartOpens.openCounts`), told even when the counts after it fail, so the clean-up
-      chip does not hang on the counts, and never one kept from before, which may be another table's; a
-      counting start whose statement failed, its marker not read or written, `START_UNKNOWN` with why and no
-      counting start, never a day guessed, `startUnknown`, as a chart's usage says it) and the statement budget (`Statements`, the list's `ChartService.Scan` asked before every
-      statement but the first; synchronized, since the usage thread advances it while the list's thread
-      waits and may stop waiting).
-    - `ChartTags`: a chart's tags (at most `MAX_TAGS`, 10, of `MAX_TAG`, 40, characters, one per
-      spelling ignoring case), read from the `tags` column or, for a chart saved before tags, its
-      folder as one, its white space squeezed as any tag's so a save keeps its form (`of`,
-      `fromFolder`); cleaned on create and update by the configuration's
-      `Policy` (its offered tags, one per `key` as the configuration lists them too, the first spelling
-      kept, and whether users create their own; a new tag has no comma, the
-      configuration's none either, `ChartConfiguration.validate`, which also refuses more than
-      `MAX_OFFERED`, 200; a tag the chart carries already stays), `clean`, which refuses more than
-      `MAX_ASKED` (40) before it reads any, as `SavedChartRequests.tagsOf` does; white space as one
-      space, a no-break space too (`squeeze`, as the browser's `tagInput.squeeze`).
-    - `ChartUsage`: open counts in days and weeks (UTC, weeks from Monday; `KEEP_DAYS` 400,
-      `RECENT_DAYS` 30, `WEEKS` 26) and their records (`Counts`, `Week`, `Report`); from when a chart
-      nobody opens is unused, `UNUSED_DAYS` (90) ago or when counting started if later (`unusedSince`),
-      and from when that list is offered, 30 days of counting (`UNUSED_FROM_DAYS`, `unusedFrom`); how
-      long a deleted chart can be restored (`RESTORE_DAYS`, 30).
-    - `UsageThreads`: the hook's threads for the lists' open counts and a chart's weeks
-      (`ChartService.usage`), at most one read of
-      one database queued or running (`ChartOpens.countingLane`, as the counting turns), a further one
-      refused (`submit`: a `RejectedExecutionException`, which a list tells as `ChartList.COUNTS_BUSY`, a
-      chart's usage as `ChartList.USAGE_BUSY` and the clean-up as busy), so one slow chart database holds one
-      of these threads at most and no request thread waits for it; the databases with a read on them a
-      concurrent set, a read adding its database or refused and taking it out as it ends (`busy`). Every read
-      through `inTurn`, the one way: its budget, the end of the caller's wait and the caller's check under one
-      lock (`Read`: budget, step, seconds left), the list's and a chart's usage refused at once, the clean-up
-      list's statements and a clean-up delete's reads of the opens (`ChartService.inUsageTurn`) asking again
-      `CLEAN_UP_WAITS` (2) times `TURN_WAIT_MS` (300 ms) apart while the turn is taken; `HERE` on the
-      caller's thread (tests).
-    - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on
-      the UTC day of the time it went, on the hook's `counting` threads, each database with a queue of its own
-      (`ChartOpens.countingLane`; `MAX_WAITING_PER_DATABASE`, 250, `MAX_WAITING`, 1,000, over the
-      gateway, refused past either) and one count at a time, the databases taking turns (`countFor`,
-      `turn`; at shutdown, `draining`, a database's turn makes all it can; a job that fails other than
-      in its statement dropped as lost and the turn handed on all the same, `beforeJob` for tests), so a chart database that is
-      slow or hangs holds one counting thread at most and loses only its own tables' opens, once per person
-      (an anonymous session: per session) and chart of a chart table a minute of the clock (UTC, by the
-      time its answer went, `SAME_OPEN_MS`, the table, the day and the minute in the key, taken at once in
-      one step, `firstInMinute`, so two requests in either order are one: the first open of a day always counts), a daily
-      open (`daily`: the browser's hourly open of a chart that stays on screen) once per viewer, chart table,
-      chart and UTC day by this gateway's clock, all anonymous sessions one viewer, before the queue
-      (`firstDaily` by `dailyKey`: held while its count waits or once made, given back when it is not counted,
-      `releaseDaily`, `Count.daySlot`; at most `MAX_REMEMBERED`, the oldest forgotten; `dailyCounted`, asked as the
-      answer is built, `SavedChartRequests` `alreadyCounted`), the count itself writing nothing for one whose
-      viewer's row of that day is there (`ChartOpens.countOpen` with `daily`, `hasRow`: after a restart or past
-      the bound); an
-      open counted for, waiting under and lost for the id its table held as the chart was read (`opened`'s
-      `table`, `SavedChartRequests.Read.table`; none yet: counted, not waiting, and lost only for the id the
-      count then read, `Count.table`), a table's upkeep kept by where it is (`keyOf`), an open that could not
-      be counted (refused by the queue, or its write failed, an `Error` too, which goes on after the
-      table's turn is settled) given back its minute and remembered as lost before it leaves the counts
-      waiting (`Count.drop`), so a clean-up delete always sees one or the other, in its `OpenLedger`
-      (memory only; at shutdown the counts waiting get `DRAIN_MS`, 2 s, and the rest are dropped, a
-      restart forgetting the opens lost not yet in the markers); what a clean-up delete asks of it (`listedAt`,
-      `openedSince` leaving out the deleting user, `lostSince`); a
-      viewer as a keyed code of its identity, all anonymous sessions together one viewer, `ANONYMOUS`
-      (`viewerOf`); a chart table's upkeep (its check again where a read of its id found it may be gone,
-      its missing indexes and the prune of its old opens) a turn of
-      its own in its database's queue after the count that asked for it left it (`Upkeep`, `upkeepSoon`, a
-      `Job` beside `Count`, at most one per table, skipped at shutdown), so it never holds a count in
-      hand; each chart table's old opens pruned once a day after an open was counted, a day per statement
-      and `PRUNE_DAYS_PER_TURN` (7) a turn, the rest in later turns, taken as done only once none is left
-      and tried again `PRUNE_RETRY_MS` (an hour) after a failure, remembered by the table (`pruneDue`,
-      `keyOf`), so a configuration made again does not prune again; the lists' `UsageThreads` (`usage`). Its key is this gateway's
-      own: a redundant pair's backup counts a person as another viewer after a failover.
-    - `KeyedHash`: an HMAC-SHA-256 under a secret key: the viewers' key made once at random and kept
-      in `data/config/local/<module id>/viewer-key` (`fromFile`, made with its owner-only permission
-      at once where the file system has them, else an access list of its owner alone, `createOwnerOnly`,
-      `ownerOnly`; a file there already, empty or not, made
-      so first, `tighten`, said at warn when it had to be or could not be,
-      logged at warn where neither can be set, an empty one or one that is no key written again, the
-      latter logged at warn; never in a chart database;
-      lost, only the people counted start again), the owner keys' made at random each run (`random`).
+      read of the charts saved meanwhile (`Meanwhile`), the counting start and open counts on the usage
+      threads within `USAGE_BUDGET_MS` (else `usageProblem`: `OVER_BUDGET`, `COUNTS_BUSY`,
+      `START_UNKNOWN`) and the statement budget (`Statements`, the list's `ChartService.Scan` asked
+      before every statement but the first).
+    - `ChartTags`: a chart's tags (`MAX_TAGS` 10 of `MAX_TAG` 40 characters, one per spelling ignoring
+      case, white space squeezed, `squeeze`), a chart from before tags its folder as one (`of`,
+      `fromFolder`), cleaned by the configuration's `Policy` (`clean`, `MAX_ASKED`, `MAX_OFFERED`).
+    - `ChartUsage`: open counts in UTC days and weeks from Monday (`KEEP_DAYS` 400, `RECENT_DAYS` 30,
+      `WEEKS` 26) and their records; when a chart is unused (`unusedSince`, 90 days) and from when the
+      clean-up is offered (`unusedFrom`, 30 days of counting); `RESTORE_DAYS` 30.
+    - `UsageThreads`: the hook's threads for the lists' counts, a chart's weeks and the clean-up, one read
+      of a database at a time (`submit`, `busy`), every read through `inTurn` (budget, caller's wait and
+      check under one lock); the clean-up asks again `CLEAN_UP_WAITS` times; `HERE` for tests.
+    - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on the
+      `counting` threads, a queue per database taking turns (`MAX_WAITING_PER_DATABASE`, `MAX_WAITING`),
+      once per person and chart a UTC minute (`SAME_OPEN_MS`, `firstInMinute`), a daily open (the browser's
+      hourly one of a chart left on screen) once per viewer, chart and UTC day by this gateway's clock
+      (`firstDaily`, `dailyKey`, at most `MAX_REMEMBERED`, then the opens table decides); a viewer a
+      keyed code, all anonymous sessions one (`viewerOf`, `ANONYMOUS`); an open not counted remembered as
+      lost (`Count.drop`, `OpenLedger`); a table's upkeep (indexes, check again, daily prune) a turn of its
+      own (`Upkeep`). Its key is this gateway's own: a redundant pair's backup counts a person as another
+      viewer after a failover.
+    - `KeyedHash`: an HMAC-SHA-256: the viewers' key made once at random in
+      `data/config/local/<module id>/viewer-key`, readable by its owner only (`fromFile`,
+      `createOwnerOnly`, `tighten`), never in a chart database; the owner keys' made each run (`random`).
     - `ChartPermissions`: the pure part (who may save, share, edit, note, see a deleted chart and
-      restore it, `canSeeDeleted`, `canRestore`; the tags offered, `tags`), unit tested.
+      restore it; the tags offered), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
       the roles a chart is shared with only to who may change it, `summary`;
       a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more,
-      each with its `tags`, `createdAt`, `ownerKey` (an opaque keyed code of its owner, `ownerKey`)
-      and opens (`opens30`, `viewers30`, `lastOpened`) with the list's `countingSince` unless
-      `usageProblem` says why not; with `unused: true` an admin's list of the charts nobody opens,
-      `unused`, built from their rows read last, the admin grant asked again before it is put
-      together; `charts.usage`, a chart's opens per week, the chart read first and the counts only
-      for who may open it, the chart read again last; an open with `shown: true` counted once its
-      answer went, `Read.shown`; `charts.deleted`, a page of the charts deleted lately, `deleted`
-      (who deleted each: `deletedByYou` by identity provider and username, `Deleted.deletedBy`, the
-      login name to an admin only), and `charts.restore`, the
-      deletion a row showed, `restore`; a delete acknowledged with its `revision` and `deletedAt`; a clean-up delete's `listedAt` handed to
-      `ChartService.CleanUp` with the hook's `ChartViews`; an empty `folder` of an older browser no
-      tags, `tagsOf`, and a change's `folder` without `tags` only the tag of a chart without any,
-      `Patch.tagsFromFolder`;
+      with tags, owner key and opens; `unused`, `usage`, `deleted`, `restore`; an open with `shown`
+      counted once its answer went, `Read.shown`, answered as any open whether it counted or not;
       reads and writes apart: a read's answer put together right before it is sent, `Read.send`; a
       write's acknowledgement recorded the moment its statement commits, before the reads that
       complete its answer, which falls back to it whatever fails, `Made.send`, a chart the grant no
@@ -538,10 +384,9 @@ Perspective session.
       none but OK with its title or state. `ChartException`: a refused or failed chart action with
       its code.
     - `StoreSchema`: the module's tables and their columns, only ever added to, the table names in
-      lower case (as they are created, so a prefix with capitals works where names compare with case):
-      `chart` (with `tags`), `owner`, `favourite` and `chart_view`, and the index names (`viewIndex`,
-      `dayIndex`, `deletedIndex`, `<prefix>chart_del`), each within `MAX_NAME_BYTES` (30, old Oracle)
-      with the longest prefix (`names`).
+      lower case (as they are created, so a prefix with capitals works where names compare with case),
+      and the index names (`viewIndex`, `dayIndex`, `deletedIndex`, `keyIndex`), each within
+      `MAX_NAME_BYTES` (30, old Oracle) with the longest prefix (`names`).
       `TablePrefix`: a table prefix checked against its strict pattern before any SQL is built.
   - `history/`:
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
@@ -688,8 +533,8 @@ Perspective session.
       answered "not started yet". It follows both props for changes made on the gateway only, never
       a browser's write. A saved chart opened for the screen is counted only when the read publisher
       says its answer went out (`Answers.read`, `Reply.ok`), on the UTC day of the time it is put together
-      (`ChartViews.opened`, with the browser's `daily`; none for a daily open the answer says is
-      `alreadyCounted`), never one of a component drawn in the Designer (`inDesigner`: its model's
+      (`ChartViews.opened`, with the browser's `daily`, which decides whether it counts), never one of a
+      component drawn in the Designer (`inDesigner`: its model's
       class, `DesignerComponentModel`, by name); `init` tells the configuration's `chartTags` and `usersCreateTags`.
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
@@ -898,57 +743,30 @@ Perspective session.
     moved on by every chart asked for (replies for the chart before dropped), `shown` only once
     another chart is on screen (the editors and dialogs belong to it, so one opened while a saved
     chart is on its way is the chart's still on screen).
-  - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus, and where
-    the focus goes back to as a dialog closes (`focusBack`: its opener while there, else for one opened from
-    a row of the Charts list that row, else (its chart deleted, its rows gone first) the next row, else the
-    list's filter, never the toolbar; `Dialogs.tsx` `Modal`), where it goes once a Restore of Recently
-    deleted that had it restored its chart (`afterRestore`: the next row's Restore, else the one before, else
-    the heading; `SidePanel.tsx` `focusAfterRestore`), and the item of an open menu a key moves
-    the focus to (`menuStep`: the arrows round, Home and End; the toolbar's menus and a row's ⋯ menu).
+  - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus; where the
+    focus goes back to as a dialog closes (`focusBack`: its opener, else its Charts row, the next row or
+    the list's filter, never the toolbar) or a Restore restored its chart (`afterRestore`); the item of an
+    open menu a key moves to (`menuStep`).
   - `layout.ts`: the pixel geometry of plots, lanes and axes, and a condition's row above the
     plots (`CONDITION_ROW`, `Geometry.conditions`).
   - `marks.ts`: bars and points at one spacing.
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
-  - `favourites.ts`: the words and order of favourites (in the list's order, `favouriteRows`), and the stars Clear
-    removed asks the gateway to take off (`clearable`: those the list's favourites say are, `Favourite.clearable`, by
-    the gateway's clock, `ChartService.clearable`, never this one; the gateway decides again, `ChartService.keepsStar`), a star change kept for a reload with Clear removed's flag
-    (`StarWish.removedOnly`).
-  - `chartList.ts`: the Charts tab's list: its groups (by person, by the gateway's owner key, headed
-    by the owner's newest name; by tag, a chart under each of its tags, the untagged last, in one
-    pass; none, `groupCharts`; tags compared as the gateway's `ChartTags.key`, white space squeezed
-    and ignoring case, `tagKey`), sorts (`sortCharts`), filters (text over title, tags and owner,
-    `matchesText`; every tag picked, `hasTags`; a tag picked or taken off by `tagKey`, `isPicked`,
-    `togglePicked`), the tag chips (`tagChips`, each counted within what
-    the other filters leave, a picked one kept while picked, the tags of charts shown before those
-    of none; the first `CHIPS_SHOWN` and the picked ones, the rest behind one button that shows
-    `CHIPS_MORE` (50) more a click and puts them away once all show, so the chips drawn stay bounded,
-    `shownChips`, `chipToggle`), a
-    recently deleted row's words (`DeletedChart`, `deletedFacts`, who deleted it, `deletedByText`, "you or an admin" to the owner of a row deleted before who deleted
-    it was kept), the
-    admins' unused chip (`unusedChip`, by what the list says of the clean-up by the gateway's clock,
-    `CleanUpTimes`, `cleanUpOf`, never this clock: disabled with why without a counting start, the
-    list's counts failing alone not; while a clean-up list is shown, its words from that answer's own
-    cut-off, `CleanUpBasis`;
-    `countingTooYoung`, the gateway's `cleanUpReady` false, what alone puts a clean-up shown away besides
-    the admin role gone), a row whose counts are not known keeping its usage eye (`countsUnknown`: none in the list, its read failed
-    or busy, or read again while the row had none shown), such rows last by name in Most viewed and Least used
-    (`sortCharts`), a
-    chart's opens in words (`opensText`, `notOpenedSince`), a clean-up row's owner, last open and
-    last save (`unusedFacts`), the choices the browser keeps (`readPrefs`), the sorts the open counts
-    decide disabled with why while the list cannot read them, by name meanwhile (`sortUnavailable`,
-    `sortInUse`), the groups drawn bounded (`shownSections`: `GROUPS_SHOWN` groups of `GROUP_ROWS`
-    rows, more on asking), and the orders of names made once (`BY_NAME`, `BY_TEXT`: a collator, not
-    `localeCompare` with options on every comparison).
-  - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (white space as `ChartTags.squeeze`
-    reads it, `squeeze`, also of the configuration's tags as `init` is read, `ConfigLink.asRead`;
-    `addTags` split at commas, full-width and ideographic ones too (`SEPARATOR`, the browser's only),
-    `addTag` one picked whole, what Enter picks when users may not make
-    tags, the tag typed else the first suggestion, `enterPick`, `startTags` a copy's tags and those left out, `suggestions`
-    ranked before they are cut, a tag of other charts only when a save takes it, `savable`, `usedTags`;
-    Enter, a comma or Backspace while an input method composes left to it, `composing`, a comma it put in
-    ending the tag once it is committed, `endsTags`, `TagsInput`'s `onCompositionEnd`).
+  - `favourites.ts`: the words and order of favourites (`favouriteRows`), the stars Clear removed asks the
+    gateway to take off (`clearable`, by what the gateway's clock said, never this one), a star change kept
+    for a reload (`StarWish`).
+  - `chartList.ts`: the Charts tab's list: its groups (by person, by the gateway's owner key; by tag,
+    untagged last; `groupCharts`, tags compared as `ChartTags.key`, `tagKey`), sorts (`sortCharts`, rows
+    whose counts are not known last, `countsUnknown`, and the sorts by counts disabled with why while the
+    list cannot read them, `sortUnavailable`), filters (`matchesText`, `hasTags`, `togglePicked`), the tag
+    chips (`tagChips`, bounded, `shownChips`), recently deleted rows' words (`deletedFacts`,
+    `deletedByText`), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
+    `CleanUpTimes`, never this clock), a chart's opens in words (`opensText`), the groups drawn bounded
+    (`shownSections`) and the choices the browser keeps (`readPrefs`).
+  - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`squeeze`, `addTags` split at
+    commas, full-width and ideographic ones too, `addTag`, `enterPick`, `startTags`, `suggestions`,
+    `savable`); an input method's Enter, comma or Backspace left to it (`composing`, `endsTags`).
   - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
     chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
@@ -1048,67 +866,26 @@ Perspective session.
     chart on screen takes what the user may do with it from the list and a check, `withAccess`,
     the newest asked of either winning, for that chart as its generation shows it, `accessKey`,
     a denial that the chart is there (`noAccess`, `removed`, `notFound`) as much as a confirmation;
-    a write's answer the gateway says is hidden from the user read as its id only, `HiddenWrite`;
-    a chart's weekly opens, `usage`; a delete, its rows gone at once from the list, the clean-up list
-    and Favourites (`remove`), from the list both read again after (nothing of it once the configuration switched), `removeListed`; the charts nobody opens read on the gateway for an
-    admin, with since when opens were lost, `loadUnused`, read again with every list while shown (one
-    that failed too), and by Refresh once the list answered, so the two do not race for the
-    database's one counting read (`refresh`), as
-    the list dropped while a star change is on its way, what it listed kept meanwhile; the charts
-    deleted lately once the Charts tab shows, read again with every list as many as it showed, a
-    page at a time, as many as it shows when each page is answered, `loadDeleted`, the next page added
-    below, `loadMoreDeleted`, which waits for a read of the whole list on its way and reads on after
-    the row it ends with (`deletedRefresh`), the later asked of the two winning (`deletedVersion`,
-    `deletedTaken`; a page of an earlier one still added while the list ends where it read on); what
-    the clean-up list on screen says of a chart it lists (`cleanUpOf`), and a restore of the deletion a row
-    or a delete's Undo names, `restore`, answered with the restored chart as the gateway shows it, its
-    row gone from Recently deleted and every read of it asked before dropped (`deletedVersion` moved on,
-    a page asked before leaving it out, `restoredAt`); a
-    saved chart that stays on screen sent as a daily open (`daily` from the component's clock, `check(true)`
-    with `daily: true`) `DAILY_EVERY_MS` (an hour) and up to `DAILY_JITTER_MS` (10 minutes) at random after it was
-    opened or after the last daily open was answered or failed (`shownOn.next`, `nextDaily`, one at a time,
-    `dailyAsked`), on the monotonic clock alone (`performance.now()`): no day is judged here, the gateway counts
-    it once per person, chart and UTC day, so a lost answer counts nothing twice and no workstation clock
-    skips a day; a list
-    whose counts were busy (`usageBusy`) read again after 3, 10 and 30 s (`COUNTS_BUSY_RETRY_MS`, a clean-up
-    list may hold the turn its whole 30 s), each with up to a second more at random (`busyWait`,
-    `COUNTS_BUSY_JITTER_MS`), a busy answer past the last left as it says (`countsRetried`, `countsAgain`),
-    while reads again are still to come the counts, counting start and sort the list showed kept and the busy
-    word held (`keptCounts`, one lookup for the list and the favourites; a list that showed none yet says it
-    at once), the clean-up's times kept with them (`cleanUp`), a read again
-    still waiting dropped once a list has its counts (a Refresh's too); no
-    open counted in the Designer (`host.countsOpens`: neither `shown` on an open nor a daily one); the stored state of a
-    saved chart read without opening it (`storedState`); a delete answered with its deletion, `Deletion`; a clean-up delete naming
-    the clean-up list it came from (`CleanUpOrigin`: `listedAt`, and the `opensLostSince` it warned of for
-    the dialog), `remove`; `reset`
-    clears what the list said, its `usageProblem`, `countingSince` and recently deleted too).
+    a write's answer the gateway says is hidden from the user read as its id only, `HiddenWrite`);
+    a delete's rows gone at once from every list (`remove`, `removeListed`; after `busy` no list read
+    again, so the retry gets the turn); the clean-up list (`loadUnused`, `refresh`, `cleanUpOf`,
+    `CleanUpOrigin`); Recently deleted in pages and restore (`loadDeleted`, `loadMoreDeleted`,
+    `deletedVersion`, `restore`); a chart's weeks (`usage`); a list whose counts were busy read again
+    after `COUNTS_BUSY_RETRY_MS`, what it showed kept meanwhile (`keptCounts`, `busyWait`); a saved
+    chart left on screen sent as a daily open (`daily`, `DAILY_EVERY_MS` and up to `DAILY_JITTER_MS`
+    after the open or the last attempt's answer or failure, on the monotonic clock only: the gateway
+    decides the day); never an open counted in the Designer (`host.countsOpens`).
   - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
     charts (Save, Save a copy, Rename, Share, Revert, Delete) and a saved chart found gone do on
     screen; each dialog keeps the chart it opened on (`Asked`), closes once that is no longer the
     chart on screen (`changed`, from componentDidUpdate) and a submit of it is refused; a write
     answered hidden attaches no saved chart, the one on screen detached (`detach`, `hiddenWrite`);
-    a delete from the Charts list of the row's chart, title and revision as the list showed them,
-    the chart on screen at that revision by the toolbar's Delete (`ListedDelete`, `openDeleteListed`,
-    `submitDeleteListed`), one from the clean-up list while opens were lost with a warning in its
-    dialog (`opensLostSince`), and so the toolbar's Delete of a chart the clean-up list on screen lists
-    (`openDelete` without a `cleanUp`, `SavedCharts.cleanUpOf`), one answered after a switch of
-    configuration only said, either closed and
-    refused once the view is read-only (`host.readOnly`); a delete's toast with **Undo** under the
-    configuration it was made in, also for a delete answered after another chart was opened, which
-    only restores that deletion (refused once the view is read-only, asked at the click), asks for no
-    chart and replaces nothing on screen: while the unsaved copy the delete left is still on screen, no
-    other chart asked for or shown (deleted by the toolbar's Delete or from its row at any revision),
-    that copy is attached to the restored chart at its new revision, as stored (the copy's saved state
-    when the delete was of its revision, else read, `SavedCharts.storedState`), so edits stay and show
-    as Changed (`undo`, `host.askedGeneration`; a restore answered with its acknowledgement alone, not
-    hidden, at the deletion's revision and one, as a restore makes it),
-    else it says to open it from the Charts tab; a clean-up row's delete sends its `listedAt` from whichever list
-    it is deleted (`PowerChartUltra`'s `onDeleteChart`); the
-    usage dialog and its read (`UsageView`, `openUsage`, its answer only into the dialog that asked; one
-    marked `busy` read again while that dialog is open, as the list is, `busyWait`, `usageAgain`, saying
-    `USAGE_BUSY_AGAIN`, a muted line, then `USAGE_BUSY_LATER`);
-    it and the usage dialog belong to the chart and configuration generations they opened in
-    (`ListScope`, `listScope`, `inScope`): closed by `changed` once either moved on, a submit refused.
+    a delete from a Charts row or the clean-up list (`openDeleteListed`, `submitDeleteListed`, its
+    `listedAt` and a warning when opens were lost), a busy refusal leaving the dialog open for a retry;
+    a delete's toast **Undo**, which only restores and attaches the deleted chart's unsaved copy still on
+    screen to it, edits kept (`undo`); the usage dialog (`openUsage`, busy counts read again,
+    `USAGE_BUSY_AGAIN`, then `USAGE_BUSY_LATER`, a failure its error alone); the list's dialogs belong to
+    the chart and configuration generations they opened in (`ListScope`, `inScope`).
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
     limits read again, the order of their answers).
   - `NoteDialogs.ts`: as `SavedChartDialogs`, for what the note dialog does on screen (open, submit
@@ -1165,24 +942,11 @@ Perspective session.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
     **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
     one is on, its capsules to pick) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
-    with tag chips, favourites the list does not hold counted too, each row's tags (each a filter,
-    `togglePicked`), opens and delete; a list the gateway cut says so, `ChartsNotAll`; the list, its
-    groups and chips worked out again only when what they come from changed (`listMemo`), the text filter
-    applied once typing pauses (`FILTER_PAUSE_MS`, `filterApplied`), a group's first rows and the first
-    groups drawn with **Show all** and **Show more groups** (`groupsShown`, `groupsExpanded`), My charts
-    and the ungrouped list too (`rowsOf`);
-    the admins' clean-up the gateway's list of the charts nobody opens, `onUnused`, drawn from its own
-    answer whatever the list or favourites came to, its chip kept while it is on, one flat list in
-    its order (its first rows as My charts, `BoundedRows`, `cleanUpSection`) with each row's owner, last open and last save, no favourites or groups, a warning
-    when opens were lost; **Clear filters** for tags, text and clean-up; delete in a row's ⋯ menu
-    where a pointer cannot hover; its picked tags and clean-up reset on a switch of configuration, the
-    clean-up put away once the admin role is gone or counting is too young, never on a list that
-    could not read its counts this time (its chip then still turns it off, though it cannot turn it
-    on); **Recently deleted** at the bottom, under the clean-up too, read once the Charts tab shows
-    (`askDeleted`), opened and closed by its heading, which says how many while closed and
-    "Reading…" while opened before they came, shown also when the list failed, each row with
-    **Restore** (why it is disabled said in the row, `pcu-deleted-why`), **Show more** for the next page, `renderDeleted`; why the clean-up chip is disabled
-    said in a line under the chips too, `pcu-unused-why`); it keeps the tag tree and search while it
+    tag chips, rows with tags, opens and delete (a ⋯ menu where a pointer cannot hover); a list the gateway
+    cut says so, `ChartsNotAll`; worked out again only when its inputs change, `listMemo`, and drawn
+    bounded, `groupsShown`; the admins' clean-up list, `onUnused`, `cleanUpSection`, its chip's why under
+    the chips, `pcu-unused-why`; **Recently deleted** at the bottom, `renderDeleted`, a disabled Restore's
+    why in its row, `pcu-deleted-why`); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
   - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
@@ -1202,12 +966,10 @@ Perspective session.
     and its border with the chart, dragged or moved with the arrow keys for another height, kept per
     chart in the browser's storage (`PowerChartUltra` `brushHeightKey`: a saved chart by its id, an
     unsaved one by its view and place in it, the height going with it when it is first saved).
-  - `Dialogs.tsx`: the modal dialogs (save with its tags, a typed tag the rules refuse stopping it
-    with why and a copy saying which tags it left out; confirm, with a warning when one is given,
-    `ConfirmDialog.warning`; note, comparison, a chart's opens per week, its weeks one
-    tab stop moved through with the arrow keys, Home and End, each said when focused or tapped,
-    `UsageDialog`).
-  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions.
+  - `Dialogs.tsx`: the modal dialogs (save with its tags, confirm with an optional warning, note,
+    comparison, a chart's opens per week, `UsageDialog`, `USAGE_NOTE`).
+  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions; a suggestion picked or a tag
+    removed puts the focus back on the input (`refocus`), so Escape still reaches the dialog.
   - `DerivedEditor.tsx`: the editor sheet of a calculated pen or a condition (its inputs with
     their reference names, dragged or clicked into the expression and renamed there, a pen that
     would make a cycle refused; Start from, the Functions reference, the result over the chart's
@@ -1392,97 +1154,41 @@ Protocol:
   acknowledgement is recorded the moment its statement succeeded, before its statement and
   connection are closed, and a failure closing them is logged under a reference, never answered.
 - **Opens and tags.** `charts.open {id, shown: true}` (the chart opened for the screen, never a
-  check of the chart on screen) is counted only when its answer went out (not one answered at its
-  deadline or refused as stale), on the UTC day of the time its answer went (a
-  saved chart still on screen sends a daily open about once an hour, `SavedCharts.daily`, marked
-  `daily: true`, which the gateway counts once per viewer, chart and UTC day by its own clock and answers
-  `alreadyCounted: true` once it was, counting nothing; all anonymous sessions are one viewer), once
-  per person (an anonymous session: per session) and chart a minute of the clock (UTC, by when its
-  answer went, whatever order requests come in; the first open of a day always counts), never from the Designer (the browser sends no `shown` there, the gateway counts
-  none of a Designer's component), best effort (`charts/ChartViews`): one row per chart, day and viewer
-  in `<prefix>chart_view`, the viewer an HMAC-SHA-256 of the identity under a key kept outside the
-  chart database (`KeyedHash`), all anonymous sessions together one viewer (`anonymous`); rows past
-  400 days removed once a day per table after an open was counted; indexes on `(chart_id,
-  view_day)` and on `(view_day)`, made with the table while it is new and empty (for a table without
-  them, after an open was counted, never on SQLite); a marker row says when the table started
-  counting, never later than an open counted, read by every request that tells or decides on it (a list
-  and a chart's usage on the connection of their counts), never kept. An
-  open that could not be counted (its database's queue or the gateway's full, a
-  write failed, or still waiting at shutdown) takes no minute and is remembered per
-  chart table by the random id the table held in its counting start's marker row as the chart was read
-  (its `viewer`, read on the chart's own connection; none yet: not remembered, since that table starts
-  counting no earlier than the open), never by its owner or the connection's name, for 91
-  days: in memory, and in two marker rows written with the next open counted (best effort: a restart
-  forgets those not yet written); a count that finds the marker gone (the table emptied in place)
-  writes a new one, a new id and counting from then, and the opens queued for the old id are lost, not
-  counted. The key is one gateway's own. Each listed chart carries `tags`, `createdAt`, `ownerKey`, `opens30`,
-  `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince` and, with
-  it, by the gateway's clock, `unusedSince` (the cut-off a clean-up list read now uses), `unusedFrom` (from
-  when it is offered) and `cleanUpReady` (whether it is yet), which the browser's chip goes by;
-  without the table, or past the counts' 5 s budget, the list says `usageProblem` and has no counts,
-  its `countingSince` still told when read first on the counts' connection, never one kept (none with `usageBusy: true`, when
-  another read of the database's counts held their turn: the browser reads the list again after 3, 10 and 30 s,
-  each with up to a second at random; a chart's usage then says `busy: true`, which its dialog reads again
-  the same way); a
-  counting start that could not be read or written (`ChartList.START_UNKNOWN`) is a `usageProblem` with
-  why and no `countingSince`, in a chart's usage a `problem` without weeks.
-  `charts.list {unused: true}` (an admin only, else `forbidden`) answers `{items, unused: true,
-  unusedSince, countingSince, listedAt, opensLostSince?, truncated?}` once counting has run 30 days
-  (`ChartUsage.UNUSED_FROM_DAYS`, before that refused as a conflict saying from when; the browser
-  offers it from then too, as the list's `cleanUpReady` says): the charts made and last saved before
-  `unusedSince` (90 days ago, or `countingSince` when later) and not opened since, least recently
-  opened first, then the oldest made, at most 5,000, each as its row read last (one deleted or
-  saved meanwhile left out, one whose open waits to be counted, taken before its statement, too);
-  `opensLostSince` when opens after `unusedSince` were lost as far as the gateway knows, from when (a
-  warning only: the list and the delete's dialog say such a chart may have been opened);
-  `listedAt`, the time it answers for (the gateway's now, or the open of the earliest count still
-  waiting), which a `charts.delete` from it names (`{id, revision, listedAt}`). The list's statements (the counting
-  start read fresh and the charts nobody opens) run on the `UsageThreads` in their database's turn
-  (`ChartList.CLEAN_UP_BUDGET_MS`, 30 s; past it, its database's turn taken, or a queue full, `timeout`
-  with `ChartList.CLEAN_UP_BUSY`), the request's deadline and grant asked before the connection is taken.
-  Best effort, with `charts.restore` as the way back, not a promise that no
-  open races the delete: refused as `stale` (`ChartService.COUNTED_AGAIN_SINCE_LISTED`) when the
-  table counts from later than `listedAt` allows (`ChartUsage.unusedFrom` of the counting start read
-  fresh past it: wiped or made again since; the list itself is offered only on that same rule); as a
-  conflict (`ChartService.OPENED_SINCE_LISTED`) when an open of
-  the chart by someone other than the deleting user at or after it was counted or still waits, or
-  when that cannot be read. These checks guard the clean-up flow (requests carrying `listedAt`), never
-  a security boundary: a plain admin delete carries none of them and is decided by the grant alone. The list is refused whole (`stale` or `forbidden`) once
-  the admin role is gone when the answer is put together or sent. A delete takes no star off, so a
-  restore brings the chart back with every star, and is acknowledged `{id, revision, deletedAt}`,
-  the deletion a toast's Undo restores. `charts.deleted {after?: {deletedAt, id}}` (a read) answers
-  `{items: [{id, title, tags, owner, mine, revision, deletedAt, deletedByYou, deletedBy?, deleterUnknown?, canRestore}],
-  more, restoreDays}`: the charts deleted in the last 30 days, a user's own (anonymous: none), every
-  one for an admin, the last deleted first, a page of at most 500 after `after`, `more` when more
-  follow; the owner's (an admin's: all) are read in pages of 501, so an admin's page says whether more
-  follow from one statement, and each row checked exactly
-  (`ChartPermissions.canSeeDeleted`), so a database that compares text without case cannot hide
-  them; `deletedBy` (the login name) only to an admin, anyone else told only whether they deleted it
-  (`deletedByYou`: the row's `deleted_by_key` names their identity provider and username both; a row
-  without it, deleted before it, is no one's, `deleterUnknown`, which the browser tells its owner as
-  "you or an admin"). The chart table's index `<prefix>chart_del` on `(deleted_at)` serves it, made by
-  the store's check of its tables, with a new table and for one from before it in the first use after
-  the upgrade (never on SQLite).
-  A list's favourite without its chart says `clearable`: whether Clear removed would take it off by the
-  gateway's clock now, which the browser goes by, never its own.
+  check of the chart on screen) is counted only once its answer went out, on the UTC day it went, once
+  per person (an anonymous session: per session) and chart a UTC clock minute, the first open of a day
+  always; never from the Designer; best effort (`charts/ChartViews`). With `daily: true` (a saved chart
+  left on screen, sent about once an hour) the gateway counts at most one per viewer, chart and UTC day
+  by its own clock, all anonymous sessions one viewer; it answers as any open and never says whether it
+  counted. Rows go to `<prefix>chart_view`, one per chart, day and viewer, the viewer an HMAC-SHA-256 of
+  the identity under a key kept outside the chart database (`KeyedHash`), kept 400 days. A marker row
+  says when the table started counting and holds the table's random id, by which opens that could not be
+  counted are remembered (in memory, and in two marker rows with the next count) for 91 days; the key and
+  that memory are one gateway's own. Each listed chart carries `tags`, `createdAt`, `ownerKey`,
+  `opens30`, `viewers30` and `lastOpened`; the list `countingSince` and, by the gateway's clock,
+  `unusedSince`, `unusedFrom` and `cleanUpReady`, or `usageProblem` with why (past the 5 s budget, the
+  start not known, `START_UNKNOWN`; `usageBusy: true` when another read held the database's turn: the
+  browser reads again after 3, 10 and 30 s). `charts.list {unused: true}` (admins only) answers
+  `{items, unused: true, unusedSince, countingSince, listedAt, opensLostSince?, truncated?}` once counting
+  has run 30 days: the charts made and saved before `unusedSince` and not opened since, least recently
+  opened first, at most 5,000; on the usage threads within `CLEAN_UP_BUDGET_MS` (else `timeout`,
+  `CLEAN_UP_BUSY`), every statement given what is left of its request. `charts.delete {id, revision,
+  listedAt}` from it is refused `stale` when the table counts again since (`COUNTED_AGAIN_SINCE_LISTED`),
+  a conflict when someone else opened it since or that cannot be read (`OPENED_SINCE_LISTED`), and
+  `busy` when its reads did not get their turn (`DELETE_BUSY`: nothing written, try again). These guard
+  the clean-up flow, never security: a plain admin delete carries no `listedAt`. A delete takes no star
+  off and is acknowledged `{id, revision, deletedAt}`, the deletion a toast's Undo restores.
+  `charts.deleted {after?}` answers a page of the charts deleted in the last 30 days (the user's own, an
+  admin's all) `{items: [{id, title, tags, owner, mine, revision, deletedAt, deletedByYou, deletedBy?,
+  deleterUnknown?, canRestore}], more, restoreDays}`, `deletedBy` to an admin only. `charts.restore
+  {id, deletedAt, revision}` (a write) clears that deletion within its 30 days, a revision on, saved by
+  who restored it; `notFound` for anyone who may not see it, a conflict when it changed since.
   `charts.star {id, on: false, removedOnly: true}` (Clear removed) takes the star off only when its chart
-  is not there or was deleted more than 30 days ago by the gateway's clock; else nothing is written and the
-  answer is `{id, starred: true, kept: true}`. `charts.restore {id, deletedAt, revision}` (a write, `{id}` its acknowledgement, the chart's
-  summary its answer) clears that deletion of a chart deleted in the last 30 days, a revision on,
-  saved then by who restored it (a restore counts as a save, so the clean-up leaves it out for 90
-  days), everything else as it was (a delete keeps the whole row): allowed for its owner while they
-  may save, and for an admin; `notFound` for anyone who may not see it (a live chart they may not
-  open too), before anything else is said; a conflict when it is not deleted, was deleted again or
-  changed since that deletion, was deleted too long ago (its 30 days asked again in the write's own
-  statement, `deleted_at >= ?` bound right after its check) or changed meanwhile. `charts.usage {id}` is a read
-  under the checks of `charts.open` (its `status` and nothing more unless `ok`; the counts read only
-  after the chart allowed it, on the `UsageThreads` in their database's turn within 5 s, as a list's,
-  else `problem` says why, the budget, deadline and grant asked as their task starts, before its
-  connection is taken (a task that waited past them does nothing), and right before their one
-  statement, the chart read again last): `{status, id, owner, createdAt, weeks:
-  [{start, opens, viewers}] (26, the current week last), opens, viewers, lastOpened, countingSince}`, or `problem` when the counts cannot be
-  read; counts only, never who. A create or update takes `tags` (an older browser's `folder` as one
-  tag, an empty one as no change), cleaned by the configuration's `ChartTags.Policy` and asked again in the write's own check.
+  cannot come back by the gateway's clock, else `{id, starred: true, kept: true}`; a list's favourite
+  without its chart says `clearable` by that clock. `charts.usage {id}` (a read under the checks of
+  `charts.open`) answers `{status, id, owner, createdAt, weeks: [{start, opens, viewers}] (26), opens,
+  viewers, lastOpened, countingSince}`, or `problem`, or `busy: true`; counts only, never who. A create
+  or update takes `tags` (an older browser's `folder` as one tag), cleaned by `ChartTags.Policy`; a
+  value its column cannot hold is refused with why (`ChartStore.fits`).
 - **Notes.** A note is changed or removed only in its turn over the gateway
   (`overlays/NoteMoves`, by the tag's provider path and the note id, so every configuration and
   session takes the same lock: a text edit, a move and a removal alike, each waiting for the one
@@ -1618,6 +1324,13 @@ Protocol:
   `SchemaSetup` hands it a PostgreSQL connection whose metadata reads `""` as the connection's
   own schema (`getSchema()`, escaped for LIKE; any schema only where it names none), so a table
   of that name in another schema (such as `archive.pcu_chart`) is not taken for the module's.
+- `DBTableSchema.verifyAndUpdate` adds every missing column in one statement
+  (`DefaultDBTranslator.getAlterCommand`: `ALTER TABLE t ADD COLUMN a ..., ADD COLUMN b ...`),
+  which SQLite refuses (8.3.6, read in the bytecode and reproduced in `SchemaUpgradeTest`). The
+  platform's SQLITE translator has an empty `primaryKeyDef`, so its tables have no primary key, and
+  the GENERIC translator an empty `textType`, so its `Text` columns are `VARCHAR(255)`.
+  `DbTranslatorResource.Companion.createForVendor(DatabaseVendor)` builds the platform's own
+  translators (the tests use it; the gateway's are the `database-translator` resources).
 - A tall raw history read on 2027.2.0-beta3 fills the `quality` column from another column of
   its query: a value stored bad came back with a good column, its own cell quality (the
   value's entry in the writer's qualities) bad. `HistoryService.rowQuality` takes the worse of

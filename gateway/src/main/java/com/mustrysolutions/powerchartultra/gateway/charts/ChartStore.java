@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
@@ -164,8 +165,11 @@ public final class ChartStore {
             boolean existed = TableClaims.exists(c, StoreSchema.cased(table, upper));
             opens.reachedOn(c);
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
+            keyIndex(c, table, StoreSchema.CHART_COLUMNS, upper);
+            textWidths = widths(c, StoreSchema.cased(table, upper));
             deletedIndex(c, upper, existed);
             TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, otherExists::names, true);
+            keyIndex(c, StoreSchema.ownerTable(prefix), StoreSchema.OWNER_COLUMNS, upper);
             favourites.ensure(c, upper);
             views.ensure(c, upper);
             if (owner != null) {
@@ -175,6 +179,85 @@ public final class ChartStore {
             }
             schemaReady = true;
             return TableClaims.claimOf(c, prefix);
+        }
+    }
+
+    /** The key indexes whose failure was said ({@link #keyIndex}), by name: each once. */
+    private final java.util.Set<String> keyIndexSaid = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * The unique index on the key column of one of the store's tables where the database gave it no primary key
+     * (the platform's SQLITE translator makes none): so a key is stored once and read by its index. A failure,
+     * such as rows of one key stored twice before it, is logged once by the index's name and tried again at the
+     * next check of the tables; the store works on without it. Never thrown.
+     */
+    void keyIndex(Connection c, String name, List<StoreSchema.Column> columns, boolean upper) {
+        String index = StoreSchema.keyIndex(prefix, name);
+        try {
+            TableIndexes.ensureKey(c, StoreSchema.cased(name, upper), StoreSchema.cased(index, upper),
+                StoreSchema.cased(StoreSchema.keyColumn(columns), upper));
+        } catch (SQLException | RuntimeException | AbstractMethodError e) {
+            if (keyIndexSaid.add(index)) {
+                log.warnf("The table %s has no primary key (its database connection's translator made none), and its "
+                    + "unique index %s on %s could not be made, so a key may be stored twice and is read from the whole "
+                    + "table: %s", name, index, StoreSchema.keyColumn(columns), e.toString());
+            }
+        }
+    }
+
+    /**
+     * The chart table's text columns a write fills from what users give it, and the most characters each takes,
+     * as the database lists the column (a translator may make a text column {@code VARCHAR(255)}: the platform's
+     * GENERIC, and a column made so by another release); none: no limit known. Read at the check of the tables.
+     */
+    private volatile Map<String, Integer> textWidths = Map.of();
+
+    /** The columns {@link #textWidths} keeps a limit of, with what fills them as a user is told it. */
+    private static final Map<String, String> FILLED = Map.of("tags", "Its tags", "chart_state", "The chart",
+        "share_roles", "The roles it is shared with");
+
+    /** The widths of {@link #FILLED}'s columns of {@code name} that are limited text columns; a failure: none. */
+    private static Map<String, Integer> widths(Connection c, String name) {
+        Map<String, Integer> out = new HashMap<>();
+        try {
+            java.sql.DatabaseMetaData meta = c.getMetaData();
+            try (ResultSet rs = meta.getColumns(TableClaims.catalogOf(c), TableClaims.schemaOf(c), name, null)) {
+                while (rs.next()) {
+                    String column = rs.getString("COLUMN_NAME").toLowerCase(java.util.Locale.ROOT);
+                    int type = rs.getInt("DATA_TYPE");
+                    int size = rs.getInt("COLUMN_SIZE");
+                    boolean limited = type == java.sql.Types.VARCHAR || type == java.sql.Types.CHAR
+                        || type == java.sql.Types.NVARCHAR || type == java.sql.Types.NCHAR;
+                    if (FILLED.containsKey(column) && limited && size > 0 && size < 1_000_000
+                            && TableClaims.sameName(meta, name, rs.getString("TABLE_NAME"))) {
+                        out.put(column, size);
+                    }
+                }
+            }
+        } catch (SQLException | RuntimeException e) {
+            log.debugf("The widths of the table %s's text columns could not be read: %s", name, e.toString());
+        }
+        return Map.copyOf(out);
+    }
+
+    /**
+     * Refused with why when a value the write stores is longer than its column takes ({@link #textWidths}), before
+     * the statement: the database would refuse it with a message of its own, or cut it.
+     */
+    private void fits(ChartRecord r) throws ChartException {
+        fits("tags", ChartTags.json(r.tags()));
+        fits("chart_state", r.state());
+        fits("share_roles", rolesJson(r.shareRoles()));
+    }
+
+    private void fits(String column, String value) throws ChartException {
+        Integer width = textWidths.get(column);
+        if (width != null && value != null && value.length() > width) {
+            throw new ChartException(ChartException.Code.INVALID, FILLED.get(column) + " take " + value.length()
+                + " characters as stored, but the chart database keeps at most " + width + " in the column " + column
+                + " of " + table + " (as its connection's translator made it): nothing was saved."
+                + ("tags".equals(column) ? " Use fewer or shorter tags, or have the column widened." 
+                    : " Have the column made a text type without a limit."));
         }
     }
 
@@ -253,6 +336,7 @@ public final class ChartStore {
             try {
                 boolean existed = made == null || TableClaims.exists(c, StoreSchema.cased(name, upper));
                 installer.ensure(c, name, columns, upper);
+                keyIndex(c, name, columns, upper);
                 problem = null;
                 suspect = false;
                 if (!existed) {
@@ -309,6 +393,11 @@ public final class ChartStore {
          * here (no DDL on a read that must stay within its time), only told unavailable.
          */
         Connection open(boolean retry) throws Exception {
+            return open(retry, () -> QUERY_TIMEOUT_S);
+        }
+
+        /** As {@link #open(boolean)}, the claim's statements on it given up after {@code timeoutS}. */
+        Connection open(boolean retry, IntSupplier timeoutS) throws Exception {
             if (!schemaReady) {
                 ensureReady();
             }
@@ -327,7 +416,7 @@ public final class ChartStore {
             if (p != null) {
                 throw new ChartException(ChartException.Code.STORAGE, what + " are unavailable: " + p);
             }
-            return ChartStore.this.open();
+            return ChartStore.this.open(timeoutS);
         }
     }
 
@@ -375,6 +464,14 @@ public final class ChartStore {
     }
 
     private Connection open() throws Exception {
+        return open(() -> QUERY_TIMEOUT_S);
+    }
+
+    /**
+     * A connection for the chart table, claimed on it first, the claim's statements given up after
+     * {@code timeoutS} (a request within its time asks for what is left of it).
+     */
+    private Connection open(IntSupplier timeoutS) throws Exception {
         if (!schemaReady) {
             ensureReady();
         }
@@ -383,7 +480,7 @@ public final class ChartStore {
             // On the connection this operation uses: an Ignition connection can be pointed
             // at another database, where the table may belong to someone else.
             try {
-                TableClaims.claim(c, prefix, owner, ownerKey, otherExists);
+                TableClaims.claim(c, prefix, owner, ownerKey, otherExists, timeoutS);
             } catch (Exception e) {
                 try {
                     c.close();
@@ -410,12 +507,24 @@ public final class ChartStore {
         private final List<PreparedStatement> statements = new ArrayList<>();
         private boolean made;
 
+        private final IntSupplier timeoutS;
+
         Writing() throws Exception {
-            this(ChartStore.this.open());
+            this(() -> QUERY_TIMEOUT_S);
+        }
+
+        /** Its claim and statements each given up after {@code timeoutS}, asked as each is made. */
+        Writing(IntSupplier timeoutS) throws Exception {
+            this(ChartStore.this.open(timeoutS), timeoutS);
         }
 
         Writing(Connection c) {
+            this(c, () -> QUERY_TIMEOUT_S);
+        }
+
+        private Writing(Connection c, IntSupplier timeoutS) {
             this.c = c;
+            this.timeoutS = timeoutS;
         }
 
         Connection connection() {
@@ -423,7 +532,7 @@ public final class ChartStore {
         }
 
         PreparedStatement prepare(String sql) throws SQLException {
-            PreparedStatement ps = ChartStore.prepare(c, sql);
+            PreparedStatement ps = ChartStore.prepare(c, sql, timeoutS.getAsInt());
             statements.add(ps);
             return ps;
         }
@@ -468,6 +577,10 @@ public final class ChartStore {
         String sql = "INSERT INTO " + table + " (chart_id, owner_source, owner_user, owner_name, title, folder, "
             + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at, tags) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        if (!schemaReady) {
+            ensureReady();
+        }
+        fits(r);
         try (Writing w = new Writing()) {
             PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.id());
@@ -618,16 +731,21 @@ public final class ChartStore {
      * read there).
      */
     public List<ChartRecord> charts(Collection<String> ids, Check beforeBatch) throws Exception {
+        return charts(ids, beforeBatch, () -> QUERY_TIMEOUT_S);
+    }
+
+    /** As {@link #charts(Collection, Check)}, each statement given up after {@code timeoutS}. */
+    public List<ChartRecord> charts(Collection<String> ids, Check beforeBatch, IntSupplier timeoutS) throws Exception {
         List<String> all = new ArrayList<>(new LinkedHashSet<>(ids));
         List<ChartRecord> out = new ArrayList<>();
         if (all.isEmpty()) {
             return out;
         }
-        try (Connection c = open()) {
+        try (Connection c = open(timeoutS)) {
             for (List<String> part : batches(all)) {
                 beforeBatch.run();
                 String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + in("chart_id", part.size());
-                try (PreparedStatement ps = prepare(c, sql)) {
+                try (PreparedStatement ps = prepare(c, sql, timeoutS.getAsInt())) {
                     for (int i = 0; i < part.size(); i++) {
                         ps.setString(i + 1, part.get(i));
                     }
@@ -673,6 +791,10 @@ public final class ChartStore {
         String sql = "UPDATE " + table + " SET title = ?, tags = ?, visibility = ?, share_roles = ?, "
             + "chart_state = ?, updated_at = ?, updated_by = ?, revision = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
+        if (!schemaReady) {
+            ensureReady();
+        }
+        fits(r);
         try (Writing w = new Writing()) {
             PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.title());
@@ -705,9 +827,15 @@ public final class ChartStore {
      */
     public boolean markDeleted(String id, long expectedRevision, long now, ChartUser by, Check check, Runnable made)
             throws Exception {
+        return markDeleted(id, expectedRevision, now, by, check, made, () -> QUERY_TIMEOUT_S);
+    }
+
+    /** As above, its claim and statement each given up after {@code timeoutS}. */
+    public boolean markDeleted(String id, long expectedRevision, long now, ChartUser by, Check check, Runnable made,
+            IntSupplier timeoutS) throws Exception {
         String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ?, deleted_by_key = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
-        try (Writing w = new Writing()) {
+        try (Writing w = new Writing(timeoutS)) {
             PreparedStatement ps = w.prepare(sql);
             ps.setLong(1, now);
             ps.setLong(2, now);
@@ -908,12 +1036,18 @@ public final class ChartStore {
      * that user NULL is asked for too.
      */
     public List<Star> stars(String source, String user) throws Exception {
+        return stars(source, user, () -> QUERY_TIMEOUT_S);
+    }
+
+    /** As {@link #stars(String, String)}, its statement given up after {@code timeoutS}. */
+    public List<Star> stars(String source, String user, IntSupplier timeoutS) throws Exception {
         boolean noSource = source == null || source.isEmpty();
         String sql = "SELECT chart_id, created_at, user_source, user_name FROM " + favouriteTable
             + " WHERE " + (noSource ? "(user_source = ? OR user_source IS NULL)" : "user_source = ?")
             + " AND user_name = ? ORDER BY created_at DESC";
         List<Star> out = new ArrayList<>();
-        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql)) {
+        try (Connection c = favourites.open(true, timeoutS);
+                PreparedStatement ps = prepare(c, sql, timeoutS.getAsInt())) {
             ps.setString(1, noSource ? "" : source);
             ps.setString(2, user);
             try (ResultSet rs = ps.executeQuery()) {
@@ -938,17 +1072,23 @@ public final class ChartStore {
      * {@link #MAX_IDS} ids, {@code beforeBatch} run before each (it throws to stop the read there).
      */
     public Map<String, Integer> starCounts(Collection<String> chartIds, Check beforeBatch) throws Exception {
+        return starCounts(chartIds, beforeBatch, () -> QUERY_TIMEOUT_S);
+    }
+
+    /** As {@link #starCounts(Collection, Check)}, each statement given up after {@code timeoutS}. */
+    public Map<String, Integer> starCounts(Collection<String> chartIds, Check beforeBatch, IntSupplier timeoutS)
+            throws Exception {
         List<String> all = new ArrayList<>(new LinkedHashSet<>(chartIds));
         Map<String, Integer> out = new HashMap<>();
         if (all.isEmpty()) {
             return out;
         }
-        try (Connection c = openFavourites()) {
+        try (Connection c = favourites.open(true, timeoutS)) {
             for (List<String> part : batches(all)) {
                 beforeBatch.run();
                 String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " WHERE " + in("chart_id", part.size())
                     + " GROUP BY chart_id";
-                try (PreparedStatement ps = prepare(c, sql)) {
+                try (PreparedStatement ps = prepare(c, sql, timeoutS.getAsInt())) {
                     for (int i = 0; i < part.size(); i++) {
                         ps.setString(i + 1, part.get(i));
                     }

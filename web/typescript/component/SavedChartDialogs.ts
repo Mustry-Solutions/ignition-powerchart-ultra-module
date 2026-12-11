@@ -13,7 +13,7 @@ import { Asked, lostChart, SavedTarget, savedTarget, stillAsked } from '../chart
 import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
-import { errorText } from './errors';
+import { codeOf, errorText } from './errors';
 import { busyWait, ChartUsage, COUNTS_BUSY_RETRY_MS, Deletion, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
 
 /**
@@ -372,8 +372,11 @@ export class SavedChartDialogs {
         const r = await this.host.savedCharts.remove(target, cleanUpOfDialog(d));
         if (!this.host.mounted()) return;
         const open = this.host.state().dialog === d;
-        // (Refused from the clean-up list, as opened since it was read: the list read again, the clean-up with it.)
-        if (!r.ok && d.listedAt && config === this.host.configGeneration()) void this.host.savedCharts.load();
+        // (Refused from the clean-up list, as opened since it was read: the list read again, the clean-up with it.
+        // Not when busy: nothing was written, and the dialog stays for a retry the read would keep from its turn.)
+        if (!r.ok && d.listedAt && codeOf(r.error) !== 'busy' && config === this.host.configGeneration()) {
+            void this.host.savedCharts.load();
+        }
         if (r.ok && config !== this.host.configGeneration()) {
             // (Made under the configuration before: what the list and the chart on screen show now are
             // another configuration's, so only the delete itself is said.)
@@ -557,7 +560,8 @@ export class SavedChartDialogs {
                     return;
                 }
                 into({ usage: usage.busy === true ? { ...usage, problem: USAGE_BUSY_LATER } : usage });
-            }, (e: unknown) => into({ error: errorText(e) }));
+            // (A read again that failed: its error alone, the busy line it was to replace gone.)
+            }, (e: unknown) => into({ error: errorText(e), usage: null }));
         };
         read(0);
     }
