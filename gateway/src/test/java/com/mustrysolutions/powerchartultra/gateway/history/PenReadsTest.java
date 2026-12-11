@@ -182,4 +182,69 @@ class PenReadsTest {
         assertTrue(HistoryService.likelyMore(0, 24 * H, 1000, StoreRate.gapAfter(10_000), false));
         assertTrue(HistoryService.likelyMore(0, H, 1000, 0, true));
     }
+
+    /** The series of a pen read with and without the browser's guess, which must be the same. */
+    private static void assertSameWithTheGuess(java.util.function.Supplier<AggregatingHistorian> data, long from, long to,
+            int rawLimit, int buckets, boolean apart, String what) throws Exception {
+        AggregatingHistorian a = data.get();
+        AggregatingHistorian b = data.get();
+        if (apart) {
+            a.shuffled();
+            b.shuffled();
+        }
+        HistoryService.Read counted = new HistoryService(a.manager()).aggregatesApart(apart)
+            .read(TAG, from, to, rawLimit, buckets, false, 0, a.type(), false);
+        HistoryService.Read guessed = new HistoryService(b.manager()).aggregatesApart(apart)
+            .read(TAG, from, to, rawLimit, buckets, false, 0, b.type(), true);
+        Series c = counted.series();
+        Series g = guessed.series();
+        assertEquals(c.mode(), g.mode(), what);
+        assertEquals(counted.bucketed(), guessed.bucketed(), what);
+        assertEquals(counted.storedAt(), guessed.storedAt(), what);
+        assertEquals(c.size(), g.size(), what);
+        for (int i = 0; i < c.size(); i++) {
+            assertEquals(c.time(i), g.time(i), what + " time " + i);
+            assertEquals(c.value(i), g.value(i), what + " value " + i);
+            assertEquals(c.quality(i), g.quality(i), what + " quality " + i);
+        }
+    }
+
+    @Test
+    void aGuessDrawsWhatTheCountDrawsWithAValueStoredAtTheEndOnTheSlicesGrid() throws Exception {
+        // (A value a minute, the range's end on the slices' grid: the Core historian's count has
+        // the value at the end, which no slice holds.)
+        for (Kind kind : Kind.values()) {
+            for (boolean apart : new boolean[] {false, true}) {
+                for (int rawLimit = 58; rawLimit <= 63; rawLimit++) {
+                    assertSameWithTheGuess(() -> new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD),
+                        DAY + H, DAY + 2 * H, rawLimit, 24, apart, kind + " apart " + apart + " rawLimit " + rawLimit);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aGuessDrawsWhatTheCountDrawsWithAValueStoredAtTheEndInsideTheLastSlice() throws Exception {
+        // (Slices of 10 minutes, the last ending a millisecond after the range, with a value at
+        // its end: inside the slices, left out by the TimescaleDB historian's count.)
+        for (Kind kind : Kind.values()) {
+            for (boolean apart : new boolean[] {false, true}) {
+                for (int rawLimit = 58; rawLimit <= 63; rawLimit++) {
+                    assertSameWithTheGuess(() -> new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD)
+                        .add(DAY + 2 * H - 1, 5, GOOD), DAY + H, DAY + 2 * H - 1, rawLimit, 6, apart,
+                        kind + " apart " + apart + " rawLimit " + rawLimit);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aGuessDrawsWhatTheCountDrawsWhenTheAggregatesFail() throws Exception {
+        for (Kind kind : Kind.values()) {
+            for (int rawLimit : new int[] {30, 100}) {
+                assertSameWithTheGuess(() -> new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD)
+                    .failingAggregateReads(), DAY + H, DAY + 2 * H, rawLimit, 24, false, kind + " rawLimit " + rawLimit);
+            }
+        }
+    }
 }

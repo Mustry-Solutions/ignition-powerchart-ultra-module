@@ -411,8 +411,8 @@ Perspective session.
       budget (`settle`); a line's reads (`read`): a pen that surely has more points than it may draw
       raw (its store rate, or the browser's `wasAggregated`, `likelyMore`) read aggregated with no
       count first, its slices' counts deciding (`WideWriter.Counts`: more than the raw points allowed
-      inside the range keeps it, at most that over every slice reads it raw, only in between is it
-      counted, and what only an aggregated line reads, its unsure slices told, only once it is kept:
+      inside the range keeps it, fewer over every slice reads it raw, each by a margin of one for a
+      value stored at the end itself, only in between is it counted, and what only an aggregated line reads, its unsure slices told, only once it is kept:
       `readWide`, `refined`), any other counted first; a raw read takes the minute before its range with it for the
       value before it and what the historian holds up to its end (`readRaw`, `NEAR_MS`; a bounding value
       before the read within the limit, as when the range was read alone, `TallWriter`); the last value

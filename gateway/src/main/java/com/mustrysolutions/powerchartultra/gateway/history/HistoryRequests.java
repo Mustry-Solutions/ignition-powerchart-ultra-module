@@ -99,8 +99,8 @@ public final class HistoryRequests {
 
     /**
      * A history pen; {@code wasAggregated}: the browser's last read of it was aggregated over a range no
-     * longer than this one with no more raw points allowed (a guess that spares a count, see
-     * {@link HistoryService#likelyMore}).
+     * longer than this one, which allows no more raw points than that read did (a guess that spares a
+     * count, see {@link HistoryService#likelyMore}).
      */
     public record Pen(String key, String path, boolean discrete, boolean wasAggregated) {
         public Pen(String key, String path, boolean discrete) {

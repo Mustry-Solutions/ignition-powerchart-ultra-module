@@ -67,6 +67,7 @@ final class AggregatingHistorian {
     private boolean ignition2027;
     /** Its raw reads fail. */
     private boolean rawFails;
+    private boolean aggregatesFail;
     /** Rows written by raw reads. */
     final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
 
@@ -110,6 +111,12 @@ final class AggregatingHistorian {
         return this;
     }
 
+    /** Its reads of several aggregates fail with an error of the historian. */
+    AggregatingHistorian failingAggregateReads() {
+        aggregatesFail = true;
+        return this;
+    }
+
     /** Its raw reads fail with an error of the historian. */
     AggregatingHistorian failingRawReads() {
         rawFails = true;
@@ -137,6 +144,10 @@ final class AggregatingHistorian {
                 long from = p.getStartDate().getTime();
                 long to = p.getEndDate().getTime();
                 if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && !p.getAliases().isEmpty()) {
+                    if (aggregatesFail) {
+                        w.finishWithError(new IllegalStateException("The historian did not aggregate."));
+                        return null;
+                    }
                     aggregates(p.getAliases(), p.getReturnSize(), from, to, w);
                 } else if (p.getReturnFormat() == ReturnFormat.Wide) {
                     countReads.add(new long[] {from, to});

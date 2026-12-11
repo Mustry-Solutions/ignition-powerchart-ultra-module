@@ -257,7 +257,11 @@ public final class HistoryService {
             // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
             // more than rawLimit in the slices inside the range keeps the aggregates, at most
             // rawLimit over every slice is read raw after all, and only in between is it counted.
-            // (What only an aggregated line reads, its unsure slices told, after that.)
+            // Each with a margin of one: a value stored at the end itself is in no slice when the
+            // end is on their grid, where the Core historian's count has it, and is in a slice
+            // inside the range when the last ends right after it, where the TimescaleDB
+            // historian's count leaves it out. (What only an aggregated line reads, its unsure
+            // slices told, after that.)
             lastStored = lastBefore(tag, end + 1, type);
             stored = true;
             WideWriter.Counts counts = new WideWriter.Counts(start, end);
@@ -269,8 +273,8 @@ public final class HistoryService {
                 // (Not every historian aggregates: counted and read as any other pen.)
             }
             aggRead = true;
-            count = counts.inside > rawLimit ? counts.inside
-                : wide != null && counts.known && counts.all <= rawLimit ? counts.all : countPoints(tag, start, end, type);
+            count = wide != null && counts.inside > rawLimit + 1L ? counts.inside
+                : wide != null && counts.known && counts.all < rawLimit ? counts.all : countPoints(tag, start, end, type);
         } else {
             // Ask for the number of stored points first, so a pen with too many is not read raw
             // at all (stopping a raw read early makes the platform log an error).
