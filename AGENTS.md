@@ -1093,8 +1093,10 @@ Perspective session.
     animation so a new trace's reset to the top stops it; a loading pen's spinner in its swatch's
     place after 250 ms (`LoadSwatch`, also in the phone's Pens sheet, and on "+N more" for a pen it
     folds away) and on a desktop its load times after the unit, room kept for them in every fit so
-    the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet, which a
-    **Load times** button opens while they are on, a pen has times to say and every pen fits (`timesSheet`).
+    the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet, opened
+    while they are on and a pen has times to say by a **Load times** button in a free cell, else by
+    "+N more" in its last pen's place (`timesSheet`; the grid's tab stop and the focus kept on what
+    it still shows, `tabStop`).
   - `ChartSettings.tsx`: the chart's settings sheet (what the Plots and View menus set).
   - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the
     keyboard) and its sections.

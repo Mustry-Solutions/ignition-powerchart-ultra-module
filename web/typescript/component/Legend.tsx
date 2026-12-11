@@ -187,6 +187,8 @@ export class Legend extends React.Component<Props, State> {
     state: State = { expanded: false, pop: false, sheet: false, focus: 0, font: FONT };
     private root: HTMLDivElement | null = null;
     private layoutCache: { key: string; value: Layout } | null = null;
+    /** The item that is the grid's tab stop as drawn: the one with the focus, else the last one shown. */
+    private tabStop = 0;
     private measureCache: { font: string; measure: (s: string) => number } | null = null;
 
     /**
@@ -224,7 +226,22 @@ export class Legend extends React.Component<Props, State> {
         document.removeEventListener('keydown', this.onEscape, true);
     }
 
-    componentDidUpdate(prev: Props): void {
+    /** Whether the keyboard focus was in the grid before an update, which may fold its item away. */
+    getSnapshotBeforeUpdate(): boolean {
+        return !!this.grid()?.contains(document.activeElement);
+    }
+
+    private grid(): HTMLElement | null {
+        return this.root?.querySelector<HTMLElement>('.pcu-legend__grid') ?? null;
+    }
+
+    componentDidUpdate(prev: Props, _prevState: State, hadFocus?: boolean): void {
+        // (An item with the focus folded away, as a phone's first load time does to its last pen:
+        // the focus goes to the button that shows it, else the tab stop, never out of the legend.)
+        const grid = this.grid();
+        if (hadFocus && grid && !grid.contains(document.activeElement)) {
+            (grid.querySelector<HTMLElement>('.pcu-legend__more') ?? grid.querySelectorAll<HTMLElement>('[data-legend-key]')[this.tabStop])?.focus();
+        }
         this.tellHeight();
         if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {
@@ -398,7 +415,7 @@ export class Legend extends React.Component<Props, State> {
         }
         const toggle = (
             <button key={p.id} type="button" className={cls} aria-pressed={p.visible} data-testid="pcu-legend-item" data-id={p.id}
-                data-legend-key={p.id} tabIndex={index === this.state.focus ? 0 : -1} title={this.tip(p)} {...point}
+                data-legend-key={p.id} tabIndex={index === this.tabStop ? 0 : -1} title={this.tip(p)} {...point}
                 onFocus={() => { if (this.state.focus !== index) this.setState({ focus: index }); }}
                 onClick={(e) => (e.altKey ? this.props.onSolo(p.id) : this.props.onToggle(p.id))}>
                 {content}
@@ -413,7 +430,7 @@ export class Legend extends React.Component<Props, State> {
                 {...point}>
                 {toggle}
                 <button type="button" className="pcu-legend__edit" data-testid="pcu-legend-edit" data-id={p.id}
-                    tabIndex={index === this.state.focus ? 0 : -1} aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
+                    tabIndex={index === this.tabStop ? 0 : -1} aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
                     title="Settings of this pen" onClick={() => onEdit(p.id)}>{PENCIL}</button>
             </span>
         );
@@ -430,6 +447,7 @@ export class Legend extends React.Component<Props, State> {
         const overflow = pens.length > capacity || (timesSheet && pens.length >= capacity && capacity > 1);
         const expanded = mode === 'full' && s.expanded && overflow;
         const shown = overflow && !expanded ? pens.slice(0, Math.max(0, capacity - 1)) : pens;
+        this.tabStop = Math.min(s.focus, Math.max(0, shown.length - 1));
         const rowH = layout.rowH;
         const gap = ROW_GAP[mode];
         const folded = rows * rowH + (rows - 1) * gap;

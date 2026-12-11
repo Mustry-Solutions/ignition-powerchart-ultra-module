@@ -181,9 +181,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 - **Fewer historian reads per pen.** A pen that surely has more values than it draws raw (its tag
   stores often enough, or its last read on this chart came aggregated over a range no longer) is
   read aggregated at once, without counting its values first: the read's own slice counts decide,
-  and it is still read raw when they show it fits. A raw read takes the minute before its range
-  with it, which gives the value held into the range and what the historian holds up to its end,
-  where two more searches were made before. A session now reads up to 6 pens at once (3 before),
+  and it is still read raw when they show it fits. On the Core historian a raw read takes the
+  minute before its range with it, which gives the value held into the range and what the
+  historian holds up to its end, where two more searches were made before (the TimescaleDB
+  historian gives that value with the range itself). A session now reads up to 6 pens at once (3 before),
   of the gateway's 8 query threads, and the chart reads 100 ms after a zoom or pan settles (200
   before). What a chart draws is the same.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
