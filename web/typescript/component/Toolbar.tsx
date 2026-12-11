@@ -121,6 +121,9 @@ export interface ToolbarProps extends ViewChoice {
     /** A click adds a trace (else it moves the one there is). */
     multiPin: boolean;
     onMultiPin(on: boolean): void;
+    /** The legend says each pen's load times. */
+    loadTimes: boolean;
+    onLoadTimes(on: boolean): void;
     onNoteMode(on: boolean): void;
     onExport(kind: 'csv' | 'xlsx'): void;
     onPanel(): void;
@@ -462,6 +465,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {this.item('Notes', () => p.onNotes(!p.notes), { checked: p.notes, role: 'menuitemcheckbox', testId: 'pcu-notes-toggle' })}
                         {this.item('Alarms', () => p.onAlarms(!p.alarms), { checked: p.alarms, role: 'menuitemcheckbox', disabled: !p.alarmsAvailable,
                             testId: 'pcu-alarms', title: p.alarmsAvailable ? undefined : 'No alarm journal is set in this configuration' })}
+                        {this.item('Load times', () => p.onLoadTimes(!p.loadTimes), { checked: p.loadTimes, role: 'menuitemcheckbox', testId: 'pcu-load-times',
+                            title: 'Beside each pen in the legend: the whole wait of its last read and, of it, the historian\'s query' })}
                         <div className="pcu-menu__head">Traces</div>
                         {/* (Several traces with a plain click or tap: Alt-click does it too, but no phone has an Alt key.) */}
                         {this.item('A click adds a trace', () => p.onMultiPin(!p.multiPin), { checked: p.multiPin, role: 'menuitemcheckbox',
@@ -528,7 +533,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             title="The chart on screen differs from the saved one">Changed</span>}
                         {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? `Shared with ${p.roles.join(', ')}` : VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
-                    {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}
+                    {/* (Each pen's spinner in the legend shows its load; this says it to a screen reader.) */}
+                    <span className="pcu-sr" role="status" data-testid="pcu-loading">{p.loading ? 'Loading' : ''}</span>
                     <div className="pcu-spacer" />
                     {(p.narrow || p.medium) && tools}
                     {this.renderChartActions()}

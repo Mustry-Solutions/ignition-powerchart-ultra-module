@@ -36,6 +36,11 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 
 ### Added
 
+- **A spinner on each loading pen and its load times.** While a pen's data is read, a spinner in
+  its colour takes its legend swatch's place (after a quarter of a second), in place of the
+  toolbar's Loading. **View > Load times** (also in Chart settings, kept in the browser) shows
+  after each pen's unit the whole wait of its last read and the historian's query on the gateway
+  (`0.42 s · query 0.35 s`). Each pen's history and bars answer carries `queryMs`.
 - **Chart tags.** Tags replace folders: a chart carries up to 10, set in the Save, Save a copy
   and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
   configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to

@@ -82,6 +82,56 @@ afterEach(() => {
     jest.useRealTimers();
 });
 
+describe('each pen\'s load: its spinner and times', () => {
+    test('a pen loads from its ask to its data, then says its whole wait and the historian\'s query', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        expect(h.state.loads).toMatchObject({ p1: { loading: true }, p2: { loading: true } });
+        jest.advanceTimersByTime(400);
+        h.loader.onSeries(read.payload.seq, 'p1', { ...raw([T0 - MIN], [1]), queryMs: 250 });
+        expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 400, queryMs: 250 });
+        expect(h.state.loads!.p2.loading).toBe(true);
+        // A pen the gateway sent nothing for stops loading, with no times.
+        read.resolve({});
+        await settle();
+        expect(h.state.loads!.p2).toEqual({ loading: false });
+    });
+
+    test('a read replaced by a newer one never stops the newer one\'s spinner; a pen keeps its last times while it loads again', async () => {
+        const h = harness();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', { ...raw([T0 - MIN], [1]), queryMs: 5 });
+        first.resolve({});
+        await settle();
+        h.state.chart = { start: T0 - 20 * MIN, end: T0, live: true };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const second = h.ops('history')[1];
+        h.state.chart = { start: T0 - 30 * MIN, end: T0, live: true };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const third = h.ops('history')[2];
+        expect(h.state.loads!.p1).toMatchObject({ loading: true, queryMs: 5 });
+        second.resolve({});
+        await settle();
+        expect(h.state.loads!.p1.loading).toBe(true);
+        h.loader.onSeries(third.payload.seq, 'p1', { ...raw([T0 - MIN], [2]), queryMs: 7 });
+        expect(h.state.loads!.p1).toMatchObject({ loading: false, queryMs: 7 });
+    });
+
+    test('a pen whose read failed stops loading, its times gone', async () => {
+        const h = harness();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', { error: 'busy', message: 'Busy.' });
+        expect(h.state.loads!.p1).toEqual({ loading: false });
+    });
+});
+
 describe('history reads', () => {
     test('a read superseded by a newer one is dropped, its streamed series too', async () => {
         const h = harness();

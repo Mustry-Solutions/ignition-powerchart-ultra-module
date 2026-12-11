@@ -88,6 +88,20 @@ describe('bars per period', () => {
         expect(b.data!.v).toEqual([4, 9]);
     });
 
+    test('a bar pen loads until its bars come, then says its whole wait and the historian\'s query; one that failed has no times', async () => {
+        const level: BarPen = { ...flow, id: 'p2', path: '[default]Tank/Level' };
+        const h = harness({ bars: [flow, level], span: 3 * H });
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        const own = h.ops('bars')[0];
+        expect(h.state.loads).toMatchObject({ p1: { loading: true }, p2: { loading: true } });
+        jest.advanceTimersByTime(300);
+        own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 }, p2: { error: 'busy', message: 'Busy.' } } });
+        await settle();
+        expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 300, queryMs: 120 });
+        expect(h.state.loads!.p2).toEqual({ loading: false });
+    });
+
     test('bars read for an earlier setting or chart are dropped', async () => {
         const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
         h.bars.schedule(true);

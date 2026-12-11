@@ -7,6 +7,7 @@
  * request function and what it shows (its view); the loader writes the data into the chart's state
  * through `update`. No React and no browser APIs beyond timers, so its races are tested on their own.
  */
+import { arrived, asking, ended, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
@@ -49,6 +50,8 @@ export interface LoaderState {
     compare: Record<string, CompareHistory>;
     loading: number;
     loaded: Loaded | null;
+    /** Each pen's load: its spinner and the times of its last read (chart/loadTimes.ts), bar pens' too. */
+    loads?: PenLoads;
 }
 
 export interface LoaderHost {
@@ -381,6 +384,8 @@ export class HistoryLoader {
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
+        // (Each pen's spinner is this read's until its data comes, or another read takes it over.)
+        const by = `h${seq}`;
         if (!pens.length || future) {
             this.inFlight = null;
             if (future) for (const p of pens) data[p.id] = { data: emptyData() };
@@ -404,7 +409,9 @@ export class HistoryLoader {
             for (const g of Object.values(this.skipped)) if (g.seq === undefined) g.seq = seq;
         }
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
-        this.host.update((s) => ({ data, loading: s.loading + 1 }));
+        this.askedAt = { seq, at: monoNow() };
+        const fresh = new Set(pens.filter((p) => !keep.has(p.id)).map((p) => p.id));
+        this.host.update((s) => ({ data, loading: s.loading + 1, loads: asking(s.loads ?? {}, pens.map((p) => p.id), by, fresh) }));
         try {
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
@@ -498,9 +505,15 @@ export class HistoryLoader {
             }
         } finally {
             if (seq === this.querySeq) this.inFlight = null;
-            if (this.host.mounted()) this.host.update((s) => ({ loading: Math.max(0, s.loading - 1) }));
+            // (The pens this read never brought: their spinners stop, unless a newer read waits for them.)
+            if (this.host.mounted()) {
+                this.host.update((s) => ({ loading: Math.max(0, s.loading - 1), loads: ended(s.loads ?? {}, pens.map((p) => p.id), by) }));
+            }
         }
     }
+
+    /** When the read on its way was asked, on the monotonic clock: a pen's whole wait counts from it. */
+    private askedAt: { seq: number; at: number } | null = null;
 
     /** History requests are numbered per load of the component (see LoadCount), as bar reads are. */
     private get loadId(): string {
@@ -523,6 +536,11 @@ export class HistoryLoader {
         if (seq !== this.querySeq) return;
         const r = readSeries(raw);
         if (r.error?.code === 'stale') return;
+        // (Its spinner stops; with data, its times: the whole wait since it was asked, and the historian's read.)
+        const by = `h${seq}`;
+        const total = this.askedAt?.seq === seq ? monoNow() - this.askedAt.at : undefined;
+        this.host.update((s) => ({ loads: r.data && total !== undefined ? arrived(s.loads ?? {}, key, by, total, queryMsOf(raw))
+            : ended(s.loads ?? {}, [key], by) }));
         this.received.add(key);
         if (r.error && TRANSIENT.includes(r.error.code ?? '')) this.transient.add(key);
         else this.transient.delete(key);
@@ -825,4 +843,9 @@ export class HistoryLoader {
             return { data };
         });
     }
+}
+
+/** The monotonic clock a pen's wait is measured on. */
+export function monoNow(): number {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
 }

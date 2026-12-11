@@ -46,6 +46,21 @@ function input(over: Partial<LegendInput> = {}): LegendInput {
 }
 
 describe('the legend\'s pens', () => {
+    test('a pen loading has a spinner, a calculated pen while its inputs load; times only while the legend says them', () => {
+        const loads = { f: { loading: false, totalMs: 420, queryMs: 350 }, l: { loading: true } };
+        const off = legendPens(input({ loads }));
+        expect(off.map((p) => [p.id, !!p.loading, p.load])).toEqual([['f', false, undefined], ['l', true, undefined], ['s', false, undefined]]);
+        expect(off[0].tip).not.toContain('Total wait');
+        const on = legendPens(input({ loads, showTimes: true }));
+        // (Every pen has the place for its times, empty until its first read came.)
+        expect(on.map((p) => p.load)).toEqual(['0.42 s · query 0.35 s', '', '']);
+        expect(on[0].tip).toContain('Total wait 0.42 s');
+        expect(on[0].tip).toContain('Query 0.35 s');
+        // A calculation over the level loads while the level does.
+        const calc = legendPens(input({ loads, inputsOf: (id) => (id === 's' ? ['l'] : []) }));
+        expect(calc.find((p) => p.id === 's')!.loading).toBe(true);
+    });
+
     test('lines first and step lanes last, each in its plot\'s group with its units', () => {
         const out = legendPens(input());
         expect(out.map((p) => p.id)).toEqual(['f', 'l', 's']);

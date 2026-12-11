@@ -7,6 +7,7 @@ import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, newPlotRefusal, placePen, withAxisScale, zoomAxis } from '../chart/axes';
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
 import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
+import { PenLoads } from '../chart/loadTimes';
 import { unitOf as exprUnit } from '../chart/expr';
 import { DEFAULT_PICK, viewable } from '../chart/conditions';
 import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, movedZoom, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
@@ -164,6 +165,10 @@ interface State {
     bindingShifts: number[];
     loading: number;
     loaded: Loaded | null;
+    /** Each pen's load: its spinner in the legend and the times of its last read (chart/loadTimes.ts). */
+    loads: PenLoads;
+    /** The legend says each pen's load times (View > Load times, kept in the browser). */
+    loadTimes: boolean;
     tagInfo: Record<string, TagNodeInfo | { error: string }>;
     /** Tags' limits as last read, by lower-case path: only of tags whose pens show limits (or whose settings are open). */
     tagLimits: Record<string, TagLimitsRead>;
@@ -253,6 +258,17 @@ const NO_CAPSULES: never[] = [];
 /** No tags offered (one array, so the side panel's list, kept while its inputs are the same, holds). */
 const NO_TAGS: string[] = [];
 
+/** Where the browser keeps whether the legend says each pen's load times (View > Load times). */
+const LOAD_TIMES_KEY = 'pcu.loadTimes.v1';
+
+function readLoadTimes(): boolean {
+    try {
+        return typeof window !== 'undefined' && window.localStorage.getItem(LOAD_TIMES_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
 /**
  * PowerChart Ultra. The chart state (pens, range, view options) is the component's own
  * state; saved charts, the URL and props.output follow it. Data comes from the gateway
@@ -278,7 +294,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const now = Date.now();
         this.state = {
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
-            notice: null, toast: null, data: {}, barData: {}, compare: {}, compareBars: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
+            notice: null, toast: null, data: {}, barData: {}, compare: {}, compareBars: {}, bindingShifts: [], loading: 0, loaded: null, loads: {}, loadTimes: readLoadTimes(), tagInfo: {}, tagLimits: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, viewWindow: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', dragTool: 'zoom', noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {}, exporting: null,
@@ -686,7 +702,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.address.configurationSwitched();
         const phase = this.state.phase === 'ready' ? 'ready' : 'starting';
         // (A dialog about the chart as a saved chart closes with the new chart generation, see savedDialogs.)
-        this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null },
+        this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, loads: {}, shareRoles: null, saved: null },
             start);
     }
 
@@ -721,7 +737,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.loader.reset();
         this.bars.reset();
         this.overlays.reset();
-        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null });
+        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, loads: {} });
     }
 
     private request<T = any>(op: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -804,7 +820,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.newGeneration();
         this.address.fromLink = true;
         this.setState({ phase: 'ready', saved: null, chart, history: emptyHistory(chart), notice: start?.notice ?? notice,
-            data: {}, compare: {}, compareBars: {}, loaded: null, alarms: [], alarmError: null, alarmsTruncated: false });
+            data: {}, compare: {}, compareBars: {}, loaded: null, loads: {}, alarms: [], alarmError: null, alarmsTruncated: false });
         this.afterChartChange(chart, url);
     }
 
@@ -2191,7 +2207,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const chart = this.initialChart(now);
             const why = openRefused(r, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty');
             this.address.refused(chart, why.clearLink);
-            this.setState({ notice: { kind: 'error', text: why.text }, saved: null, chart, history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null,
+            this.setState({ notice: { kind: 'error', text: why.text }, saved: null, chart, history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null, loads: {},
                 alarms: [] });
             this.afterChartChange(chart, false);
             return;
@@ -2202,7 +2218,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = cut.chart;
         const notice: Notice | null = r.damaged
             ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : cut.notice;
-        this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, compareBars: {}, loaded: null,
+        this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, compareBars: {}, loaded: null, loads: {},
             alarms: [] });
         this.address.navigate(saved.id, push);
         this.afterChartChange(chart);
@@ -2227,7 +2243,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.newGeneration();
         this.address.fromLink = false;
         const chart = this.initialChart(Date.now());
-        this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, compareBars: {}, loaded: null,
+        this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, compareBars: {}, loaded: null, loads: {},
             alarms: [], alarmError: null, alarmsTruncated: false });
         if (nav) this.address.navigate(null, push);
         else this.address.routeId = null;
@@ -2507,9 +2523,25 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 return info && 'error' in info ? info.error : undefined;
             },
             barsShown: (st) => this.facts().barsKey(st) !== null,
-            source: (st) => this.penSource(st)
+            source: (st) => this.penSource(st),
+            loads: this.state.loads, showTimes: this.state.loadTimes && !clean,
+            inputsOf: (id) => {
+                const pen = this.state.chart.pens.find((x) => x.id === id);
+                return pen ? inputIds(pen) : [];
+            }
         });
     }
+
+    /** View > Load times: the legend says each pen's last read's times, kept in this browser. */
+    private setLoadTimes = (on: boolean) => {
+        this.setState({ loadTimes: on });
+        try {
+            if (on) window.localStorage.setItem(LOAD_TIMES_KEY, '1');
+            else window.localStorage.removeItem(LOAD_TIMES_KEY);
+        } catch {
+            // (A browser that keeps nothing: on for this page only.)
+        }
+    };
 
     /** Alt-click in the legend: only this pen; again on the only one shown: every pen. */
     private soloPen = (id: string) => {
@@ -2759,6 +2791,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onBand={(on) => this.setState({ chart: { ...real, band: on } })}
                     onAlarms={(on) => this.setState({ chart: { ...real, alarms: on } })}
                     multiPin={s.multiPin} onMultiPin={(on) => this.setState({ multiPin: on })}
+                    loadTimes={s.loadTimes} onLoadTimes={this.setLoadTimes}
                     onNotes={(on) => this.setState({ showNotes: on }, () => this.overlays.notesAgain())}
                     onNoteMode={(on) => this.setState({ noteMode: on })}
                     onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })} onCopyLink={this.onCopyLink} onHint={(text) => this.toast(text)}
@@ -3023,6 +3056,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return <ChartSettings box={box} plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} autoStacked={this.optionCache?.autoStacked}
                 markers={chart.markers} band={chart.band} notes={s.showNotes} alarms={chart.alarms} alarmsAvailable={!!s.config?.alarms}
                 multiPin={s.multiPin} compare={chart.compare} compareCount={own.length}
+                loadTimes={s.loadTimes} onLoadTimes={this.setLoadTimes}
                 otherCount={own.filter((c) => c.source !== 'preset').length}
                 conditions={this.viewConditions(chart)}
                 view={chart.view ? { mode: chart.view.mode, cond: chart.view.cond } : null} onView={this.onView}

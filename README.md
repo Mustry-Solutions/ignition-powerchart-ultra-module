@@ -946,6 +946,15 @@ Alt-click to show only that pen, and again to show every pen. A pen with an erro
 has a ⚠ (the tooltip says what), a pen with no data in the range a hollow
 swatch. The arrow keys move through the items, Space or Enter toggles one.
 
+**Loading and load times.** While a pen's data is read, a spinner in its colour takes its
+swatch's place (once the read has taken a quarter of a second, so a quick one does not
+flicker); a calculated pen spins while one of its inputs does. **Load times** (View menu, or
+Chart settings; kept in the browser, off at first) puts each pen's last read after its unit:
+the whole wait, from asking the gateway to the pen's data in the browser, and of it the
+historian's query on the gateway (`0.42 s · query 0.35 s`); the item's tooltip says which is
+which. The times stay until the pen's next read comes in. Bound and calculated pens and
+comparisons have none, and a dashboard tile shows none.
+
 **Head.** The shared folders on the left; comparisons ("1 day earlier", "From 20 Nov
 08:00"), the alarm count and a notes error on the right. Comparisons that do not fit
 fold into "+N", whose tooltip names them; a click or tap on it lists every comparison

@@ -3,6 +3,7 @@ import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } 
 import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
 import { LegendPen, ReadoutRow } from '../chart/legend';
+import { LOAD_TEXT_ROOM } from '../chart/loadTimes';
 import { themedCss } from '../chart/ink';
 
 export type LegendMode = 'full' | 'clean' | 'phone';
@@ -81,6 +82,22 @@ function paint(kind: 'fill' | 'stroke', color: string): { fill?: string; stroke?
 }
 
 /** A pen's swatch, 20 x 10: its line in its dash, an area, bars, a dot, or a lane's state colours. */
+/**
+ * A pen's swatch, or while its data is on its way a spinner in its colour in the same place (shown
+ * only once the read takes a moment, so a quick read does not flicker): the legend's columns never move.
+ */
+export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData' | 'loading'> }) {
+    const { pen } = props;
+    return (
+        <span className={`pcu-legend__swatchbox${pen.loading ? ' pcu-legend__swatchbox--loading' : ''}`}
+            data-testid={pen.loading ? 'pcu-legend-loading' : undefined}>
+            <Swatch pen={pen} />
+            {pen.loading && <span className="pcu-legend__spin" style={{ borderTopColor: themedCss(pen.color) }} aria-hidden="true" />}
+            {pen.loading && <span className="pcu-sr">Loading</span>}
+        </span>
+    );
+}
+
 export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData'>; compareDash?: number[] }) {
     const { pen, compareDash } = props;
     const c = themedCss(pen.color);
@@ -237,7 +254,9 @@ export class Legend extends React.Component<Props, State> {
     /** What an item takes besides its label: padding, swatch, glyph, unit, qualifier, status. */
     private chrome(p: LegendPen, qualifier: string | undefined, pad: number): number {
         const m = this.measure();
-        return this.chromeBase(p, pad) + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0);
+        return this.chromeBase(p, pad) + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0)
+            // (Room for the widest load times kept whatever they say, so a new read never moves the columns.)
+            + (p.load !== undefined ? 6 + m(LOAD_TEXT_ROOM) : 0);
     }
 
     /** The chrome without the unit and qualifier: what a label over more lines leaves (they flow after it then). */
@@ -271,7 +290,7 @@ export class Legend extends React.Component<Props, State> {
     private layout(): Layout {
         const { pens, width, mode } = this.props;
         const key = JSON.stringify([width, mode, this.state.font, this.editAlways(), pens.map((p) => [p.id, fullLabel(p.label), p.label.kind, [...p.label.keep],
-            p.unit, p.qualifier?.long, !!p.error])]);
+            p.unit, p.qualifier?.long, !!p.error, p.load !== undefined])]);
         if (this.layoutCache && this.layoutCache.key === key) return this.layoutCache.value;
         const m = this.measure();
         const pad = mode === 'clean' ? 8 : 12;
@@ -339,15 +358,17 @@ export class Legend extends React.Component<Props, State> {
         const wrap = (fit.lines ?? 1) > 1;
         const unit = p.unit && <span className="pcu-legend__unit">{p.unit}</span>;
         const qual = qualifier && <span className="pcu-legend__qual">{qualifier}</span>;
+        const time = p.load !== undefined && <span className="pcu-legend__time" data-testid="pcu-legend-time">{p.load}</span>;
         const content = (
             <>
-                <Swatch pen={p} />
+                <LoadSwatch pen={p} />
                 <KindGlyph label={p.label} />
                 <span className={labelClass('pcu-legend__label', fit)}>
                     <LabelText fit={fit} />{wrap && unit ? <> {unit}</> : null}{wrap && qual ? <> {qual}</> : null}
                 </span>
                 {!wrap && unit}
                 {!wrap && qual}
+                {time}
                 {p.error && <span className="pcu-legend__status" aria-label="Error">⚠</span>}
             </>
         );

@@ -53,12 +53,14 @@ On the right, things that move through time:
 - The legend under the time axis names every pen. Point at a pen to bring it forward, click to hide
   or show it, Alt-click to show only that pen. The pencil opens its settings. See the
   [legend reference](/reference/legend/) for the details.
+- **View > Load times** puts each pen's last read after its unit: the whole wait and, of it, the
+  historian's query on the gateway (`0.42 s · query 0.35 s`). Use it to see which pens are slow.
 
 ## States you may see
 
 | What you see | Meaning |
 |---|---|
-| Loading | History is being read. |
+| A spinner in place of a legend swatch | That pen's history is being read. |
 | No data in this range | Nothing was stored for the pens in the range. |
 | A red band | Bad quality was stored for that time. |
 | A break in the line | Nothing was stored for longer than the tag stores at least. See [Historians, gaps and quality](/admin/historians/). |

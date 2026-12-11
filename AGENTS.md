@@ -462,7 +462,8 @@ Perspective session.
       deadline, its data a timeout when that pass cannot end by then), any other read on the
       queue (`queued`) and a note write (`written`: its `Committed` once made, at its deadline or
       a later failure too; one started and not known to be made times out saying that it may still
-      be, `OverlayRequests.MAY_BE_DONE`).
+      be, `OverlayRequests.MAY_BE_DONE`); each pen's series and bars say how long its historian
+      read took, the tag reads before it left out (`timed`, `queryMs`).
     - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
       work threads for saved charts, browse, search and tag info, each place given back once at
       its read's end or deadline (a chart that shuts down purges
@@ -707,7 +708,12 @@ Perspective session.
   - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
     header, the comparisons its head has room for and the earlier bars that failed or left
     periods out (`compareErrors`, `incomplete`), the phone
-    readout's rows, the pen an alarm is on by its whole path (`alarmPen`).
+    readout's rows, the pen an alarm is on by its whole path (`alarmPen`); each pen's spinner (a
+    calculated pen's while an input reads) and load times (`loading`, `load`).
+  - `loadTimes.ts`: each pen's load: whether it is being read and by which read (`asking`, `arrived`,
+    `ended`, a read replaced never ending a newer one's), its last read's whole wait on the monotonic
+    clock and the historian's `queryMs`, kept until the pen's next read comes in, and their words
+    (`loadText`, `loadTip`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
     points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`
     reads it and its id, both in lower case as the gateway's `NoteMoves.key`, the one key of its
@@ -841,7 +847,8 @@ Perspective session.
     (`keyOf`); an expression taken from the group, or brought back by Back and
     Reset, moves on in the zone it was kept with, `restored`).
   - `HistoryLoader.ts`: a plain class (no React) that reads history and keeps live values
-    merged with it (a range wholly after now empty until it starts, nothing read), with the
+    merged with it (a range wholly after now empty until it starts, nothing read; each pen's load,
+    `chart/loadTimes.ts`, timed from the request to its `series` event, `monoNow`), with the
     request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
@@ -876,7 +883,8 @@ Perspective session.
     and subscribing again after a silence or a failure (10 s, then up to a minute; a refusal is
     said and not retried).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a stream's range
-    wholly after now empty until it starts, nothing read; a bar read names
+    wholly after now empty until it starts, nothing read; the chart's own bars timed per pen as
+    history is; a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
     reads only the periods still open and adds them to the finished bars it keeps; its own
     clock, `tick` with the time handed in, reads every 30 s while the latest period the chart
@@ -976,7 +984,9 @@ Perspective session.
     tools (one button each, the one in use pressed; on a phone the brush in the chart menu), the time
     picker and the Plots, View, Export and chart menus; with a condition on the chart, View lists
     Capsule Time under Compare with and Chain View under Time, and a chip beside it says the view on
-    (`ViewChoice`, `renderViewChip`).
+    (`ViewChoice`, `renderViewChip`); View's **Load times** (`PowerChartUltra` `LOAD_TIMES_KEY`, in the
+    browser's storage); a read on its way said to a screen reader only (`pcu-loading`), the legend's
+    spinners showing it.
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
@@ -1051,7 +1061,9 @@ Perspective session.
   - `LegendHead.tsx`: the legend's head with the comparison and alarm lists, plain components
     the chart hands what they show.
   - `Legend.tsx`: the legend with the phone readout, which glides to its cues with its own
-    animation so a new trace's reset to the top stops it.
+    animation so a new trace's reset to the top stops it; a loading pen's spinner in its swatch's
+    place after 250 ms (`LoadSwatch`) and its load times after the unit, room kept for them so the
+    columns never move (`LOAD_TEXT_ROOM`).
   - `ChartSettings.tsx`: the chart's settings sheet (what the Plots and View menus set).
   - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the
     keyboard) and its sections.
@@ -1067,7 +1079,8 @@ Protocol:
 
 - **Messages and numbering.** The browser sends `request` events `{rid, op, ...}`; the
   gateway answers with `response` `{rid, ok, data|error}`, streams history per pen as
-  `series` events (`{loadId, seq, key, series}`: a history request carries `loadId`, a
+  `series` events (`{loadId, seq, key, series}`, the series with `queryMs`, its historian read's
+  time on the gateway: a history request carries `loadId`, a
   random text per component load, and `seq`, a counter within it; a newer `seq`, or another
   `loadId`, replaces what came before, so no clock decides; a `bars` request carries
   `stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the

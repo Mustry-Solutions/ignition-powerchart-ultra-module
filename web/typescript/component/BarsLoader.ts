@@ -11,6 +11,8 @@
  * state through `update`. No React and no browser APIs beyond timers, so its races are tested on
  * their own.
  */
+import { arrived, asking, ended, PenLoads, queryMsOf } from '../chart/loadTimes';
+import { monoNow } from './HistoryLoader';
 import { barsEnd, barsRefreshFrom, mergeBars } from '../chart/bars';
 import { Comparison, shiftForward } from '../chart/compare';
 import { CompareBars } from '../chart/penData';
@@ -47,6 +49,8 @@ export interface BarsState {
     barData: Record<string, PenResult & { spec: string }>;
     /** Bar pens' bars of each comparison's earlier period (by its key), moved forward, then per pen. */
     compareBars: Record<string, Record<string, CompareBars>>;
+    /** Each pen's load: its spinner and the times of its last read (chart/loadTimes.ts), history pens' too. */
+    loads?: PenLoads;
 }
 
 export interface BarsHost {
@@ -380,11 +384,27 @@ export class BarsLoader {
                 const asked = askedOf(only);
                 let res: Reply | null = null;
                 let failed: unknown = null;
+                // (Each pen's spinner is this read's until its bars come, or another read takes it over.)
+                const by = `b${read.seq}`;
+                const ids = asked.map((p) => p.id);
+                const at = monoNow();
+                this.host.update((s) => ({ loads: asking(s.loads ?? {}, ids, by) }));
                 try {
                     res = await ask(read, from ?? start, end, asked);
                 } catch (e) {
                     failed = e;
                 }
+                const total = monoNow() - at;
+                this.host.update((s) => {
+                    let loads = s.loads ?? {};
+                    if (!failed) {
+                        for (const id of ids) {
+                            const raw = res?.pens?.[id];
+                            if (readSeries(raw).data) loads = arrived(loads, id, by, total, queryMsOf(raw));
+                        }
+                    }
+                    return { loads: ended(loads, ids, by) };
+                });
                 if (!mine()) return;
                 const owed = owedOf(asked, res, failed);
                 this.host.update((s) => {
