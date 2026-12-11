@@ -153,3 +153,12 @@ export function usedTags(charts: Array<{ tags: string[] }>): string[] {
 export function composing(e: { isComposing?: boolean; keyCode?: number }): boolean {
     return e.isComposing === true || e.keyCode === 229;
 }
+
+/**
+ * Whether the text typed ends one or more tags (a comma in it) as it stands: never while an input method
+ * composes, and again once its composition is committed (`compositionend`), so a comma it put in ends the tag
+ * then, not at the next key.
+ */
+export function endsTags(value: string, composingNow: boolean): boolean {
+    return !composingNow && value.includes(',');
+}

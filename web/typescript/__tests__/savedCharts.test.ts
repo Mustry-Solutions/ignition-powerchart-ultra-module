@@ -685,6 +685,52 @@ describe('the charts nobody opens', () => {
         expect(h.ops('charts.list')).toHaveLength(8);
     });
 
+    test('a list with its counts, a Refresh\'s too, drops a busy list\'s read again still waiting', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('a')], usageProblem: 'busy', usageBusy: true });
+        await settle();
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve({ items: [{ ...summary('a'), opens30: 4 }], countingSince: T0 - 5 });
+        await settle();
+        jest.advanceTimersByTime(10 * 31_000);
+        expect(h.ops('charts.list')).toHaveLength(2);
+        expect(h.state.charts![0].opens30).toBe(4);
+    });
+
+    test('counts busy after a list had them: its counts and sort kept, the busy word held until the last read again', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [{ ...summary('a'), opens30: 4, viewers30: 2, lastOpened: T0 - 1 }],
+            favourites: [{ id: 'a', status: 'ok', starredAt: 1, chart: { ...summary('a', true), opens30: 4, viewers30: 2, lastOpened: T0 - 1 } }],
+            countingSince: T0 - 5 });
+        await settle();
+        const busy = { items: [summary('a'), summary('b')], favourites: [{ id: 'a', status: 'ok', starredAt: 1, chart: summary('a', true) }],
+            usageProblem: 'Open counts are being read already', usageBusy: true };
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve(busy);
+        await settle();
+        const kept = () => {
+            expect(h.state.usageProblem).toBeNull();
+            expect(h.state.countingSince).toBe(T0 - 5);
+            expect(h.state.charts!.map((c) => c.opens30)).toEqual([4, undefined]);
+            expect(h.state.charts![0]).toMatchObject({ viewers30: 2, lastOpened: T0 - 1 });
+            expect(h.state.favourites![0].chart).toMatchObject({ opens30: 4, viewers30: 2 });
+        };
+        kept();
+        for (let i = 0; i < COUNTS_BUSY_RETRY_MS.length; i++) {
+            jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[i] + COUNTS_BUSY_JITTER_MS);
+            expect(h.ops('charts.list')).toHaveLength(i + 3);
+            h.ops('charts.list')[i + 2].resolve(busy);
+            await settle();
+            if (i < COUNTS_BUSY_RETRY_MS.length - 1) kept();
+        }
+        // The last read again busy too: said, the counts gone with it.
+        expect(h.state.usageProblem).toContain('being read already');
+        expect(h.state.countingSince).toBeNull();
+        expect(h.state.charts![0].opens30).toBeUndefined();
+    });
+
     test('the list keeps when counting started', async () => {
         const h = harness();
         void h.charts.load();

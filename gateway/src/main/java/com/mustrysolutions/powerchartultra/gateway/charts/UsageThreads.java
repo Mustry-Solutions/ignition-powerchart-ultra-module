@@ -22,11 +22,14 @@ import java.util.function.Supplier;
  * own (its statements stop at their timeout). One database has at most one read on them at a time (queued
  * or running, by {@link ChartOpens#countingLane}: the database a chart table was reached on, its connection's
  * URL, catalog and schema, as the counting threads take turns): a further read of it, of any chart table
- * there, is refused at once, never waited for, so one slow chart database holds one of these threads at most
- * and one work thread waiting for it, and never takes those of every other configuration's lists; a list
- * refused so goes without counts this time. The databases with a read on them are a set ({@link #busy}): a
- * read adds its database or is refused, and takes it out when it ends, ran, failed or was never queued.
- * Every read is made through {@link #inTurn}: its budget, its step and how long it waits for its turn.
+ * there, is refused ({@link #submit}), so one slow chart database holds one of these threads at most and one
+ * work thread waiting for it, and never takes those of every other configuration's lists. A list's counts and
+ * a chart's weeks are refused at once and go without counts this time (the browser asks again soon); the
+ * clean-up list and a delete from it, which have seconds to spare, ask again {@link #CLEAN_UP_WAITS} times
+ * {@link #TURN_WAIT_MS} apart before they are refused. The databases with a read on them are a set
+ * ({@link #busy}): a read adds its database or is refused, and takes it out when it ends, ran, failed or was
+ * never queued. Every read is made through {@link #inTurn}: its budget, its step and how long it waits for
+ * its turn.
  */
 public final class UsageThreads {
 
@@ -66,9 +69,10 @@ public final class UsageThreads {
 
     /**
      * {@code read} of counts in database {@code database} ({@link ChartOpens#countingLane}) on these threads
-     * when no other read of that database is on them. Throws {@link RejectedExecutionException} when one is
-     * (never waited for: the caller's thread is a shared work thread) or the queue is full. The database is
-     * free again when the read ends, whether it ran, failed or was never queued.
+     * when no other read of that database is on them. Throws {@link RejectedExecutionException} at once when
+     * one is or the queue is full; whether to ask again, and how often, is {@link #inTurn}'s (its
+     * {@code waits}). The database is free again when the read ends, whether it ran, failed or was never
+     * queued.
      */
     <T> Future<T> submit(String database, Callable<T> read) {
         if (!busy.add(database)) {

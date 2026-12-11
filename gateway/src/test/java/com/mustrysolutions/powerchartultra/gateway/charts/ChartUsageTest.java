@@ -1394,6 +1394,7 @@ class ChartUsageTest {
         JsonObject sent = r.send(true, midnight + 5);
         assertEquals(ChartUsage.dayOf(midnight + 5), sent.get("countedDay").getAsLong());
         assertEquals(ChartUsage.dayOf(NOW) + 1, sent.get("countedDay").getAsLong());
+        assertEquals(midnight + 5, sent.get("countedAt").getAsLong(), "the time, so the browser asks by the gateway's clock");
         views.opened(r.charts(), "s1", r.user(), r.shown(), midnight + 5, r.daily(), r.table());
         clock.set(midnight + 10);
         JsonObject usage = as(s, BOB).handle("charts.usage", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
@@ -1402,6 +1403,7 @@ class ChartUsageTest {
         SavedChartRequests.Read check = as(s, BOB, views).read("charts.open",
             ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
         assertFalse(check.send(true, midnight + 6).has("countedDay"));
+        assertFalse(check.send(true, midnight + 6).has("countedAt"));
     }
 
     @ParameterizedTest

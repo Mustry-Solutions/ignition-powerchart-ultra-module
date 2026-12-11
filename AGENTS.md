@@ -331,7 +331,8 @@ Perspective session.
       markers then, its answer), the table's id as its marker holds it on a connection, read only and best
       effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`), within
       `TABLE_ON_TIMEOUT_S` (1 s, so a locked opens table holds an open up that long at most; not read then,
-      the table there, `NOT_READ`: the open not counted, lost), rows past `ChartUsage.KEEP_DAYS` removed
+      the table there, `NOT_READ`: the open not counted, lost; a failed read has the table checked again,
+      `SideTable.checkAgain`, so one dropped meanwhile is made again), rows past `ChartUsage.KEEP_DAYS` removed
       a day at a time (`pruneOldestDay`, its oldest day before the cut-off found and removed, a 10 s
       statement timeout each, by the index on day); the marker row of when the table started counting (`COUNTING_SINCE`,
       `countingSince`: chart_id NULL, never pruned or counted, written by the first open counted or
@@ -673,7 +674,8 @@ Perspective session.
       routes each request to the classes above; a request before its `onStartup` has made them is
       answered "not started yet". It follows both props for changes made on the gateway only, never
       a browser's write. A saved chart opened for the screen is counted only when the read publisher
-      says its answer went out (`Answers.read`, `Reply.ok`), on the UTC day the answer says (`countedDay`, its
+      says its answer went out (`Answers.read`, `Reply.ok`), on the UTC day the answer says (`countedDay` and
+      `countedAt`, its
       time taken as it is put together, `Read.send(selected, at)`; `ChartViews.opened`, with the browser's
       `daily`), never one of a component drawn in the Designer (`inDesigner`: its model's
       class, `DesignerComponentModel`, by name); `init` tells the configuration's `chartTags` and `usersCreateTags`.
@@ -928,7 +930,8 @@ Perspective session.
     `addTags` split at commas, `addTag` one picked whole, what Enter picks when users may not make
     tags, the tag typed else the first suggestion, `enterPick`, `startTags` a copy's tags and those left out, `suggestions`
     ranked before they are cut, a tag of other charts only when a save takes it, `savable`, `usedTags`;
-    Enter, a comma or Backspace while an input method composes left to it, `composing`).
+    Enter, a comma or Backspace while an input method composes left to it, `composing`, a comma it put in
+    ending the tag once it is committed, `endsTags`, `TagsInput`'s `onCompositionEnd`).
   - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
     chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
@@ -1047,10 +1050,16 @@ Perspective session.
     saved chart that stays on screen into another UTC day counted as opened once that day, `daily`
     from the component's clock, `check(true)` sent with `daily: true`, each session at its own moment of
     the day's first hour (`dailyDelay`, at random within `DAILY_SPREAD_MS`), the day taken once the gateway
-    answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`); a list
+    answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`), by the
+    gateway's day: its clock's lead on this one kept from each counted open's `countedAt` (`gatewayAhead`,
+    `counted`), never sooner than `DAILY_MIN_GAP_MS` (an hour) after the last open counted, so no clock makes
+    a request loop; a list
     whose counts were busy (`usageBusy`) read again after 3, 10 and 30 s (`COUNTS_BUSY_RETRY_MS`, a clean-up
     list may hold the turn its whole 30 s), each with up to a second more at random (`busyWait`,
-    `COUNTS_BUSY_JITTER_MS`), a busy answer past the last left as it says (`countsRetried`, `countsAgain`); the
+    `COUNTS_BUSY_JITTER_MS`), a busy answer past the last left as it says (`countsRetried`, `countsAgain`),
+    while reads again are still to come the counts, counting start and sort the list showed kept and the busy
+    word held (`withCounts`, `favouritesWithCounts`; a list that showed none yet says it at once), a read again
+    still waiting dropped once a list has its counts (a Refresh's too); the
     day a chart's open was counted on taken from the gateway's answer (`countedDay`), never this clock's; no
     open counted in the Designer (`host.countsOpens`: neither `shown` on an open nor a daily one); the stored state of a
     saved chart read without opening it (`storedState`); a delete answered with its deletion, `Deletion`; a clean-up delete naming
@@ -1369,7 +1378,8 @@ Protocol:
 - **Opens and tags.** `charts.open {id, shown: true}` (the chart opened for the screen, never a
   check of the chart on screen) is counted only when its answer went out (not one answered at its
   deadline or refused as stale), on the UTC day its answer says (`countedDay`, days since 1970, which the
-  browser keeps as the day counted, so an open answered after midnight is not counted again that day; a
+  browser keeps as the day counted, so an open answered after midnight is not counted again that day, and
+  `countedAt`, the gateway's time then, by which the browser asks for the next day's; a
   saved chart still on screen sends one more
   each UTC day it stays there, `SavedCharts.daily`, marked `daily: true`, at a random moment of the
   day's first hour per session; all anonymous sessions' such opens count once a chart and day), once

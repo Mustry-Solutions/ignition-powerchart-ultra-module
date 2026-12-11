@@ -824,10 +824,12 @@ final class ChartOpens {
 
     /**
      * The table's own id ({@link #tableIdentity}'s form) as its counting start marker holds it on {@code c},
-     * read only, within {@link #TABLE_ON_TIMEOUT_S}: null when there is no marker or id yet, or the opens
-     * table could not be made (so the count goes on and makes it, {@link ChartStore.SideTable#open});
-     * {@link #NOT_READ} when the read failed or ran out of time. An open counted for an id goes only into that
-     * table ({@link #countOpen}).
+     * read only, within {@link #TABLE_ON_TIMEOUT_S} where the driver honours a statement's timeout: null when
+     * there is no marker or id yet, or the opens table could not be made or may be gone (so the count goes on
+     * and makes it, {@link ChartStore.SideTable#open}); {@link #NOT_READ} when the read failed or ran out of
+     * time while the table was there. A failed read marks the table to be checked again
+     * ({@link ChartStore.SideTable#checkAgain}), so one dropped meanwhile is made again by a use a minute
+     * later. An open counted for an id goes only into that table ({@link #countOpen}).
      */
     String tableOn(Connection c) {
         try (PreparedStatement ps = ChartStore.prepare(c, "SELECT viewer FROM " + viewTable + " WHERE view_id = ?",
@@ -839,7 +841,11 @@ final class ChartOpens {
             }
         } catch (Exception e) {
             log.debugf("The opens table's id was not read with a chart: %s", e.toString());
-            return views.made() ? NOT_READ : null;
+            boolean made = views.made();
+            // (A table dropped meanwhile fails so too: it is checked again by a use a minute later, made
+            // again when it is missing, as when a count finds it may be gone.)
+            views.checkAgain();
+            return made ? NOT_READ : null;
         }
     }
 

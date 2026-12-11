@@ -502,14 +502,19 @@ an open counted (an open from before a read wrote it moves it back), so a chart 
 for days nobody counted. Its start and the table's own id (a random id written with it) are read by
 every request that tells or decides on them, never kept: the list and a chart's usage read them on the
 same connection as their counts, the clean-up on its own, and an open is counted in the table whose id
-was read beside its chart, on the same connection. That read is given one second: a table locked
-meanwhile (a removal of old rows that took a table lock) holds a chart's open up by a second at most,
-and the open is then not counted but remembered as lost. So a connection of the same name set to another
+was read beside its chart, on the same connection. That read is given one second as its statement
+timeout: a table locked meanwhile (a removal of old rows that took a table lock) holds a chart's open up
+by about a second at most where the driver honours the timeout (one that does not can hold it until the
+request's deadline), and the open is then not counted but remembered as lost (once the gateway has read
+the table's id since it started: right after a restart, before any open or list read it, such an open is
+lost without being remembered). A failed read also has the table checked again a minute later, so one
+dropped meanwhile is made again. So a connection of the same name set to another
 database counts from that database's start and counts its opens there, and a table wiped or made again
 counts its 30 days again.
 
 Opens that could not be counted (the table could not be written, or its counting queue was full) are
-remembered in two more rows without a chart, written together by the next open counted (both or
+remembered, once the gateway knows the table's id (read by an open or a list of it since the gateway
+started; an open lost before that is not remembered), in two more rows without a chart, written together by the next open counted (both or
 neither; one found without the other, as an earlier version could leave it, is taken as opens lost from
 its time on, or up to it), and meanwhile in the gateway's memory: one entry per table, the first and the
 latest open lost, those whose latest is 91 days old forgotten as another open is lost, and at most
@@ -698,7 +703,10 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   once on each such day, so it is never a chart nobody opens (each session asks at a random moment of
   the first hour of the day, so displays left open do not all ask at midnight; the browser takes the
   day as counted once the gateway answered, and asks again after 10 s, then up to a minute, when it did
-  not). Such an open of all anonymous sessions together counts once a chart and day: the first one
+  not). The day is the gateway's: each answer says the day it counted and its time, so a browser whose
+  clock is minutes or a day off asks once a gateway day, an open answered just after midnight is that
+  day's and is not counted again, and no daily open is asked sooner than an hour after the last open
+  counted. Such an open of all anonymous sessions together counts once a chart and day: the first one
   holds that day while its count waits or once it is made, and gives it back when it could not be
   counted, so another display counts it. The daily open also checks that the user may still open the
   chart: a display of a chart deleted or no longer shared with its user says so and keeps what it shows

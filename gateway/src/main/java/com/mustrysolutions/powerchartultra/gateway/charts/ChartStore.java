@@ -264,16 +264,16 @@ public final class ChartStore {
             checkedAt = clock.getAsLong();
         }
 
-        /**
-         * A statement on the table failed in a way that may mean it is gone (dropped, or a SQLite database
-         * made again): a use {@link #SIDE_TABLE_RETRY_MILLIS} later checks it again, as one that could not be
-         * created, and makes it again when it is missing. Meanwhile it is used as it is.
-         */
         /** Whether the table is there as last checked: made, or found, and not since found missing. */
         boolean made() {
             return problem == null && !suspect;
         }
 
+        /**
+         * A statement on the table failed in a way that may mean it is gone (dropped, or a SQLite database
+         * made again): a use {@link #SIDE_TABLE_RETRY_MILLIS} later checks it again, as one that could not be
+         * created, and makes it again when it is missing. Meanwhile it is used as it is.
+         */
         void checkAgain() {
             if (!suspect) {
                 checkedAt = clock.getAsLong();

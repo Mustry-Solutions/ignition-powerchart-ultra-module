@@ -1,4 +1,4 @@
-import { addTag, composing, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
+import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -108,5 +108,11 @@ describe('an input method composing', () => {
         expect(composing({ keyCode: 229 })).toBe(true);
         expect(composing({ isComposing: false, keyCode: 13 })).toBe(false);
         expect(composing({})).toBe(false);
+    });
+
+    test('a comma it put in ends the tag once the composition is committed, not before', () => {
+        expect(endsTags('Line 1,', true)).toBe(false);
+        expect(endsTags('Line 1,', false)).toBe(true);
+        expect(endsTags('Line 1', false)).toBe(false);
     });
 });

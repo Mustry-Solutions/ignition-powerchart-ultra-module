@@ -273,9 +273,10 @@ public final class SavedChartRequests {
         /**
          * As {@link #send(boolean)}, for an answer that goes out at {@code at}: an open to be shown
          * ({@link #shown}) says the UTC day it is counted on ({@code countedDay}, days since 1970, the day of
-         * {@code at}, which {@link ChartViews#opened} is handed too), so the browser takes the day the gateway
-         * counted, never its own clock's, and an open sent before midnight and answered after it is not
-         * counted again as the next day's.
+         * {@code at}, which {@link ChartViews#opened} is handed too) and that time ({@code countedAt}, epoch
+         * ms), so the browser takes the day the gateway counted, never its own clock's, and asks for its daily
+         * open by the gateway's clock: an open sent before midnight and answered after it is not counted
+         * again as the next day's, and a browser whose clock is off asks once a gateway day.
          */
         public JsonObject send(boolean selected, long at) throws ChartException {
             JsonObject o = send(selected);
@@ -284,6 +285,7 @@ public final class SavedChartRequests {
             }
             JsonObject dated = o.deepCopy();
             dated.addProperty("countedDay", ChartUsage.dayOf(at));
+            dated.addProperty("countedAt", at);
             return dated;
         }
     }

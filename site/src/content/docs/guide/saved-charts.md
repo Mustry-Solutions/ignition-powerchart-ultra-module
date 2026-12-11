@@ -39,8 +39,9 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
   globe means shared with everyone.
 - **Sort** by **Name**, **Most viewed** (opens in the last 30 days), **Most starred** or **Least
   used**. Your browser remembers the group and sort you picked. While the open counts cannot be read,
-  **Most viewed** and **Least used** are disabled (their tooltip says why) and the list is sorted by
-  name.
+  **Most viewed** and **Least used** are disabled, a line under the filters says why, and the list is
+  sorted by name. When they are only busy for a moment (another list is reading them), the list keeps
+  the counts and sort it showed while it reads them again.
 - Grouped by person or tag, a group shows its first 20 charts with **Show all** for the rest, and
   **Show more groups** shows 30 more groups at a time.
 - Click tags above the list, or a tag in a chart's row, to keep only the charts that carry **all**
