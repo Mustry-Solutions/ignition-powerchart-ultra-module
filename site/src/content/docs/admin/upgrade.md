@@ -65,6 +65,9 @@ DB2 one, `TEXT` on MySQL), a save whose tags, state or roles would not fit is re
 database whose own translator makes text columns without a limit, or widen the columns. The tables
 are looked for only where the connection makes them, its own schema or, on MySQL and MariaDB, its own
 database: a new database of its own gets its own tables, whatever another database on the server holds.
+On PostgreSQL that is the first schema of the connection's search path: changing the search path, or
+later adding a schema named after the database user (which comes first in the default search path),
+makes the saved charts look gone until it is changed back. Nothing is deleted.
 
 Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
 Charts deleted under the version before in the last 30 days show under **Recently deleted** and can

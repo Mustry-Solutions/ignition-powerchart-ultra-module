@@ -4,6 +4,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -167,7 +168,16 @@ public final class UsageThreads {
         }
     }
 
-    /** Whether a read of {@code database} is on the threads (tests). */
+    /**
+     * The threads a store's check of its tables runs on when a clean-up found them not ready
+     * ({@link ChartStore.CleanUpTime}), outside any database's turn (the clean-up that asks holds it); null on
+     * {@link #HERE}.
+     */
+    Executor checks() {
+        return executor;
+    }
+
+    /** Whether a read of {@code database} is on the threads ({@link #inTurn} waits while one is; tests). */
     boolean busy(String database) {
         return busy.contains(database);
     }

@@ -23,6 +23,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
@@ -563,30 +566,75 @@ public final class ChartStore {
     }
 
     /**
-     * A clean-up's time left ({@code ChartService}'s clean-up list and its delete): its statements' timeout, and
-     * no check of the tables within it. A store whose tables are not known to be ready (a claim that failed on a
-     * passing error marks them so) refuses such a use as busy ({@link #CHECKING}) rather than set them up with
-     * statements its request has no time for; the next use without one sets them up, and the clean-up is asked
-     * again.
+     * A clean-up's time left ({@code ChartService}'s clean-up list and its delete): its statements' timeout
+     * ({@code left}), and no check of the tables within it. A store whose tables are not known to be ready (a claim
+     * that failed on a passing error marks them so, the clean-up's own too) refuses such a use as busy
+     * ({@link #CHECKING}) rather than set them up with statements its request has no time for, and starts that check
+     * on {@code checks} (the clean-up's usage threads; null: none, the next use without a clean-up's time makes it):
+     * once, with the statements' own timeouts, under the store's lock ({@link #checkSoon}), so a clean-up asked again
+     * a moment later finds them ready.
      */
-    public interface CleanUpTime extends IntSupplier {}
+    public record CleanUpTime(IntSupplier left, Executor checks) implements IntSupplier {
+        @Override
+        public int getAsInt() {
+            return left.getAsInt();
+        }
+    }
 
-    /** What a clean-up is told while the store's tables wait to be checked again ({@link CleanUpTime}). */
-    public static final String CHECKING = "The chart tables are being checked again: nothing was changed, try again "
-        + "in a moment.";
+    /** What a clean-up is told while the store's tables are checked again ({@link CleanUpTime}). */
+    public static final String CHECKING = "The chart tables are being checked again after a database error: nothing "
+        + "was changed, try again in a moment.";
+
+    /** Whether a check of the tables a clean-up started runs or waits ({@link #checkSoon}). */
+    private final AtomicBoolean checking = new AtomicBoolean();
 
     /**
      * The tables checked and set up where they are not known to be ready, unless {@code timeoutS} is a clean-up's
-     * ({@link CleanUpTime}), which is refused as busy instead.
+     * ({@link CleanUpTime}), which starts that check on its threads and is refused as busy.
      */
     private void readyFor(IntSupplier timeoutS) throws Exception {
         if (schemaReady) {
             return;
         }
-        if (timeoutS instanceof CleanUpTime) {
+        if (timeoutS instanceof CleanUpTime t) {
+            checkSoon(t.checks());
             throw new ChartException(ChartException.Code.BUSY, CHECKING);
         }
         ensureReady();
+    }
+
+    /**
+     * The tables' check ({@link #ensureReady}, under the store's lock, so it runs once with any other use that
+     * sets them up) on {@code checks}, one at a time: not when one already runs or waits, nor without threads.
+     * A failure leaves them not ready, logged, and the next clean-up starts it again.
+     */
+    private void checkSoon(Executor checks) {
+        if (checks == null || !checking.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            checks.execute(() -> {
+                try {
+                    ensureReady();
+                } catch (Exception e) {
+                    log.warn("The chart tables " + table + " could not be checked for a clean-up: " + e.getMessage());
+                } finally {
+                    checking.set(false);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            checking.set(false);
+        }
+    }
+
+    /** Whether a check a clean-up started runs or waits (tests). */
+    boolean checking() {
+        return checking.get();
+    }
+
+    /** Whether the tables are known to be ready (tests). */
+    boolean schemaReady() {
+        return schemaReady;
     }
 
     /**

@@ -1066,30 +1066,56 @@ class ChartUsageTest {
 
     @ParameterizedTest
     @MethodSource("databases")
-    void aCleanUpOnTablesNotKnownToBeReadyIsRefusedAsBusyNeverSetsThemUp(TestDb db) throws Exception {
+    void aCleanUpOnTablesNotKnownToBeReadyIsRefusedAsBusyAndStartsTheirCheck(TestDb db) throws Exception {
         clock.set(NOW - 200 * DAY);
         ChartService s = service(db);
         ChartRecord unused = Charts.create(s, BOB, "Still unused", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord other = Charts.create(s, BOB, "Also unused", "", Visibility.EVERYONE, List.of(), "{}");
         countingSince(s);
         clock.set(NOW);
         long listedAt = as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))
             .get("listedAt").getAsLong();
         // (A store whose tables are not known to be ready, as after a claim failed on a passing error: a clean-up
-        // has no time for their check, so it is refused as busy and changes nothing.)
-        ChartService fresh = service(db);
+        // has no time for their check, so it is refused as busy, changes nothing and starts the check on the usage
+        // threads; asked again once it ran, with no list read in between, it goes through.)
+        ChartStore store = Charts.store("pcu_", db, db);
+        store.clock(clock::get);
+        ChartService fresh = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+        assertFalse(store.schemaReady());
         ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
             () -> as(fresh, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}")));
         assertEquals(ChartException.Code.BUSY, e.code());
         assertTrue(e.getMessage().endsWith(ChartStore.CHECKING), e.getMessage());
-        e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
-            () -> as(fresh, ADMIN).handle("charts.delete", deleteOf(unused, listedAt)));
-        assertEquals(ChartException.Code.BUSY, e.code());
+        assertNotEquals(ChartList.CLEAN_UP_BUSY, ChartStore.CHECKING);
+        assertNotEquals(ChartService.DELETE_BUSY, ChartStore.CHECKING);
         assertEquals(ReadStatus.OK, s.open(BOB, unused.id()).status());
-        // A use without a clean-up's time checks them; the clean-up asked again goes through.
-        as(fresh, ADMIN).handle("charts.list", ChartTagsTest.json("{}"));
-        assertEquals(List.of(unused.id()), ids(as(fresh, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))));
+        readyOnItsOwn(store);
         as(fresh, ADMIN).handle("charts.delete", deleteOf(unused, listedAt));
         assertEquals(ReadStatus.REMOVED, s.open(BOB, unused.id()).status());
+        // The same from a delete first: refused, checked on its own, asked again.
+        ChartStore second = Charts.store("pcu_", db, db);
+        second.clock(clock::get);
+        ChartService again = new ChartService(second, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+        e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(again, ADMIN).handle("charts.delete", deleteOf(other, listedAt)));
+        assertEquals(ChartException.Code.BUSY, e.code());
+        assertEquals(ChartStore.CHECKING, e.getMessage());
+        assertEquals(ReadStatus.OK, s.open(BOB, other.id()).status());
+        readyOnItsOwn(second);
+        as(again, ADMIN).handle("charts.delete", deleteOf(other, listedAt));
+        assertEquals(ReadStatus.REMOVED, s.open(BOB, other.id()).status());
+    }
+
+    /** Waits (5 s at most) for the check a clean-up started on {@code store}'s tables to have made them ready. */
+    private static void readyOnItsOwn(ChartStore store) throws InterruptedException {
+        long until = System.nanoTime() + 5_000_000_000L;
+        while ((store.checking() || !store.schemaReady()) && System.nanoTime() < until) {
+            Thread.sleep(10);
+        }
+        assertFalse(store.checking());
+        assertTrue(store.schemaReady());
     }
 
     @ParameterizedTest
