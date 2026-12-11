@@ -361,4 +361,35 @@ class PenReadsTest {
         assertEquals(DAY + H - 30_000, s.time(0));
         assertEquals(DAY + H, s.time(1));
     }
+
+    @Test
+    void aGuessTheSlicesReadRawWhoseRawReadIsTooLargeKeepsItsAggregates() throws Exception {
+        // (The TimescaleDB historian counts no bad value: 900 good and 300 bad values, a raw limit of 1000.)
+        java.util.function.Supplier<AggregatingHistorian> data = () -> {
+            AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB);
+            for (int i = 0; i < 1200; i++) {
+                h.add(DAY + H + i * 3_000L, i, i % 4 == 3 ? AggregatingHistorian.BAD : GOOD);
+            }
+            return h;
+        };
+        assertSameWithTheGuess(data, DAY + H, DAY + 2 * H, 1000, 24, false, "too large raw");
+        AggregatingHistorian h = data.get();
+        HistoryService.Read r = read(h, DAY + H, DAY + 2 * H, 1000, 0, true);
+        assertEquals(Series.Mode.AGGREGATED, r.series().mode());
+        assertTrue(h.countReads.isEmpty(), "the slices' counts decided");
+        assertTrue(h.rawReads.stream().anyMatch(x -> x[0] == DAY + H - HistoryService.NEAR_MS && x[1] == DAY + 2 * H),
+            "read raw, given up");
+        assertEquals(1, h.aggregateReads.size(), "its aggregates kept, not read again");
+    }
+
+    @Test
+    void aShortRangeWithNothingInItSearchesOnFromWhereItsReadBegan() throws Exception {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).add(DAY + H - 30_000, 3, GOOD);
+        Series s = read(h, DAY + H, DAY + H + 5_000, 1000, 0, false).series();
+        assertEquals(DAY + H - 30_000, s.time(0));
+        assertEquals(2, h.rawReads.size());
+        assertEquals(DAY + H - 5_000, h.rawReads.get(0)[0]);
+        assertEquals(DAY + H - 60_000, h.rawReads.get(1)[0]);
+        assertEquals(DAY + H - 5_001, h.rawReads.get(1)[1]);
+    }
 }
