@@ -37,9 +37,6 @@ class PenReadsTest {
         for (Kind kind : Kind.values()) {
             // (The TimescaleDB historian gives the value before as a bounding value of the range.)
             AggregatingHistorian h = new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD);
-            if (kind == Kind.TIMESCALEDB) {
-                h.boundingValues();
-            }
             long from = DAY + H + 30_000;
             HistoryService.Read r = read(h, from, DAY + 2 * H + 30_000, 1000, 0, false);
             Series s = r.series();

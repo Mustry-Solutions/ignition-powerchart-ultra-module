@@ -80,6 +80,8 @@ final class AggregatingHistorian {
 
     AggregatingHistorian(Kind kind) {
         this.kind = kind;
+        // (The TimescaleDB historian gives them when asked, see HistorianType.givesBoundingValues.)
+        this.bounds = kind == Kind.TIMESCALEDB;
     }
 
     AggregatingHistorian add(long t, double v, int q) {
@@ -136,8 +138,8 @@ final class AggregatingHistorian {
     }
 
     /**
-     * Its raw reads asked for bounding values give them, as the TimescaleDB historian does: the
-     * last value before the read and the first after it.
+     * Its raw reads asked for bounding values give them, as the TimescaleDB historian does (its
+     * kind's default): the last value before the read and the first after it.
      */
     AggregatingHistorian boundingValues() {
         bounds = true;
