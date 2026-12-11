@@ -309,7 +309,12 @@ export class SavedCharts {
      * `dailyDelay`: how long into each UTC day this session waits before it counts the chart on screen as
      * opened that day, at random within the first hour, so the displays left open do not all ask at midnight.
      */
-    constructor(private host: SavedHost, private dailyDelay = Math.floor(Math.random() * DAILY_SPREAD_MS)) {}
+    /**
+     * (`monotonic`: a clock no correction of this workstation's time moves, for the gap of `DAILY_MIN_GAP_MS`
+     * between daily opens; handed in by tests.)
+     */
+    constructor(private host: SavedHost, private dailyDelay = Math.floor(Math.random() * DAILY_SPREAD_MS),
+        private monotonic: () => number = () => performance.now()) {}
 
     /** Whether an open is counted here (not in the Designer). */
     private counts(): boolean {
@@ -325,9 +330,9 @@ export class SavedCharts {
     private checkedAt = 0;
     /**
      * The saved chart on screen, the UTC day it was last counted as opened on by the gateway's clock, and when
-     * by this clock (see daily).
+     * by the monotonic clock (`mono`, see daily).
      */
-    private shownOn: { id: string; day: number; at: number } | null = null;
+    private shownOn: { id: string; day: number; mono: number } | null = null;
     /** How far the gateway's clock is ahead of this one (ms), as its last counted open said (`countedAt`). */
     private gatewayAhead = 0;
     /** A daily open on its way, and after one that failed, how many in a row and when the next may go. */
@@ -755,7 +760,8 @@ export class SavedCharts {
      * then; one attached otherwise (saved, restored) is counted from the next day. The day is taken as
      * counted only once the gateway answered, as the day it says; one that did not come through is asked
      * again after the backoff all loaders share. Never sooner than `DAILY_MIN_GAP_MS` after the last open
-     * counted, whatever the days say, so no request loop. Each session asks `dailyDelay` into the day
+     * counted, whatever the days say, so no request loop: measured on the monotonic clock, so setting this
+     * workstation's time forward does not shorten it. Each session asks `dailyDelay` into the day
      * (within its first hour), marked `daily` (the gateway counts all anonymous sessions' once a chart and
      * day); never in the Designer.
      */
@@ -765,13 +771,13 @@ export class SavedCharts {
         const there = now + this.gatewayAhead;
         const day = Math.floor(there / 86_400_000);
         if (this.shownOn?.id !== saved.id) {
-            this.shownOn = { id: saved.id, day, at: now };
+            this.shownOn = { id: saved.id, day, mono: this.monotonic() };
             this.dailyFailures = 0;
             this.dailyRetryAt = 0;
             return;
         }
         if (day <= this.shownOn.day || this.dailyAsked || now < this.dailyRetryAt || there - day * 86_400_000 < this.dailyDelay
-            || now - this.shownOn.at < DAILY_MIN_GAP_MS) return;
+            || this.monotonic() - this.shownOn.mono < DAILY_MIN_GAP_MS) return;
         const id = saved.id;
         this.dailyAsked = true;
         const sent = Date.now();
@@ -796,7 +802,7 @@ export class SavedCharts {
      */
     private counted(id: string, c: Counted, now: number, day: number): void {
         if (c.countedAt !== null) this.gatewayAhead = c.countedAt - now;
-        this.shownOn = { id, day: c.countedDay ?? day, at: now };
+        this.shownOn = { id, day: c.countedDay ?? day, mono: this.monotonic() };
     }
 
     /**
@@ -938,7 +944,7 @@ export class SavedCharts {
                 ...(s.charts ? { charts: s.charts.filter((c) => c.id !== id) } : {}),
                 ...(s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== id) } } : {}),
                 ...(s.favourites ? { favourites: s.favourites.map((f) => f.id === id
-                    ? { id, status: 'removed' as const, starredAt: f.starredAt, removedAt } : f) } : {}),
+                    ? { id, status: 'removed' as const, starredAt: f.starredAt, removedAt, clearable: false } : f) } : {}),
             }));
         }
         return r;

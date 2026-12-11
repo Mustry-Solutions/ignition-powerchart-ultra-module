@@ -25,6 +25,11 @@ export interface Favourite<T extends Starred> {
     starredAt: number;
     /** A removed chart: when it was deleted (the only thing told of it). */
     removedAt?: number;
+    /**
+     * One that cannot be opened: whether Clear removed takes it off, as the gateway decides by its own clock
+     * (`ChartService.clearable`: no such chart, or deleted more than its restore days ago).
+     */
+    clearable?: boolean;
     /** Only when the user may open it. */
     chart?: T;
 }
@@ -58,15 +63,13 @@ export function goneWhen(f: Pick<Favourite<Starred>, 'status' | 'starredAt' | 'r
 }
 
 /**
- * The stars "Clear removed" takes off: those of charts deleted more than `restoreDays` ago and of ids
- * no chart has. A star without access stays, as its chart may be shared with the user again, and so
- * does one of a chart deleted lately, which its owner or an admin may still restore with every star.
+ * The stars "Clear removed" takes off: those the gateway says it would (`clearable`, by its clock: charts
+ * deleted more than their restore days ago and ids no chart has), never by this clock. A star without
+ * access stays, as its chart may be shared with the user again, and so does one of a chart deleted lately,
+ * which its owner or an admin may still restore with every star.
  */
-export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status' | 'removedAt'>>, now: number,
-    restoreDays: number): string[] {
-    const restorable = (f: Pick<Favourite<Starred>, 'removedAt'>) => typeof f.removedAt === 'number'
-        && f.removedAt > now - restoreDays * 86_400_000;
-    return favs.filter((f) => (f.status === 'removed' && !restorable(f)) || f.status === 'notFound').map((f) => f.id);
+export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status' | 'clearable'>>): string[] {
+    return favs.filter((f) => f.status !== 'ok' && f.clearable === true).map((f) => f.id);
 }
 
 /** "Starred by 3 people"; null when there is no count to tell (a private chart, or none yet). */

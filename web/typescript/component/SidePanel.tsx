@@ -758,9 +758,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             // (In the clean-up list: whose it is, when last opened and last saved, in place of the opens.)
             const facts = unusedOnly ? unusedFacts(c, p.unused?.countingSince ?? p.countingSince, p.tz, now) : null;
             const opens = facts ? null : opensText(c, p.tz, now, p.countingSince);
-            // (Its counts not known, the list's read of them busy or failed: its eye stays, without a number, since
-            // the usage dialog reads them on its own and reads again while they are busy.)
-            const unknown = !facts && countsUnknown(c, p.usageProblem) && !!p.onUsage;
+            // (Its counts not known, the list's read of them busy or failed, or read again while it had none shown:
+            // its eye stays, without a number, since the usage dialog reads them on its own and again while busy.)
+            const unknown = !facts && opens === null && countsUnknown(c) && !!p.onUsage;
             // (A read-only view deletes nothing.)
             const del = !!(c.canEdit && p.onDeleteChart && !p.readOnly);
             const room = titleRoom(opens !== null || unknown, del);
@@ -790,7 +790,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     )}
                     {unknown && (
                         <button type="button" className="pcu-opens" data-testid="pcu-chart-usage" data-id={c.id}
-                            title={`Open counts not shown: ${p.usageProblem}\nClick for its opens per week`}
+                            title={`Open counts not shown: ${p.usageProblem ?? 'they are being read again'}\nClick for its opens per week`}
                             aria-label={`Usage of ${c.title}: open counts not shown`} onClick={() => p.onUsage?.(c)}>
                             {EYE_ICON}
                         </button>
@@ -916,7 +916,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             </div>;
         }
         const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
-        const clear = clearable(p.favourites ?? [], Date.now(), p.deleted?.restoreDays ?? RESTORE_DAYS);
+        const clear = clearable(p.favourites ?? []);
         const chips = memo.chips;
         const { shown: chipsShown } = shownChips(chips, picked, this.state.chipsLimit);
         const chipsToggle = chipToggle(chips, picked, this.state.chipsLimit);

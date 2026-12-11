@@ -284,6 +284,8 @@ public final class SavedChartRequests {
                 return o;
             }
             JsonObject dated = o.deepCopy();
+            // (Said also of an open that is then lost, ChartOpens.NOT_READ or a full queue: on purpose, as an open
+            // lost is only a warning, and the browser asking again that day would count nothing more surely.)
             dated.addProperty("countedDay", ChartUsage.dayOf(at));
             dated.addProperty("countedAt", at);
             return dated;
@@ -413,6 +415,10 @@ public final class SavedChartRequests {
             o.addProperty("starredAt", f.starredAt());
             if (f.removedAt() > 0) {
                 o.addProperty("removedAt", f.removedAt());
+            }
+            if (f.chart() == null) {
+                // (Whether Clear removed takes it off, by this gateway's clock: never the browser's.)
+                o.addProperty("clearable", n.charts().clearable(f));
             }
             if (f.chart() != null) {
                 JsonObject c = stars(summary(f.chart(), ChartService.access(n.permissions(), n.user(), f.chart())),

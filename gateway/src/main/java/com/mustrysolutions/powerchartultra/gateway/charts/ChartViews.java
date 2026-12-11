@@ -199,28 +199,39 @@ public final class ChartViews {
         if (table != null) {
             ledger.queued(table, chartId, viewer, at);
         }
-        boolean refused;
-        boolean start = false;
-        synchronized (lanes) {
-            ArrayDeque<Job> lane = lanes.get(database);
-            refused = waitingCount >= MAX_WAITING || lane != null && lane.size() >= MAX_WAITING_PER_DATABASE;
-            if (!refused) {
-                if (lane == null) {
-                    lane = new ArrayDeque<>();
-                    lanes.put(database, lane);
-                    start = true;
-                }
-                lane.add(count);
-                waitingCount++;
-            }
-        }
-        if (refused) {
+        if (!enqueue(database, count)) {
             // (Its database's queue, or the gateway's, is full: this open goes uncounted.)
             log.debugf("An open of chart %s was not counted: too many opens wait to be counted", chartId);
             count.drop();
-        } else if (start) {
+        }
+    }
+
+    /**
+     * {@code job} added to {@code database}'s queue, and that database's turn started when it had no queue: a
+     * count refused (false) when its database's queue or the gateway's is full, an upkeep never.
+     */
+    private boolean enqueue(String database, Job job) {
+        boolean count = job instanceof Count;
+        boolean start = false;
+        synchronized (lanes) {
+            ArrayDeque<Job> lane = lanes.get(database);
+            if (count && (waitingCount >= MAX_WAITING || lane != null && lane.size() >= MAX_WAITING_PER_DATABASE)) {
+                return false;
+            }
+            if (lane == null) {
+                lane = new ArrayDeque<>();
+                lanes.put(database, lane);
+                start = true;
+            }
+            lane.add(job);
+            if (count) {
+                waitingCount++;
+            }
+        }
+        if (start) {
             turn(database);
         }
+        return true;
     }
 
     /** Run in a database's turn before each job, inside its failure handling (tests: a failure injected). */
@@ -453,7 +464,7 @@ public final class ChartViews {
 
     /**
      * {@code opens}' table's upkeep queued in its database's turn when a read of its id found it may be gone and
-     * its check again is due ({@link ChartOpens#recheck}): its queue made and its turn started when no count
+     * its check again is due ({@link ChartOpens#recheck}), through {@link #enqueue}: its queue made and its turn started when no count
      * waits, as for a count. At most one upkeep waits per table.
      */
     private void recheckSoon(ChartOpens opens, long at) {
@@ -462,19 +473,7 @@ public final class ChartViews {
             return;
         }
         String lane = opens.countingLane();
-        boolean start = false;
-        synchronized (lanes) {
-            ArrayDeque<Job> queue = lanes.get(lane);
-            if (queue == null) {
-                queue = new ArrayDeque<>();
-                lanes.put(lane, queue);
-                start = true;
-            }
-            queue.add(new Upkeep(opens, table, lane, at));
-        }
-        if (start) {
-            turn(lane);
-        }
+        enqueue(lane, new Upkeep(opens, table, lane, at));
     }
 
     /** {@code opens}' table's upkeep queued behind its database's counts, when it has anything to do. */

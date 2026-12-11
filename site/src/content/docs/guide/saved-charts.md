@@ -41,7 +41,8 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
   used**. Your browser remembers the group and sort you picked. While the open counts cannot be read,
   **Most viewed** and **Least used** are disabled, a line under the filters says why, and the list is
   sorted by name. When they are only busy for a moment (another list is reading them), the list keeps
-  the counts and sort it showed while it reads them again.
+  the counts and sort it showed while it reads them again; a chart saved or shared meanwhile shows its
+  eye without a number and comes last in both orders, by name.
 - Grouped by person or tag, a group shows its first 20 charts with **Show all** for the rest, and
   **Show more groups** shows 30 more groups at a time.
 - Click tags above the list, or a tag in a chart's row, to keep only the charts that carry **all**
@@ -154,7 +155,8 @@ cannot star.
 - A shared chart shows how many people starred it. Only a count, never who.
 - A star stays when its chart is deleted (yours too, when you delete it) or no longer shared with you.
   It then says why ("Removed chart", "No access") without the chart's title. **Clear removed** takes
-  off the stars of charts that can no longer be restored (deleted more than 30 days ago) at once; the
+  off the stars of charts that can no longer be restored (deleted more than 30 days ago, by the gateway's
+  clock) at once; the
   star of a chart deleted lately stays, as a chart restored comes back with its stars.
 - At most 500 favourites per user and configuration.
 

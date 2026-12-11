@@ -240,6 +240,14 @@ class FavouritesTest {
         Charts.delete(s, ALICE, lately.id());
         // (A chart no longer in the table at all.)
         db.exec("DELETE FROM pcu_chart WHERE chart_id = '" + gone.id() + "'");
+        // The list tells which of them Clear removed takes off, by the same clock: the browser's never decides.
+        java.util.Map<String, Boolean> clearable = new java.util.HashMap<>();
+        for (ChartService.Favourite f : Charts.favourites(s, BOB)) {
+            if (f.chart() == null) {
+                clearable.put(f.chartId(), s.clearable(f));
+            }
+        }
+        assertEquals(java.util.Map.of(old.id(), true, lately.id(), false, gone.id(), true), clearable);
         java.util.List<String> told = new java.util.ArrayList<>();
         for (ChartRecord c : List.of(live, old, lately, gone)) {
             s.star(Charts.as(s, BOB), c.id(), false, true, told::add);

@@ -207,26 +207,35 @@ describe('stars that cannot be opened, told apart', () => {
         expect(goneWhen({ id: 'c', status: 'noAccess', starredAt: Date.UTC(2026, 10, 23, 9, 12) }, tz, now)).toBe('Starred Mon 23 Nov 10:12.');
     });
 
-    test('Clear removed takes the stars of deleted and unknown charts, not of charts that may be shared again', () => {
+    test('Clear removed takes the stars the gateway says it would, not of charts that may be shared again', () => {
         const favs = [
             { id: 'ok', status: 'ok' as const, starredAt: 1, chart: { id: 'ok', title: 'A' } },
-            { id: 'r1', status: 'removed' as const, starredAt: 2 },
-            { id: 'r2', status: 'removed' as const, starredAt: 3 },
-            { id: 'na', status: 'noAccess' as const, starredAt: 4 },
-            { id: 'nf', status: 'notFound' as const, starredAt: 5 }
+            { id: 'r1', status: 'removed' as const, starredAt: 2, clearable: true },
+            { id: 'r2', status: 'removed' as const, starredAt: 3, clearable: true },
+            { id: 'na', status: 'noAccess' as const, starredAt: 4, clearable: false },
+            { id: 'nf', status: 'notFound' as const, starredAt: 5, clearable: true },
+            // (Deleted here a moment ago, not said by the gateway yet: kept.)
+            { id: 'now', status: 'removed' as const, starredAt: 6 }
         ];
-        expect(clearable(favs, now, 30)).toEqual(['r1', 'r2', 'nf']);
+        expect(clearable(favs)).toEqual(['r1', 'r2', 'nf']);
     });
 
-    test('Clear removed leaves the stars of charts deleted lately, which a restore brings back with them', () => {
+    test('Clear removed goes by the gateway\'s clock, never this workstation\'s, ahead or behind', () => {
         const day = 86_400_000;
+        // (The gateway says: the one deleted 31 days ago goes, the one 29 days ago stays.)
         const favs = [
-            { id: 'old', status: 'removed' as const, starredAt: 1, removedAt: now - 31 * day },
-            { id: 'edge', status: 'removed' as const, starredAt: 1, removedAt: now - 30 * day },
-            { id: 'late', status: 'removed' as const, starredAt: 2, removedAt: now - 2 * day },
-            { id: 'nf', status: 'notFound' as const, starredAt: 5 }
+            { id: 'old', status: 'removed' as const, starredAt: 1, removedAt: now - 31 * day, clearable: true },
+            { id: 'late', status: 'removed' as const, starredAt: 2, removedAt: now - 29 * day, clearable: false },
+            { id: 'nf', status: 'notFound' as const, starredAt: 5, clearable: true }
         ];
-        expect(clearable(favs, now, 30)).toEqual(['old', 'edge', 'nf']);
+        for (const skew of [-10 * day, 0, 10 * day]) {
+            const spy = jest.spyOn(Date, 'now').mockReturnValue(now + skew);
+            try {
+                expect(clearable(favs)).toEqual(['old', 'nf']);
+            } finally {
+                spy.mockRestore();
+            }
+        }
     });
 });
 

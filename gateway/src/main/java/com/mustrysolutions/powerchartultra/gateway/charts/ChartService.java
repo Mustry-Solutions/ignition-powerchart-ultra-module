@@ -618,10 +618,11 @@ public final class ChartService {
     public static final int MAX_DELETED = 500;
 
     /**
-     * A deleted chart as the recently deleted list tells it, who deleted it ({@link ChartStore#deleterKey};
-     * null: not kept) and whether the user may restore it.
+     * A deleted chart as the recently deleted list tells it and who deleted it ({@link ChartStore#deleterKey};
+     * null: not kept). Whether the user may restore it is decided as the answer is put together, under the
+     * grant then.
      */
-    public record Deleted(ChartRecord chart, String deletedByKey, boolean canRestore) {
+    public record Deleted(ChartRecord chart, String deletedByKey) {
 
         /** Whether {@code user} deleted it, by identity provider and username both (unknown: not). */
         public boolean deletedBy(ChartUser user) {
@@ -663,7 +664,7 @@ public final class ChartService {
                 for (ChartStore.DeletedRow d : rows) {
                     ChartRecord r = d.chart();
                     if (rights.permissions().canSeeDeleted(user, r)) {
-                        out.add(new Deleted(r, d.deletedByKey(), rights.permissions().canRestore(user, r)));
+                        out.add(new Deleted(r, d.deletedByKey()));
                     }
                 }
                 if (rows.size() <= MAX_DELETED) {
@@ -1005,6 +1006,16 @@ public final class ChartService {
      */
     boolean keepsStar(ChartRecord chart) {
         return !chart.deleted() || chart.deletedAt() > clock.getAsLong() - ChartUsage.RESTORE_DAYS * ChartUsage.DAY_MS;
+    }
+
+    /**
+     * Whether Clear removed takes the favourite {@code f} off, as {@link #keepsStar} decides by the gateway's
+     * clock: a star of no chart, or of a chart deleted more than {@link ChartUsage#RESTORE_DAYS} ago. The list
+     * tells it for each favourite that cannot be opened ({@code clearable}), so no workstation's clock decides.
+     */
+    public boolean clearable(Favourite f) {
+        return f.status() == ReadStatus.NOT_FOUND || f.status() == ReadStatus.REMOVED
+            && f.removedAt() <= clock.getAsLong() - ChartUsage.RESTORE_DAYS * ChartUsage.DAY_MS;
     }
 
     /** How often a star is tried again when its chart changed while it was allowed. */

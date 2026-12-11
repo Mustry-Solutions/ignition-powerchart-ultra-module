@@ -82,24 +82,32 @@ export function togglePicked(picked: string[], tag: string): string[] {
 /**
  * The charts in this order: by name; the most opened in 30 days first (then by name); the most
  * starred first; or the least used first (never opened before any that was, those by when they were
- * made, the oldest first; the others by when they were last opened, the oldest first).
+ * made, the oldest first; the others by when they were last opened, the oldest first). In the two orders
+ * by opens a chart whose counts are not known (`countsUnknown`: saved or shared since the list last had
+ * its counts) is neither much nor little used: last, by name.
  */
 export function sortCharts<T extends Listed>(items: T[], sort: ListSort): T[] {
     const out = [...items];
+    // (The charts with counts in the order asked, those without last by name.)
+    const known = (order: (a: T, b: T) => number) => (a: T, b: T) => {
+        const ua = countsUnknown(a);
+        const ub = countsUnknown(b);
+        return ua !== ub ? (ua ? 1 : -1) : ua ? byTitle(a, b) : order(a, b);
+    };
     switch (sort) {
         case 'viewed':
-            return out.sort((a, b) => (b.opens30 ?? 0) - (a.opens30 ?? 0) || byTitle(a, b));
+            return out.sort(known((a, b) => (b.opens30 ?? 0) - (a.opens30 ?? 0) || byTitle(a, b)));
         case 'starred':
             return out.sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0) || byTitle(a, b));
         case 'leastUsed':
-            return out.sort((a, b) => {
+            return out.sort(known((a, b) => {
                 const la = a.lastOpened ?? null;
                 const lb = b.lastOpened ?? null;
                 if (la === null && lb !== null) return -1;
                 if (lb === null && la !== null) return 1;
                 if (la === null && lb === null) return (a.createdAt ?? a.updatedAt) - (b.createdAt ?? b.updatedAt) || byTitle(a, b);
                 return (la as number) - (lb as number) || byTitle(a, b);
-            });
+            }));
         default:
             return out.sort(byTitle);
     }
@@ -349,11 +357,12 @@ export function opensText(c: Listed, tz: string, now: number, countingSince?: nu
 }
 
 /**
- * Whether a row's open counts are not known (the list could not read them this time, `usageProblem`): its
- * usage eye stays then, without a number, since a chart's usage is read on its own.
+ * Whether a row's open counts are not known: the list could not read them this time (`usageProblem`), or
+ * they are being read again and the chart had none shown before (saved or shared meanwhile). Its usage eye
+ * stays then, without a number, since a chart's usage is read on its own.
  */
-export function countsUnknown(c: Listed, usageProblem: string | null | undefined): boolean {
-    return typeof c.opens30 !== 'number' && !!usageProblem;
+export function countsUnknown(c: Pick<Listed, 'opens30'>): boolean {
+    return typeof c.opens30 !== 'number';
 }
 
 /**

@@ -22,7 +22,7 @@ const record = (id: string, revision = 1, title = id) => ({ id, title, tags: ['L
  * generation moved on by `show` (another chart on screen), as the component counts it. Every
  * state change is followed by `changed`, as the component's componentDidUpdate does.
  */
-function harness(opts: { dailyDelay?: number; designer?: boolean } = {}) {
+function harness(opts: { dailyDelay?: number; designer?: boolean; monotonic?: () => number } = {}) {
     const state: DialogState & SavedState = {
         user: { authenticated: true, canStar: true, canShare: true, userName: 'bob', source: 'default' },
         chart: defaultState(T0, 3_600_000), saved: null, dialog: null, dialogBusy: false, dialogError: null, notice: null,
@@ -45,7 +45,11 @@ function harness(opts: { dailyDelay?: number; designer?: boolean } = {}) {
         chartState: (_raw, now): ChartState => defaultState(now, 3_600_000), toast: (t) => said.toasts.push(t),
         lost: (id, status, reload) => dialogs.lost(id, status, reload), storage: () => null,
         countsOpens: () => !opts.designer
-    }, opts.dailyDelay ?? 0);
+    }, opts.dailyDelay ?? 0, opts.monotonic ?? (() => mono));
+    // (Unless a test hands in its own, the monotonic clock follows the time each daily tick is given.)
+    let mono = T0;
+    const daily = savedCharts.daily.bind(savedCharts);
+    savedCharts.daily = (now: number) => { mono = now; daily(now); };
     const dialogs: SavedChartDialogs = new SavedChartDialogs({
         state: () => state,
         update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
@@ -475,7 +479,7 @@ describe('Delete from the Charts list', () => {
         expect(h.state.charts!.map((c) => c.id)).toEqual(['c']);
         expect(h.state.unused!.items).toEqual([]);
         // (A removed favourite, as the list read again says: no row of the chart is left to focus.)
-        expect(h.state.favourites).toEqual([{ id: 'b', status: 'removed', starredAt: T0 - 9, removedAt: T0 },
+        expect(h.state.favourites).toEqual([{ id: 'b', status: 'removed', starredAt: T0 - 9, removedAt: T0, clearable: false },
             { id: 'c', status: 'ok', starredAt: T0 - 8, chart: record('c') }]);
     });
 
@@ -1156,6 +1160,25 @@ describe('a saved chart left on screen', () => {
             expect(await tick(h, T0 + 5_000, day0 + DAY - 5_000, ahead)).toBe(0);
             expect(await tick(h, day0 + DAY, day0 + DAY + 3 * 60 * MIN, ahead)).toBe(1);
             expect(await tick(h, day0 + DAY + 3 * 60 * MIN, day0 + 2 * DAY + 60 * MIN, ahead)).toBe(2);
+        });
+
+        test('the hour between daily opens goes by the monotonic clock: setting this clock forward does not shorten it', async () => {
+            let mono = 1_000;
+            const h = harness({ monotonic: () => mono });
+            const p = h.savedCharts.open('a');
+            h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a'), countedDay: Math.floor(T0 / DAY), countedAt: T0 });
+            await p;
+            h.state.saved = h.savedOf('a');
+            // (Ten minutes on, this workstation's clock corrected two days forward: another day by any wall clock.)
+            mono += 10 * MIN;
+            h.savedCharts.daily(T0 + 2 * DAY);
+            mono += 49 * MIN;
+            h.savedCharts.daily(T0 + 2 * DAY + 49 * MIN);
+            expect(h.ops('charts.open').filter((o) => o.payload.daily)).toHaveLength(0);
+            // (An hour after the open counted, by the monotonic clock: asked once.)
+            mono += MIN;
+            h.savedCharts.daily(T0 + 2 * DAY + 50 * MIN);
+            expect(h.ops('charts.open').filter((o) => o.payload.daily)).toHaveLength(1);
         });
 
         test('answers that never satisfy the day ask once an hour at most', async () => {

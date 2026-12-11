@@ -63,6 +63,22 @@ describe('chartList', () => {
         expect(ids('leastUsed')).toEqual(['d', 'c', 'a', 'b']);
     });
 
+    it('sorts a chart whose counts are not known last in both orders by opens, by name', () => {
+        // (Saved or shared since the list last had its counts: neither much nor little used.)
+        const list = [
+            chart('Zeta'),
+            chart('b', { opens30: 5, lastOpened: NOW - 2 * DAY }),
+            chart('Alpha'),
+            chart('d', { opens30: 0, lastOpened: null }),
+            chart('c', { opens30: 9, lastOpened: NOW - 50 * DAY })
+        ];
+        const ids = (s: Parameters<typeof sortCharts>[1]) => sortCharts(list, s).map((c) => c.id);
+        expect(ids('viewed')).toEqual(['c', 'b', 'd', 'Alpha', 'Zeta']);
+        expect(ids('leastUsed')).toEqual(['d', 'c', 'b', 'Alpha', 'Zeta']);
+        // (By name and by stars it is one chart like any other.)
+        expect(ids('name')).toEqual(['Alpha', 'b', 'c', 'd', 'Zeta']);
+    });
+
     it('filters by text over title, tags and owner', () => {
         const c = chart('x', { title: 'Kiln 3 temperatures', tags: ['Energy'], owner: 'carol' });
         expect(matchesText(c, '  kiln ')).toBe(true);
@@ -195,9 +211,10 @@ describe('chartList', () => {
     });
 
     it('keeps a row\'s usage eye while its counts are not known', () => {
-        expect(countsUnknown(chart('a'), 'Open counts are being read already')).toBe(true);
-        expect(countsUnknown(chart('a', { opens30: 0 }), 'Open counts are being read already')).toBe(false);
-        expect(countsUnknown(chart('a'), null)).toBe(false);
+        // (The list's read of them failed or is busy, or they are read again while the chart had none shown.)
+        expect(countsUnknown(chart('a'))).toBe(true);
+        expect(countsUnknown(chart('a', { opens30: 0 }))).toBe(false);
+        expect(countsUnknown(chart('a', { opens30: 4 }))).toBe(false);
     });
 
     it('goes by the gateway\'s word, never this workstation\'s clock', () => {

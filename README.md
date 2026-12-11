@@ -509,7 +509,8 @@ request's deadline), and the open is then not counted but remembered as lost (on
 the table's id since it started: right after a restart, before any open or list read it, such an open is
 lost without being remembered). Every open whose read fails so while the table is there is lost so,
 the second as the first, never counted without the id a clean-up asks by. A failed read also has the
-table checked again a minute later, on the counting threads, so one dropped meanwhile is made again. So a connection of the same name set to another
+table checked again: not on a timer, but by the next open whose read fails a minute or more later (or the
+next open counted), on the counting threads, so one dropped meanwhile is made again then. So a connection of the same name set to another
 database counts from that database's start and counts its opens there, and a table wiped or made again
 counts its 30 days again.
 
@@ -682,6 +683,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices. While the open counts cannot be read (the list says
   why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
+  A chart whose counts are not known while they are read again (saved or shared meanwhile) shows its
+  eye without a number and comes last in both, by name.
   A group shows its first 20 charts (**Show all** for the rest), **My charts**, the ungrouped list and
   the admins' clean-up list (in the gateway's order) too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
   stay quick; the list follows the text filter once typing pauses.

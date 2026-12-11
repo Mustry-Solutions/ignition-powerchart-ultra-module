@@ -57,6 +57,14 @@ final class TableIndexes {
         }
     }
 
+    /**
+     * Whether the database itself finds the table an index list names, by its own comparison of names: SQL
+     * Server, MySQL and MariaDB ({@link #has}).
+     */
+    static boolean resolvesNames(Connection c) {
+        return productHas(c, "sql server") || productHas(c, "mysql") || productHas(c, "mariadb");
+    }
+
     static boolean isPostgres(Connection c) {
         return productHas(c, "postgres");
     }
@@ -79,18 +87,24 @@ final class TableIndexes {
      * in the connection's own catalog and schema (another database or schema on the same server, as
      * MySQL's, may have a table of that name with such an index). On Oracle from its catalog view of the
      * connection's schema ({@link #oracleIndex}), since its driver's index list reads the table's
-     * statistics; elsewhere from the driver's index list without them.
+     * statistics; elsewhere from the driver's index list without them. On SQL Server, MySQL and MariaDB the
+     * table name is no pattern there: the database finds the table by it as it compares names itself (its
+     * collation, its {@code lower_case_table_names}), so a row it lists in other letters is that very table
+     * ({@link #resolvesNames}), where SQL Server's driver says it tells names apart by case whatever the
+     * database's collation does.
      */
     static boolean has(Connection c, String table, String index) throws SQLException {
         if (productHas(c, "oracle")) {
             return oracleIndex(c, table, index);
         }
         java.sql.DatabaseMetaData meta = c.getMetaData();
+        boolean byDatabase = resolvesNames(c);
         try (ResultSet rs = meta.getIndexInfo(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table,
                 false, true)) {
             while (rs.next()) {
-                if (TableClaims.sameName(meta, table, rs.getString("TABLE_NAME"))
-                        && index.equalsIgnoreCase(rs.getString("INDEX_NAME"))) {
+                String listed = rs.getString("TABLE_NAME");
+                boolean same = byDatabase ? table.equalsIgnoreCase(listed) : TableClaims.sameName(meta, table, listed);
+                if (same && index.equalsIgnoreCase(rs.getString("INDEX_NAME"))) {
                     return true;
                 }
             }

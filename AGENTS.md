@@ -333,7 +333,8 @@ Perspective session.
       `TABLE_ON_TIMEOUT_S` (1 s, so a locked opens table holds an open up that long at most; not read then,
       or the read failed otherwise while the table was found, `SideTable.found`, a second failure as the first,
       `NOT_READ`: the open not counted, lost; a failed read has the table checked again, `SideTable.checkAgain`,
-      on the counting threads once its minute passed, `recheck`, `recheckDue`, `ChartViews.recheckSoon`, so one
+      on the counting threads by the next open whose read fails once its minute passed (no timer), `recheck`,
+      `recheckDue`, `ChartViews.recheckSoon` through `enqueue`, so one
       dropped meanwhile is made again), rows past `ChartUsage.KEEP_DAYS` removed
       a day at a time (`pruneOldestDay`, its oldest day before the cut-off found and removed, a 10 s
       statement timeout each, by the index on day); the marker row of when the table started counting (`COUNTING_SINCE`,
@@ -399,7 +400,8 @@ Perspective session.
     - `TableIndexes` (package-private): the module's indexes, whether a table has one of a name
       (`has`: exactly that table in the connection's own catalog and schema, its name as the database
       compares names, `TableClaims.sameName`: ignoring case on SQLite and where the driver says it keeps
-      case and does not tell names apart by it, as SQL Server; on Oracle from
+      case and does not tell names apart by it; ignoring case always on SQL Server, MySQL and MariaDB, which
+      resolve the table named themselves, whatever their driver says, `resolvesNames`; on Oracle from
       `ALL_INDEXES` of the connection's schema, `oracleIndex`) and one made with plain SQL where it has
       none (`ensure`: a 10 s statement timeout, on PostgreSQL a 2 s lock timeout), for `ChartStore` and
       `ChartOpens`.
@@ -903,8 +905,8 @@ Perspective session.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
   - `favourites.ts`: the words and order of favourites (in the list's order, `favouriteRows`), and the stars Clear
-    removed asks the gateway to take off (`clearable`: not those of a chart deleted within its restore days; the
-    gateway decides, `ChartService.keepsStar`), a star change kept for a reload with Clear removed's flag
+    removed asks the gateway to take off (`clearable`: those the list's favourites say are, `Favourite.clearable`, by
+    the gateway's clock, `ChartService.clearable`, never this one; the gateway decides again, `ChartService.keepsStar`), a star change kept for a reload with Clear removed's flag
     (`StarWish.removedOnly`).
   - `chartList.ts`: the Charts tab's list: its groups (by person, by the gateway's owner key, headed
     by the owner's newest name; by tag, a chart under each of its tags, the untagged last, in one
@@ -923,7 +925,9 @@ Perspective session.
     list's counts failing alone not; while a clean-up list is shown, its words from that answer's own
     cut-off, `CleanUpBasis`;
     `countingTooYoung`, the gateway's `cleanUpReady` false, what alone puts a clean-up shown away besides
-    the admin role gone), a row whose counts are not known keeping its usage eye (`countsUnknown`), a
+    the admin role gone), a row whose counts are not known keeping its usage eye (`countsUnknown`: none in the list, its read failed
+    or busy, or read again while the row had none shown), such rows last by name in Most viewed and Least used
+    (`sortCharts`), a
     chart's opens in words (`opensText`, `notOpenedSince`), a clean-up row's owner, last open and
     last save (`unusedFacts`), the choices the browser keeps (`readPrefs`), the sorts the open counts
     decide disabled with why while the list cannot read them, by name meanwhile (`sortUnavailable`,
@@ -1058,7 +1062,8 @@ Perspective session.
     the day's first hour (`dailyDelay`, at random within `DAILY_SPREAD_MS`), the day taken once the gateway
     answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`), by the
     gateway's day: its clock's lead on this one kept from each counted open's `countedAt`, against the
-    midpoint of its request and answer (`gatewayAhead`, `counted`, `midway`), never sooner than `DAILY_MIN_GAP_MS` (an hour) after the last open counted, so no clock makes
+    midpoint of its request and answer (`gatewayAhead`, `counted`, `midway`), never sooner than `DAILY_MIN_GAP_MS` (an hour, on the monotonic clock, `performance.now()`, so setting this
+    clock forward does not shorten it) after the last open counted, so no clock makes
     a request loop; a list
     whose counts were busy (`usageBusy`) read again after 3, 10 and 30 s (`COUNTS_BUSY_RETRY_MS`, a clean-up
     list may hold the turn its whole 30 s), each with up to a second more at random (`busyWait`,
@@ -1456,6 +1461,8 @@ Protocol:
   "you or an admin"). The chart table's index `<prefix>chart_del` on `(deleted_at)` serves it, made by
   the store's check of its tables, with a new table and for one from before it in the first use after
   the upgrade (never on SQLite).
+  A list's favourite without its chart says `clearable`: whether Clear removed would take it off by the
+  gateway's clock now, which the browser goes by, never its own.
   `charts.star {id, on: false, removedOnly: true}` (Clear removed) takes the star off only when its chart
   is not there or was deleted more than 30 days ago by the gateway's clock; else nothing is written and the
   answer is `{id, starred: true, kept: true}`. `charts.restore {id, deletedAt, revision}` (a write, `{id}` its acknowledgement, the chart's

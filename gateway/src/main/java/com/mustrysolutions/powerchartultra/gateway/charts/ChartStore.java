@@ -264,11 +264,6 @@ public final class ChartStore {
             checkedAt = clock.getAsLong();
         }
 
-        /** Whether the table is there as last checked: made, or found, and not since found missing. */
-        boolean made() {
-            return problem == null && !suspect;
-        }
-
         /**
          * Whether the table was made or found by its last check, whether or not a use found since that it may
          * be gone ({@link #checkAgain}): a failed read of it then is no sign it is missing.
