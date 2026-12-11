@@ -103,6 +103,54 @@ class PenReadsTest {
     }
 
     @Test
+    void aGuessReadsWhatTheCountWouldHaveWhereTheEdgeSlicesHoldMoreThanTheRange() throws Exception {
+        // (90 values in the range, one at its very end, 40 more in the 2 minutes before it, part of the
+        // slice its start falls in on either historian: every slice holds more than 100, those inside
+        // fewer. Counted, it is raw.)
+        for (Kind kind : Kind.values()) {
+            long from = DAY + H + 150_000;
+            long to = DAY + 4 * H;
+            AggregatingHistorian guessed = new AggregatingHistorian(kind);
+            AggregatingHistorian counted = new AggregatingHistorian(kind);
+            for (AggregatingHistorian h : List.of(guessed, counted)) {
+                h.every(from - 120_000, from, 3_000, 2, GOOD);
+                h.every(from, to, (to - from) / 89, 4, GOOD);
+                h.add(to, 5, GOOD);
+            }
+            HistoryService.Read fast = read(guessed, from, to, 100, 0, true);
+            HistoryService.Read slow = read(counted, from, to, 100, 0, false);
+            assertEquals(Series.Mode.RAW, slow.series().mode(), kind.name());
+            assertEquals(slow.series().toJson(), fast.series().toJson(), kind.name());
+            assertEquals(slow.storedAt(), fast.storedAt());
+            assertEquals(to, fast.storedAt());
+        }
+    }
+
+    @Test
+    void aBoundingValueBeforeTheReadTakesItsPlaceWithinTheLimitAndTheMinuteBeforeTheRangeDoesNot() {
+        long from = 100_000;
+        long readFrom = from - HistoryService.NEAR_MS;
+        // (A historian that gives the bounding value before the read: as when the range was read alone.)
+        HistoryService.TallWriter bounded = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom);
+        bounded.point(readFrom - 1, 1.0, GOOD);
+        for (int i = 0; i < 5; i++) {
+            bounded.point(from + i, 1.0, GOOD);
+        }
+        assertTrue(bounded.limited);
+        // (Values of the minute before the range: none of the range's, only the last kept.)
+        Series out = new Series(Series.Mode.RAW);
+        HistoryService.TallWriter near = new HistoryService.TallWriter(out, 5, from, readFrom);
+        near.point(from - 2_000, 1.0, GOOD);
+        near.point(from - 1_000, 2.0, GOOD);
+        for (int i = 0; i < 5; i++) {
+            near.point(from + i, 1.0, GOOD);
+        }
+        assertFalse(near.limited);
+        assertEquals(5, out.size());
+        assertEquals(from - 1_000, near.before.t());
+    }
+
+    @Test
     void onlyAPenWithAStoreRateOrAnAggregatedLastReadIsGuessedTooLarge() {
         assertFalse(HistoryService.likelyMore(0, 24 * H, 1000, 0, false), "no store rate: counted");
         assertFalse(HistoryService.likelyMore(0, H, 1000, StoreRate.gapAfter(10_000), false), "360 values an hour");

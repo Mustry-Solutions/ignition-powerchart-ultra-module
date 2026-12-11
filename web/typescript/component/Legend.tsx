@@ -424,7 +424,10 @@ export class Legend extends React.Component<Props, State> {
         const s = this.state;
         const layout = this.layout();
         const capacity = layout.cols * rows;
-        const overflow = pens.length > capacity;
+        // (A phone says load times only in its Pens sheet: with them on, the legend always has a way
+        // there, in a free cell, else in place of its last pen.)
+        const timesSheet = mode === 'phone' && pens.some((p) => p.load !== undefined);
+        const overflow = pens.length > capacity || (timesSheet && pens.length >= capacity && capacity > 1);
         const expanded = mode === 'full' && s.expanded && overflow;
         const shown = overflow && !expanded ? pens.slice(0, Math.max(0, capacity - 1)) : pens;
         const rowH = layout.rowH;
@@ -434,7 +437,7 @@ export class Legend extends React.Component<Props, State> {
         const hasHead = prefixShown || !!head || !!error;
         // (A pen folded away that is loading: a spinner on the button that shows it.)
         const foldedLoading = !expanded && pens.slice(shown.length).some((p) => p.loading);
-        const more = overflow && (
+        const more = (overflow || timesSheet) && (
             <button type="button" className="pcu-legend__more" data-testid="pcu-legend-more"
                 aria-expanded={mode === 'full' ? expanded : mode === 'clean' ? s.pop : s.sheet}
                 onClick={() => {
@@ -445,7 +448,7 @@ export class Legend extends React.Component<Props, State> {
                     else this.setState({ sheet: true });
                 }}>
                 {foldedLoading && <span className="pcu-legend__spin" data-testid="pcu-legend-more-loading" aria-hidden="true" />}
-                {expanded ? 'Show fewer' : `+${pens.length - shown.length} more`}
+                {expanded ? 'Show fewer' : overflow ? `+${pens.length - shown.length} more` : 'Load times'}
             </button>
         );
         return (

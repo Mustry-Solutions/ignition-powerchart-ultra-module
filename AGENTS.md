@@ -412,8 +412,10 @@ Perspective session.
       raw (its store rate, or the browser's `wasAggregated`, `likelyMore`) read aggregated with no
       count first, its slices' counts deciding (`WideWriter.Counts`: more than the raw points allowed
       inside the range keeps it, at most that over every slice reads it raw, only in between is it
-      counted), any other counted first; a raw read takes the minute before its range with it for the
-      value before it and what the historian holds up to its end (`readRaw`, `NEAR_MS`); the last value
+      counted, and what only an aggregated line reads, its unsure slices told, only once it is kept:
+      `readWide`, `refined`), any other counted first; a raw read takes the minute before its range with it for the
+      value before it and what the historian holds up to its end (`readRaw`, `NEAR_MS`; a bounding value
+      before the read within the limit, as when the range was read alone, `TallWriter`); the last value
       before a range by the historian's type (`lastBefore`: the nearest minute read raw at once, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
       holds nothing, read no further; each window counted through its last millisecond, `lastIn`);
@@ -1077,7 +1079,8 @@ Perspective session.
     animation so a new trace's reset to the top stops it; a loading pen's spinner in its swatch's
     place after 250 ms (`LoadSwatch`, also in the phone's Pens sheet, and on "+N more" for a pen it
     folds away) and on a desktop its load times after the unit, room kept for them in every fit so
-    the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet.
+    the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet, which a
+    **Load times** button opens while they are on and every pen fits (`timesSheet`).
   - `ChartSettings.tsx`: the chart's settings sheet (what the Plots and View menus set).
   - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the
     keyboard) and its sections.

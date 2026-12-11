@@ -139,6 +139,21 @@ test('a click hides a pen, Alt-click shows only it, and again every pen', async 
     for (let i = 0; i < 3; i++) await expect(items.nth(i)).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('on a phone with one pen, Load times gives the legend a way to its Pens sheet, where the times are', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, `/trends#pcu=${stateOf([TAGS[0]])}`);
+    await expect(page.getByTestId('pcu-legend-item')).toHaveCount(1);
+    await expect(page.getByTestId('pcu-legend-more')).toHaveCount(0);
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-load-times').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pcu-legend-more')).toHaveText('Load times');
+    await page.getByTestId('pcu-legend-more').click();
+    await expect(page.getByTestId('pcu-legend-sheet-time')).toHaveText(/\d+\.\d\d s · query \d+\.\d\d s/);
+    await context.close();
+});
+
 test('on a phone a pinned trace\'s values take the legend\'s place', async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();

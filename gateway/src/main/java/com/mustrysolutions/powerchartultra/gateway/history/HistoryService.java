@@ -249,6 +249,7 @@ public final class HistoryService {
         Point lastStored = null;
         boolean stored = false;
         Series agg = null;
+        Wide wide = null;
         boolean aggRead = false;
         long count;
         if (!discrete && likelyMore(start, end, rawLimit, gapAfter, wasAggregated)) {
@@ -256,11 +257,12 @@ public final class HistoryService {
             // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
             // more than rawLimit in the slices inside the range keeps the aggregates, at most
             // rawLimit over every slice is read raw after all, and only in between is it counted.
+            // (What only an aggregated line reads, its unsure slices told, after that.)
             lastStored = lastBefore(tag, end + 1, type);
             stored = true;
             WideWriter.Counts counts = new WideWriter.Counts(start, end);
             try {
-                agg = readAggregated(tag, start, end, buckets, type, counts);
+                wide = readWide(tag, start, end, buckets, type, counts);
             } catch (Stop e) {
                 throw e;
             } catch (Exception e) {
@@ -268,7 +270,7 @@ public final class HistoryService {
             }
             aggRead = true;
             count = counts.inside > rawLimit ? counts.inside
-                : counts.known && agg != null ? counts.all : countPoints(tag, start, end, type);
+                : wide != null && counts.known && counts.all <= rawLimit ? counts.all : countPoints(tag, start, end, type);
         } else {
             // Ask for the number of stored points first, so a pen with too many is not read raw
             // at all (stopping a raw read early makes the platform log an error).
@@ -285,14 +287,16 @@ public final class HistoryService {
         }
         long storedAt = lastStored == null ? 0L : lastStored.t();
         if (!discrete) {
-            if (!aggRead) {
-                try {
+            try {
+                if (!aggRead) {
                     agg = readAggregated(tag, start, end, buckets, type);
-                } catch (Stop e) {
-                    throw e;
-                } catch (Exception e) {
-                    // Not every historian aggregates: fall back to bucketing the raw data here.
+                } else if (wide != null) {
+                    agg = refined(tag, end, type, wide);
                 }
+            } catch (Stop e) {
+                throw e;
+            } catch (Exception e) {
+                // Not every historian aggregates: fall back to bucketing the raw data here.
             }
             if (agg != null && agg.size() > 0) {
                 // The last value the historian holds: its slices cover up to there only.
@@ -340,7 +344,7 @@ public final class HistoryService {
         // Room for the bounding value on each side, so a pen of exactly rawLimit points
         // is not cut off. (More than that, values stored since the count or a historian that
         // cannot count: read and left out, never stopped for.)
-        TallWriter w = new TallWriter(raw, rawLimit + 2, start);
+        TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - NEAR_MS);
         run(tag, rawParams(tag, start - NEAR_MS, end, true), w);
         if (w.limited) {
             return null;
@@ -641,14 +645,20 @@ public final class HistoryService {
 
     /** As {@link #readAggregated}, its share of good read on the historian's own scale (see {@link HistorianType}). */
     public Series readAggregated(TagRef tag, long start, long end, int buckets, HistorianType type) throws Exception {
-        return readAggregated(tag, start, end, buckets, type, null);
+        return refined(tag, end, type, readWide(tag, start, end, buckets, type, null));
     }
 
-    /** As {@link #readAggregated(TagRef, long, long, int, HistorianType)}, its slices' counts summed in {@code counts}. */
-    Series readAggregated(TagRef tag, long start, long end, int buckets, HistorianType type, WideWriter.Counts counts)
+    /** A line's wide read of its slices, before what its aggregates leave unsure is told ({@link #refined}). */
+    record Wide(Series out, WideWriter w, long width) {}
+
+    /**
+     * The wide read of {@link #readAggregated(TagRef, long, long, int, HistorianType)} alone, its slices'
+     * counts summed in {@code counts} (null: not).
+     */
+    Wide readWide(TagRef tag, long start, long end, int buckets, HistorianType type, WideWriter.Counts counts)
             throws Exception {
         try {
-            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage, type, counts);
+            return readWide(tag, start, end, buckets, AggregationMode.SimpleAverage, type, counts);
         } catch (Stop e) {
             throw e;
         } catch (Exception e) {
@@ -656,11 +666,21 @@ public final class HistoryService {
             if (counts != null) {
                 counts.clear();
             }
-            return readAggregated(tag, start, end, buckets, AggregationMode.Average, type, counts);
+            return readWide(tag, start, end, buckets, AggregationMode.Average, type, counts);
         }
     }
 
-    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean, HistorianType type,
+    /** A wide read's series with the slices its aggregates leave unsure told by their stored values. */
+    Series refined(TagRef tag, long end, HistorianType type, Wide wide) throws Exception {
+        WideWriter w = wide.w();
+        // (One budget of stored values for both, see SETTLE_LIMIT.)
+        RowBudget budget = new RowBudget(SETTLE_LIMIT);
+        Series settled = w.unsure.isEmpty() ? wide.out() : settle(tag, wide.out(), w.unsure, budget);
+        Series told = w.held.isEmpty() ? settled : held(tag, settled, w.held, wide.width(), budget);
+        return badFrom(tag, told, w.storedGap, end, type, budget);
+    }
+
+    private Wide readWide(TagRef tag, long start, long end, int buckets, Aggregate mean, HistorianType type,
             WideWriter.Counts counts) throws Exception {
         QualifiedPath p = qualified(tag);
         // The count tells an empty slice (nothing stored: the value did not change) from
@@ -698,11 +718,7 @@ public final class HistoryService {
         w.sharesMayBeMissing = apart;
         w.counts = counts;
         runAggregates(tag, params, w);
-        // (One budget of stored values for both, see SETTLE_LIMIT.)
-        RowBudget budget = new RowBudget(SETTLE_LIMIT);
-        Series settled = w.unsure.isEmpty() ? out : settle(tag, out, w.unsure, budget);
-        Series told = w.held.isEmpty() ? settled : held(tag, settled, w.held, width, budget);
-        return badFrom(tag, told, w.storedGap, end, type, budget);
+        return new Wide(out, w, width);
     }
 
     /**
@@ -1159,29 +1175,39 @@ public final class HistoryService {
         private final int limit;
         /** Values stored before it are not the range's: only the last of them is kept, as {@link #before}. */
         private final long from;
+        /**
+         * The start of the read: a value before it is a bounding value, which takes its place within
+         * the limit as it did when the range was read alone, so the same ranges are read raw.
+         */
+        private final long readFrom;
+        private int bounding;
         boolean limited;
         /** The last value read before {@link #from} (null: none). */
         Point before;
 
         TallWriter(Series out, int limit) {
-            this(out, limit, Long.MIN_VALUE);
+            this(out, limit, Long.MIN_VALUE, Long.MIN_VALUE);
         }
 
-        TallWriter(Series out, int limit, long from) {
+        TallWriter(Series out, int limit, long from, long readFrom) {
             this.out = out;
             this.limit = limit;
             this.from = from;
+            this.readFrom = readFrom;
         }
 
         @Override
         void point(long t, Object v, int q) {
             if (t < from) {
+                if (t < readFrom && bounding == 0) {
+                    bounding = 1;
+                }
                 if (before == null || t >= before.t()) {
                     before = new Point(t, v, q);
                 }
                 return;
             }
-            if (out.size() >= limit) {
+            if (out.size() + bounding >= limit) {
                 limited = true;
                 return;
             }
