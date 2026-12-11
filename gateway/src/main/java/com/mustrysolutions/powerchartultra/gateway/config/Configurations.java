@@ -508,7 +508,7 @@ public final class Configurations {
         // keys takes this one's key only when it names exactly this record, whose name no other shares.
         ChartStore store = new ChartStore(c.tablePrefix(),
             () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name, key,
-            TableOwnership.owners(name, key, c, () -> existingTables, ownership::claimIn), chartTable(c));
+            TableOwnership.owners(name, key, c, () -> existingTables, ownership::claimIn), chartTable(c), db);
         // (Its tables are checked right after, in the background: see checkTables.)
         return new Active(name, c, new ChartService(store, c.permissions()), null);
     }

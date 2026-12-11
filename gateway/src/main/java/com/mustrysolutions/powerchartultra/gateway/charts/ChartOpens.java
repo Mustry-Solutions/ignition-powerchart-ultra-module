@@ -90,6 +90,8 @@ final class ChartOpens {
     private final ChartStore.SideTable views;
     private final LongSupplier clock;
     private final String usageTable;
+    /** The gateway connection the table is reached through, in lower case (null: not known). */
+    private final String connection;
 
     /**
      * The database this table was last reached on ({@link #databaseOf}), learned by the store's check of its
@@ -111,6 +113,13 @@ final class ChartOpens {
 
     ChartOpens(String prefix, String table, String viewTable, ChartStore.SideTable views, LongSupplier clock,
             String usageTable) {
+        this(prefix, table, viewTable, views, clock, usageTable, null);
+    }
+
+    /** As above, its database known by the name of its gateway connection ({@code connection}) until reached. */
+    ChartOpens(String prefix, String table, String viewTable, ChartStore.SideTable views, LongSupplier clock,
+            String usageTable, String connection) {
+        this.connection = connection == null || connection.isEmpty() ? null : connection.toLowerCase(java.util.Locale.ROOT);
         this.prefix = prefix;
         this.table = table;
         this.viewTable = viewTable;
@@ -147,13 +156,15 @@ final class ChartOpens {
     /**
      * What {@link ChartViews} counts this table's opens under, one at a time, and {@link UsageThreads} reads
      * its open counts under: its database ({@link #databaseOf}) once a connection to it was taken, so the
-     * tables of one database share it; before that (never once the store was used) this table's own
-     * {@link #usageTable}. Fairness only: a URL written in two forms gives one database two lanes, which only
-     * lets it take two turns, never loses or mixes an open.
+     * tables of one database share it; before that (never once the store was used, as after a start while the
+     * database is down) the name of the gateway connection it is reached through, so the stores of one
+     * connection share one turn too (a clean-up's check of their tables), else this table's own
+     * {@link #usageTable}. Fairness only: a URL written in two forms, or one database behind two connections,
+     * gives it two lanes, which only lets it take two turns, never loses or mixes an open.
      */
     String countingLane() {
         String db = database;
-        return db != null ? db : "table\u0000" + usageTable;
+        return db != null ? db : connection != null ? "connection\u0000" + connection : "table\u0000" + usageTable;
     }
 
     /** The database {@code c} is on noted as this table's ({@link #countingLane}). */

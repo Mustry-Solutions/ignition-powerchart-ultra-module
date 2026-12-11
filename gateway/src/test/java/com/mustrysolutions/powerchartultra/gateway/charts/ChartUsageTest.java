@@ -1178,6 +1178,55 @@ class ChartUsageTest {
         }
     }
 
+    @ParameterizedTest
+    @MethodSource("databases")
+    void countsAreRefusedForACheckOnlyWhileTheTablesAreNotKnownToBeReady(TestDb db) throws Exception {
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(UsageThreads.THREADS);
+        UsageThreads threads = new UsageThreads(pool);
+        ChartStore store = Charts.store("pcu_", db, db);
+        store.clock(clock::get);
+        String lane = store.opens().countingLane();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            // (Another read holds the database's turn: the check a clean-up starts waits for it.)
+            java.util.concurrent.Future<Object> holding = threads.submit(lane, () -> {
+                release.await();
+                return null;
+            });
+            ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+                () -> store.find("none", new ChartStore.CleanUpTime(() -> 5, threads)));
+            assertEquals(ChartStore.CHECKING, e.getMessage());
+            assertTrue(store.checking());
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                store::notBeingChecked);
+            // Another use makes the tables ready meanwhile: the counts are read, though the check still waits.
+            assertTrue(store.find("none", () -> 5).isEmpty());
+            assertTrue(store.checking());
+            store.notBeingChecked();
+            release.countDown();
+            holding.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            readyOnItsOwn(store);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void storesOfOneConnectionShareOneTurnBeforeTheirDatabaseIsReached() throws Exception {
+        TestDb db = TestDb.h2("lanes" + System.nanoTime());
+        ChartStore a = new ChartStore("pcu_", db, db, null, null, TableClaims.Owners.NONE, "plant|pcu_", "Plant");
+        ChartStore b = new ChartStore("pcu2_", db, db, null, null, TableClaims.Owners.NONE, "plant|pcu2_", "PLANT");
+        ChartStore c = new ChartStore("pcu_", db, db, null, null, TableClaims.Owners.NONE, "lab|pcu_", "Lab");
+        ChartStore unnamed = new ChartStore("pcu_", db, db, null, null, TableClaims.Owners.NONE, "plant|pcu_");
+        // (Not reached yet, as after a start while the database is down: the connection's name stands for it.)
+        assertEquals(a.opens().countingLane(), b.opens().countingLane(), "one connection, one turn");
+        assertNotEquals(a.opens().countingLane(), c.opens().countingLane());
+        assertNotEquals(a.opens().countingLane(), unnamed.opens().countingLane());
+        assertNotEquals(unnamed.opens().countingLane(),
+            new ChartStore("pcu2_", db, db, null, null, TableClaims.Owners.NONE, "plant|pcu2_").opens().countingLane());
+    }
+
     /** Waits (5 s at most) for the check a clean-up started on {@code store}'s tables to have made them ready. */
     private static void readyOnItsOwn(ChartStore store) throws InterruptedException {
         long until = System.nanoTime() + 5_000_000_000L;

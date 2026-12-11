@@ -120,6 +120,16 @@ public final class ChartStore {
      */
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
             String ownerKey, TableClaims.Owners otherExists, String storage) {
+        this(tablePrefix, connections, installer, owner, ownerKey, otherExists, storage, null);
+    }
+
+    /**
+     * As above, reached through the gateway's database connection named {@code connection} (null: not known), whose
+     * name stands for its database on the usage threads until a connection to it was taken
+     * ({@link ChartOpens#countingLane}), so the stores of one connection share one turn there from the start.
+     */
+    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
+            String ownerKey, TableClaims.Owners otherExists, String storage, String connection) {
         this.owner = owner;
         this.ownerKey = ownerKey;
         this.otherExists = otherExists;
@@ -135,7 +145,7 @@ public final class ChartStore {
         // (Kept under the chart table alone, its connection and prefix, never its owner: a configuration
         // that takes the table over keeps what the gateway knows of its opens.)
         this.opens = new ChartOpens(tablePrefix, table, viewTable, views, () -> clock.getAsLong(),
-            (storage == null ? "" : storage) + "|" + viewTable);
+            (storage == null ? "" : storage) + "|" + viewTable, connection);
     }
 
     private void viewsMade(Connection c, boolean upper) {
@@ -628,11 +638,12 @@ public final class ChartStore {
 
     /**
      * Refuses at once, as busy ({@link RejectedExecutionException}, {@link #CHECKING}), a read of open counts while a
-     * check of the tables a clean-up started runs or waits ({@link #checkSoon}): it would wait for the store's lock,
-     * holding a usage thread, rather than go without its counts this time.
+     * check of the tables a clean-up started runs or waits ({@link #checkSoon}) and the tables are not known to be
+     * ready: it would wait for the store's lock, holding a usage thread, rather than go without its counts this
+     * time. Tables another use made ready meanwhile are read, the check waiting for its turn finding them so.
      */
     void notBeingChecked() {
-        if (checking.get()) {
+        if (checking.get() && !schemaReady) {
             throw new RejectedExecutionException(CHECKING);
         }
     }
