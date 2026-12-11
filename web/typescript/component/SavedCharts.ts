@@ -149,6 +149,8 @@ export interface DeletedCharts {
     restoring: string[];
     /** When the browser last read it whole (its clock): opened again after a while, it is read again. */
     readAt?: number;
+    /** Whether a read of it is on its way (the first, or one after a failure too): opening it asks no other. */
+    reading?: boolean;
 }
 
 /** How often a saved chart was opened (`charts.usage`): counts only. */
@@ -330,6 +332,14 @@ export class SavedCharts {
      * wins and the pages a "Show more" added stay.
      */
     private deletedVersion = 0;
+    /** The reads of Recently deleted on their way (`loadDeleted`), said as `DeletedCharts.reading`. */
+    private deletedReads = 0;
+
+    private markReading() {
+        if (!this.host.mounted()) return;
+        const reading = this.deletedReads > 0;
+        this.host.update((s) => (s.deleted && !!s.deleted.reading !== reading ? { deleted: { ...s.deleted, reading } } : null));
+    }
     /** The version of the deleted charts' read last taken on screen. */
     private deletedTaken = 0;
     /** The read of the deleted charts' list from its start on its way, if any: "Show more" waits for it. */
@@ -538,8 +548,12 @@ export class SavedCharts {
         const read = this.readDeleted(off);
         if (off) return read;
         this.deletedRefresh = read;
+        this.deletedReads++;
+        this.markReading();
         const done = () => {
             if (this.deletedRefresh === read) this.deletedRefresh = null;
+            this.deletedReads--;
+            this.markReading();
         };
         read.then(done, done);
         return read;

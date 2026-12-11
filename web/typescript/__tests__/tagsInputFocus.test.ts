@@ -59,6 +59,20 @@ describe('the tags input lists the tags to pick', () => {
         expect(byTestId(tree, 'pcu-tag-suggestions')[0].props.className).not.toContain('pcu-chips--all');
         expect(byTestId(tree, 'pcu-tag-more')[0].props.children).toEqual(['22', ' more: type to find them']);
     });
+
+    test('says how many more right under the suggestions, above the chart\'s own tags', () => {
+        const { input } = live({ rules: { offered: [], usersCreate: true, carried: ['Plant, east'] }, used: many });
+        const order: string[] = [];
+        const walk = (node: any) => {
+            if (!node || typeof node !== 'object') return;
+            if (Array.isArray(node)) return node.forEach(walk);
+            const id = node.props?.['data-testid'];
+            if (['pcu-tag-suggestions', 'pcu-tag-more', 'pcu-tag-own-head', 'pcu-tag-own'].includes(id)) order.push(id);
+            walk(node.props?.children);
+        };
+        walk(input.render());
+        expect(order).toEqual(['pcu-tag-suggestions', 'pcu-tag-more', 'pcu-tag-own-head', 'pcu-tag-own']);
+    });
 });
 
 describe('the tags input keeps the focus in the dialog', () => {

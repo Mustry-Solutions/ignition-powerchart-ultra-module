@@ -54,7 +54,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   **Least used**; the browser keeps both. Click several tags to see the charts that carry them
   all; the text filter looks in titles, tags and owners, once typing pauses. The first 12 tag chips
   show (the picked ones always), and **N more** shows 50 more a click. A group shows its first
-  20 charts (**Show more** draws 200 more at a time) and the first 30 groups show (**Show more groups**), so 5,000 charts with
+  20 charts (**Show more** draws 200 more at a time, the focus on the first of them) and the first 30 groups show (**Show more groups**), so 5,000 charts with
   10 tags each stay quick. While the open counts cannot be read, **Most viewed** and **Least used**
   are disabled with why and the list is sorted by name; a chart whose counts are not known yet comes
   last in both. Tag suggestions offer only tags a save takes.
@@ -137,9 +137,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   second (with the UTC offset when that time happens twice as the clocks go back), and until when it
   can be restored; the row says the same, the deletion to the second and the end with its time
   ("Restorable until Sun 10 Jan 2027 09:00", with the UTC offset when that time happens twice), and
-  its tags are a list. Once that end passes by the browser's clock (a panel left open overnight), its
-  **Restore** is disabled with why; opened again 5 minutes or more after it was read, Recently deleted
-  is read again (the gateway still decides). A restore or an Undo that timed out says only that it may still have been made; the lists
+  its tags are a list. Once that end passes by the browser's clock after the list was read (a panel
+  left open overnight), its **Restore** is disabled with why; a row the list showed already past it by
+  that clock (a clock running ahead) stays restorable. Opened again 5 minutes or more after it was read,
+  Recently deleted is read again, unless a read of it is on its way (the gateway still decides). A restore or an Undo that timed out says only that it may still have been made; the lists
   read again show where the chart is. **Restore** is offered for 30 days; the deleted chart's row
   stays in the database after that (it is not removed). The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
   made by the store's check of its tables in the first use after the upgrade, but not on SQLite,

@@ -428,11 +428,19 @@ describe('a deleted chart\'s Restore', () => {
         const at = Date.UTC(2026, 11, 11, 7, 24);
         const end = at + 30 * DAY;
         const row = { deletedAt: at, canRestore: true };
-        expect(restoreWhy(row, 30, end - 1)).toBe('');
-        expect(restoreWhy(row, 30, end)).toBe('Its 30 days ended: it can no longer be restored');
-        expect(restoreWhy(row, 30, end + DAY)).toBe('Its 30 days ended: it can no longer be restored');
+        // (Read before its end: disabled once that end passed by this clock, the panel left open.)
+        const readAt = end - 3_600_000;
+        expect(restoreWhy(row, 30, end - 1, false, readAt)).toBe('');
+        expect(restoreWhy(row, 30, end, false, readAt)).toBe('Its 30 days ended: it can no longer be restored');
+        expect(restoreWhy(row, 30, end + DAY, false, readAt)).toBe('Its 30 days ended: it can no longer be restored');
+        // (A clock running ahead: the gateway listed a row this clock says has ended already. It stays restorable,
+        // the gateway judging the restore.)
+        expect(restoreWhy(row, 30, end + 60_000, false, end + 30_000)).toBe('');
+        expect(restoreWhy(row, 30, end, false, end)).toBe('');
+        // (Never read whole: nothing disabled by time.)
+        expect(restoreWhy(row, 30, end + DAY)).toBe('');
         // (Read only and a user who may not restore it say so first.)
-        expect(restoreWhy(row, 30, end, true)).toBe('Read only here');
+        expect(restoreWhy(row, 30, end, true, readAt)).toBe('Read only here');
         expect(restoreWhy({ ...row, canRestore: false }, 30, at)).toMatch(/^Only its owner/);
         // (The panel is drawn again a second after the next row's end, waiting an hour at most at a time.)
         expect(nextRestoreEnd([row, { deletedAt: at + 60_000 }], 30, end - 10_000)).toBe(11_000);

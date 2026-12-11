@@ -689,7 +689,7 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
   A chart whose counts are not known while they are read again (saved or shared meanwhile) shows its
   eye without a number and comes last in both, by name.
-  A group shows its first 20 charts (**Show more** for 200 more at a time), **My charts**, the ungrouped list and
+  A group shows its first 20 charts (**Show more** for 200 more at a time, the focus moving to the first of them), **My charts**, the ungrouped list and
   the admins' clean-up list (in the gateway's order) too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
   stay quick; the list follows the text filter once typing pauses.
 - Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
@@ -775,9 +775,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   **Restore** is offered for 30 days, and after that the row stays in the database (the module never
   removes it). Each row says until when, with the time ("Restorable until Sun 10 Jan 2027 09:00", the
   UTC offset added when that time happens twice as the clocks go back); once that passes by the
-  browser's clock (the panel left open overnight), its **Restore** is disabled with why, and Recently
-  deleted opened again 5 minutes or more after it was read is read again. The gateway still decides
-  every restore. Restored from the keyboard, the focus moves to the next row's **Restore**, else the
+  browser's clock after the list was read (the panel left open overnight), its **Restore** is disabled
+  with why (a row the list showed already past it by that clock, one running ahead, stays restorable),
+  and Recently deleted opened again 5 minutes or more after it was read is read again, unless a read of
+  it is on its way. On a read-only view **Restore** shows disabled, with "Read only here". The gateway
+  still decides every restore. Restored from the keyboard, the focus moves to the next row's **Restore**, else the
   one before, else the heading.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
   holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not

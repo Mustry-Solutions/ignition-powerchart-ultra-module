@@ -479,13 +479,17 @@ export function restorableEnd(deletedAt: number, restoreDays: number): number {
 
 /**
  * Why a deleted chart's Restore is disabled, said in its row, else ''. Read only here, a user who may not restore it,
- * or its restore days ended by the browser's clock (a row read before its end, the panel left open overnight). The
- * gateway stays the judge: a Restore it refuses says why.
+ * or its restore days ended by the browser's clock since the list was read at `readAt` (by that clock too: the panel
+ * left open overnight). A row whose end the browser's clock had passed already when the list was read stays
+ * restorable (the gateway listed it by its own clock, so this one runs ahead), and without `readAt` none is disabled
+ * by time. The gateway stays the judge: a Restore it refuses says why.
  */
-export function restoreWhy(c: Pick<DeletedChart, 'deletedAt' | 'canRestore'>, restoreDays: number, now: number, readOnly?: boolean): string {
+export function restoreWhy(c: Pick<DeletedChart, 'deletedAt' | 'canRestore'>, restoreDays: number, now: number,
+    readOnly?: boolean, readAt?: number): string {
     if (readOnly) return 'Read only here';
     if (!c.canRestore) return 'Only its owner, while they may save charts, or an admin can restore it';
-    if (now >= restorableEnd(c.deletedAt, restoreDays)) return `Its ${restoreDays} days ended: it can no longer be restored`;
+    const end = restorableEnd(c.deletedAt, restoreDays);
+    if (typeof readAt === 'number' && readAt < end && now >= end) return `Its ${restoreDays} days ended: it can no longer be restored`;
     return '';
 }
 

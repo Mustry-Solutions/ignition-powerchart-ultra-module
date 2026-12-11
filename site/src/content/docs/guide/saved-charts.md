@@ -48,7 +48,8 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
   sorted by name. When they are only busy for a moment (another list is reading them), the list keeps
   the counts and sort it showed while it reads them again; a chart saved or shared meanwhile shows its
   eye without a number and comes last in both orders, by name.
-- Grouped by person or tag, a group shows its first 20 charts with **Show more** for 200 more at a time, and
+- Grouped by person or tag, a group shows its first 20 charts with **Show more** for 200 more at a time (the
+  focus moves to the first of them), and
   **Show more groups** shows 30 more groups at a time.
 - Click tags above the list, or a tag in a chart's row, to keep only the charts that carry **all**
   of them. A picked tag stays until you click it again, also when no chart listed carries it. Many
@@ -118,7 +119,8 @@ delete was answered. Undo restores the chart and replaces nothing on screen: whe
 screen (deleted from the chart menu or from its row) and the unsaved copy left there is still on
 screen, that copy becomes the saved chart again, with any changes you made kept and marked
 **Changed**; otherwise it says to open it from the Charts tab. **Restore** in Recently deleted does not
-do that: open the restored chart from the list. On a read-only view it is not offered, and is refused if the view turned read-only since.
+do that: open the restored chart from the list. On a read-only view Undo is not offered, and is refused if the view turned
+read-only since; there **Restore** in Recently deleted shows disabled, with the reason "Read only here" in its row.
 
 **Recently deleted**, at the bottom of the Charts tab, lists the charts deleted in the last 30 days
 (your own; the admin role sees everyone's), the last deleted first; its heading says how many while
@@ -131,8 +133,9 @@ before who deleted it was kept). **Restore** brings a chart back as it was saved
 stars, under its old link, if it was not deleted again or changed since the list was read. A restore
 counts as a save, so the chart stays off the clean-up list for 90 days. Owners restore while they
 may save charts; the admin role restores any. Each row says until when it can be restored, with the
-time ("Restorable until Sun 10 Jan 2027 09:00"). Once that time has passed, its **Restore** is
-disabled and says why, also when the panel stayed open; Recently deleted opened again after a few
+time ("Restorable until Sun 10 Jan 2027 09:00"). When that time passes after the list was read, its
+**Restore** is disabled and says why, also when the panel stayed open (a row the list showed already past
+it, by a computer clock running ahead, stays restorable and the gateway decides); Recently deleted opened again after a few
 minutes is read again. **Restore** is offered for 30 days. After that the
 deleted chart's row stays in the chart database (it is not removed), but it can no longer be restored
 from the Charts tab.

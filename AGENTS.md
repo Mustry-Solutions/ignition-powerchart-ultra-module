@@ -780,8 +780,8 @@ Perspective session.
     chips (`tagChips`, bounded, `shownChips`), recently deleted rows' words (`deletedFacts`,
     `deletedByText`, the deletion to the second, its offset in a fold, `format.formatBoxSecond`, until when
     with its time and its offset in a fold, `restorableUntil`, `format.formatBoxMinute`, both in a Restore's
-    accessible name too, `restoreLabel`; a Restore disabled with why once that end passed by this clock,
-    `restoreWhy`, the panel drawn again then, `nextRestoreEnd`, and the list read again as it opens a while
+    accessible name too, `restoreLabel`; a Restore disabled with why once that end passed by this clock after
+    the list was read, never one the list showed past it already (a clock ahead), `restoreWhy`, the panel drawn again then, `nextRestoreEnd`, and the list read again as it opens a while
     after it was read, `deletedStale`; the gateway decides), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
     `CleanUpTimes`, never this clock), a chart's opens in words (`opensText`), the groups drawn bounded
     (`shownSections`, a group's next `GROUP_STEP` rows each "Show more", `moreRows`) and the choices the browser keeps (`readPrefs`).
@@ -895,7 +895,7 @@ Perspective session.
     a delete's rows gone at once from every list (`remove`, `removeListed`; after `busy` no list read
     again, so the retry gets the turn); the clean-up list (`loadUnused`, `refresh`, `cleanUpOf`,
     `CleanUpOrigin`); Recently deleted in pages and restore (`loadDeleted`, `loadMoreDeleted`,
-    `deletedVersion`, `restore`); a chart's weeks (`usage`); a list whose counts were busy read again
+    `deletedVersion`, `restore`, a read on its way said as `reading`, `deletedReads`); a chart's weeks (`usage`); a list whose counts were busy read again
     after `COUNTS_BUSY_RETRY_MS`, what it showed kept meanwhile (`keptCounts`, `busyWait`); a saved
     chart left on screen in a visible tab sent as a daily open (`daily`, never while the document is
     hidden, one due sent as it shows again, `visible`, `onVisibility`, `DAILY_EVERY_MS` and up to `DAILY_JITTER_MS`
@@ -973,7 +973,8 @@ Perspective session.
     bounded, `groupsShown`, `groupRows`; the admins' clean-up list, `onUnused`, `cleanUpSection`, its chip's why under
     the chips, `pcu-unused-why`; **Recently deleted** at the bottom, `renderDeleted`, each row's tags as
     chips, `DeletedTags`, a disabled Restore's why in its row, `pcu-deleted-why`, its end watched,
-    `watchRestoreEnds`, read again when opened a while after it was read, `toggleDeleted`, the focus after a Restore,
+    `watchRestoreEnds`, read again when opened a while after it was read and none is on its way, `toggleDeleted`;
+    after a group's Show more the focus on the first row it drew, `showMore`, `focusNewRow`; the focus after a Restore,
     `focusAfterRestore`, given up once the list read after a failure fails or is `RESTORE_FOCUS_WAIT_MS` late); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
@@ -997,7 +998,7 @@ Perspective session.
   - `Dialogs.tsx`: the modal dialogs (save with its tags, confirm with an optional warning, note,
     comparison, a chart's opens per week, `UsageDialog`, `USAGE_NOTE`).
   - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions and "This chart's tags" (under a visible
-    heading of that name) as one tab stop
+    heading of that name, below the suggestions and how many more typing finds) as one tab stop
     (`step`), the first again once the text typed changes; a suggestion picked from the keyboard moves the focus to
     the next one (`pickedAt`), unless the pick took a typed text away; then, as one clicked or a tag removed, it
     goes back to the input (`refocus`), so Escape still reaches the dialog; with no tags to pick, no input, no

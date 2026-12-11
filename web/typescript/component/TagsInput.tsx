@@ -170,10 +170,11 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                                     }}>+ {t}</button>
                             ))}
                         </div>
+                        {/* (How many more suggestions typing finds, under the suggestions, above the chart's own.) */}
+                        {!own && more > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tag-more">
+                            {more.toLocaleString('en')} more: type to find them</p>}
                     </React.Fragment>);
                 })}
-                {more > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tag-more">
-                    {more.toLocaleString('en')} more: type to find them</p>}
                 {/* (Without an input, no refusal of a text typed in it.) */}
                 {!none && (this.state.refused ?? p.refused) && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">
                     {this.state.refused ?? p.refused}</p>}

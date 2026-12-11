@@ -792,10 +792,11 @@ describe('recently deleted', () => {
     test('is read while the Charts tab shows, again with every list, and put away', async () => {
         const h = harness();
         void h.savedCharts.loadDeleted();
-        expect(h.state.deleted).toEqual({ items: null, more: false, restoreDays: 30, error: null, restoring: [] });
+        expect(h.state.deleted).toEqual({ items: null, more: false, restoreDays: 30, error: null, restoring: [], reading: true });
         h.ops('charts.deleted')[0].resolve({ items: [deleted('a')], restoreDays: 30 });
         await settle();
         expect(h.state.deleted!.items).toHaveLength(1);
+        expect(h.state.deleted!.reading).toBeFalsy();
         void h.savedCharts.load();
         h.ops('charts.list')[0].resolve({ items: [] });
         await settle();
@@ -806,6 +807,28 @@ describe('recently deleted', () => {
         h.ops('charts.deleted')[1].resolve({ items: [deleted('a')] });
         await settle();
         expect(h.state.deleted).toBeNull();
+    });
+
+    test('says while a read of it is on its way, the first, one after a failure and two at once alike', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        expect(h.state.deleted!.reading).toBe(true);
+        h.ops('charts.deleted')[0].reject(new Error('down'));
+        await settle();
+        expect(h.state.deleted!.error).toBe('down');
+        expect(h.state.deleted!.reading).toBeFalsy();
+        // (Read again after the failure: on its way until it is answered.)
+        void h.savedCharts.loadDeleted();
+        expect(h.state.deleted!.reading).toBe(true);
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[1].resolve({ items: [deleted('a')], restoreDays: 30 });
+        await settle();
+        // (One answered, one still on its way.)
+        expect(h.state.deleted!.reading).toBe(true);
+        h.ops('charts.deleted')[2].resolve({ items: [deleted('a')], restoreDays: 30 });
+        await settle();
+        expect(h.state.deleted!.reading).toBeFalsy();
+        expect(h.state.deleted!.readAt).toEqual(expect.any(Number));
     });
 
     test('restores a chart: gone from the list at once, the lists read again, said', async () => {

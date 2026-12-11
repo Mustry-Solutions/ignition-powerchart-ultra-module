@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BoundedRows, ChartsNotAll, cleanUpSection, DeletedTags } from '../component/SidePanel';
+import { BoundedRows, ChartsNotAll, cleanUpSection, DeletedTags, focusNewRow, type RowList } from '../component/SidePanel';
 import { GROUP_ROWS, GROUP_STEP } from '../chart/chartList';
 import { SearchNone } from '../component/TagTree';
 
@@ -50,6 +50,45 @@ describe('the clean-up list', () => {
         expect(draw({ unused: GROUP_ROWS + GROUP_STEP }).match(/<li>/g)).toHaveLength(GROUP_ROWS + GROUP_STEP);
         expect(draw({ unused: 5000 }).match(/<li>/g)).toHaveLength(5000);
         expect(draw({ unused: 5000 })).not.toContain('pcu-group-more');
+    });
+});
+
+describe('Show more', () => {
+    const chart = (i: number) => ({ id: `c${i}`, title: `Chart ${i}`, mine: false, owner: 'bob', visibility: 'everyone' }) as never;
+    const list = (key: string, rows: number) => {
+        const buttons = Array.from({ length: rows }, () => ({ focus: jest.fn() }));
+        const asked: string[] = [];
+        const el: RowList = { dataset: { key }, querySelectorAll: (sel: string) => { asked.push(sel); return buttons; } };
+        return { el, buttons, asked };
+    };
+
+    test('says how many rows it drew before, so the first new one takes the focus, also on its last click', () => {
+        const charts = Array.from({ length: 230 }, (_, i) => chart(i));
+        const onMore = jest.fn();
+        const draw = (rows: Record<string, number>) => BoundedRows({ section: cleanUpSection(charts), rows,
+            item: (c: { id: string }) => React.createElement('li', { key: c.id }, c.id), onMore }) as React.ReactElement;
+        const button = (tree: React.ReactElement) => (React.Children.toArray((tree.props as { children: React.ReactNode }).children)
+            .find((x) => React.isValidElement(x) && (x.props as Record<string, unknown>)['data-testid'] === 'pcu-group-more')) as React.ReactElement | undefined;
+        (button(draw({}))!.props as { onClick(): void }).onClick();
+        expect(onMore).toHaveBeenLastCalledWith(GROUP_ROWS);
+        (button(draw({ unused: GROUP_ROWS + GROUP_STEP }))!.props as { onClick(): void }).onClick();
+        expect(onMore).toHaveBeenLastCalledWith(GROUP_ROWS + GROUP_STEP);
+        // (All drawn: the button is gone, the focus already on the first row its last click drew.)
+        expect(button(draw({ unused: GROUP_ROWS + 2 * GROUP_STEP }))).toBeUndefined();
+    });
+
+    test('focuses the first row a group drew, in that group only', () => {
+        const a = list('tag:a', 220);
+        const b = list('tag:b', 220);
+        expect(focusNewRow([a.el, b.el], 'tag:b', GROUP_ROWS)).toBe(true);
+        expect(b.buttons[GROUP_ROWS].focus).toHaveBeenCalled();
+        expect(b.buttons.filter((x) => x.focus.mock.calls.length > 0)).toHaveLength(1);
+        expect(a.buttons.some((x) => x.focus.mock.calls.length > 0)).toBe(false);
+        // (Its own rows' chart buttons only, never a nested group's or a row's other buttons.)
+        expect(b.asked).toEqual([':scope > li > [data-testid="pcu-chart-item"]']);
+        // (The list changed meanwhile: no such row, no focus moved.)
+        expect(focusNewRow([a.el], 'tag:a', 500)).toBe(false);
+        expect(focusNewRow([a.el], 'tag:c', 0)).toBe(false);
     });
 });
 

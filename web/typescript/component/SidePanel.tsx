@@ -288,6 +288,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     componentDidUpdate(prev: SidePanelProps, prevState: State): void {
         this.readWidth();
+        if (this.moreFocus && prevState.groupRows !== this.state.groupRows) {
+            const { key, from } = this.moreFocus;
+            this.moreFocus = null;
+            const lists = this.aside.current?.querySelectorAll<HTMLUListElement>('ul[data-key]');
+            if (lists) focusNewRow(lists, key, from);
+        }
         if (prev.deleted !== this.props.deleted || prevState.deletedOpen !== this.state.deletedOpen
             || prevState.restoreClock !== this.state.restoreClock) this.watchRestoreEnds();
         // (Another configuration: the tag tree and search start again. The chart's own choice of listing
@@ -401,11 +407,22 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     /**
      * Opens or closes Recently deleted; opened again a while after it was read (`chartList.deletedStale`), it is read
-     * again, what it showed staying until the answer comes.
+     * again, what it showed staying until the answer comes, unless a read of it is on its way (`DeletedCharts.reading`).
      */
     private toggleDeleted(open: boolean) {
         this.setState({ deletedOpen: open });
-        if (open && this.props.deleted && deletedStale(this.props.deleted.readAt, Date.now())) this.props.onDeleted?.(true);
+        // (Not while a read of it is on its way: the first, or one after a failure, already reads it.)
+        const d = this.props.deleted;
+        if (open && d && !d.reading && deletedStale(d.readAt, Date.now())) this.props.onDeleted?.(true);
+    }
+
+    /** The group whose "Show more" was clicked and the rows it drew before: its first new row takes the focus. */
+    private moreFocus: { key: string; from: number } | null = null;
+
+    /** "Show more" of the group `key`: `GROUP_STEP` more rows drawn, the focus on the first of them. */
+    private showMore(key: string, drawn: number) {
+        this.moreFocus = { key, from: drawn };
+        this.setState({ groupRows: moreRows(this.state.groupRows, key) });
     }
 
     /** Draws Recently deleted again as the next row's restore days end, so its Restore is disabled with why. */
@@ -920,9 +937,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <div className="pcu-folder__name pcu-folder__name--owner" data-testid={s.kind === 'owner' ? 'pcu-chart-owner-head' : 'pcu-chart-tag-head'}>
                     {icon}<span>{s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
                 </div>
-                <ul className="pcu-charts pcu-charts--nested">{rows.map((c) => item(c, s.key, s.kind !== 'owner'))}</ul>
+                <ul className="pcu-charts pcu-charts--nested" data-key={s.key}>{rows.map((c) => item(c, s.key, s.kind !== 'owner'))}</ul>
                 {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more"
-                    onClick={() => this.setState({ groupRows: moreRows(this.state.groupRows, s.key) })}>
+                    onClick={() => this.showMore(s.key, rows.length)}>
                     {moreRowsText(hidden)}</button>}
             </div>
         );
@@ -938,7 +955,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // (A list of its own, My charts, All charts or the clean-up, the same: its first rows, the rest on asking.)
         const rowsOf = (s: Section<ChartSummary>, where: string, tags?: boolean) =>
             <BoundedRows section={s} rows={this.state.groupRows} item={(c) => item(c, where, tags)}
-                onMore={() => this.setState({ groupRows: moreRows(this.state.groupRows, s.key) })} />;
+                onMore={(drawn) => this.showMore(s.key, drawn)} />;
         const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
         let body: React.ReactNode;
         if (unusedOnly) {
@@ -1099,7 +1116,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     ? <p className="pcu-muted pcu-small" data-testid="pcu-deleted-empty">None deleted in the last {days} days.</p>
                     : <ul className="pcu-charts">{d.items.map((c) => {
                         const busy = d.restoring.includes(c.id);
-                        const why = restoreWhy(c, days, now, p.readOnly);
+                        const why = restoreWhy(c, days, now, p.readOnly, d.readAt);
                         return (
                             <li key={c.id} className="pcu-chartrow" data-testid="pcu-deleted-row" data-id={c.id}>
                                 <div className="pcu-chart pcu-chart--gone">
@@ -1180,13 +1197,36 @@ export function cleanUpSection(charts: ChartSummary[]): Section<ChartSummary> {
  * `GROUP_STEP` more each "Show more" (as many as `rows` holds for its key), so a list of thousands stays quick to draw.
  */
 export function BoundedRows({ section, rows: kept, item, onMore }: { section: Section<ChartSummary>;
-    rows: Readonly<Record<string, number>>; item: (c: ChartSummary) => React.ReactNode; onMore: () => void }) {
+    rows: Readonly<Record<string, number>>; item: (c: ChartSummary) => React.ReactNode; onMore: (drawn: number) => void }) {
     const { rows, hidden } = shownSections([section], 1, kept).sections[0];
     return <>
-        <ul className="pcu-charts">{rows.map(item)}</ul>
-        {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more" onClick={onMore}>
+        <ul className="pcu-charts" data-key={section.key}>{rows.map(item)}</ul>
+        {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more" onClick={() => onMore(rows.length)}>
             {moreRowsText(hidden)}</button>}
     </>;
+}
+
+/** A list of rows as `focusNewRow` reads it: its group's key and its rows' chart buttons. */
+export interface RowList {
+    dataset: { key?: string };
+    querySelectorAll(selectors: string): ArrayLike<{ focus(): void }>;
+}
+
+/**
+ * After "Show more" of the group `key`: the focus on the first row it drew, its row number `from` (the rows drawn
+ * before), so the keyboard goes on where the list grew, also once the last click took the button away. False when
+ * that row is not drawn (the list changed meanwhile).
+ */
+export function focusNewRow(lists: ArrayLike<RowList>, key: string, from: number): boolean {
+    for (let i = 0; i < lists.length; i++) {
+        const list = lists[i];
+        if (list.dataset.key !== key) continue;
+        const row = list.querySelectorAll(':scope > li > [data-testid="pcu-chart-item"]')[from];
+        if (!row) return false;
+        row.focus();
+        return true;
+    }
+    return false;
 }
 
 /**
