@@ -9,8 +9,9 @@ Click **Save** in the title bar. Give the chart a **Title**, optional **Tags** (
 Enter or a comma (a full-width or ideographic one too), or pick a suggestion; the configuration's tags come first, then those other charts
 carry that a save would take), and pick **Who can open
 it** (see [Sharing and links](/guide/sharing/)). A chart has up to 10 tags. When the configuration
-offers only its own tags, the dialog says so and suggests those, and Enter picks the one you typed (else
-the first suggestion). A tag the configuration does not
+offers only its own tags, the dialog says so and lists every one of them (a list you can scroll, narrowed
+as you type), and Enter picks the one you typed (else the first in the list). Otherwise it suggests 8 at a
+time and says how many more you can find by typing. A tag the configuration does not
 allow keeps the chart from being saved, and the dialog says why. **Save a copy** starts with the
 chart's tags and says which it left out.
 
@@ -55,14 +56,16 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
 
 ## How often a chart is opened
 
-Each row shows an eye with how often the chart was opened in the last 30 days; its tooltip says by
+Each row shows an eye with how often the chart was opened in the last 30 days (today and the 29 days
+before, UTC dates); its tooltip says by
 how many people and when it was last opened. While the list could not read the counts, the eye stays
 without a number, and still opens the chart's opens per week. Click it (or ⋯ > **Usage…** for the chart on screen)
 for its opens per week over the last 26 weeks (tap a week, or focus the weeks and use the arrow
 keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
-keyed code, so the count of people is known but not who they are. A saved chart left on screen, such as
-a display left open, sends a daily open about once an hour, and the gateway counts at most one per
+keyed code, so the count of people is known but not who they are. A saved chart left on screen in a
+visible tab, such as a display left open, sends a daily open about once an hour (a tab in the background
+sends none, and one shown again after its hour sends one then), and the gateway counts at most one per
 person, chart and UTC day (by its own clock) when such a request reaches it; all anonymous displays
 together count such an open once a day. A
 chart opened in the Designer is never counted. Opening a

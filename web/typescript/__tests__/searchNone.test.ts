@@ -57,6 +57,9 @@ describe('a recently deleted row', () => {
         expect(html.match(/data-testid="pcu-deleted-tag"/g)).toHaveLength(2);
         expect(html.replace(/<[^>]+>/g, '|').split('|').filter(Boolean)).toEqual(['Line 1', 'Daily']);
         expect(html).not.toContain('<button');
+        // (Announced as a list of tags.)
+        expect(html).toContain('role="list" aria-label="Tags"');
+        expect(html.match(/role="listitem"/g)).toHaveLength(2);
     });
 
     test('shows nothing for a chart without tags', () => {

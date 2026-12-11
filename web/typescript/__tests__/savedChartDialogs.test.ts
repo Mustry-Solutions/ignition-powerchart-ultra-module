@@ -31,7 +31,7 @@ function harness(opts: { designer?: boolean; jitter?: number } = {}) {
     };
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[],
-        actions: [] as Array<{ label: string; run: () => void } | undefined> };
+        actions: [] as Array<{ label: string; run: () => void } | undefined>, hidden: false };
     let gen = 0;
     let asked = 0;
     let config = 0;
@@ -44,7 +44,8 @@ function harness(opts: { designer?: boolean; jitter?: number } = {}) {
         generation: () => gen, mounted: () => true, configName: () => 'default',
         chartState: (_raw, now): ChartState => defaultState(now, 3_600_000), toast: (t) => said.toasts.push(t),
         lost: (id, status, reload) => dialogs.lost(id, status, reload), storage: () => null,
-        countsOpens: () => !opts.designer
+        countsOpens: () => !opts.designer,
+        visible: () => !said.hidden
     }, () => mono, () => opts.jitter ?? 0);
     // (The monotonic clock the daily opens go by, moved on by `wait`.)
     let mono = 1_000;
@@ -1166,6 +1167,34 @@ describe('a saved chart left on screen', () => {
         h.wait(5_000);
         expect(dailies(h)).toHaveLength(2);
         expect(dailies(h)[1].payload).toEqual({ id: 'a', shown: true, daily: true });
+    });
+
+    test('sends none while its tab is hidden, and one when it shows again after the hour', async () => {
+        const h = await opened();
+        h.said.hidden = true;
+        await run(h, 5 * HOUR);
+        expect(dailies(h)).toHaveLength(0);
+        // (Shown again: the hour passed long ago, so one goes now, not one for each hour it was hidden.)
+        h.said.hidden = false;
+        h.savedCharts.daily();
+        expect(dailies(h)).toHaveLength(1);
+        dailies(h)[0].resolve({ status: 'ok', chart: record('a') });
+        await settle();
+        await run(h, HOUR - 5_000);
+        expect(dailies(h)).toHaveLength(1);
+        await run(h, 5_000);
+        expect(dailies(h)).toHaveLength(2);
+    });
+
+    test('a tab hidden and shown again within the hour waits out the hour', async () => {
+        const h = await opened();
+        h.said.hidden = true;
+        await run(h, 30 * MIN);
+        h.said.hidden = false;
+        h.savedCharts.daily();
+        expect(dailies(h)).toHaveLength(0);
+        await run(h, 30 * MIN);
+        expect(dailies(h)).toHaveLength(1);
     });
 
     test('sends none while one is on its way', async () => {

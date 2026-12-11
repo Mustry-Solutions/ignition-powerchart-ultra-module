@@ -197,6 +197,8 @@ export interface SavedHost {
     storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
     /** Whether opening a saved chart counts as an open of it: not in the Designer (absent: it does). */
     countsOpens?(): boolean;
+    /** Whether the chart's document is visible now (`document.visibilityState`; absent: it is). */
+    visible?(): boolean;
 }
 
 /**
@@ -728,6 +730,11 @@ export class SavedCharts {
      * once per person, chart and UTC day by its own clock, so a lost answer counts nothing twice and a clock
      * set wrong here skips no day. A failure waits the same hour, from when it failed. A chart attached
      * without an open (saved, restored) waits the hour from then. Never in the Designer.
+     *
+     * Only while its document is visible: a tab left in the background sends none, so a chart nobody looks
+     * at becomes unused; once the tab shows again (its `visibilitychange` asks at once) a daily open whose
+     * hour passed while it was hidden goes then, one, and the next an hour on. A display in the foreground
+     * keeps counting.
      */
     daily(): void {
         const saved = this.host.state().saved;
@@ -737,6 +744,7 @@ export class SavedCharts {
             return;
         }
         if (this.dailyAsked || this.monotonic() < this.shownOn.next) return;
+        if (!(this.host.visible?.() ?? true)) return;
         const id = saved.id;
         this.dailyAsked = true;
         void this.check(true).then(() => {

@@ -64,8 +64,8 @@ re-queries and resamples the whole window, so values do not jitter.
   keep users to those. The Charts tab groups by person or tag and filters on tags.
 - Open counts: each open of a saved chart is counted per day, a person kept as
   a keyed code (never who), so the list shows opens and people over 30 days and
-  a chart's opens per week. A saved chart left on screen sends a daily open about
-  once an hour, and the gateway counts at most one per viewer, chart and UTC day
+  a chart's opens per week. A saved chart left on screen in a visible tab sends a
+  daily open about once an hour (a hidden tab none, one shown again after its hour one then), and the gateway counts at most one per viewer, chart and UTC day
   (by its own clock) when such a request reaches it, so a display left open is not
   unused (the first open of a day always counts). The opens lost follow the chart table by a random id it holds in its counting
   start's marker row (written once, never changed), never its owning configuration, the connection's name or its
@@ -305,8 +305,9 @@ Perspective session.
       existing SQLite table); the recently deleted pages and restore
       (`deleted`, `restore`; a delete keeps the whole row and who deleted it, `markDeleted`,
       `deleterKey`); a request's remaining time as its statements' timeout where it has one (`IntSupplier
-      timeoutS` overloads, the claim's statements too); each write's `made` run the moment its statement
-      succeeded, a failure closing it then logged, never thrown (`Writing`).
+      timeoutS` overloads, the claim's statements too; a clean-up's, `CleanUpTime`, never sets tables up:
+      on tables not known to be ready it is refused `busy`, `CHECKING`, `readyFor`); each write's `made`
+      run the moment its statement succeeded, a failure closing it then logged, never thrown (`Writing`).
     - `ChartOpens` (package-private, through `ChartService` and `ChartViews`): the opens table, SQL only:
       a count per chart, UTC day and viewer (`countOpen`; a daily one writes nothing when the viewer's row
       of that day is there, `hasRow`); the counting start marker (`COUNTING_SINCE`, never later than an
@@ -330,9 +331,10 @@ Perspective session.
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
       by its owner by `Names`; `Owned`; `exists` and `columnsOf`, a table and its columns by its exact
-      name (escaped, each row compared), `placeOf`: in the connection's own schema where it names one
-      (one the database does not list looked past to its catalog), else in its catalog, never outside a
-      catalog it names (MySQL's database), the whole database only where it names neither (SQLite);
+      name (escaped, each row compared), `placeOf`: only in the connection's own schema where it names one
+      (also one empty or not listed), else in its catalog, never outside a catalog it names (MySQL's
+      database), the whole database only where it names neither (SQLite), a row taken only with the
+      connection's own catalog and schema where it names them;
       `eachColumn`, the column rows of exactly that place (its schema escaped, each row's catalog,
       schema and table compared), which `ChartStore.widths` reads too; `sameName`: ignoring case on
       SQLite and SQL Server, whatever SQL Server's driver says; `standing`, what the owner row as stored says of a configuration: its key, its exact
@@ -340,7 +342,7 @@ Perspective session.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol); one rule of
       the restore days for restore and stars (`restorable`); the clean-up's reads on the usage threads in
       their database's turn (`inUsageTurn`; a busy delete `Code.BUSY`, `DELETE_BUSY`), every clean-up
-      statement given what is left of its request (`secondsLeft`).
+      statement given what is left of its request (`secondsLeft`, `cleanUpLeft`).
     - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
       read of the charts saved meanwhile (`Meanwhile`), the counting start and open counts on the usage
       threads within `USAGE_BUDGET_MS` (else `usageProblem`: `OVER_BUDGET`, `COUNTS_BUSY`,
@@ -878,7 +880,8 @@ Perspective session.
     `CleanUpOrigin`); Recently deleted in pages and restore (`loadDeleted`, `loadMoreDeleted`,
     `deletedVersion`, `restore`); a chart's weeks (`usage`); a list whose counts were busy read again
     after `COUNTS_BUSY_RETRY_MS`, what it showed kept meanwhile (`keptCounts`, `busyWait`); a saved
-    chart left on screen sent as a daily open (`daily`, `DAILY_EVERY_MS` and up to `DAILY_JITTER_MS`
+    chart left on screen in a visible tab sent as a daily open (`daily`, never while the document is
+    hidden, one due sent as it shows again, `visible`, `onVisibility`, `DAILY_EVERY_MS` and up to `DAILY_JITTER_MS`
     after the open or the last attempt's answer or failure, on the monotonic clock only: the gateway
     decides the day); never an open counted in the Designer (`host.countsOpens`).
   - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
@@ -1163,7 +1166,7 @@ Protocol:
   check of the chart on screen) is counted only once its answer went out, on the UTC day it went, once
   per person (an anonymous session: per session) and chart a UTC clock minute, the first open of a day
   always; never from the Designer; best effort (`charts/ChartViews`). With `daily: true` (a saved chart
-  left on screen, sent about once an hour) the gateway counts at most one per viewer, chart and UTC day
+  left on screen in a visible tab, sent about once an hour) the gateway counts at most one per viewer, chart and UTC day
   by its own clock, all anonymous sessions one viewer; it answers as any open and never says whether it
   counted. Rows go to `<prefix>chart_view`, one per chart, day and viewer, the viewer an HMAC-SHA-256 of
   the identity under a key kept outside the chart database (`KeyedHash`), kept 400 days. A marker row

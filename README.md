@@ -698,7 +698,7 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   reads the list again. A tag typed with a no-break space or another kind of white space is the
   same tag as one typed with a space.
 - Each row shows its tags and, beside an eye, how often the chart was opened in the last 30 days
-  (its tooltip says by how many people and when it was last opened, read for each chart from its
+  (today and the 29 days before, UTC dates; its tooltip says by how many people and when it was last opened, read for each chart from its
   newest day of opens). Click it, or **Usage…** in
   the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
   was last opened, made and by whom. Tap a week's bar for its counts, or focus the weeks (one tab
@@ -708,7 +708,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   view's `chartId`, counted once the chart has gone to the browser, at most once a minute per person
   and chart. **Revert to saved** is not an open: it puts back the saved state the browser holds already,
   of a chart counted when it was opened, and asks the gateway nothing. A saved
-  chart left on screen, such as a display left open, sends a daily open about once an hour (an hour after
+  chart left on screen in a visible tab, such as a display left open, sends a daily open about once an
+  hour; a tab in the background sends none, so a chart nobody looks at becomes unused, and a tab shown
+  again after its hour has passed sends one then, never one for each hour it was hidden (an hour after
   it was opened, or after the last daily open was answered or failed, and up to 10 minutes more at random,
   so sessions spread out), on a clock no change of the workstation's time moves. The gateway counts at most
   one daily open per person, chart and UTC day (by its own clock) when such a request reaches it, and

@@ -1,4 +1,4 @@
-import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
+import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, tagOffers, usedTags } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -67,6 +67,22 @@ describe('tagInput', () => {
         const ranked = suggestions([], 'kil', { offered: [], usersCreate: true }, [...holding, 'Kiln 9']);
         expect(ranked).toHaveLength(MAX_SUGGESTIONS);
         expect(ranked[0]).toBe('Kiln 9');
+    });
+
+    it('shows every tag of a configuration that keeps charts to its own, filtered as typed', () => {
+        const offered = Array.from({ length: 30 }, (_, i) => `Area ${i + 1}`);
+        const only = { offered, usersCreate: false };
+        expect(tagOffers([], '', only, [])).toEqual({ shown: offered, more: 0 });
+        expect(tagOffers(['Area 2'], '', only, []).shown).toHaveLength(29);
+        expect(tagOffers([], 'area 1', only, []).shown).toEqual(['Area 1', ...offered.filter((t) => /^Area 1\d$/.test(t))]);
+    });
+
+    it('says how many more match than are shown where users make their own tags', () => {
+        const used = Array.from({ length: 30 }, (_, i) => `Area ${i + 1}`);
+        const open = { offered: [], usersCreate: true };
+        expect(tagOffers([], '', open, used)).toEqual({ shown: used.slice(0, MAX_SUGGESTIONS), more: 30 - MAX_SUGGESTIONS });
+        expect(tagOffers([], 'area 2', open, used).more).toBe(11 - MAX_SUGGESTIONS);
+        expect(tagOffers([], 'area 30', open, used)).toEqual({ shown: ['Area 30'], more: 0 });
     });
 
     it('takes on Enter the suggestion that is what was typed, else the first', () => {

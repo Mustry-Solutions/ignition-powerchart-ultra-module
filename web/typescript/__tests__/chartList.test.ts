@@ -1,5 +1,5 @@
 import {
-    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
+    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, restoreLabel, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, UNUSED_DAYS, cleanUpOf, countingTooYoung, countsUnknown, type CleanUpTimes
 } from '../chart/chartList';
 
@@ -245,15 +245,15 @@ describe('chartList', () => {
         expect(opensText(chart('a'), 'UTC', NOW)).toBeNull();
         // (Not opened: since counting started, or the oldest day kept.)
         expect(opensText(chart('a', { opens30: 0, lastOpened: null }), 'UTC', NOW, NOW - 20 * DAY))
-            .toBe('0 opens in the last 30 days, not opened since Fri 20 Nov');
+            .toBe('0 opens in the last 30 days (today and the 29 days before, UTC dates), not opened since Fri 20 Nov');
         expect(notOpenedSince(NOW - 900 * DAY, 'UTC', NOW)).toBe('not opened since Wed 5 Nov 2025');
         // (The counting start not known, the gateway could not read it: no day guessed.)
         expect(notOpenedSince(undefined, 'UTC', NOW)).toBe('no open counted');
         expect(notOpenedSince(null, 'UTC', NOW)).toBe('no open counted');
         expect(opensText(chart('a', { opens30: 0, lastOpened: null }), 'UTC', NOW))
-            .toBe('0 opens in the last 30 days, no open counted');
+            .toBe('0 opens in the last 30 days (today and the 29 days before, UTC dates), no open counted');
         expect(opensText(chart('a', { opens30: 1, viewers30: 1, lastOpened: NOW - 3_600_000 }), 'UTC', NOW))
-            .toMatch(/^1 open by 1 person in the last 30 days, last opened .+11:00/);
+            .toMatch(/^1 open by 1 person in the last 30 days \(today and the 29 days before, UTC dates\), last opened .+11:00/);
         expect(opensText(chart('a', { opens30: 12, viewers30: 3, lastOpened: NOW }), 'UTC', NOW)).toMatch(/^12 opens by 3 people/);
     });
 
@@ -355,5 +355,14 @@ describe('chartList', () => {
         expect(sortInUse('starred', null, null)).toBe('starred');
         expect(starSortWhy('The stars could not be read')).toBe('Most starred is unavailable: The stars could not be read');
         expect(starSortWhy(null)).toBeNull();
+    });
+});
+
+describe('a deleted chart\'s Restore', () => {
+    test('is named by its title, owner and tags, so two rows of one title are told apart', () => {
+        expect(restoreLabel({ title: 'Shift report', owner: 'alice', tags: ['Line 1', 'Quality'] }))
+            .toBe('Restore Shift report (alice; Line 1, Quality)');
+        expect(restoreLabel({ title: 'Shift report', owner: 'bob', tags: [] })).toBe('Restore Shift report (bob)');
+        expect(restoreLabel({ title: 'Shift report', owner: '', tags: [] })).toBe('Restore Shift report');
     });
 });

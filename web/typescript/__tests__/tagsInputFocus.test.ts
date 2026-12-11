@@ -39,6 +39,26 @@ function byLabel(node: any, label: string, out: any[] = []): any[] {
     return out;
 }
 
+describe('the tags input lists the tags to pick', () => {
+    const many = Array.from({ length: 30 }, (_, i) => `Area ${i + 1}`);
+
+    test('kept to the configuration\'s tags: every one, in a list that scrolls, nothing more to find', () => {
+        const { input } = live({ rules: { offered: many, usersCreate: false } });
+        const tree = input.render();
+        expect(byTestId(tree, 'pcu-tag-suggestion')).toHaveLength(30);
+        expect(byTestId(tree, 'pcu-tag-suggestions')[0].props.className).toContain('pcu-chips--all');
+        expect(byTestId(tree, 'pcu-tag-more')).toEqual([]);
+    });
+
+    test('users making their own: the first suggestions and how many more typing finds', () => {
+        const { input } = live({ rules: { offered: [], usersCreate: true }, used: many });
+        const tree = input.render();
+        expect(byTestId(tree, 'pcu-tag-suggestion')).toHaveLength(8);
+        expect(byTestId(tree, 'pcu-tag-suggestions')[0].props.className).not.toContain('pcu-chips--all');
+        expect(byTestId(tree, 'pcu-tag-more')[0].props.children).toEqual(['22', ' more: type to find them']);
+    });
+});
+
 describe('the tags input keeps the focus in the dialog', () => {
     test('a suggestion picked from the keyboard puts the focus back on the input, the suggestion gone', () => {
         const { input, props, focus } = live();

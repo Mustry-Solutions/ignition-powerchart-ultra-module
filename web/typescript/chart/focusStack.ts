@@ -57,11 +57,13 @@ export function focusBack<E>(opener: E | null, fromRow: boolean, row: E | null, 
 }
 
 /**
- * Where the focus goes once a chart of Recently deleted was restored from its row's Restore: the Restore of
- * the row after it (in `before`, the rows as they were when it was pressed) that can still take the focus
- * (`now`), else of the nearest row before it, else null: the list's heading.
+ * Where the focus goes once a restore pressed from a row's Restore of Recently deleted is done: failed (its
+ * row still there, its Restore able to take the focus again, in `now`), back on that Restore, for a retry;
+ * restored, the Restore of the row after it (in `before`, the rows as they were when it was pressed) that can
+ * still take the focus, else of the nearest row before it, else null: the list's heading.
  */
 export function afterRestore(before: readonly string[], restored: string, now: readonly string[]): string | null {
+    if (now.includes(restored)) return restored;
     const at = before.indexOf(restored);
     const there = new Set(now);
     for (let i = at + 1; at >= 0 && i < before.length; i++) if (there.has(before[i])) return before[i];

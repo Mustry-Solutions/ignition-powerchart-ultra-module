@@ -300,7 +300,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const c = this.state.chart;
             const now = Date.now();
             this.bars.tick();
-            // (A saved chart left on screen, a display that stays open, counts as opened once a day.)
+            // (A saved chart left on screen in a visible tab, a display that stays open, counts as opened once
+            // a day; a hidden tab sends none, SavedCharts.daily.)
             this.savedCharts.daily();
             if (c.live || this.state.loading > 0) return;
             const loaded = this.state.loaded;
@@ -319,6 +320,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // Back in the window: whether the saved chart on screen is still there (one read, at most
         // every 30 seconds; no polling while the user is elsewhere).
         window.addEventListener('focus', this.onWindowFocus);
+        // (A tab shown again sends a daily open whose hour passed while it was hidden at once, one.)
+        document.addEventListener('visibilitychange', this.onVisibility);
         const d = this.props.store.delegate;
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
@@ -450,6 +453,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.mounted = false;
         this.inkFollower.stop();
         window.removeEventListener('focus', this.onWindowFocus);
+        document.removeEventListener('visibilitychange', this.onVisibility);
         this.sync.leave();
         this.address.release();
         window.removeEventListener('hashchange', this.address.onHashChange);
@@ -1271,6 +1275,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The chart has reported its size once. */
     private sized = false;
     private futureTicker = 0;
+
+    /** The document shown or hidden: shown again, a daily open that is due goes now (SavedCharts.daily). */
+    private onVisibility = (): void => {
+        if (this.mounted && document.visibilityState === 'visible') this.savedCharts.daily();
+    };
     /** The fixed range whose history was read once more after its end (finalReadDue). */
     private finalHistory: { start: number; end: number } | null = null;
     private limitsTicker = 0;
@@ -2093,6 +2102,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         request: (op, payload) => this.request(op, payload),
         // (A chart opened in the Designer is no one's use of it.)
         countsOpens: () => !this.isDesigner(),
+        visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
         state: () => this.state,
         update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof SavedState> | null),
         generation: () => this.gens.asked,

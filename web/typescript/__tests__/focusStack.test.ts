@@ -92,6 +92,10 @@ describe('where the focus goes once a chart of Recently deleted was restored by 
         expect(afterRestore(['a', 'b', 'c', 'd'], 'b', ['a', 'd'])).toBe('d');
         expect(afterRestore(['a', 'b', 'c'], 'b', ['a'])).toBe('a');
     });
+    test('a restore that failed: back on its own Restore, its row still there', () => {
+        expect(afterRestore(rows, 'b', ['a', 'b', 'c'])).toBe('b');
+        expect(afterRestore(['a'], 'a', ['a'])).toBe('a');
+    });
     test('none left: null, the heading', () => {
         expect(afterRestore(['a'], 'a', [])).toBeNull();
         expect(afterRestore(rows, 'b', [])).toBeNull();

@@ -14,7 +14,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
+    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, restoreLabel, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
     sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
@@ -306,8 +306,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     /**
      * Once a restore pressed from the keyboard's focus is done: restored (its row gone), the focus goes to the
-     * next row's Restore, else the one before, else the heading (`afterRestore`); failed, it stays where it is.
-     * Only while the focus is not elsewhere by then (on the page, or still in Recently deleted).
+     * next row's Restore, else the one before, else the heading; failed (its row still there), back on its own
+     * Restore, which its wait disabled and so took the focus from (`afterRestore`). Only while the focus is not
+     * elsewhere by then (on the page, or still in Recently deleted).
      */
     private focusAfterRestore(): void {
         const r = this.restoreFocus;
@@ -320,7 +321,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         if (!r.started) return;
         this.restoreFocus = null;
         const section = this.deletedSection.current;
-        if (!section || d.items.some((c) => c.id === r.id)) return;
+        if (!section) return;
         const active = document.activeElement;
         if (active && active !== document.body && !section.contains(active)) return;
         const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>('[data-testid="pcu-deleted-restore"]'))
@@ -1059,7 +1060,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 </div>
                                 <button type="button" className="pcu-btn pcu-deleted__restore" data-testid="pcu-deleted-restore" data-id={c.id}
                                     disabled={busy || !!why} aria-busy={busy || undefined} title={why || `Restore "${c.title}" as it was saved`}
-                                    aria-label={`Restore ${c.title}`} onClick={(e) => {
+                                    aria-label={restoreLabel(c)} onClick={(e) => {
                                         // (From the focus, as the keyboard presses it: once restored, the focus moves on.)
                                         this.restoreFocus = document.activeElement === e.currentTarget
                                             ? { id: c.id, rows: (d.items ?? []).map((x) => x.id), started: false } : null;
@@ -1109,8 +1110,8 @@ export function DeletedTags(props: { tags: readonly string[] | null | undefined 
         return null;
     }
     return (
-        <span className="pcu-chart__tags" data-testid="pcu-deleted-tags" aria-label={`Tags: ${tags.join(', ')}`}>
-            {tags.map((t) => <span key={t} className="pcu-tagchip" data-testid="pcu-deleted-tag" title={t}>{t}</span>)}
+        <span className="pcu-chart__tags" data-testid="pcu-deleted-tags" role="list" aria-label="Tags">
+            {tags.map((t) => <span key={t} className="pcu-tagchip" data-testid="pcu-deleted-tag" role="listitem" title={t}>{t}</span>)}
         </span>
     );
 }

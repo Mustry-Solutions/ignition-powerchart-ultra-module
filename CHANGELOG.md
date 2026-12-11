@@ -39,7 +39,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 - **Chart tags.** Tags replace folders: a chart carries up to 10, set in the Save, Save a copy
   and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
   configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to
-  those (**Users May Create Tags**, on by default). A chart saved before shows its folder as its
+  those (**Users May Create Tags**, on by default): then the dialog lists all of them, narrowed as
+  you type; else it suggests 8 and says how many more typing finds. A chart saved before shows its folder as its
   one tag. A tag the configuration refuses stops a save with why; a copy says which tags it left
   out.
 - **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
@@ -57,7 +58,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
     over 26 weeks.
   - An open counts once the chart reached the browser. The same person opening the same chart in the
     same minute of the clock (UTC) counts once, whatever order the requests arrive in; the first open of a new UTC day always counts. Opens in the Designer never count.
-  - A saved chart left on screen sends a daily open about once an hour, and the gateway counts at most one
+  - A saved chart left on screen in a visible tab sends a daily open about once an hour (a tab in the
+    background sends none; one shown again after its hour sends one then), and the gateway counts at most one
     per person, chart and UTC day (by its own clock) when such a request reaches it, so a display left open
     is not taken for a chart nobody opens. All anonymous sessions together count as one person.
   - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
@@ -81,7 +83,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
     `tags` per chart, `countingSince`, `usageBusy`, and by the gateway's clock `unusedSince`, `unusedFrom`
     and `cleanUpReady` (whether the clean-up list is offered yet); `charts.usage` reads a chart's weeks under the same checks as
     opening it (`busy` when another read held the counts); `charts.open` with `shown` and `daily` (a chart
-    left on screen, sent about once an hour) is counted at most once per person, chart and UTC day by the
+    left on screen in a visible tab, sent about once an hour) is counted at most once per person, chart and UTC day by the
     gateway's clock, and answered as any open.
   - Typing a tag with an input method (Japanese, Chinese, Korean): Enter or a comma that picks a
     candidate no longer adds the tag; a comma, full-width or ideographic too, ends it once committed.
@@ -104,7 +106,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   when someone else opened the chart since (the admin's own opens do not count); as `stale` when the opens it was built from are
   gone (the table counts afresh since it was read, wiped or made again); the list is then read again.
   The chart menu's **Delete** of a chart that the clean-up list on screen shows is checked the same
-  way. Once on, it
+  way. While the chart tables are being checked again after a database error, the clean-up list and
+  its delete answer busy (nothing changed, try again) rather than check them themselves. Once on, it
   stays on until the user turns it off, counting is too young or the admin role is gone, also when a
   list could not read its counts this time; a change of the configuration taken in place and closing
   the side panel put it away. Its 30 days are read from the opens table as it is then, so a table

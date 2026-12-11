@@ -6,7 +6,7 @@
  * `chart/tagInput.ts`'.
  */
 import * as React from 'react';
-import { addTag, addTags, composing, endsTags, enterPick, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
+import { addTag, addTags, composing, endsTags, enterPick, removeLast, removeTag, tagOffers, TagRules } from '../chart/tagInput';
 
 export interface TagsInputProps {
     tags: string[];
@@ -51,7 +51,9 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
 
     render() {
         const p = this.props;
-        const offered = suggestions(p.tags, p.draft, p.rules, p.used);
+        const { shown: offered, more } = tagOffers(p.tags, p.draft, p.rules, p.used);
+        // (Users kept to the configuration's tags see every one of them, in a list that scrolls.)
+        const all = !p.rules.usersCreate;
         return (
             <div className="pcu-tagsin" data-testid="pcu-tags-input">
                 <div className="pcu-tagsin__box" onClick={() => this.input?.focus()}>
@@ -91,7 +93,8 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         }} />
                 </div>
                 {offered.length > 0 && (
-                    <div className="pcu-chips" role="group" aria-label="Suggested tags">
+                    <div className={`pcu-chips${all ? ' pcu-chips--all' : ''}`} role="group"
+                        aria-label={all ? "This configuration's tags" : 'Suggested tags'} data-testid="pcu-tag-suggestions">
                         {offered.map((t) => (
                             // (A mouse press keeps the input's focus: the suggestion is added, the input stays.)
                             <button key={t} type="button" className="pcu-chip" data-testid="pcu-tag-suggestion"
@@ -99,6 +102,8 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         ))}
                     </div>
                 )}
+                {more > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tag-more">
+                    {more.toLocaleString('en')} more: type to find them</p>}
                 {(this.state.refused ?? p.refused) && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">
                     {this.state.refused ?? p.refused}</p>}
                 {!p.rules.usersCreate && <p className="pcu-muted pcu-small" data-testid="pcu-tags-only-offered">

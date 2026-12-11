@@ -353,8 +353,12 @@ export function shownSections<T extends Listed>(sections: Section<T>[], groups: 
     return { sections: shown, hiddenGroups: Math.max(0, sections.length - shown.length) };
 }
 
+/** What "the last 30 days" of the opens counted are: UTC dates, today's included. */
+export const RECENT_DAYS_WORDS = 'today and the 29 days before, UTC dates';
+
 /**
- * "12 opens by 3 people in the last 30 days, last opened Mon 7 Dec 10:12"; null when opens are not
+ * "12 opens by 3 people in the last 30 days (today and the 29 days before, UTC dates), last opened Mon 7 Dec
+ * 10:12", the 30 days as the gateway counts them (`ChartList`, `ChartUsage.RECENT_DAYS`); null when opens are not
  * counted (the list said why). Not opened in the days kept: "not opened since <date>", from when the
  * chart table counts opens or the oldest day kept, whichever is later (`notOpenedSince`).
  */
@@ -363,7 +367,7 @@ export function opensText(c: Listed, tz: string, now: number, countingSince?: nu
     const opens = `${c.opens30.toLocaleString('en')} ${c.opens30 === 1 ? 'open' : 'opens'}`;
     const by = c.opens30 > 0 ? ` by ${(c.viewers30 ?? 0).toLocaleString('en')} ${c.viewers30 === 1 ? 'person' : 'people'}` : '';
     const last = c.lastOpened ? `, last opened ${formatBoxTime(c.lastOpened, tz, now)}` : `, ${notOpenedSince(countingSince, tz, now)}`;
-    return `${opens}${by} in the last 30 days${last}`;
+    return `${opens}${by} in the last 30 days (${RECENT_DAYS_WORDS})${last}`;
 }
 
 /**
@@ -442,6 +446,16 @@ export function deletedByText(c: DeletedChart): string {
 export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, now: number): string[] {
     return [...(c.mine ? [] : [c.owner]), `Deleted ${formatBoxTime(c.deletedAt, tz, now)} by ${deletedByText(c)}`,
         `Restorable until ${formatBoxDate(c.deletedAt + restoreDays * 86_400_000, tz, now)}`];
+}
+
+/**
+ * The accessible name of a deleted chart's Restore: its title with its owner and tags, so two rows of one title
+ * are told apart by a screen reader (`Restore Shift report (alice; Line 1, Quality)`).
+ */
+export function restoreLabel(c: Pick<DeletedChart, 'title' | 'owner' | 'tags'>): string {
+    const tags = Array.isArray(c.tags) ? c.tags.filter((t) => typeof t === 'string' && t !== '') : [];
+    const about = [c.owner, ...(tags.length > 0 ? [tags.join(', ')] : [])].filter((x) => !!x).join('; ');
+    return about ? `Restore ${c.title} (${about})` : `Restore ${c.title}`;
 }
 
 /** The list's choices a browser keeps: how it groups and sorts. */

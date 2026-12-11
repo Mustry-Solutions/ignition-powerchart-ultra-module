@@ -106,9 +106,19 @@ export function removeTag(current: string[], tag: string): string[] {
  * What to offer under the input: the configuration's tags first, then the tags already used in the
  * list (by how often), none the chart carries, those holding the typed text (ignoring case; those
  * starting with it first), at most `MAX_SUGGESTIONS`; a used tag only when a save would take it as a new
- * one (`savable`). When users may not make tags, the configuration's tags only (and the chart's own).
+ * one (`savable`). When users may not make tags, the configuration's tags only (and the chart's own),
+ * every one that matches (at most the configuration's own maximum, `ChartTags.MAX_OFFERED`).
  */
 export function suggestions(current: string[], typed: string, rules: TagRules, used: string[]): string[] {
+    return tagOffers(current, typed, rules, used).shown;
+}
+
+/**
+ * The suggestions shown (`suggestions`) and how many more match than are shown: when users make their own
+ * tags, those past `MAX_SUGGESTIONS`, which typing finds ("22 more: type to find them"); else none, as every
+ * one of the configuration's tags that matches is shown, in a list that scrolls.
+ */
+export function tagOffers(current: string[], typed: string, rules: TagRules, used: string[]): { shown: string[]; more: number } {
     const t = key(squeeze(typed));
     const seen = new Set(current.map(key));
     const out: string[] = [];
@@ -123,7 +133,8 @@ export function suggestions(current: string[], typed: string, rules: TagRules, u
     // (Ranked, then cut: those starting with what was typed first, a stable sort keeping the order above
     // within each half.)
     const ranked = t ? out.sort((a, b) => Number(!key(a).startsWith(t)) - Number(!key(b).startsWith(t))) : out;
-    return ranked.slice(0, MAX_SUGGESTIONS);
+    if (!rules.usersCreate) return { shown: ranked, more: 0 };
+    return { shown: ranked.slice(0, MAX_SUGGESTIONS), more: Math.max(0, ranked.length - MAX_SUGGESTIONS) };
 }
 
 /** Whether a save takes `tag` as a tag a user makes (the gateway's `ChartTags.clean`): not empty, not too long, no comma. */

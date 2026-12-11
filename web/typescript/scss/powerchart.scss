@@ -707,6 +707,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-check { color: var(--pcu-ink); font-size: 13px; padding: 2px 0; }
 }
 .pcu-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+// (Every tag of a configuration that keeps charts to its own: they scroll within the dialog.)
+.pcu-chips--all { max-height: 132px; overflow-y: auto; align-content: flex-start; padding: 1px; }
 .pcu-chip { border: 1px solid var(--pcu-line); background: var(--pcu-raised); border-radius: 12px; padding: 2px 9px; cursor: pointer; font-size: 12px;
     &:hover { background: var(--pcu-surface-2); } }
 
