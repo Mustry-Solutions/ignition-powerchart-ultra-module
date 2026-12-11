@@ -738,7 +738,7 @@ Perspective session.
   - `loadTimes.ts`: each pen's load: whether it is being read and by which read (`asking`, `arrived`,
     `ended`, a read replaced never ending a newer one's; a loader's reads given up stop spinning at
     once, `abandon`), its last read's whole wait on the monotonic clock (`monoNow`) and the
-    historian's `queryMs`, kept until the pen's next read comes in, a pen's only while it shows the
+    historian's `queryMs`, kept until the pen's next read comes in or ends without its data, a pen's only while it shows the
     tag they were read for (`loadOf`), and their words (`loadText`, `loadTip`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
     points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`
@@ -1098,7 +1098,7 @@ Perspective session.
     the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet, opened
     while they are on and a pen has times to say by a **Load times** button in a free cell, else by
     "+N more" in its last pen's place (`timesSheet`; the grid's tab stop and the focus kept on what
-    it still shows, `tabStop`); that sheet modal for the keyboard (the focus on its Close as it
+    it still shows, `tabStop`); its rows named the same as a read comes and goes, their loading and times their description; that sheet modal for the keyboard (the focus on its Close as it
     opens, Tab kept in it, `onSheetKey`, and back to its opener as it closes).
   - `ChartSettings.tsx`: the chart's settings sheet (what the Plots and View menus set).
   - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the

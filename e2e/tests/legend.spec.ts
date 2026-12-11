@@ -184,6 +184,10 @@ test('on a phone with one pen, Load times gives the legend a way to its Pens she
     await expect(more).toHaveText('Load times');
     await more.click();
     await expect(page.getByTestId('pcu-legend-sheet-time')).toHaveText(/\d+\.\d\d s · query \d+\.\d\d s/);
+    // Its checkbox keeps its name; the times describe it.
+    const box = page.getByTestId('pcu-legend-sheet-row').locator('input');
+    await expect(box).toHaveAccessibleDescription(/\d+\.\d\d s · query \d+\.\d\d s/);
+    await expect(box).not.toHaveAccessibleName(/query/);
     // A pen whose row has the focus goes from the open sheet (another chart, from a link): the
     // focus stays in the sheet, on its Close.
     await close.click();

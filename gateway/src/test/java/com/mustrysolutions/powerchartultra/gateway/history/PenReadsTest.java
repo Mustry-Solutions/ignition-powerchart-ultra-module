@@ -186,6 +186,13 @@ class PenReadsTest {
             bounds.point(from + i, 1.0, GOOD);
         }
         assertTrue(bounds.limited);
+        // (Past the limit, values before the read are read through, never kept.)
+        HistoryService.TallWriter many = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom);
+        for (int i = 0; i < 1000; i++) {
+            many.point(readFrom - 1000 + i, 1.0, GOOD);
+        }
+        assertTrue(many.limited);
+        assertEquals(5, many.bounds.size());
         assertEquals(5, out.size());
         assertEquals(from - 1_000, near.before.t());
     }
@@ -323,6 +330,24 @@ class PenReadsTest {
             Series s = read(h, DAY + H, DAY + 2 * H, 100, 0, true).series();
             assertEquals(List.of(AggregationMode.SimpleAverage, AggregationMode.Average), h.means, kind.toString());
             assertEquals(Series.Mode.RAW, s.mode(), kind.toString());
+        }
+    }
+
+    @Test
+    void aGuessCountedAfterItsAggregatesReadsThemAgainWithWhatWasStoredMeanwhile() throws Exception {
+        // (61 values in the hour, about the raw limit: its slices' counts leave it to the count, and
+        // 50 more, stored meanwhile, make the count keep the aggregates, read again with them.)
+        for (Kind kind : Kind.values()) {
+            AggregatingHistorian h = new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD)
+                .afterFirstAggregateRead(a -> a.every(DAY + H + 30_000, DAY + H + 50 * M, M, 1000, GOOD));
+            Series s = read(h, DAY + H, DAY + 2 * H, 60, 0, true).series();
+            assertNotEquals(Series.Mode.RAW, s.mode(), kind.toString());
+            double max = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < s.size(); i++) {
+                Double hi = s.max(i);
+                max = Math.max(max, hi == null ? Double.NEGATIVE_INFINITY : hi);
+            }
+            assertEquals(1000.0, max, kind.toString());
         }
     }
 

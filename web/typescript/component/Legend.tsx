@@ -178,6 +178,9 @@ interface Layout {
 }
 
 /** Where the keyboard focus was before an update (`Legend.getSnapshotBeforeUpdate`). */
+/** Legends made, for their element ids. */
+let legends = 0;
+
 interface Focused {
     grid: boolean;
     sheet: boolean;
@@ -195,6 +198,8 @@ export class Legend extends React.Component<Props, State> {
     private layoutCache: { key: string; value: Layout } | null = null;
     /** The item that is the grid's tab stop as drawn: the one with the focus, else the last one shown. */
     private tabStop = 0;
+    /** The start of its element ids, its own on a page of several charts. */
+    private readonly uid = `pcu-legend-${++legends}`;
     private measureCache: { font: string; measure: (s: string) => number } | null = null;
 
     /**
@@ -574,7 +579,7 @@ export class Legend extends React.Component<Props, State> {
                         <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-legend-sheet-close"
                             onClick={() => this.setState({ sheet: false })}>×</button>
                     </div>
-                    {pens.map((p) => {
+                    {pens.map((p, index) => {
                         const heading = p.group && p.group !== group ? p.group : null;
                         group = p.group;
                         return (
@@ -583,7 +588,8 @@ export class Legend extends React.Component<Props, State> {
                                     {p.groupUnits && <span className="pcu-plotgroup__units"> · {p.groupUnits}</span>}</div>}
                                 <div className="pcu-legend-sheet__line">
                                 <label className={`pcu-legend-sheet__row${p.visible ? '' : ' pcu-legend__item--off'}`} data-testid="pcu-legend-sheet-row" data-id={p.id}>
-                                    <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)} />
+                                    <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)}
+                                    aria-describedby={p.loading || p.load ? `${this.uid}-load-${index}` : undefined} />
                                     <LoadSwatch pen={p} />
                                     <span className="pcu-legend-sheet__text">
                                         <span className="pcu-legend-sheet__label">
@@ -591,12 +597,18 @@ export class Legend extends React.Component<Props, State> {
                                             {p.unit && <span className="pcu-legend__unit"> {p.unit}</span>}
                                             {p.qualifier && <span className="pcu-legend__qual"> {p.qualifier.long}</span>}
                                             {p.error && <span className="pcu-legend__status" title={p.error}> ⚠</span>}
-                                            {p.load && <span className="pcu-legend__time" data-testid="pcu-legend-sheet-time"> {p.load}</span>}
+                                            {p.load && <span className="pcu-legend__time" data-testid="pcu-legend-sheet-time" aria-hidden="true"> {p.load}</span>}
                                         </span>
                                         <span className="pcu-legend-sheet__path"><bdi>{p.label.kind === 'calc' ? 'Calculated pen'
                                             : p.label.kind === 'bound' ? p.tip.split('\n')[0] : p.label.full}</bdi></span>
                                     </span>
                                 </label>
+                                {/* (Its name stays as a read comes and goes: whether it loads and its times describe it.) */}
+                                {(p.loading || p.load) && (
+                                    <span id={`${this.uid}-load-${index}`} hidden data-testid="pcu-legend-sheet-load">
+                                        {p.loading ? 'Loading' : p.load}
+                                    </span>
+                                )}
                                 {this.props.onEdit && (
                                     <button type="button" className="pcu-legend-sheet__edit" data-testid="pcu-legend-sheet-edit" data-id={p.id}
                                         aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}

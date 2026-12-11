@@ -41,3 +41,31 @@ describe('a phone legend whose last pen folds away', () => {
         expect(stops(after)).toBe(1);
     });
 });
+
+describe("a phone's Pens sheet", () => {
+    class SheetOpen extends Legend {
+        constructor(props: ConstructorParameters<typeof Legend>[0]) {
+            super(props);
+            this.state = { ...this.state, sheet: true };
+        }
+    }
+    const loading = (p: LegendPen): LegendPen => ({ ...p, loading: true });
+    const described = (html: string) => {
+        const id = /<input type="checkbox"[^>]*aria-describedby="([^"]+)"/.exec(html)?.[1];
+        return id === undefined ? null : new RegExp(`<span id="${id}" hidden=""[^>]*>([^<]*)</span>`).exec(html)?.[1] ?? '';
+    };
+
+    test('names a pen the same while its read comes and goes: its times and loading describe it', () => {
+        const times = legend([pen('0.42 s · query 0.35 s')], SheetOpen);
+        const reading = legend([loading(pen('0.42 s · query 0.35 s'))], SheetOpen);
+        const none = legend([pen()], SheetOpen);
+        expect(described(times)).toBe('0.42 s · query 0.35 s');
+        expect(described(reading)).toBe('Loading');
+        expect(described(none)).toBeNull();
+        // (Shown in the row, out of its name.)
+        expect(times).toMatch(/data-testid="pcu-legend-sheet-time" aria-hidden="true"> 0.42 s · query 0.35 s/);
+        const label = (html: string) => /<label[^>]*>([\s\S]*?)<\/label>/.exec(html)![1].replace(/<[^>]*aria-hidden="true"[^>]*>[^<]*<\/span>/g, '').replace(/<[^>]+>/g, '');
+        expect(label(times)).toBe(label(none));
+        expect(label(reading)).toBe(label(none));
+    });
+});

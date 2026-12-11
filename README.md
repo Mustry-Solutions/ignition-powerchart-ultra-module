@@ -953,7 +953,7 @@ it folds away does. Each item's tooltip says its last read's times: the whole wa
 the gateway to the pen's data in the browser, and of it the historian's query on the gateway.
 **Load times** (View menu, or Chart settings; kept in the browser, off at first) also puts them
 after each pen's unit (`0.42 s · query 0.35 s`), in room kept for them so the legend never
-moves; on a phone in the Pens sheet (opened by its **Load times** button in a free cell, else by "+N more" in the last pen's place). The times stay until the pen's next read comes in. Bound
+moves; on a phone in the Pens sheet (opened by its **Load times** button in a free cell, else by "+N more" in the last pen's place). The times stay until the pen's next read comes in or ends without its data. Bound
 and calculated pens and comparisons have none, and a dashboard tile shows none. A phone's
 pinned trace or range brush takes the legend's place, spinners too, until it is removed: the
 toolbar then shows "Loading" while a read is on its way.

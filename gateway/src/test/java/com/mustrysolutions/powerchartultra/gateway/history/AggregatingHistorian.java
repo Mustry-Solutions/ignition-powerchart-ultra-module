@@ -73,6 +73,8 @@ final class AggregatingHistorian {
     private int aggregatesFail;
     /** Its reads of the simple mean fail after this many rows (negative: they do not). */
     private int simpleMeanRows = -1;
+    /** Run once after its first read of several aggregates (values stored meanwhile). */
+    private Runnable afterFirstAggregates;
     /** The mean each read of several aggregates asked for. */
     final List<Object> means = new CopyOnWriteArrayList<>();
     private boolean bounds;
@@ -141,6 +143,12 @@ final class AggregatingHistorian {
     /** Its first {@code n} reads of several aggregates fail with an error of the historian. */
     AggregatingHistorian failingAggregateReads(int n) {
         aggregatesFail = n;
+        return this;
+    }
+
+    /** Stores {@code then} once its first read of several aggregates has answered, as store and forward may. */
+    AggregatingHistorian afterFirstAggregateRead(java.util.function.Consumer<AggregatingHistorian> then) {
+        afterFirstAggregates = () -> then.accept(this);
         return this;
     }
 
@@ -237,6 +245,13 @@ final class AggregatingHistorian {
                         return null;
                     }
                     aggregates(p.getAliases(), p.getReturnSize(), from, to, w);
+                    if (afterFirstAggregates != null) {
+                        Runnable then = afterFirstAggregates;
+                        afterFirstAggregates = null;
+                        w.finish();
+                        then.run();
+                        return null;
+                    }
                 } else if (p.getReturnFormat() == ReturnFormat.Wide) {
                     countReads.add(new long[] {from, to});
                     if (countsFail) {

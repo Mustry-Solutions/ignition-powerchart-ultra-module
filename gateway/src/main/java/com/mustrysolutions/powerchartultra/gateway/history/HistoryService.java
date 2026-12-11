@@ -279,10 +279,13 @@ public final class HistoryService {
             } catch (Exception e) {
                 // (Not every historian aggregates: counted and read as any other pen.)
             }
-            // (Read: else the aggregates are read again once counted, as when not guessed.)
-            aggRead = wide != null;
-            count = wide != null && counts.inside > rawLimit + 2L ? counts.inside
-                : wide != null && counts.known && counts.all < rawLimit ? counts.all : countPoints(tag, start, end, type);
+            // (Kept where its own counts decided, also when the raw read they chose finds more, values
+            // a Count leaves out; where a count decides, it is read again after it, as when not guessed,
+            // so it holds what was stored by then, as that count does.)
+            boolean many = wide != null && counts.inside > rawLimit + 2L;
+            boolean few = wide != null && !many && counts.known && counts.all < rawLimit;
+            aggRead = many || few;
+            count = many ? counts.inside : few ? counts.all : countPoints(tag, start, end, type);
         } else {
             // Ask for the number of stored points first, so a pen with too many is not read raw
             // at all (stopping a raw read early makes the platform log an error).
@@ -1247,11 +1250,13 @@ public final class HistoryService {
         void point(long t, Object v, int q) {
             if (t < readFrom) {
                 bounded = true;
-                bounds.add(new Point(t, v, q));
-                // (Its room taken after the range's points, as a historian may give it last.)
-                if (out.size() + bounds.size() > limit) {
+                // (Its room taken after the range's points, as a historian may give it last; past
+                // the limit read through, as the range's points are.)
+                if (out.size() + bounds.size() >= limit) {
                     limited = true;
+                    return;
                 }
+                bounds.add(new Point(t, v, q));
                 return;
             }
             if (t < from) {

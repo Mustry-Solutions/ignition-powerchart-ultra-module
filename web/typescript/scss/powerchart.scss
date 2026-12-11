@@ -1253,8 +1253,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 @keyframes pcu-load-show { to { opacity: 1; } }
 @keyframes pcu-load-hide { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pcu-legend__spin { animation: pcu-load-show 0s linear 250ms forwards; border-style: dotted; } }
-// A pen's last read's times (View > Load times): quiet, in figures of one width so they do not shimmer.
-.pcu-legend__time { flex: 0 0 auto; padding-left: 4px; color: var(--pcu-ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+// A pen's last read's times (View > Load times): small, readable on either theme, in figures of one width so they do not shimmer.
+.pcu-legend__time { flex: 0 0 auto; padding-left: 4px; color: var(--pcu-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 // On "+N more" it takes its room only as it shows, so a quick read does not move the words.
 .pcu-legend__more .pcu-legend__spin { position: relative; display: inline-block; left: 0; top: 1px; margin-right: 0; width: 0; height: 10px; border-width: 0;
     border-top-color: var(--pcu-ink-2); animation: pcu-spin 0.8s linear infinite, pcu-more-show 0s linear 250ms forwards; }
