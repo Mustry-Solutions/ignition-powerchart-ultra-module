@@ -494,10 +494,9 @@ public final class ChartStore {
 
         /** As {@link #open(boolean)}, the claim's statements on it given up after {@code timeoutS}. */
         Connection open(boolean retry, IntSupplier timeoutS) throws Exception {
-            if (!schemaReady) {
-                ensureReady();
-            }
-            if (retry && (problem != null || suspect) && retryDue()) {
+            readyFor(timeoutS);
+            // (Never a side table made again within a clean-up's time: told unavailable, as a read without retry.)
+            if (retry && !(timeoutS instanceof CleanUpTime) && (problem != null || suspect) && retryDue()) {
                 synchronized (ChartStore.this) {
                     if ((problem != null || suspect) && retryDue()) {
                         // (Tried again a minute later at the soonest, also when no connection comes.)
@@ -564,13 +563,38 @@ public final class ChartStore {
     }
 
     /**
+     * A clean-up's time left ({@code ChartService}'s clean-up list and its delete): its statements' timeout, and
+     * no check of the tables within it. A store whose tables are not known to be ready (a claim that failed on a
+     * passing error marks them so) refuses such a use as busy ({@link #CHECKING}) rather than set them up with
+     * statements its request has no time for; the next use without one sets them up, and the clean-up is asked
+     * again.
+     */
+    public interface CleanUpTime extends IntSupplier {}
+
+    /** What a clean-up is told while the store's tables wait to be checked again ({@link CleanUpTime}). */
+    public static final String CHECKING = "The chart tables are being checked again: nothing was changed, try again "
+        + "in a moment.";
+
+    /**
+     * The tables checked and set up where they are not known to be ready, unless {@code timeoutS} is a clean-up's
+     * ({@link CleanUpTime}), which is refused as busy instead.
+     */
+    private void readyFor(IntSupplier timeoutS) throws Exception {
+        if (schemaReady) {
+            return;
+        }
+        if (timeoutS instanceof CleanUpTime) {
+            throw new ChartException(ChartException.Code.BUSY, CHECKING);
+        }
+        ensureReady();
+    }
+
+    /**
      * A connection for the chart table, claimed on it first, the claim's statements given up after
      * {@code timeoutS} (a request within its time asks for what is left of it).
      */
     private Connection open(IntSupplier timeoutS) throws Exception {
-        if (!schemaReady) {
-            ensureReady();
-        }
+        readyFor(timeoutS);
         Connection c = connections.open();
         if (owner != null) {
             // On the connection this operation uses: an Ignition connection can be pointed

@@ -998,9 +998,15 @@ class ChartUsageTest {
         ChartRecord other = Charts.create(s, ALICE, "Other", "", Visibility.EVERYONE, List.of(), "{}");
         full.set(false);
         shown(run1, s, "s2", BOB, other.id(), NOW);
-        // A restart: another gateway run, nothing in memory, a store made again.
+        // A restart: another gateway run, nothing in memory, a store made again (its tables checked as the
+        // gateway starts, ensureSchema, before a clean-up may read them: ChartStore.CleanUpTime).
         ChartViews run2 = new ChartViews(maybe, KEY);
-        JsonObject list = as(service(db), ADMIN, run2).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
+        ChartStore checked = Charts.store("pcu_", db, db);
+        checked.clock(clock::get);
+        checked.ensureSchema();
+        ChartService restarted = new ChartService(checked, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+        JsonObject list = as(restarted, ADMIN, run2).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"));
         assertEquals(NOW - 5_000, list.get("opensLostSince").getAsLong());
         assertTrue(ids(list).contains(c.id()));
         // Lost again later: the markers keep the first and move the latest on.
@@ -1056,6 +1062,34 @@ class ChartUsageTest {
         assertTrue((System.nanoTime() - start) / 1_000_000 < ChartViews.DRAIN_MS + 2_000, "it does not wait longer");
         hold.set(false);
         assertTrue(warned(stuck, held, NOW) > 0, "lost");
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aCleanUpOnTablesNotKnownToBeReadyIsRefusedAsBusyNeverSetsThemUp(TestDb db) throws Exception {
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        ChartRecord unused = Charts.create(s, BOB, "Still unused", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        long listedAt = as(s, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))
+            .get("listedAt").getAsLong();
+        // (A store whose tables are not known to be ready, as after a claim failed on a passing error: a clean-up
+        // has no time for their check, so it is refused as busy and changes nothing.)
+        ChartService fresh = service(db);
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(fresh, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}")));
+        assertEquals(ChartException.Code.BUSY, e.code());
+        assertTrue(e.getMessage().endsWith(ChartStore.CHECKING), e.getMessage());
+        e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> as(fresh, ADMIN).handle("charts.delete", deleteOf(unused, listedAt)));
+        assertEquals(ChartException.Code.BUSY, e.code());
+        assertEquals(ReadStatus.OK, s.open(BOB, unused.id()).status());
+        // A use without a clean-up's time checks them; the clean-up asked again goes through.
+        as(fresh, ADMIN).handle("charts.list", ChartTagsTest.json("{}"));
+        assertEquals(List.of(unused.id()), ids(as(fresh, ADMIN).handle("charts.list", ChartTagsTest.json("{\"unused\":true}"))));
+        as(fresh, ADMIN).handle("charts.delete", deleteOf(unused, listedAt));
+        assertEquals(ReadStatus.REMOVED, s.open(BOB, unused.id()).status());
     }
 
     @ParameterizedTest

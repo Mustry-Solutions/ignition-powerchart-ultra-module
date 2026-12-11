@@ -515,8 +515,9 @@ public final class ChartService {
         Rights first = guard.now();
         ChartUser user = first.user();
         storable(user);
-        // (A clean-up delete's every statement within what is left of its request, the claim's too.)
-        IntSupplier left = secondsLeft(from == null ? Long.MAX_VALUE : from.deadline());
+        // (A clean-up delete's every statement within what is left of its request, the claim's too, and no check of
+        // the tables within it: ChartStore.CleanUpTime.)
+        IntSupplier left = from == null ? secondsLeft(Long.MAX_VALUE) : cleanUpLeft(from.deadline());
         ChartRecord current = editable(first, id, left);
         if (expectedRevision != current.revision()) {
             throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
@@ -946,7 +947,7 @@ public final class ChartService {
         Set<String> starred = new HashSet<>();
         Map<String, Integer> counts = Map.of();
         String problem = null;
-        IntSupplier left = secondsLeft(scan.deadline());
+        IntSupplier left = cleanUpLeft(scan.deadline());
         try {
             scan.check();
             if (user.authenticated()) {
@@ -1010,7 +1011,8 @@ public final class ChartService {
                 UsageThreads.CLEAN_UP_WAITS, before, () -> new ChartException(busyCode, busy),
                 (budget, step, left) -> {
                     IntSupplier request = secondsLeft(deadline);
-                    return task.apply(step, () -> Math.min(left.getAsInt(), request.getAsInt())).call();
+                    ChartStore.CleanUpTime time = () -> Math.min(left.getAsInt(), request.getAsInt());
+                    return task.apply(step, time).call();
                 });
         } catch (RejectedExecutionException e) {
             throw new ChartException(busyCode, busy);
@@ -1030,6 +1032,12 @@ public final class ChartService {
             long ms = deadline - clock.getAsLong();
             return (int) Math.max(1, Math.min(ChartStore.QUERY_TIMEOUT_S, Math.ceil(ms / 1000.0)));
         };
+    }
+
+    /** {@link #secondsLeft} for a clean-up: no check of the tables within it ({@link ChartStore.CleanUpTime}). */
+    private ChartStore.CleanUpTime cleanUpLeft(long deadline) {
+        IntSupplier left = secondsLeft(deadline);
+        return left::getAsInt;
     }
 
     /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */

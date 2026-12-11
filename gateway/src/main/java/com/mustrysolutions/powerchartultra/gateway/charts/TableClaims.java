@@ -5,9 +5,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -214,14 +212,17 @@ public final class TableClaims {
      * catalog and schema as listed and its name as listed; null when it has none. By its metadata, the name's
      * {@code _} and {@code %} escaped so they match only themselves and each name the driver lists compared
      * exactly (a driver that escapes nothing lists every table the pattern matches), in the connection's own
-     * place, where an unqualified {@code CREATE TABLE} makes the table:
+     * place, where an unqualified {@code CREATE TABLE} makes the table, and nowhere else:
      * <ul>
-     * <li>its schema (in its catalog) where it names one; a schema the database does not list (named but not
-     * listed by) is looked past to its catalog;</li>
-     * <li>its catalog where it names one, never outside it (MySQL and MariaDB name the database as the catalog:
-     * a database of its own holding no table yet is not one of the server's others with {@code pcu_chart});</li>
+     * <li>its schema (in its catalog) where it names one, also one that holds no table yet or that the database
+     * does not list (SQL Server's empty {@code area_a} is not widened to {@code areaxa});</li>
+     * <li>else its catalog where it names one (MySQL and MariaDB name the database as the catalog: a database of
+     * its own holding no table yet is not one of the server's others with {@code pcu_chart});</li>
      * <li>the whole database only where the connection names neither (SQLite).</li>
      * </ul>
+     * A row is taken only when its catalog and schema are the connection's own where it names them (ignoring
+     * case; one the driver does not list, as PostgreSQL's catalog, is no other), so a driver that reads them as
+     * patterns lends no other schema's table.
      */
     static String[] placeOf(Connection c, String table) throws SQLException {
         // (Compared as the database compares names: a table made from a prefix with capitals before the names
@@ -230,47 +231,23 @@ public final class TableClaims {
         String escape = meta.getSearchStringEscape();
         String catalog = said(c::getCatalog);
         String schema = said(c::getSchema);
-        List<String[]> scopes = new ArrayList<>();
-        if (schema != null) {
-            scopes.add(new String[] {catalog, escaped(schema, escape)});
-        }
-        if (catalog != null) {
-            scopes.add(new String[] {catalog, null});
-        }
-        if (catalog == null && schema == null) {
-            scopes.add(new String[] {null, null});
-        }
-        for (String[] scope : scopes) {
-            try (ResultSet rs = meta.getTables(scope[0], scope[1], escaped(table, escape), null)) {
-                while (rs.next()) {
-                    String listed = rs.getString("TABLE_NAME");
-                    if (sameName(meta, table, listed)) {
-                        return new String[] {rs.getString("TABLE_CAT"), rs.getString("TABLE_SCHEM"), listed};
-                    }
+        try (ResultSet rs = meta.getTables(catalog, schema == null ? null : escaped(schema, escape),
+                escaped(table, escape), null)) {
+            while (rs.next()) {
+                String listed = rs.getString("TABLE_NAME");
+                String listedCatalog = rs.getString("TABLE_CAT");
+                String listedSchema = rs.getString("TABLE_SCHEM");
+                if (sameName(meta, table, listed) && own(catalog, listedCatalog) && own(schema, listedSchema)) {
+                    return new String[] {listedCatalog, listedSchema, listed};
                 }
-            }
-            if (scope[1] == null) {
-                return null;
-            }
-            // (The connection's schema: not there when the database lists it, or any table under it.)
-            boolean any;
-            try (ResultSet rs = meta.getTables(scope[0], scope[1], "%", null)) {
-                any = rs.next();
-            }
-            if (any || listsSchema(meta, scope[0], scope[1])) {
-                return null;
             }
         }
         return null;
     }
 
-    /** Whether the database lists the schema {@code pattern} (escaped) in {@code catalog}; a driver that cannot say: no. */
-    private static boolean listsSchema(DatabaseMetaData meta, String catalog, String pattern) {
-        try (ResultSet rs = meta.getSchemas(catalog, pattern)) {
-            return rs.next();
-        } catch (SQLException | RuntimeException | AbstractMethodError e) {
-            return false;
-        }
+    /** Whether a listed catalog or schema is the connection's own {@code named} (either not said: any). */
+    private static boolean own(String named, String listed) {
+        return named == null || listed == null || named.equalsIgnoreCase(listed);
     }
 
     /** The connection's own catalog, null when it cannot say. */

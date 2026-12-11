@@ -84,6 +84,27 @@ class SchemaSetupTest {
         }
     }
 
+    @Test
+    void anEmptySchemaOfItsOwnIsNotWidenedToOneItsPatternMatches() throws Exception {
+        // (SQL Server: the connection's schema area_a holds no table yet; areaxa, which the unescaped pattern
+        // area_a matches, holds pcu_chart. Only the connection's own schema is looked in, each row's schema
+        // compared with it.)
+        TestDb db = TestDb.h2("setup" + DB.incrementAndGet());
+        try (Connection c = db.open(); Statement st = c.createStatement()) {
+            st.execute("CREATE SCHEMA AREA_A");
+            st.execute("CREATE SCHEMA AREAXA");
+            st.execute("CREATE TABLE AREAXA.PCU_CHART (CHART_ID VARCHAR(40))");
+            c.setSchema("AREA_A");
+            Connection unescaped = withoutEscape(c);
+            assertEquals(Optional.empty(), TableClaims.columnsOf(unescaped, "PCU_CHART"));
+            SchemaSetup.install(unescaped, GENERIC, "pcu_chart", StoreSchema.CHART_COLUMNS, true);
+            Set<String> made = TableClaims.columnsOf(c, "PCU_CHART").orElseThrow();
+            assertTrue(made.containsAll(Set.of("chart_id", "tags", "deleted_by_key")), made.toString());
+            c.setSchema("AREAXA");
+            assertEquals(Set.of("chart_id"), TableClaims.columnsOf(c, "PCU_CHART").orElseThrow());
+        }
+    }
+
     /**
      * {@code c} as a MySQL connection sees itself: its own database the catalog {@code catalog}, which lists no
      * table, and no schema, while the server's other databases list theirs.
