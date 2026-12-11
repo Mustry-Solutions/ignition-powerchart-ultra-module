@@ -48,7 +48,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - An open counts once the chart reached the browser. The same person opening the same chart in the
     same minute of the clock (UTC) counts once, whatever order the requests arrive in; the first open of a new UTC day always counts. Opens in the Designer never count.
   - A saved chart that stays on screen counts as opened once on each UTC day it is there, so a display
-    left open is never taken for a chart nobody opens. All anonymous sessions together count as one person.
+    left open is never taken for a chart nobody opens: the browser sends a daily open about once an hour
+    and the gateway counts it once per person, chart and UTC day by its own clock. All anonymous sessions
+    together count as one person.
   - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
     data, never in the chart database.
   - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
@@ -69,10 +71,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - For integrators: the list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and
     `tags` per chart, `countingSince`, `usageBusy`, and by the gateway's clock `unusedSince`, `unusedFrom`
     and `cleanUpReady` (whether the clean-up list is offered yet); `charts.usage` reads a chart's weeks under the same checks as
-    opening it (`busy` when another read held the counts); `charts.open` with `shown` says the UTC day it
-    counts the open on (`countedDay`) and the gateway's time then (`countedAt`), so a chart opened just
-    before midnight is not counted again as the next day's, and a browser whose clock is off asks for a
-    chart left on screen once a gateway day (never sooner than an hour after the last open counted).
+    opening it (`busy` when another read held the counts); `charts.open` with `shown` and `daily` (a chart
+    left on screen, sent about once an hour) is counted once per person, chart and UTC day by the gateway's
+    clock, and answered `alreadyCounted` once it was.
   - Typing a tag with an input method (Japanese, Chinese, Korean): Enter or a comma that picks a
     candidate no longer adds the tag; a comma, full-width or ideographic too, ends it once committed.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts

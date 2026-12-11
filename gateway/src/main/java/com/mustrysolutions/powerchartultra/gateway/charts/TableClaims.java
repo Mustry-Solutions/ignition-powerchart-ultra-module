@@ -117,11 +117,14 @@ public final class TableClaims {
     }
 
     /**
-     * Whether {@code listed}, a name the driver lists, is the table or index {@code wanted}: exactly, or, on
-     * a database that keeps the case of names as written but compares them without it, ignoring case: SQLite
-     * (by its name: its driver says it tells them apart) and any whose driver says it stores mixed case and
-     * does not tell names apart by it (SQL Server). A database that tells them apart (MySQL on Linux, H2
-     * keeping case) only exactly.
+     * Whether {@code listed}, a name the driver lists, is the table or index {@code wanted}: exactly, or ignoring
+     * case on SQLite and SQL Server, by their names, and on any database whose driver says it stores mixed case
+     * and does not tell names apart by it. SQLite compares names without case though its driver says it tells
+     * them apart. SQL Server's driver says it stores and tells apart mixed case
+     * ({@code supportsMixedCaseIdentifiers()} true), whatever the database's collation: the names it lists for a
+     * pattern were chosen by that collation, so one in other letters is the very table (a case-sensitive
+     * collation lists only the exact one). A database that tells them apart (MySQL on Linux, H2 keeping case)
+     * only exactly.
      */
     static boolean sameName(DatabaseMetaData meta, String wanted, String listed) {
         if (listed == null) {
@@ -134,7 +137,8 @@ public final class TableClaims {
             return false;
         }
         try {
-            return meta.getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("sqlite")
+            String product = meta.getDatabaseProductName().toLowerCase(java.util.Locale.ROOT);
+            return product.contains("sqlite") || product.contains("sql server")
                 || meta.storesMixedCaseIdentifiers() && !meta.supportsMixedCaseIdentifiers();
         } catch (SQLException | RuntimeException | AbstractMethodError e) {
             return false;

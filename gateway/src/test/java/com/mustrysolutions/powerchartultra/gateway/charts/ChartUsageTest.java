@@ -1390,27 +1390,57 @@ class ChartUsageTest {
 
     @ParameterizedTest
     @MethodSource("databases")
-    void anOpenToBeShownSaysTheUtcDayItIsCountedOnAndNoOtherAnswerDoes(TestDb db) throws Exception {
+    void aDailyOpenCountsOnceAViewerChartAndDayFromAnySessionAndIsAnsweredAsAlreadyCounted(TestDb db)
+            throws Exception {
         ChartService s = service(db);
         ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         ChartViews views = new ChartViews(Runnable::run, KEY);
-        // (Asked a moment before midnight, answered after it: the day it is counted on is the answer's.)
-        long midnight = ChartUsage.DAY_MS * (ChartUsage.dayOf(NOW) + 1);
-        SavedChartRequests.Read r = as(s, BOB, views).read("charts.open",
-            ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true,\"daily\":true}"));
-        JsonObject sent = r.send(true, midnight + 5);
-        assertEquals(ChartUsage.dayOf(midnight + 5), sent.get("countedDay").getAsLong());
-        assertEquals(ChartUsage.dayOf(NOW) + 1, sent.get("countedDay").getAsLong());
-        assertEquals(midnight + 5, sent.get("countedAt").getAsLong(), "the time, so the browser asks by the gateway's clock");
-        views.opened(r.charts(), "s1", r.user(), r.shown(), midnight + 5, r.daily(), r.table());
-        clock.set(midnight + 10);
-        JsonObject usage = as(s, BOB).handle("charts.usage", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
-        assertEquals(midnight + 5, usage.get("lastOpened").getAsLong(), "counted at the time its answer says");
-        // A check of the chart on screen is no open: no day said.
-        SavedChartRequests.Read check = as(s, BOB, views).read("charts.open",
-            ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
-        assertFalse(check.send(true, midnight + 6).has("countedDay"));
-        assertFalse(check.send(true, midnight + 6).has("countedAt"));
+        String daily = "{\"id\":\"" + c.id() + "\",\"shown\":true,\"daily\":true}";
+        SavedChartRequests.Read first = as(s, BOB, views).read("charts.open", ChartTagsTest.json(daily));
+        assertFalse(first.send(true).has("alreadyCounted"));
+        assertTrue(first.daily());
+        views.opened(first.charts(), "s1", first.user(), first.shown(), NOW, first.daily(), first.table());
+        assertEquals(1, opensOf(db, c.id()));
+        // The same viewer an hour later, and from another session (a second display): said, and counted nothing.
+        for (String session : List.of("s1", "s2")) {
+            clock.set(NOW + 3_600_000);
+            SavedChartRequests.Read again = as(s, BOB, views).read("charts.open", ChartTagsTest.json(daily));
+            assertTrue(again.send(true).get("alreadyCounted").getAsBoolean(), session);
+            assertNull(again.shown(), "not handed on to be counted");
+            // (Handed on all the same, as a racing request would be: still counted once.)
+            shown(views, s, session, BOB, c.id(), NOW + 3_600_000, true);
+        }
+        assertEquals(1, opensOf(db, c.id()));
+        // An open the user makes is no daily one: counted, and never said to be counted already.
+        SavedChartRequests.Read opened = as(s, BOB, views).read("charts.open",
+            ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true}"));
+        assertFalse(opened.send(true).has("alreadyCounted"));
+        assertFalse(opened.daily());
+        // The next UTC day by the gateway's clock: counted once more.
+        clock.set(NOW + DAY);
+        SavedChartRequests.Read next = as(s, BOB, views).read("charts.open", ChartTagsTest.json(daily));
+        assertFalse(next.send(true).has("alreadyCounted"));
+        views.opened(next.charts(), "s2", next.user(), next.shown(), NOW + DAY, next.daily(), next.table());
+        assertEquals(2, opensOf(db, c.id()));
+        // A check of the chart on screen is no open, daily or not.
+        assertNull(as(s, BOB, views).read("charts.open", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}")).shown());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aDailyOpenTheGatewayNoLongerRemembersIsDecidedByTheViewersRowOfTheDay(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        // (Counted before a restart: a gateway that starts again remembers no daily open.)
+        shown(new ChartViews(Runnable::run, KEY), s, "s1", BOB, c.id(), NOW, true);
+        assertEquals(1, opensOf(db, c.id()));
+        ChartViews restarted = new ChartViews(Runnable::run, KEY);
+        shown(restarted, s, "s1", BOB, c.id(), NOW + 3_600_000, true);
+        shown(restarted, s, "s2", BOB, c.id(), NOW + 7_200_000, true);
+        assertEquals(1, opensOf(db, c.id()), "the row of the day is there: nothing written");
+        // Another viewer's daily open is their own.
+        shown(restarted, s, "s3", ADMIN, c.id(), NOW + 7_200_000, true);
+        assertEquals(2, opensOf(db, c.id()));
     }
 
     @ParameterizedTest

@@ -236,9 +236,9 @@ public final class SavedChartRequests {
         }
 
         /**
-         * Whether {@link #shown} is the open of a saved chart that stayed on screen into another UTC day
-         * ({@code daily: true}), not one the user opened: all anonymous sessions count one such open of a
-         * chart a day ({@link ChartViews#opened}).
+         * Whether {@link #shown} is the browser's daily open of a saved chart that stays on screen
+         * ({@code daily: true}), not one the user opened: counted once per viewer, chart and UTC day at most
+         * ({@link ChartViews#opened}).
          */
         public boolean daily() {
             return daily;
@@ -268,27 +268,6 @@ public final class SavedChartRequests {
                     "The configuration or your roles changed while this was read. Try again.");
             }
             return out;
-        }
-
-        /**
-         * As {@link #send(boolean)}, for an answer that goes out at {@code at}: an open to be shown
-         * ({@link #shown}) says the UTC day it is counted on ({@code countedDay}, days since 1970, the day of
-         * {@code at}, which {@link ChartViews#opened} is handed too) and that time ({@code countedAt}, epoch
-         * ms), so the browser takes the day the gateway counted, never its own clock's, and asks for its daily
-         * open by the gateway's clock: an open sent before midnight and answered after it is not counted
-         * again as the next day's, and a browser whose clock is off asks once a gateway day.
-         */
-        public JsonObject send(boolean selected, long at) throws ChartException {
-            JsonObject o = send(selected);
-            if (shown == null) {
-                return o;
-            }
-            JsonObject dated = o.deepCopy();
-            // (Said also of an open that is then lost, ChartOpens.NOT_READ or a full queue: on purpose, as an open
-            // lost is only a warning, and the browser asking again that day would count nothing more surely.)
-            dated.addProperty("countedDay", ChartUsage.dayOf(at));
-            dated.addProperty("countedAt", at);
-            return dated;
         }
     }
 
@@ -464,15 +443,23 @@ public final class SavedChartRequests {
      * started under (the configuration's permissions or the user's roles decide what it keeps).
      */
     private ChartService.Scan scanOf(Grant g) {
-        return () -> {
-            if (deadline != Long.MAX_VALUE && clock.getAsLong() >= deadline) {
-                throw new ChartException(ChartException.Code.TIMEOUT,
-                    "The gateway did not list the saved charts in time. Try again.");
+        return new ChartService.Scan() {
+            @Override
+            public void check() throws ChartException {
+                if (deadline != Long.MAX_VALUE && clock.getAsLong() >= deadline) {
+                    throw new ChartException(ChartException.Code.TIMEOUT,
+                        "The gateway did not list the saved charts in time. Try again.");
+                }
+                Grant now = again(g);
+                if (now.charts() != g.charts() || !now.user().equals(g.user())) {
+                    throw new ChartException(ChartException.Code.STALE,
+                        "The configuration or your roles changed while the saved charts were listed. Try again.");
+                }
             }
-            Grant now = again(g);
-            if (now.charts() != g.charts() || !now.user().equals(g.user())) {
-                throw new ChartException(ChartException.Code.STALE,
-                    "The configuration or your roles changed while the saved charts were listed. Try again.");
+
+            @Override
+            public long deadline() {
+                return deadline;
             }
         };
     }
@@ -546,8 +533,14 @@ public final class SavedChartRequests {
             out.add("chart", st.of(o.chart()).on(full(o.chart(), ChartService.access(n.permissions(), n.user(), o.chart()))));
         }
         boolean shown = ok && show;
-        return new Read(g, n, out, shown ? o.chart().id() : null, shown && bool(req, "daily", false),
-            shown ? o.table() : null);
+        boolean daily = shown && bool(req, "daily", false);
+        // (A daily open counted already today by this gateway's clock: said, and not counted again.)
+        boolean already = daily && views != null && views.dailyCounted(n.charts(), n.user(), id, clock.getAsLong());
+        if (already) {
+            out.addProperty("alreadyCounted", true);
+        }
+        boolean counts = shown && !already;
+        return new Read(g, n, out, counts ? o.chart().id() : null, counts && daily, counts ? o.table() : null);
     }
 
     /**
@@ -704,7 +697,7 @@ public final class SavedChartRequests {
         Committed[] ack = {null};
         // (Deleted: acknowledged at once, with the deletion a restore names, revision and time.)
         g.charts().delete(guard(g, null), id, revision,
-            listedAt > 0 ? new ChartService.CleanUp(listedAt, views) : null,
+            listedAt > 0 ? new ChartService.CleanUp(listedAt, views, deadline) : null,
             (ChartService.Deletion d) -> {
                 out.addProperty("id", d.id());
                 out.addProperty("revision", d.revision());

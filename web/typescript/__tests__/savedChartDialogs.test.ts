@@ -1,7 +1,7 @@
 import { ChartState, defaultState, MAX_NOTES } from '../chart/state';
 import { emptyHistory } from '../chart/timeModel';
 import { DialogState, hiddenWrite, SavedChartDialogs, SavedDialog, USAGE_BUSY_AGAIN, USAGE_BUSY_LATER } from '../component/SavedChartDialogs';
-import { COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, DAILY_MIN_GAP_MS, SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
+import { COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, DAILY_EVERY_MS, SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -22,7 +22,7 @@ const record = (id: string, revision = 1, title = id) => ({ id, title, tags: ['L
  * generation moved on by `show` (another chart on screen), as the component counts it. Every
  * state change is followed by `changed`, as the component's componentDidUpdate does.
  */
-function harness(opts: { dailyDelay?: number; designer?: boolean; monotonic?: () => number } = {}) {
+function harness(opts: { designer?: boolean; jitter?: number } = {}) {
     const state: DialogState & SavedState = {
         user: { authenticated: true, canStar: true, canShare: true, userName: 'bob', source: 'default' },
         chart: defaultState(T0, 3_600_000), saved: null, dialog: null, dialogBusy: false, dialogError: null, notice: null,
@@ -45,11 +45,9 @@ function harness(opts: { dailyDelay?: number; designer?: boolean; monotonic?: ()
         chartState: (_raw, now): ChartState => defaultState(now, 3_600_000), toast: (t) => said.toasts.push(t),
         lost: (id, status, reload) => dialogs.lost(id, status, reload), storage: () => null,
         countsOpens: () => !opts.designer
-    }, opts.dailyDelay ?? 0, opts.monotonic ?? (() => mono));
-    // (Unless a test hands in its own, the monotonic clock follows the time each daily tick is given.)
-    let mono = T0;
-    const daily = savedCharts.daily.bind(savedCharts);
-    savedCharts.daily = (now: number) => { mono = now; daily(now); };
+    }, () => mono, () => opts.jitter ?? 0);
+    // (The monotonic clock the daily opens go by, moved on by `wait`.)
+    let mono = 1_000;
     const dialogs: SavedChartDialogs = new SavedChartDialogs({
         state: () => state,
         update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
@@ -72,6 +70,8 @@ function harness(opts: { dailyDelay?: number; designer?: boolean; monotonic?: ()
     return {
         state, sent, said, dialogs, savedOf, savedCharts,
         ops: (op: string) => sent.filter((s) => s.op === op),
+        /** The monotonic clock moved on by `ms`, then the component's clock ticks once. */
+        wait: (ms: number) => { mono += ms; savedCharts.daily(); },
         /** Another chart put on screen (opened, new, browser Back or Forward): a new chart generation. */
         show: (saved: SavedChart | null) => { gen++; asked++; Object.assign(state, { saved }); dialogs.changed(); },
         /** Another chart asked for, still on its way. */
@@ -1042,201 +1042,114 @@ describe('recently deleted', () => {
 });
 
 describe('a saved chart left on screen', () => {
-    test('is counted as opened once a UTC day, not on the day it was opened or saved', async () => {
-        const h = harness();
-        const DAY = 86_400_000;
-        const day0 = Math.floor(T0 / DAY) * DAY;
+    const MIN = 60_000;
+    const HOUR = 60 * MIN;
+    const DAY = 24 * HOUR;
+    const dailies = (h: ReturnType<typeof harness>) => h.ops('charts.open').filter((o) => o.payload.daily);
+    /** Opened (counted as an open) and on screen. */
+    async function opened(opts: { jitter?: number } = {}) {
+        const h = harness(opts);
         const p = h.savedCharts.open('a');
         h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
         await p;
         h.state.saved = h.savedOf('a');
-        h.savedCharts.daily(day0 + DAY - 1);
-        expect(h.ops('charts.open')).toHaveLength(1);
-        h.savedCharts.daily(day0 + DAY);
-        h.savedCharts.daily(day0 + DAY + 5_000);
-        expect(h.ops('charts.open').map((o) => o.payload)).toEqual([{ id: 'a', shown: true }, { id: 'a', shown: true, daily: true }]);
-        h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a') });
+        return h;
+    }
+    /** Ticks every 5 s for `ms` on the monotonic clock, each daily open answered at once. */
+    async function run(h: ReturnType<typeof harness>, ms: number) {
+        for (let t = 0; t < ms; t += 5_000) {
+            h.wait(5_000);
+            const last = dailies(h).at(-1);
+            if (last && !last.answered) {
+                last.answered = true;
+                last.resolve({ status: 'ok', chart: record('a') });
+                await settle();
+            }
+        }
+    }
+
+    test('sends a daily open an hour after it was opened, then every hour, for the gateway to count once a day', async () => {
+        const h = await opened();
+        expect(DAILY_EVERY_MS).toBe(HOUR);
+        await run(h, HOUR - 5_000);
+        expect(dailies(h)).toHaveLength(0);
+        await run(h, 5_000);
+        expect(dailies(h).map((o) => o.payload)).toEqual([{ id: 'a', shown: true, daily: true }]);
+        await run(h, 3 * HOUR);
+        expect(dailies(h)).toHaveLength(4);
+    });
+
+    test('waits its random share of the jitter on top of the hour', async () => {
+        const h = await opened({ jitter: 7 * MIN });
+        await run(h, HOUR + 7 * MIN - 5_000);
+        expect(dailies(h)).toHaveLength(0);
+        await run(h, 5_000);
+        expect(dailies(h)).toHaveLength(1);
+    });
+
+    test('a clock jumping two days forward or back still sends exactly one an hour', async () => {
+        const h = await opened();
+        const now = jest.spyOn(Date, 'now');
+        try {
+            // (This workstation's clock two days ahead, then two days behind: the monotonic clock alone counts.)
+            now.mockReturnValue(T0 + 2 * DAY);
+            await run(h, HOUR);
+            expect(dailies(h)).toHaveLength(1);
+            now.mockReturnValue(T0 - 2 * DAY);
+            await run(h, HOUR);
+            expect(dailies(h)).toHaveLength(2);
+            now.mockReturnValue(T0 + 2 * DAY);
+            await run(h, 2 * HOUR);
+            expect(dailies(h)).toHaveLength(4);
+        } finally {
+            now.mockRestore();
+        }
+    });
+
+    test('a lost answer is sent again an hour after it failed, not minutes later', async () => {
+        const h = await opened();
+        h.wait(HOUR);
+        expect(dailies(h)).toHaveLength(1);
+        // (Its answer lost: the wait counts from the failure, not from the send.)
+        h.wait(2 * MIN);
+        dailies(h)[0].reject(Object.assign(new Error('Not reachable'), { code: 'timeout' }));
         await settle();
-        h.savedCharts.daily(day0 + DAY + 6_000);
-        expect(h.ops('charts.open')).toHaveLength(2);
-        // (Another chart attached without an open, a save: counted from the next day.)
+        h.wait(HOUR - 5_000);
+        expect(dailies(h)).toHaveLength(1);
+        h.wait(5_000);
+        expect(dailies(h)).toHaveLength(2);
+        expect(dailies(h)[1].payload).toEqual({ id: 'a', shown: true, daily: true });
+    });
+
+    test('sends none while one is on its way', async () => {
+        const h = await opened();
+        h.wait(HOUR);
+        h.wait(3 * HOUR);
+        expect(dailies(h)).toHaveLength(1);
+    });
+
+    test('a chart attached without an open waits the hour from then; an unsaved chart sends none', async () => {
+        const h = harness();
         h.state.saved = h.savedOf('b');
-        h.savedCharts.daily(day0 + DAY + 10_000);
-        expect(h.ops('charts.open')).toHaveLength(2);
-        h.savedCharts.daily(day0 + 2 * DAY);
-        expect(h.ops('charts.open')[2].payload).toEqual({ id: 'b', shown: true, daily: true });
-        // (An unsaved chart on screen counts nothing.)
+        h.wait(5_000);
+        h.wait(HOUR - 5_000);
+        expect(dailies(h)).toHaveLength(0);
+        h.wait(5_000);
+        expect(dailies(h).map((o) => o.payload.id)).toEqual(['b']);
         h.state.saved = null;
-        h.savedCharts.daily(day0 + 3 * DAY);
-        expect(h.ops('charts.open')).toHaveLength(3);
-    });
-
-    test('is counted at its session\'s own time within the first hour of the day', async () => {
-        const h = harness({ dailyDelay: 1_234_000 });
-        const DAY = 86_400_000;
-        const day1 = (Math.floor(T0 / DAY) + 1) * DAY;
-        const p = h.savedCharts.open('a');
-        h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
-        await p;
-        h.state.saved = h.savedOf('a');
-        h.savedCharts.daily(day1);
-        h.savedCharts.daily(day1 + 1_233_999);
-        expect(h.ops('charts.open')).toHaveLength(1);
-        h.savedCharts.daily(day1 + 1_234_000);
-        expect(h.ops('charts.open')[1].payload).toEqual({ id: 'a', shown: true, daily: true });
-    });
-
-    test('takes the UTC day the gateway counted its open on, so one answered after midnight is not counted again', async () => {
-        const h = harness();
-        const DAY = 86_400_000;
-        const today = Math.floor(T0 / DAY);
-        // Opened a moment before midnight, answered after it: the gateway counted it as the next day's.
-        const p = h.savedCharts.open('a');
-        h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a'), countedDay: today + 1 });
-        await p;
-        h.state.saved = h.savedOf('a');
-        h.savedCharts.daily((today + 1) * DAY + 5_000);
-        expect(h.ops('charts.open')).toHaveLength(1);
-        // A daily open the gateway answered for a day other than this clock's: that day is kept.
-        h.savedCharts.daily((today + 2) * DAY);
-        expect(h.ops('charts.open')).toHaveLength(2);
-        h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a'), countedDay: today + 3 });
-        await settle();
-        h.savedCharts.daily((today + 3) * DAY + 1_000);
-        expect(h.ops('charts.open')).toHaveLength(2);
-        h.savedCharts.daily((today + 4) * DAY);
-        expect(h.ops('charts.open')).toHaveLength(3);
-    });
-
-    describe('by the gateway\'s clock, never a request loop', () => {
-        const DAY = 86_400_000;
-        const MIN = 60_000;
-        const day0 = Math.floor(T0 / DAY) * DAY;
-        /** Opened at T0 on this clock; the gateway's clock `ahead` ms ahead of it. */
-        async function opened(ahead: number) {
-            const h = harness();
-            const p = h.savedCharts.open('a');
-            h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a'), countedDay: Math.floor((T0 + ahead) / DAY), countedAt: T0 + ahead });
-            await p;
-            h.state.saved = h.savedOf('a');
-            return h;
-        }
-        /** Ticks every 5 s from `from` to `to` on this clock, each daily open answered as the gateway counts it. */
-        async function tick(h: ReturnType<typeof harness>, from: number, to: number, ahead: number) {
-            for (let t = from; t <= to; t += 5_000) {
-                h.savedCharts.daily(t);
-                const asked = h.ops('charts.open');
-                const last = asked[asked.length - 1];
-                if (last.payload.daily && !last.answered) {
-                    last.answered = true;
-                    last.resolve({ status: 'ok', chart: record('a'), countedDay: Math.floor((t + ahead) / DAY), countedAt: t + ahead });
-                    await settle();
-                }
-            }
-            return h.ops('charts.open').filter((o) => o.payload.daily).length;
-        }
-
-        test('a browser minutes ahead asks once the gateway\'s day began, once', async () => {
-            const ahead = -5 * MIN;
-            const h = await opened(ahead);
-            // (This clock past midnight, the gateway's not yet: nothing asked.)
-            expect(await tick(h, day0 + DAY, day0 + DAY + 5 * MIN - 5_000, ahead)).toBe(0);
-            // (Its day begun: one, and no more however often the clock ticks that day.)
-            expect(await tick(h, day0 + DAY + 5 * MIN, day0 + DAY + 3 * 60 * MIN, ahead)).toBe(1);
-            expect(await tick(h, day0 + DAY + 3 * 60 * MIN, day0 + 2 * DAY + 5 * MIN - 5_000, ahead)).toBe(1);
-        });
-
-        test('a browser minutes behind asks at the gateway\'s midnight, never again at its own', async () => {
-            const ahead = 5 * MIN;
-            const h = await opened(ahead);
-            expect(await tick(h, day0 + DAY - 6 * MIN, day0 + DAY - 5 * MIN - 5_000, ahead)).toBe(0);
-            expect(await tick(h, day0 + DAY - 5 * MIN, day0 + DAY + 2 * 60 * MIN, ahead)).toBe(1);
-        });
-
-        test('a browser a day behind asks once each of the gateway\'s days', async () => {
-            const ahead = DAY;
-            const h = await opened(ahead);
-            // (Its open was the gateway's next day already: nothing more that day.)
-            expect(await tick(h, T0 + 5_000, day0 + DAY - 5_000, ahead)).toBe(0);
-            expect(await tick(h, day0 + DAY, day0 + DAY + 3 * 60 * MIN, ahead)).toBe(1);
-            expect(await tick(h, day0 + DAY + 3 * 60 * MIN, day0 + 2 * DAY + 60 * MIN, ahead)).toBe(2);
-        });
-
-        test('the hour between daily opens goes by the monotonic clock: setting this clock forward does not shorten it', async () => {
-            let mono = 1_000;
-            const h = harness({ monotonic: () => mono });
-            const p = h.savedCharts.open('a');
-            h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a'), countedDay: Math.floor(T0 / DAY), countedAt: T0 });
-            await p;
-            h.state.saved = h.savedOf('a');
-            // (Ten minutes on, this workstation's clock corrected two days forward: another day by any wall clock.)
-            mono += 10 * MIN;
-            h.savedCharts.daily(T0 + 2 * DAY);
-            mono += 49 * MIN;
-            h.savedCharts.daily(T0 + 2 * DAY + 49 * MIN);
-            expect(h.ops('charts.open').filter((o) => o.payload.daily)).toHaveLength(0);
-            // (An hour after the open counted, by the monotonic clock: asked once.)
-            mono += MIN;
-            h.savedCharts.daily(T0 + 2 * DAY + 50 * MIN);
-            expect(h.ops('charts.open').filter((o) => o.payload.daily)).toHaveLength(1);
-        });
-
-        test('answers that never satisfy the day ask once an hour at most', async () => {
-            // (A gateway that says no time, and a day before this clock's: the days alone never settle it.)
-            const h = harness();
-            const p = h.savedCharts.open('a');
-            h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a'), countedDay: Math.floor(T0 / DAY) - 3 });
-            await p;
-            h.state.saved = h.savedOf('a');
-            for (let t = T0 + 5_000; t <= T0 + 3 * 60 * MIN; t += 5_000) {
-                h.savedCharts.daily(t);
-                const asked = h.ops('charts.open');
-                const last = asked[asked.length - 1];
-                if (last.payload.daily && !last.answered) {
-                    last.answered = true;
-                    last.resolve({ status: 'ok', chart: record('a'), countedDay: Math.floor(T0 / DAY) - 3 });
-                    await settle();
-                }
-            }
-            expect(DAILY_MIN_GAP_MS).toBe(60 * MIN);
-            expect(h.ops('charts.open').filter((o) => o.payload.daily).length).toBe(3);
-        });
+        h.wait(5 * HOUR);
+        expect(dailies(h)).toHaveLength(1);
     });
 
     test('is never counted in the Designer, nor is its open', async () => {
         const h = harness({ designer: true });
-        const DAY = 86_400_000;
         const p = h.savedCharts.open('a');
         expect(h.ops('charts.open')[0].payload).toEqual({ id: 'a' });
         h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
         await p;
         h.state.saved = h.savedOf('a');
-        h.savedCharts.daily(T0 + 2 * DAY);
-        h.savedCharts.daily(T0 + 3 * DAY);
+        h.wait(2 * DAY);
+        h.wait(3 * DAY);
         expect(h.ops('charts.open')).toHaveLength(1);
-    });
-});
-
-describe('a daily open that did not come through', () => {
-    test('is asked again after the backoff, and the day taken only once the gateway answered', async () => {
-        const h = harness();
-        const DAY = 86_400_000;
-        const day0 = Math.floor(T0 / DAY) * DAY;
-        h.state.saved = h.savedOf('a');
-        h.savedCharts.daily(day0);
-        h.savedCharts.daily(day0 + DAY);
-        expect(h.ops('charts.open')).toHaveLength(1);
-        h.ops('charts.open')[0].reject(Object.assign(new Error('Not reachable'), { code: 'timeout' }));
-        await settle();
-        // Within the backoff nothing more is asked; after it, the same day once more.
-        h.savedCharts.daily(day0 + DAY + 5_000);
-        expect(h.ops('charts.open')).toHaveLength(1);
-        h.savedCharts.daily(day0 + DAY + 10_001);
-        expect(h.ops('charts.open')).toHaveLength(2);
-        expect(h.ops('charts.open')[1].payload).toEqual({ id: 'a', shown: true, daily: true });
-        h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a') });
-        await settle();
-        h.savedCharts.daily(day0 + DAY + 60_000);
-        expect(h.ops('charts.open')).toHaveLength(2);
     });
 });

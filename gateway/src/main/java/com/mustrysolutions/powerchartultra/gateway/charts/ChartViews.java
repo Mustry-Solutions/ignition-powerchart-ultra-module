@@ -13,6 +13,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -93,10 +94,14 @@ public final class ChartViews {
     private final Set<String> pruneWarned = ConcurrentHashMap.newKeySet();
     /** The chart tables whose upkeep waits in their database's queue ({@link Upkeep}), by {@link #keyOf}. */
     private final Set<String> upkeepQueued = ConcurrentHashMap.newKeySet();
-    /** The charts an anonymous daily open is counted of, or on its way, on {@link #anonymousDay}, oldest first. */
-    private final Set<String> anonymousDaily = new LinkedHashSet<>();
-    /** The UTC day {@link #anonymousDaily} is of. */
-    private long anonymousDay = Long.MIN_VALUE;
+    /**
+     * The viewers and charts (by {@link #dailyKey}) a daily open is counted of, or on its way, on
+     * {@link #dailyDay}, oldest first; a bound on memory only, the opens table deciding past it
+     * ({@link ChartOpens#countOpen}).
+     */
+    private final Set<String> dailies = new LinkedHashSet<>();
+    /** The UTC day {@link #dailies} is of. */
+    private long dailyDay = Long.MIN_VALUE;
     /** The counting thread when it is the hook's (null in tests): drained at {@link #shutdown}. */
     private final ExecutorService own;
     private final UsageThreads usage;
@@ -143,10 +148,11 @@ public final class ChartViews {
      * A saved chart's answer went out at {@code at} to be shown to the session's user: counted in
      * {@code charts}' table on that day, unless the same person (an anonymous session: the same
      * session) was counted for the chart in the same minute of the clock ({@link #SAME_OPEN_MS}). Never throws.
-     * {@code daily}: the open of a chart that stayed on screen into another UTC day (the browser's daily
-     * open), which all anonymous sessions count once a chart, chart table and UTC day, since they are one
-     * viewer: a wall of anonymous displays makes one count a day, not one each, and none of them waits in the
-     * queue. {@code table}: the id the opens table held as the chart was read, on the same connection
+     * {@code daily}: the browser's daily open of a chart that stays on screen (sent about once an hour), counted
+     * once per viewer, chart table, chart and UTC day by this gateway's clock at most: one noted here
+     * ({@link #firstDaily}) counts nothing more and never waits in the queue, and the count itself writes
+     * nothing when the viewer's row of that day is there already ({@link ChartOpens#countOpen}). All
+     * anonymous sessions are one viewer: a wall of anonymous displays makes one count a day. {@code table}: the id the opens table held as the chart was read, on the same connection
      * ({@link ChartService#openShown}; null: none yet), the one table it is counted in and waits under;
      * {@link ChartOpens#NOT_READ}, not read within {@link ChartOpens#TABLE_ON_TIMEOUT_S} or the read failed
      * while the table was found (every such open, a second as the first): not counted, remembered as lost for
@@ -179,8 +185,8 @@ public final class ChartViews {
         // changes as the table's own id is read. Reserved while its count waits or once it went
         // through; given back when it does not, below and in lost, so another display counts that day.)
         String slots = opens.usageTable();
-        String daySlot = daily && anonymous ? slots + "\u0000" + chartId : null;
-        if (daySlot != null && !firstAnonymousDaily(daySlot, ChartUsage.dayOf(at))) {
+        String daySlot = daily ? dailyKey(slots, viewer, chartId) : null;
+        if (daySlot != null && !firstDaily(daySlot, ChartUsage.dayOf(at))) {
             return;
         }
         // (Of its chart table: a chart of one id in two tables is two charts. Within its UTC day: the first
@@ -190,7 +196,7 @@ public final class ChartViews {
         long minute = Math.floorDiv(at, SAME_OPEN_MS);
         String key = once + "\u0000" + slots + "\u0000" + chartId + "\u0000" + ChartUsage.dayOf(at) + "\u0000" + minute;
         if (!firstInMinute(key, minute)) {
-            releaseAnonymousDaily(daySlot, ChartUsage.dayOf(at));
+            releaseDaily(daySlot, ChartUsage.dayOf(at));
             return;
         }
         Count count = new Count(opens, table, chartId, viewer, key, at, daySlot);
@@ -351,7 +357,7 @@ public final class ChartViews {
         private final long at;
         /** The database it is counted in turn with ({@link ChartOpens#countingLane}), as known when it was asked. */
         final String lane;
-        /** The anonymous daily slot it holds ({@link #firstAnonymousDaily}), or null. */
+        /** The daily slot it holds ({@link #firstDaily}), or null: not a daily open. */
         final String daySlot;
 
         Count(ChartOpens opens, String table, String chartId, String viewer, String key, long at, String daySlot) {
@@ -370,7 +376,7 @@ public final class ChartViews {
             // (The opens lost of its own table: written to its markers when they do not hold them yet.)
             ChartOpens.Lost keep = table == null ? null : ledger.toKeep(table);
             try {
-                opens.countOpen(chartId, viewer, at, keep, table);
+                opens.countOpen(chartId, viewer, at, keep, table, daySlot != null);
             } catch (Throwable e) {
                 // (An Error too: the open is lost and its minute given back, then the Error goes on.)
                 log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
@@ -403,8 +409,8 @@ public final class ChartViews {
     /**
      * An open not counted: remembered for its table (the id it held as the chart was read, else the id read
      * there last; none known: not remembered, since its table started counting no earlier than this open, so
-     * no clean-up asks of it), and its minute given back, an anonymous daily slot it held too
-     * ({@link #releaseAnonymousDaily}), so another display counts that day.
+     * no clean-up asks of it), and its minute given back, a daily slot it held too ({@link #releaseDaily}),
+     * so the next daily open counts that day.
      */
     private void lost(Count c) {
         String table = c.table != null ? c.table : c.opens.tableIdentity();
@@ -414,7 +420,7 @@ public final class ChartViews {
         synchronized (this) {
             counted.remove(c.key);
         }
-        releaseAnonymousDaily(c.daySlot, ChartUsage.dayOf(c.at));
+        releaseDaily(c.daySlot, ChartUsage.dayOf(c.at));
     }
 
     /**
@@ -520,10 +526,10 @@ public final class ChartViews {
      * in {@code opens}' table ({@link ChartOpens#openedSince}, {@code step} run before its statement).
      */
     boolean openedSince(ChartOpens opens, String table, String chartId, long since, ChartUser except,
-            ChartStore.Check step) throws Exception {
+            ChartStore.Check step, IntSupplier timeoutS) throws Exception {
         String viewer = except == null ? null : viewerOf(except);
         return table != null && ledger.waiting(table, chartId, viewer)
-            || opens.openedSince(chartId, since, viewer, step);
+            || opens.openedSince(chartId, since, viewer, step, timeoutS);
     }
 
     /**
@@ -602,32 +608,48 @@ public final class ChartViews {
         return failed == null || now < failed || now - failed >= PRUNE_RETRY_MS;
     }
 
+    /** The key of a viewer's daily open of a chart in the chart table {@code slots} ({@link ChartOpens#usageTable}). */
+    private static String dailyKey(String slots, String viewer, String chartId) {
+        return slots + "\u0000" + viewer + "\u0000" + chartId;
+    }
+
     /**
-     * Whether no anonymous daily open of {@code chart} (its table and id) is counted or on its way on UTC day
-     * {@code day} yet: reserved when not, until its count goes through, and given back when it does not
-     * ({@link #releaseAnonymousDaily}). Those of earlier days are forgotten as a new day starts; past
-     * {@link #MAX_REMEMBERED} the oldest noted are, so a chart may then count once more that day.
+     * Whether a daily open of {@code chartId} by {@code user} at {@code at} is counted, or on its way, already that
+     * UTC day on this gateway (as {@link #opened} would find it now, reading nothing): its answer says so, and it
+     * is not handed to {@link #opened}. False when it is not noted (a restart, or past {@link #MAX_REMEMBERED}):
+     * the count then finds the viewer's row of that day and writes nothing.
      */
-    private synchronized boolean firstAnonymousDaily(String chart, long day) {
-        if (day != anonymousDay) {
-            anonymousDaily.clear();
-            anonymousDay = day;
+    public synchronized boolean dailyCounted(ChartService charts, ChartUser user, String chartId, long at) {
+        return charts != null && ChartUsage.dayOf(at) == dailyDay
+            && dailies.contains(dailyKey(charts.opens().usageTable(), viewerOf(user), chartId));
+    }
+
+    /**
+     * Whether no daily open of this viewer and chart ({@link #dailyKey}) is counted or on its way on UTC day
+     * {@code day} yet: reserved when not, until its count goes through, and given back when it does not
+     * ({@link #releaseDaily}). Those of earlier days are forgotten as a new day starts; past
+     * {@link #MAX_REMEMBERED} the oldest noted are, the opens table then deciding.
+     */
+    private synchronized boolean firstDaily(String key, long day) {
+        if (day != dailyDay) {
+            dailies.clear();
+            dailyDay = day;
         }
-        if (!anonymousDaily.add(chart)) {
+        if (!dailies.add(key)) {
             return false;
         }
-        if (anonymousDaily.size() > MAX_REMEMBERED) {
-            Iterator<String> it = anonymousDaily.iterator();
+        if (dailies.size() > MAX_REMEMBERED) {
+            Iterator<String> it = dailies.iterator();
             it.next();
             it.remove();
         }
         return true;
     }
 
-    /** The anonymous daily slot of {@code chart} on {@code day} given back (its count did not go through). */
-    private synchronized void releaseAnonymousDaily(String chart, long day) {
-        if (chart != null && day == anonymousDay) {
-            anonymousDaily.remove(chart);
+    /** The daily slot {@code key} on {@code day} given back (its count did not go through). */
+    private synchronized void releaseDaily(String key, long day) {
+        if (key != null && day == dailyDay) {
+            dailies.remove(key);
         }
     }
 

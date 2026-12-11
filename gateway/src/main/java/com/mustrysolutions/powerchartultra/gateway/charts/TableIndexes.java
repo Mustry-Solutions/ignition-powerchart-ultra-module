@@ -90,8 +90,8 @@ final class TableIndexes {
      * statistics; elsewhere from the driver's index list without them. On SQL Server, MySQL and MariaDB the
      * table name is no pattern there: the database finds the table by it as it compares names itself (its
      * collation, its {@code lower_case_table_names}), so a row it lists in other letters is that very table
-     * ({@link #resolvesNames}), where SQL Server's driver says it tells names apart by case whatever the
-     * database's collation does.
+     * ({@link #resolvesNames}); SQL Server's driver says it tells names apart by case
+     * ({@code supportsMixedCaseIdentifiers()} true) whatever the database's collation does.
      */
     static boolean has(Connection c, String table, String index) throws SQLException {
         if (productHas(c, "oracle")) {

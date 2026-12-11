@@ -176,7 +176,7 @@ final class ChartOpens {
      * taken as lost. Returns whether the opens lost {@code keep} are in its markers now (true for none).
      */
     boolean countOpen(String chartId, String viewer, long at, Lost keep) throws Exception {
-        return countOpen(chartId, viewer, at, keep, null);
+        return countOpen(chartId, viewer, at, keep, null, false);
     }
 
     /**
@@ -186,8 +186,11 @@ final class ChartOpens {
      * with a new id and the counting start now. An open asked for another
      * id than the one the connection reaches then (the table emptied or made again, or the connection set to
      * another database) is not written: a {@link Moved} is thrown, and it is lost for the table it was asked for.
+     * {@code daily}: the browser's daily open of a chart on screen, counted once per viewer, chart and UTC day at
+     * most: nothing is written when the viewer's row of that day is there already (counted, as its open was).
      */
-    boolean countOpen(String chartId, String viewer, long at, Lost keep, String queuedFor) throws Exception {
+    boolean countOpen(String chartId, String viewer, long at, Lost keep, String queuedFor, boolean daily)
+            throws Exception {
         long day = ChartUsage.dayOf(at);
         String id = ChartStore.key(chartId, Long.toString(day), viewer);
         Connection c = views.open(true);
@@ -205,7 +208,7 @@ final class ChartOpens {
             if (queuedFor != null && (now == null || !queuedFor.equals(TABLE_ID_KEY + now))) {
                 throw new Moved();
             }
-            if (!addOpen(c, id, at)) {
+            if (daily ? !hasRow(c, id) : !addOpen(c, id, at)) {
                 insertOpen(c, id, chartId, day, viewer, at);
             }
             counted = true;
@@ -278,6 +281,17 @@ final class ChartOpens {
             // statement's own failure gets here: one closing it after it went through is only logged.)
             if (!addOpen(c, id, at)) {
                 throw e;
+            }
+        }
+    }
+
+    /** Whether the row of {@code id} (a chart, day and viewer, {@link ChartStore#key}) is there. */
+    private boolean hasRow(Connection c, String id) throws SQLException {
+        try (PreparedStatement ps = ChartStore.prepare(c, "SELECT 1 FROM " + viewTable + " WHERE view_id = ?",
+                ChartStore.QUERY_TIMEOUT_S)) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
             }
         }
     }
@@ -480,14 +494,15 @@ final class ChartOpens {
      * {@code exceptViewer} (null: by anyone), as its counts say: one statement, {@code step} run before it.
      * (The counts still waiting are {@link OpenLedger}'s.)
      */
-    boolean openedSince(String chartId, long since, String exceptViewer, ChartStore.Check step) throws Exception {
+    boolean openedSince(String chartId, long since, String exceptViewer, ChartStore.Check step, IntSupplier timeoutS)
+            throws Exception {
         try (Connection c = views.open(false)) {
             step.run();
             // (Its days from that of {@code since} only, by the index by chart and day: an open at or after
             // it falls on one of them. The day a number of ours, written in.)
             try (PreparedStatement ps = ChartStore.prepare(c, "SELECT MAX(last_at) FROM " + viewTable
                     + " WHERE chart_id = ? AND view_day >= " + ChartUsage.dayOf(since)
-                    + (exceptViewer == null ? "" : " AND viewer <> ?"))) {
+                    + (exceptViewer == null ? "" : " AND viewer <> ?"), timeoutS.getAsInt())) {
                 ps.setString(1, chartId);
                 if (exceptViewer != null) {
                     ps.setString(2, exceptViewer);
@@ -826,14 +841,18 @@ final class ChartOpens {
     /**
      * The table's own id ({@link #tableIdentity}'s form) as its counting start marker holds it on {@code c},
      * read only, within {@link #TABLE_ON_TIMEOUT_S} where the driver honours a statement's timeout: null when
-     * there is no marker or id yet, or the opens table could not be made (so the count goes on and tries to
-     * make it, {@link ChartStore.SideTable#open}); {@link #NOT_READ} whenever the read failed or ran out of
+     * there is no marker or id yet, or the opens table could not be made (not read then, so the count goes on
+     * and tries to make it, {@link ChartStore.SideTable#open}); {@link #NOT_READ} whenever the read failed or ran out of
      * time while the table was found, a second failure as the first. A failed read marks the table to be
      * checked again ({@link ChartStore.SideTable#checkAgain}), so one dropped meanwhile is made again a minute
      * later on the counting threads ({@link #recheck}). An open counted for an id goes only into that table
      * ({@link #countOpen}).
      */
     String tableOn(Connection c) {
+        // (A table that could not be made has no id to read: no statement, so no failure logged on every open.)
+        if (!views.found()) {
+            return null;
+        }
         try (PreparedStatement ps = ChartStore.prepare(c, "SELECT viewer FROM " + viewTable + " WHERE view_id = ?",
                 TABLE_ON_TIMEOUT_S)) {
             ps.setString(1, COUNTING_SINCE);
@@ -1038,9 +1057,10 @@ final class ChartOpens {
      * nobody opened since then: least recently opened first (those not opened in the days kept first),
      * then the oldest made, then by id; at most {@code limit}. One statement: each chart's recent opens
      * looked up by the index of chart and day, and its last open from its newest day ({@link #newestDay}).
-     * {@code step} runs once the connection is taken, right before the statement (it throws to stop it).
+     * {@code step} runs once the connection is taken, right before the statement (it throws to stop it);
+     * {@code timeoutS} is the statement's query timeout, asked then.
      */
-    List<UnusedChart> unused(long since, int limit, ChartStore.Check step) throws Exception {
+    List<UnusedChart> unused(long since, int limit, ChartStore.Check step, IntSupplier timeoutS) throws Exception {
         String sql = "SELECT * FROM (SELECT " + ChartStore.SUMMARY_COLUMNS + ", (SELECT MAX(v.last_at) FROM " + viewTable
             + " v WHERE v.chart_id = c.chart_id AND " + newestDay("v.chart_id") + ") AS last_open FROM " + table
             + " c WHERE " + ChartStore.NOT_DELETED + " AND COALESCE(created_at, 0) < ? AND COALESCE(updated_at, 0) < ? AND NOT EXISTS (SELECT 1 FROM "
@@ -1049,7 +1069,7 @@ final class ChartOpens {
         List<UnusedChart> out = new ArrayList<>();
         try (Connection c = views.open(false)) {
             step.run();
-            try (PreparedStatement ps = ChartStore.prepare(c, sql)) {
+            try (PreparedStatement ps = ChartStore.prepare(c, sql, timeoutS.getAsInt())) {
                 ps.setMaxRows(limit);
                 ps.setFetchSize(Math.min(limit, 1000));
                 ps.setLong(1, since);

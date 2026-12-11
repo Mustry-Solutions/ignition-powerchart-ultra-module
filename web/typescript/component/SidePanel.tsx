@@ -760,7 +760,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             const opens = facts ? null : opensText(c, p.tz, now, p.countingSince);
             // (Its counts not known, the list's read of them busy or failed, or read again while it had none shown:
             // its eye stays, without a number, since the usage dialog reads them on its own and again while busy.)
-            const unknown = !facts && opens === null && countsUnknown(c) && !!p.onUsage;
+            const unknown = !facts && countsUnknown(c) && !!p.onUsage;
             // (A read-only view deletes nothing.)
             const del = !!(c.canEdit && p.onDeleteChart && !p.readOnly);
             const room = titleRoom(opens !== null || unknown, del);
@@ -1049,6 +1049,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                     <span className="pcu-chart__text">
                                         <span className="pcu-chart__title" data-testid="pcu-deleted-title">{c.title}</span>
                                         <span className="pcu-chart__why" data-testid="pcu-deleted-facts">{deletedFacts(c, days, p.tz, now).join(' · ')}</span>
+                                        {/* (Why Restore is disabled, said in the row: a tooltip alone is not seen by touch.) */}
+                                        {why && <span className="pcu-chart__why" data-testid="pcu-deleted-why">{why}</span>}
                                     </span>
                                 </div>
                                 <button type="button" className="pcu-btn pcu-deleted__restore" data-testid="pcu-deleted-restore" data-id={c.id}

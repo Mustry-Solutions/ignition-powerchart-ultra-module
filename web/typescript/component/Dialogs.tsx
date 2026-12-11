@@ -14,6 +14,7 @@ import { unavailable } from '../chart/favourites';
 import { notOpenedSince } from '../chart/chartList';
 import { TagsInput } from './TagsInput';
 import type { ChartUsage } from './SavedCharts';
+import { USAGE_BUSY_AGAIN } from './SavedChartDialogs';
 
 interface ModalProps {
     title: string;
@@ -386,7 +387,9 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
                     {`${unavailable(u.status).title}: ${unavailable(u.status).why}`}</p>}
                 {u && u.status === 'ok' && (
                     <div className="pcu-usage">
-                        {u.problem ? <p className="pcu-error pcu-small">{u.problem}</p> : (
+                        {/* (Busy counts it reads again in a moment: no failure, a muted line.) */}
+                        {u.problem ? <p className={`${u.problem === USAGE_BUSY_AGAIN ? 'pcu-muted' : 'pcu-error'} pcu-small`}
+                            data-testid="pcu-usage-problem">{u.problem}</p> : (
                             <>
                                 <svg className="pcu-usage__bars" width={W} height={H + 2} viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" role="group"
                                     data-testid="pcu-usage-bars" ref={this.bars}

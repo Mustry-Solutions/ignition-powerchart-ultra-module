@@ -12,8 +12,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -137,6 +138,11 @@ public final class ChartService {
     @FunctionalInterface
     public interface Scan {
         void check() throws ChartException;
+
+        /** The request's deadline (epoch ms; none: {@link Long#MAX_VALUE}), the most a statement it starts may run. */
+        default long deadline() {
+            return Long.MAX_VALUE;
+        }
     }
 
     /**
@@ -473,7 +479,12 @@ public final class ChartService {
      * A delete from the list of the charts nobody opens: the time it was read for ({@code listedAt}) and the
      * gateway's opens ({@code views}, null: none).
      */
-    public record CleanUp(long listedAt, ChartViews views) {}
+    public record CleanUp(long listedAt, ChartViews views, long deadline) {
+        /** Without a request's deadline (tests). */
+        public CleanUp(long listedAt, ChartViews views) {
+            this(listedAt, views, Long.MAX_VALUE);
+        }
+    }
 
     /**
      * As above, for a chart deleted from the list of the charts nobody opens ({@code from}; null: from
@@ -511,11 +522,11 @@ public final class ChartService {
             try {
                 // (The grant as the delete needs it, each step: an admin role lost meanwhile is refused as it is.)
                 opened = inUsageTurn(from.views(), () -> mayEdit(sameUser(guard.now(), user), current), DELETE_BUSY,
-                        step -> () -> {
+                        from.deadline(), (step, timeout) -> () -> {
                     step.run();
                     ChartOpens.Read start;
                     try {
-                        start = store.opens().freshMarkers(step, step, () -> ChartStore.QUERY_TIMEOUT_S);
+                        start = store.opens().freshMarkers(step, step, timeout);
                     } catch (ChartException e) {
                         throw e;
                     } catch (Exception e) {
@@ -526,9 +537,9 @@ public final class ChartService {
                     }
                     try {
                         return from.views() == null
-                            ? store.opens().openedSince(current.id(), from.listedAt(), null, step)
+                            ? store.opens().openedSince(current.id(), from.listedAt(), null, step, timeout)
                             : from.views().openedSince(store.opens(), start.table(), current.id(), from.listedAt(),
-                                user, step);
+                                user, step, timeout);
                     } catch (ChartException e) {
                         throw e;
                     } catch (Exception e) {
@@ -688,6 +699,14 @@ public final class ChartService {
     }
 
     /**
+     * Whether a chart deleted at {@code deletedAt} can still be restored by the gateway's clock: the one rule of a
+     * restore, the stars Clear removed keeps and the list's {@code clearable} (its cut-off millisecond included).
+     */
+    private boolean restorable(long deletedAt) {
+        return deletedAt >= restorableSince();
+    }
+
+    /**
      * Restores the deletion the user saw ({@code deletedAt} and {@code revision}, as the recently deleted
      * list showed it) of a chart deleted in the last {@link ChartUsage#RESTORE_DAYS} days: looked up,
      * allowed ({@link ChartPermissions#canRestore}) and allowed again right before the write, written only
@@ -723,7 +742,7 @@ public final class ChartService {
             throw new ChartException(Code.CONFLICT, "This chart was restored, changed or deleted again since the "
                 + "list was read: nothing was restored. Look at Recently deleted again.");
         }
-        if (current.deletedAt() < restorableSince()) {
+        if (!restorable(current.deletedAt())) {
             throw tooOld();
         }
         mayRestore(first, current);
@@ -868,11 +887,12 @@ public final class ChartService {
         ChartOpens.Lost markers;
         String table;
         try {
-            CleanUpRead r = inUsageTurn(views, scan::check, ChartList.CLEAN_UP_BUSY, step -> () -> {
+            CleanUpRead r = inUsageTurn(views, scan::check, ChartList.CLEAN_UP_BUSY, scan.deadline(),
+                    (step, timeout) -> () -> {
                 step.run();
                 // (Read from the database the list is read from now: never a start kept from another. The
                 // markers of the opens lost as this list read them warn of what it says.)
-                ChartOpens.Read read = store.opens().freshMarkers(step, step, () -> ChartStore.QUERY_TIMEOUT_S);
+                ChartOpens.Read read = store.opens().freshMarkers(step, step, timeout);
                 long start = read.since();
                 // (Read from when it started, or from the open of the earliest count still waiting for the table
                 // these markers are of: a delete from it asks whether the chart was opened since,
@@ -890,7 +910,7 @@ public final class ChartService {
                 // out, whether its count lands before the statement reads or after; as many more read for them.)
                 Set<String> opened = views == null ? Set.of() : views.waitingCharts(read.table());
                 List<ChartOpens.UnusedChart> rows = new ArrayList<>(store.opens().unused(cutOff,
-                    max + 1 + opened.size(), step));
+                    max + 1 + opened.size(), step, timeout));
                 rows.removeIf(u -> opened.contains(u.chart().id()));
                 return new CleanUpRead(start, cutOff, rows, read.lost(), read.table(), at);
             });
@@ -961,10 +981,12 @@ public final class ChartService {
      * {@code before} again as it starts, before its connection is taken and before each statement; past the
      * budget, or once this thread stopped waiting, it does nothing more. Without the usage threads (tests) it
      * runs here. Past the budget, with the turn still held by another read or with their queue full, a
-     * timeout saying {@code busy}.
+     * timeout saying {@code busy}. The task is handed each statement's query timeout too: the whole seconds left
+     * of the budget or of the request's {@code deadline}, whichever ends first (at least one), so a clean-up
+     * that starts late holds the usage turn no longer than its request waits.
      */
-    private <T> T inUsageTurn(ChartViews views, ChartStore.Check before, String busy,
-            Function<ChartStore.Check, Callable<T>> task) throws Exception {
+    private <T> T inUsageTurn(ChartViews views, ChartStore.Check before, String busy, long deadline,
+            BiFunction<ChartStore.Check, IntSupplier, Callable<T>> task) throws Exception {
         UsageThreads threads = views == null || views.usage() == null ? UsageThreads.HERE : views.usage();
         if (threads != UsageThreads.HERE) {
             before.run();
@@ -972,7 +994,12 @@ public final class ChartService {
         try {
             return threads.inTurn(store.opens().countingLane(), clock, ChartList.CLEAN_UP_BUDGET_MS,
                 UsageThreads.CLEAN_UP_WAITS, before, () -> new ChartException(Code.TIMEOUT, busy),
-                (budget, step, left) -> task.apply(step).call());
+                (budget, step, left) -> task.apply(step, () -> {
+                    long ms = deadline - clock.getAsLong();
+                    int request = deadline == Long.MAX_VALUE ? Integer.MAX_VALUE
+                        : (int) Math.max(1, Math.min(Integer.MAX_VALUE, Math.ceil(ms / 1000.0)));
+                    return Math.min(left.getAsInt(), request);
+                }).call());
         } catch (RejectedExecutionException e) {
             throw new ChartException(Code.TIMEOUT, busy);
         }
@@ -1005,7 +1032,7 @@ public final class ChartService {
      * restored (with every star) by the gateway's clock.
      */
     boolean keepsStar(ChartRecord chart) {
-        return !chart.deleted() || chart.deletedAt() > clock.getAsLong() - ChartUsage.RESTORE_DAYS * ChartUsage.DAY_MS;
+        return !chart.deleted() || restorable(chart.deletedAt());
     }
 
     /**
@@ -1014,8 +1041,7 @@ public final class ChartService {
      * tells it for each favourite that cannot be opened ({@code clearable}), so no workstation's clock decides.
      */
     public boolean clearable(Favourite f) {
-        return f.status() == ReadStatus.NOT_FOUND || f.status() == ReadStatus.REMOVED
-            && f.removedAt() <= clock.getAsLong() - ChartUsage.RESTORE_DAYS * ChartUsage.DAY_MS;
+        return f.status() == ReadStatus.NOT_FOUND || (f.status() == ReadStatus.REMOVED && !restorable(f.removedAt()));
     }
 
     /** How often a star is tried again when its chart changed while it was allowed. */

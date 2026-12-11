@@ -79,8 +79,6 @@ final class ChartList {
     static final String CLEAN_UP_BUSY = "The chart database was busy or did not answer in time while the charts nobody opens "
         + "were read. Try again in a moment.";
 
-    /** What the open counts of a list came to: when counting started and the counts. */
-
     private final ChartStore store;
     private final ChartPermissions permissions;
     private final LongSupplier clock;

@@ -76,4 +76,17 @@ class TableIndexesTest {
         assertTrue(TableIndexes.has(stub("H2", "pcu_chart_view", "PCU_VIEW_DAY", calls), "pcu_chart_view", "pcu_view_day"));
         assertEquals(false, TableIndexes.resolvesNames(c));
     }
+
+    @Test
+    void aTableTheDatabaseListsInOtherLettersIsItsOwnOnSqlServerWhateverItsDriverSays() throws Exception {
+        // (SQL Server's driver says it stores and tells apart mixed case: the collation chose the names it lists.)
+        List<String> calls = new ArrayList<>();
+        java.sql.DatabaseMetaData server = stub("Microsoft SQL Server", "x", "y", calls).getMetaData();
+        assertTrue(TableClaims.sameName(server, "pcu_chart", "PCU_Chart"));
+        assertFalse(TableClaims.sameName(server, "pcu_chart", "pcu_owner"));
+        // (A database that tells names apart by case: only exactly.)
+        assertFalse(TableClaims.sameName(stub("MySQL", "x", "y", calls).getMetaData(), "pcu_chart", "PCU_Chart"));
+        assertFalse(TableClaims.sameName(stub("H2", "x", "y", calls).getMetaData(), "pcu_chart", "PCU_Chart"));
+        assertTrue(TableClaims.sameName(stub("H2", "x", "y", calls).getMetaData(), "pcu_chart", "pcu_chart"));
+    }
 }

@@ -16,7 +16,7 @@ import {
 import { cleanUpOf, type CleanUpTimes, type DeletedChart } from '../chart/chartList';
 import { ReplyOrder } from '../chart/replyOrder';
 import { ChartState } from '../chart/state';
-import { backoff, codeOf, errorText } from './errors';
+import { codeOf, errorText } from './errors';
 
 /** A saved chart as the Charts list and Favourites show it (the gateway's summary, without its state). */
 export interface ChartSummary {
@@ -172,8 +172,10 @@ export interface ShareRoles {
     problem?: string;
 }
 
-/** Where a star click was: the chart says what it did only for the one beside its title. */
-/** Where a star change was asked: a star clicked, one sent again after a reload, or Clear removed (`clear`). */
+/**
+ * Where a star change was asked: a star clicked, one sent again after a reload, or Clear removed (`clear`). The
+ * chart says what it did only for the one beside its title.
+ */
 export type StarFrom = 'list' | 'title' | 'replay' | 'clear';
 
 export interface SavedHost {
@@ -241,27 +243,12 @@ export function keptCounts(items: ChartSummary[], favs: Favourite<ChartSummary>[
         favourites: favs.map((f) => (f.chart ? { ...f, chart: withCounts(f.chart, shown) } : f)) };
 }
 
-/** Half the time since `sent` (this clock, ms): added to a request's time, about when the gateway answered it. */
-function midway(sent: number): number {
-    return Math.max(0, Math.round((Date.now() - sent) / 2));
-}
-
-/** What the gateway says of an open it counts: the UTC day (days since 1970) and the time (epoch ms), else null. */
-interface Counted { countedDay: number | null; countedAt: number | null }
-
-function countedOf(r: { countedDay?: unknown; countedAt?: unknown }): Counted {
-    const whole = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) ? v : null);
-    return { countedDay: whole(r.countedDay), countedAt: whole(r.countedAt) };
-}
-
 /**
- * The least time between two opens of the chart on screen this session counts (a daily one after an open or
- * another daily one), whatever the days say: so no clock, however far off, makes it ask again and again.
+ * How long after an open of the chart on screen, or after the last daily open's answer or failure, the next
+ * daily open is sent (on the monotonic clock), and the most added to it at random, so sessions spread out.
  */
-export const DAILY_MIN_GAP_MS = 3_600_000;
-
-/** How far into a UTC day a session's daily open of the chart on screen may wait: the first hour. */
-export const DAILY_SPREAD_MS = 3_600_000;
+export const DAILY_EVERY_MS = 3_600_000;
+export const DAILY_JITTER_MS = 600_000;
 
 /** How opening a saved chart went: the chart, a status that says why not (no access, removed, not found), or an error. */
 export type OpenOutcome =
@@ -306,15 +293,11 @@ export interface Deletion {
 
 export class SavedCharts {
     /**
-     * `dailyDelay`: how long into each UTC day this session waits before it counts the chart on screen as
-     * opened that day, at random within the first hour, so the displays left open do not all ask at midnight.
+     * `monotonic`: a clock no correction of this workstation's time moves, which alone times the daily opens;
+     * `jitter`: what is added at random to each wait (within `DAILY_JITTER_MS`). Both handed in by tests.
      */
-    /**
-     * (`monotonic`: a clock no correction of this workstation's time moves, for the gap of `DAILY_MIN_GAP_MS`
-     * between daily opens; handed in by tests.)
-     */
-    constructor(private host: SavedHost, private dailyDelay = Math.floor(Math.random() * DAILY_SPREAD_MS),
-        private monotonic: () => number = () => performance.now()) {}
+    constructor(private host: SavedHost, private monotonic: () => number = () => performance.now(),
+        private jitter: () => number = () => Math.floor(Math.random() * DAILY_JITTER_MS)) {}
 
     /** Whether an open is counted here (not in the Designer). */
     private counts(): boolean {
@@ -328,17 +311,10 @@ export class SavedCharts {
     /** Star changes, one request at a time per chart, the last click winning (a queue per configuration). */
     private stars = this.starQueue();
     private checkedAt = 0;
-    /**
-     * The saved chart on screen, the UTC day it was last counted as opened on by the gateway's clock, and when
-     * by the monotonic clock (`mono`, see daily).
-     */
-    private shownOn: { id: string; day: number; mono: number } | null = null;
-    /** How far the gateway's clock is ahead of this one (ms), as its last counted open said (`countedAt`). */
-    private gatewayAhead = 0;
-    /** A daily open on its way, and after one that failed, how many in a row and when the next may go. */
+    /** The saved chart on screen and when (monotonic clock) its next daily open goes (see daily). */
+    private shownOn: { id: string; next: number } | null = null;
+    /** A daily open on its way. */
     private dailyAsked = false;
-    private dailyFailures = 0;
-    private dailyRetryAt = 0;
     /** How often the list was read again for counts that were busy, since a list last had them (`usageBusy`). */
     private countsRetried = 0;
     private countsRetry: ReturnType<typeof setTimeout> | null = null;
@@ -717,92 +693,65 @@ export class SavedCharts {
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
      * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
      * neither once a list asked after this check has said it already. One read of that chart,
-     * nothing else; `shown`: counted as an open of it (daily), else not. What came of it: `answered`
-     * (the gateway answered, an `ok` counted as an open when `shown`, on the UTC day it says, `countedDay`),
-     * else `failed` (not reachable now).
+     * nothing else; `shown`: a daily open of it, which the gateway counts once a day at most, else not. What
+     * came of it: `answered` (the gateway answered), else `failed` (not reachable now).
      */
-    async check(shown = false): Promise<({ came: 'answered' } & Counted) | { came: 'failed' }> {
+    async check(shown = false): Promise<'answered' | 'failed'> {
         shown = shown && this.counts();
         const saved = this.host.state().saved;
-        const answered = (c: Counted = { countedDay: null, countedAt: null }) => ({ came: 'answered' as const, ...c });
-        if (!saved) return answered();
+        if (!saved) return 'answered';
         this.checkedAt = Date.now();
         const gen = this.host.generation();
         const accessKey = this.accessKey();
         const accessSeq = this.access.issue();
         try {
-            const r = await this.host.request<{ status: string; chart?: ChartSummary; countedDay?: number; countedAt?: number }>('charts.open',
+            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open',
                 shown ? { id: saved.id, shown: true, daily: true } : { id: saved.id });
-            const day = countedOf(r);
-            if (!this.host.mounted() || gen !== this.host.generation()) return answered(day);
+            if (!this.host.mounted() || gen !== this.host.generation()) return 'answered';
             const lost = LOST_STATUSES.has(r.status);
-            if (!lost && (r.status !== 'ok' || !r.chart)) return answered(day);
-            if (!this.takesAccess(accessKey, accessSeq)) return answered(day);
+            if (!lost && (r.status !== 'ok' || !r.chart)) return 'answered';
+            if (!this.takesAccess(accessKey, accessSeq)) return 'answered';
             if (lost) this.host.lost(saved.id, r.status, true);
             else if (r.chart) {
                 const c = r.chart;
                 this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
             }
-            return answered(day);
+            return 'answered';
         } catch {
             // (Not reachable now: the next request says so.)
-            return { came: 'failed' };
+            return 'failed';
         }
     }
 
     /**
-     * The component's clock: a saved chart that stays on screen into another UTC day is counted as
-     * opened on that day too (once a day; the gateway counts a person's opens of a chart once a minute
-     * of a UTC day at most, so the first of a day always counts), so a display left open is never a chart
-     * nobody opens. The day is the gateway's: its clock as its last counted open said (`countedAt`, kept as
-     * `gatewayAhead`), so a browser minutes or days off asks once a gateway day, and an open answered after
-     * the gateway's midnight is that day's, not counted again. A chart put on screen by an open was counted
-     * then; one attached otherwise (saved, restored) is counted from the next day. The day is taken as
-     * counted only once the gateway answered, as the day it says; one that did not come through is asked
-     * again after the backoff all loaders share. Never sooner than `DAILY_MIN_GAP_MS` after the last open
-     * counted, whatever the days say, so no request loop: measured on the monotonic clock, so setting this
-     * workstation's time forward does not shorten it. Each session asks `dailyDelay` into the day
-     * (within its first hour), marked `daily` (the gateway counts all anonymous sessions' once a chart and
-     * day); never in the Designer.
+     * The component's clock: while a saved chart stays on screen it is sent as a daily open (`daily: true`)
+     * about an hour after it was opened or after the last daily open was answered or failed
+     * (`DAILY_EVERY_MS` and up to `DAILY_JITTER_MS` at random, so sessions spread out), on the monotonic
+     * clock alone: this workstation's clock and its day never decide when. The gateway counts a daily open
+     * once per person, chart and UTC day by its own clock, so a lost answer counts nothing twice and a clock
+     * set wrong here skips no day. A failure waits the same hour, from when it failed. A chart attached
+     * without an open (saved, restored) waits the hour from then. Never in the Designer.
      */
-    daily(now: number): void {
+    daily(): void {
         const saved = this.host.state().saved;
         if (!saved || !this.counts()) return;
-        const there = now + this.gatewayAhead;
-        const day = Math.floor(there / 86_400_000);
         if (this.shownOn?.id !== saved.id) {
-            this.shownOn = { id: saved.id, day, mono: this.monotonic() };
-            this.dailyFailures = 0;
-            this.dailyRetryAt = 0;
+            this.shownOn = { id: saved.id, next: this.nextDaily() };
             return;
         }
-        if (day <= this.shownOn.day || this.dailyAsked || now < this.dailyRetryAt || there - day * 86_400_000 < this.dailyDelay
-            || this.monotonic() - this.shownOn.mono < DAILY_MIN_GAP_MS) return;
+        if (this.dailyAsked || this.monotonic() < this.shownOn.next) return;
         const id = saved.id;
         this.dailyAsked = true;
-        const sent = Date.now();
-        void this.check(true).then((came) => {
+        void this.check(true).then(() => {
             this.dailyAsked = false;
-            if (this.shownOn?.id !== id) return;
-            if (came.came === 'answered') {
-                this.counted(id, came, now + midway(sent), day);
-                this.dailyFailures = 0;
-                this.dailyRetryAt = 0;
-            } else {
-                this.dailyRetryAt = now + backoff(this.dailyFailures++);
-            }
+            // (Answered or not: the next one an hour on, from now.)
+            if (this.shownOn?.id === id) this.shownOn = { id, next: this.nextDaily() };
         });
     }
 
-    /**
-     * An open of `id` counted by the gateway, `now` (this clock) halfway between its request and its answer, as
-     * near as can be told to when the gateway put its answer together: on the day it says (else `day`), its
-     * clock's lead on this one kept from the time it says. (What is left of the request's latency in that lead,
-     * at most half of it, only moves when the next day is asked; `DAILY_MIN_GAP_MS` holds whatever it is.)
-     */
-    private counted(id: string, c: Counted, now: number, day: number): void {
-        if (c.countedAt !== null) this.gatewayAhead = c.countedAt - now;
-        this.shownOn = { id, day: c.countedDay ?? day, mono: this.monotonic() };
+    /** When (monotonic clock) the next daily open goes, counted from now. */
+    private nextDaily(): number {
+        return this.monotonic() + DAILY_EVERY_MS + this.jitter();
     }
 
     /**
@@ -852,13 +801,12 @@ export class SavedCharts {
         const now = Date.now();
         try {
             // (Opened to be shown: the gateway counts it as an open. A check that it is still there is not.)
-            const r = await this.host.request<{ status: string; chart?: any; countedDay?: number; countedAt?: number }>('charts.open',
+            const r = await this.host.request<{ status: string; chart?: any }>('charts.open',
                 this.counts() ? { id, shown: true } : { id });
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
             if (r.status !== 'ok' || !r.chart) return { status: r.status };
-            // (The day the gateway counted it on, not this clock's: answered after midnight, it is the new day's.)
-            const mid = now + midway(now);
-            this.counted(id, countedOf(r), mid, Math.floor((mid + this.gatewayAhead) / 86_400_000));
+            // (Counted as an open now: its daily open an hour on.)
+            this.shownOn = { id, next: this.nextDaily() };
             return { chart: this.toSaved(r.chart, now), damaged: !!r.chart.damaged };
         } catch (error) {
             if (!this.host.mounted() || gen !== this.host.generation()) return null;

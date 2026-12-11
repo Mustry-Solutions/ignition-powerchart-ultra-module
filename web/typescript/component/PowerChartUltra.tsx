@@ -301,7 +301,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const now = Date.now();
             this.bars.tick();
             // (A saved chart left on screen, a display that stays open, counts as opened once a day.)
-            this.savedCharts.daily(now);
+            this.savedCharts.daily();
             if (c.live || this.state.loading > 0) return;
             const loaded = this.state.loaded;
             // (Not while a read that did not come through waits to be made again, nor for one the

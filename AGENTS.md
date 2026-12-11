@@ -329,7 +329,8 @@ Perspective session.
       when these do not cover them yet, each marker made when a read finds none and then updated, never
       told by an update's count, as MySQL's affected rows would, `mark`; whether they are in the
       markers then, its answer), the table's id as its marker holds it on a connection, read only and best
-      effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`), within
+      effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`; no
+      statement while the table could not be made, `SideTable.found`), within
       `TABLE_ON_TIMEOUT_S` (1 s, so a locked opens table holds an open up that long at most; not read then,
       or the read failed otherwise while the table was found, `SideTable.found`, a second failure as the first,
       `NOT_READ`: the open not counted, lost; a failed read has the table checked again, `SideTable.checkAgain`,
@@ -399,9 +400,10 @@ Perspective session.
       schema (`database`, `d:` and hex). No URL is kept in memory past the read or in the log.
     - `TableIndexes` (package-private): the module's indexes, whether a table has one of a name
       (`has`: exactly that table in the connection's own catalog and schema, its name as the database
-      compares names, `TableClaims.sameName`: ignoring case on SQLite and where the driver says it keeps
+      compares names, `TableClaims.sameName`: ignoring case on SQLite, SQL Server (whose driver says it tells
+      names apart by case, whatever the collation that chose the names it lists) and where the driver says it keeps
       case and does not tell names apart by it; ignoring case always on SQL Server, MySQL and MariaDB, which
-      resolve the table named themselves, whatever their driver says, `resolvesNames`; on Oracle from
+      resolve the table an index list names themselves, `resolvesNames`; on Oracle from
       `ALL_INDEXES` of the connection's schema, `oracleIndex`) and one made with plain SQL where it has
       none (`ensure`: a 10 s statement timeout, on PostgreSQL a 2 s lock timeout), for `ChartStore` and
       `ChartOpens`.
@@ -414,8 +416,10 @@ Perspective session.
       `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol); Clear removed's
       unstar takes a star off only when its chart cannot come back by the gateway's clock (`keepsStar`,
-      `removedOnly`); the clean-up reads on the usage threads in their database's turn (`inUsageTurn`,
-      `ChartList.CLEAN_UP_BUSY`, `DELETE_BUSY`).
+      `removedOnly`), restore and stars by one rule of the restore days, the cut-off millisecond included
+      (`restorable`); the clean-up reads on the usage threads in their database's turn (`inUsageTurn`,
+      `ChartList.CLEAN_UP_BUSY`, `DELETE_BUSY`), each statement's query timeout the seconds left of the budget or
+      of the request's deadline, whichever ends first (`Scan.deadline`, `CleanUp.deadline`).
     - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
       read of the charts saved meanwhile (`Meanwhile`), when the table started counting and the open
       counts of the charts kept after their star counts within `USAGE_BUDGET_MS` (5 s: read on the
@@ -457,7 +461,7 @@ Perspective session.
       `CLEAN_UP_WAITS` (2) times `TURN_WAIT_MS` (300 ms) apart while the turn is taken; `HERE` on the
       caller's thread (tests).
     - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on
-      the day its answer says (`countedDay`), on the hook's `counting` threads, each database with a queue of its own
+      the UTC day of the time it went, on the hook's `counting` threads, each database with a queue of its own
       (`ChartOpens.countingLane`; `MAX_WAITING_PER_DATABASE`, 250, `MAX_WAITING`, 1,000, over the
       gateway, refused past either) and one count at a time, the databases taking turns (`countFor`,
       `turn`; at shutdown, `draining`, a database's turn makes all it can; a job that fails other than
@@ -466,9 +470,13 @@ Perspective session.
       (an anonymous session: per session) and chart of a chart table a minute of the clock (UTC, by the
       time its answer went, `SAME_OPEN_MS`, the table, the day and the minute in the key, taken at once in
       one step, `firstInMinute`, so two requests in either order are one: the first open of a day always counts), a daily
-      open (`daily`: a chart that stayed on screen into another UTC day) of all anonymous sessions
-      together once a chart, table and day, before the queue (`firstAnonymousDaily`: held while its count
-      waits or once made, given back when it is not counted, `releaseAnonymousDaily`, `Count.daySlot`); an
+      open (`daily`: the browser's hourly open of a chart that stays on screen) once per viewer, chart table,
+      chart and UTC day by this gateway's clock, all anonymous sessions one viewer, before the queue
+      (`firstDaily` by `dailyKey`: held while its count waits or once made, given back when it is not counted,
+      `releaseDaily`, `Count.daySlot`; at most `MAX_REMEMBERED`, the oldest forgotten; `dailyCounted`, asked as the
+      answer is built, `SavedChartRequests` `alreadyCounted`), the count itself writing nothing for one whose
+      viewer's row of that day is there (`ChartOpens.countOpen` with `daily`, `hasRow`: after a restart or past
+      the bound); an
       open counted for, waiting under and lost for the id its table held as the chart was read (`opened`'s
       `table`, `SavedChartRequests.Read.table`; none yet: counted, not waiting, and lost only for the id the
       count then read, `Count.table`), a table's upkeep kept by where it is (`keyOf`), an open that could not
@@ -679,10 +687,9 @@ Perspective session.
       routes each request to the classes above; a request before its `onStartup` has made them is
       answered "not started yet". It follows both props for changes made on the gateway only, never
       a browser's write. A saved chart opened for the screen is counted only when the read publisher
-      says its answer went out (`Answers.read`, `Reply.ok`), on the UTC day the answer says (`countedDay` and
-      `countedAt`, its
-      time taken as it is put together, `Read.send(selected, at)`; `ChartViews.opened`, with the browser's
-      `daily`), never one of a component drawn in the Designer (`inDesigner`: its model's
+      says its answer went out (`Answers.read`, `Reply.ok`), on the UTC day of the time it is put together
+      (`ChartViews.opened`, with the browser's `daily`; none for a daily open the answer says is
+      `alreadyCounted`), never one of a component drawn in the Designer (`inDesigner`: its model's
       class, `DesignerComponentModel`, by name); `init` tells the configuration's `chartTags` and `usersCreateTags`.
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
@@ -1057,22 +1064,19 @@ Perspective session.
     or a delete's Undo names, `restore`, answered with the restored chart as the gateway shows it, its
     row gone from Recently deleted and every read of it asked before dropped (`deletedVersion` moved on,
     a page asked before leaving it out, `restoredAt`); a
-    saved chart that stays on screen into another UTC day counted as opened once that day, `daily`
-    from the component's clock, `check(true)` sent with `daily: true`, each session at its own moment of
-    the day's first hour (`dailyDelay`, at random within `DAILY_SPREAD_MS`), the day taken once the gateway
-    answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`), by the
-    gateway's day: its clock's lead on this one kept from each counted open's `countedAt`, against the
-    midpoint of its request and answer (`gatewayAhead`, `counted`, `midway`), never sooner than `DAILY_MIN_GAP_MS` (an hour, on the monotonic clock, `performance.now()`, so setting this
-    clock forward does not shorten it) after the last open counted, so no clock makes
-    a request loop; a list
+    saved chart that stays on screen sent as a daily open (`daily` from the component's clock, `check(true)`
+    with `daily: true`) `DAILY_EVERY_MS` (an hour) and up to `DAILY_JITTER_MS` (10 minutes) at random after it was
+    opened or after the last daily open was answered or failed (`shownOn.next`, `nextDaily`, one at a time,
+    `dailyAsked`), on the monotonic clock alone (`performance.now()`): no day is judged here, the gateway counts
+    it once per person, chart and UTC day, so a lost answer counts nothing twice and no workstation clock
+    skips a day; a list
     whose counts were busy (`usageBusy`) read again after 3, 10 and 30 s (`COUNTS_BUSY_RETRY_MS`, a clean-up
     list may hold the turn its whole 30 s), each with up to a second more at random (`busyWait`,
     `COUNTS_BUSY_JITTER_MS`), a busy answer past the last left as it says (`countsRetried`, `countsAgain`),
     while reads again are still to come the counts, counting start and sort the list showed kept and the busy
     word held (`keptCounts`, one lookup for the list and the favourites; a list that showed none yet says it
     at once), the clean-up's times kept with them (`cleanUp`), a read again
-    still waiting dropped once a list has its counts (a Refresh's too); the
-    day a chart's open was counted on taken from the gateway's answer (`countedDay`), never this clock's; no
+    still waiting dropped once a list has its counts (a Refresh's too); no
     open counted in the Designer (`host.countsOpens`: neither `shown` on an open nor a daily one); the stored state of a
     saved chart read without opening it (`storedState`); a delete answered with its deletion, `Deletion`; a clean-up delete naming
     the clean-up list it came from (`CleanUpOrigin`: `listedAt`, and the `opensLostSince` it warned of for
@@ -1102,7 +1106,7 @@ Perspective session.
     it is deleted (`PowerChartUltra`'s `onDeleteChart`); the
     usage dialog and its read (`UsageView`, `openUsage`, its answer only into the dialog that asked; one
     marked `busy` read again while that dialog is open, as the list is, `busyWait`, `usageAgain`, saying
-    `USAGE_BUSY_AGAIN`, then `USAGE_BUSY_LATER`);
+    `USAGE_BUSY_AGAIN`, a muted line, then `USAGE_BUSY_LATER`);
     it and the usage dialog belong to the chart and configuration generations they opened in
     (`ListScope`, `listScope`, `inScope`): closed by `changed` once either moved on, a submit refused.
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
@@ -1177,7 +1181,7 @@ Perspective session.
     on); **Recently deleted** at the bottom, under the clean-up too, read once the Charts tab shows
     (`askDeleted`), opened and closed by its heading, which says how many while closed and
     "Reading…" while opened before they came, shown also when the list failed, each row with
-    **Restore**, **Show more** for the next page, `renderDeleted`; why the clean-up chip is disabled
+    **Restore** (why it is disabled said in the row, `pcu-deleted-why`), **Show more** for the next page, `renderDeleted`; why the clean-up chip is disabled
     said in a line under the chips too, `pcu-unused-why`); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
@@ -1389,12 +1393,10 @@ Protocol:
   connection are closed, and a failure closing them is logged under a reference, never answered.
 - **Opens and tags.** `charts.open {id, shown: true}` (the chart opened for the screen, never a
   check of the chart on screen) is counted only when its answer went out (not one answered at its
-  deadline or refused as stale), on the UTC day its answer says (`countedDay`, days since 1970, which the
-  browser keeps as the day counted, so an open answered after midnight is not counted again that day, and
-  `countedAt`, the gateway's time then, by which the browser asks for the next day's; a
-  saved chart still on screen sends one more
-  each UTC day it stays there, `SavedCharts.daily`, marked `daily: true`, at a random moment of the
-  day's first hour per session; all anonymous sessions' such opens count once a chart and day), once
+  deadline or refused as stale), on the UTC day of the time its answer went (a
+  saved chart still on screen sends a daily open about once an hour, `SavedCharts.daily`, marked
+  `daily: true`, which the gateway counts once per viewer, chart and UTC day by its own clock and answers
+  `alreadyCounted: true` once it was, counting nothing; all anonymous sessions are one viewer), once
   per person (an anonymous session: per session) and chart a minute of the clock (UTC, by when its
   answer went, whatever order requests come in; the first open of a day always counts), never from the Designer (the browser sends no `shown` there, the gateway counts
   none of a Designer's component), best effort (`charts/ChartViews`): one row per chart, day and viewer
