@@ -216,6 +216,7 @@ class PenReadsTest {
             .read(TAG, from, to, rawLimit, buckets, false, 0, b.type(), true);
         Series c = counted.series();
         Series g = guessed.series();
+        assertEquals(c.toJson(), g.toJson(), what);
         assertEquals(c.mode(), g.mode(), what);
         assertEquals(counted.bucketed(), guessed.bucketed(), what);
         assertEquals(counted.storedAt(), guessed.storedAt(), what);
@@ -347,5 +348,17 @@ class PenReadsTest {
         assertEquals(DAY + H, r.series().time(0));
         assertEquals(501, r.series().size());
         assertTrue(h.rawRows.get() < 1_100, "" + h.rawRows.get());
+    }
+
+    @Test
+    void aHistorianOfNoKnownTypeThatGivesBoundingValuesKeepsTheOneBeforeAValueAtTheStart() throws Exception {
+        // (No historians named: its type is not read. A value before the read shows it gives them.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).boundingValues()
+            .add(DAY + H - 2 * M, 1, GOOD).add(DAY + H - 30_000, 0, AggregatingHistorian.BAD)
+            .every(DAY + H, DAY + H + 10 * M, M, 4, GOOD);
+        Series s = new HistoryService(h.manager()).read(TAG, DAY + H, DAY + H + 20 * M, 100, 24, false, 0,
+            HistorianType.UNKNOWN, false).series();
+        assertEquals(DAY + H - 30_000, s.time(0));
+        assertEquals(DAY + H, s.time(1));
     }
 }

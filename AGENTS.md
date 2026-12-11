@@ -1618,6 +1618,10 @@ Protocol:
   them all), and a slice with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075,
   Minimum 505, SimpleAverage 507.5, all Good) with a share of good from the value held through it
   (8.3.6, measured).
+- A Core historian Count of [start, end] leaves a value stored at `end` itself out (the raw read
+  has it), and counts a value on a slice's start in that slice only: 61 values a minute apart from
+  `start` to `end`, an hour, gave a Count of 60 in one slice and 60 summed over 60 slices of a
+  minute, 12 of five or 7 of their own length (8.3.6, measured 2026-12-11).
 - `system.historian.storeDataPoints` stores a Good_Unspecified (0) quality as Good (192), on the
   Core and the TimescaleDB historian alike (8.3.6, measured): a value below 192 reaches the
   TimescaleDB historian's table only by another route.

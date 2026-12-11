@@ -55,8 +55,8 @@ final class WideWriter extends HistoryService.Writer {
      * as a usable count never counts more than is stored), and of every slice ({@link #all}, which
      * the slices at the edges reach past the range, an upper bound), {@link #known} only while every
      * slice had a count the historian vouches for. Each bound holds to within one: a value stored
-     * at {@code end} itself, which no slice holds when {@code end} is on their grid and which a
-     * historian's count of the range may leave out (the TimescaleDB historian's). Not known either
+     * at {@code end} itself, which a historian's count of the range leaves out (the Core and the
+     * TimescaleDB historian's, 8.3.6, measured) and a slice ending after it holds. Not known either
      * when a slice planned had no row (see {@link #planned}).
      */
     static final class Counts {

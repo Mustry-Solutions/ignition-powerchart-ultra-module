@@ -29,7 +29,8 @@ import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
  *       A read of the Count alone comes through the platform as measured on 8.3.6: a row for every
  *       slice, one the historian gave no row for with no value and {@code Bad_NotFound}, and a
  *       value stored at the read's end itself left out.</li>
- *   <li>{@link Kind#CORE}, measured on 8.3.6: Count counts every sample, bad ones too, as Sum,
+ *   <li>{@link Kind#CORE}, measured on 8.3.6: a Count of the range leaves a value stored at its
+ *       end itself out, and counts a value on a slice's start in that slice only; Count counts every sample, bad ones too, as Sum,
  *       Minimum, Maximum and SimpleAverage take them; PctGood a fraction, weighed by time; a slice
  *       with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075, Minimum 505, ...)
  *       and a share of good of the value held through it (0 after a bad one).</li>
@@ -221,16 +222,17 @@ final class AggregatingHistorian {
     }
 
     /**
-     * A count of the range in {@code n} slices, the last one through {@code to} (on the TimescaleDB
-     * historian up to {@code to}, left out): there a slice with nothing stored has no row, which
-     * the platform answers with a row of no value and {@code Bad_NotFound}.
+     * A count of the range in {@code n} slices, the last one up to {@code to}, a value stored at
+     * {@code to} left out (both historians, 8.3.6, measured); on the TimescaleDB historian a slice
+     * with nothing stored has no row, which the platform answers with a row of no value and
+     * {@code Bad_NotFound}.
      */
     private void counts(int n, long from, long to, StreamingDatasetWriter w) throws Exception {
         long slice = Math.max(1, (to - from) / n);
         w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, n);
         for (int k = 0; k < n; k++) {
             long b = from + k * slice;
-            long end = k < n - 1 ? b + slice : kind == Kind.TIMESCALEDB ? to : to + 1;
+            long end = k < n - 1 ? b + slice : to;
             long all = samples.stream().filter(s -> s.t() >= b && s.t() < end).count();
             long ok = samples.stream().filter(s -> s.t() >= b && s.t() < end && counted(s)).count();
             if (all == 0 && kind == Kind.TIMESCALEDB) {

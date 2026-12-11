@@ -257,11 +257,11 @@ public final class HistoryService {
             // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
             // more than rawLimit in the slices inside the range keeps the aggregates, at most
             // rawLimit over every slice is read raw after all, and only in between is it counted.
-            // A value stored at the end itself is in no slice when the end is on their grid, where
-            // the Core historian's count has it, and is in a slice inside the range when the last
-            // ends right after it, where the TimescaleDB historian's count leaves it out: so fewer
-            // than rawLimit over every slice, and more than rawLimit + 2 inside, which a raw read
-            // never takes (it takes up to two more than rawLimit when the count fails). (What only
+            // A value stored at the end itself, which a count of the range leaves out (the Core
+            // and the TimescaleDB historian's, 8.3.6, measured), is in a slice inside the range
+            // when the last ends right after it, and in none when the end is on their grid: so
+            // fewer than rawLimit over every slice, and more than rawLimit + 2 inside, which a raw
+            // read never takes (it takes up to two more than rawLimit when the count fails). (What only
             // an aggregated line reads, its unsure slices told, after that.)
             lastStored = lastBefore(tag, end + 1, type);
             stored = true;
@@ -358,8 +358,9 @@ public final class HistoryService {
             return null;
         }
         // (A historian that gives bounding values gave the value before the range as one, also
-        // beside a value at the start, as when the range was read alone: a point as read.)
-        Series data = type.givesBoundingValues() && w.before != null ? withPoint(w.before, raw, false)
+        // beside a value at the start, as when the range was read alone: a point as read. One of
+        // no type known shows it does by a value before the read.)
+        Series data = (type.givesBoundingValues() || w.bounded) && w.before != null ? withPoint(w.before, raw, false)
             : withPrior(tag, start, raw, type, w.before, near);
         long storedAt = 0L;
         for (int i = data.size() - 1; i >= 0; i--) {
@@ -422,7 +423,7 @@ public final class HistoryService {
      * there a slice of only bad samples has a row of Count 0, so only no row says nothing is stored.
      * (Through the platform, a slice its historian gave no row for comes as a row of no value and
      * {@code Bad_NotFound}: no row with a value is no row. The TimescaleDB historian's Count leaves
-     * a value stored at {@code end} itself out, 8.3.6, measured.)
+     * a value stored at {@code end} itself out, as the Core historian's does, 8.3.6, measured.)
      */
     private long counted(TagRef tag, long start, long end, HistorianType type) {
         int slices = (int) Math.max(1, Math.min(10_000, (end - start + COUNT_SLICE_MS - 1) / COUNT_SLICE_MS));
@@ -564,8 +565,9 @@ public final class HistoryService {
             run(tag, rawParams(tag, from, to, false), near);
             return near.last;
         }
-        // (Counted through to + 1: a Count leaves a value stored at its end out, as the TimescaleDB
-        // historian's does, and one stored on the window's last millisecond is not nothing stored.)
+        // (Counted through to + 1: a Count leaves a value stored at its end out, as the Core and
+        // the TimescaleDB historian's do, and one stored on the window's last millisecond is not
+        // nothing stored.)
         long count = counted(tag, from, to + 1, type);
         if (count == NONE_STORED) {
             return null;
@@ -1212,6 +1214,8 @@ public final class HistoryService {
          */
         private final boolean bounds;
         private int bounding;
+        /** A value came before {@link #readFrom}: the historian gives bounding values. */
+        boolean bounded;
         boolean limited;
         /** The last value read before {@link #from} (null: none). */
         Point before;
@@ -1231,6 +1235,7 @@ public final class HistoryService {
         @Override
         void point(long t, Object v, int q) {
             if (t < from) {
+                bounded |= t < readFrom;
                 if ((t < readFrom || bounds) && bounding == 0) {
                     bounding = 1;
                 }
