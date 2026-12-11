@@ -55,7 +55,8 @@ On the right, things that move through time:
   [legend reference](/reference/legend/) for the details.
 - Point at a pen to see how long its last read took: the whole wait and, of it, the historian's
   query on the gateway. **View > Load times** writes them after each pen's unit
-  (`0.42 s · query 0.35 s`). Use it to see which pens are slow.
+  (`0.42 s · query 0.35 s`); on a phone they are in the Pens sheet, opened from the legend. Use it
+  to see which pens are slow.
 
 ## States you may see
 

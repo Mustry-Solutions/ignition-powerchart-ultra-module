@@ -254,10 +254,15 @@ export class Legend extends React.Component<Props, State> {
         const back = () => (grid?.querySelector<HTMLElement>('.pcu-legend__more')
             ?? grid?.querySelectorAll<HTMLElement>('[data-legend-key]')[this.tabStop])?.focus();
         if (was?.grid && grid && dropped) back();
-        // (The phone's Pens sheet is modal: opened, the focus goes to its Close; gone with the
-        // focus in it, closed or no longer a phone's, back to the button that opened it.)
-        if (this.state.sheet && !prevState.sheet) this.root?.querySelector<HTMLElement>('[data-testid="pcu-legend-sheet-close"]')?.focus();
-        if (was?.sheet && !this.root?.querySelector('.pcu-legend-sheet') && dropped) back();
+        // (The phone's Pens sheet is modal: opened, the focus goes to its Close, as when a row with
+        // the focus went from it, as another chart's pens do; gone with the focus in it, closed or no
+        // longer a phone's, back to the button that opened it.)
+        const close = () => this.root?.querySelector<HTMLElement>('[data-testid="pcu-legend-sheet-close"]')?.focus();
+        if (this.state.sheet && !prevState.sheet) close();
+        else if (was?.sheet && dropped) {
+            if (this.root?.querySelector('.pcu-legend-sheet')) close();
+            else back();
+        }
         this.tellHeight();
         if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {

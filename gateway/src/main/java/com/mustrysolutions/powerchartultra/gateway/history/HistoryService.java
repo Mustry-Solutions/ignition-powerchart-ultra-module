@@ -259,7 +259,7 @@ public final class HistoryService {
         long count;
         // (Only on a historian whose slices and Count are known, see HistorianType.)
         if (!discrete && type != HistorianType.UNKNOWN && likelyMore(start, end, rawLimit, gapAfter, wasAggregated)) {
-            // Surely more points than it may draw raw: read aggregated at once, with no count
+            // Likely more points than it may draw raw: read aggregated at once, with no count
             // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
             // more than rawLimit + 2 in the slices inside the range keeps the aggregates, fewer
             // than rawLimit over every slice is read raw after all, and only in between is it counted.
@@ -332,7 +332,7 @@ public final class HistoryService {
     }
 
     /**
-     * Whether a pen surely has more than {@code rawLimit} points in the range, so that counting
+     * Whether a pen likely has more than {@code rawLimit} points in the range, so that counting
      * them first would only confirm it: the chart's last read of it was aggregated over a range
      * no longer than this one, or its tag stores at least so often (from {@code gapAfter}, at
      * least twice its longest time between two stored values, see {@code StoreRate.gapAfter})
@@ -362,16 +362,14 @@ public final class HistoryService {
         // Room for the bounding value on each side, so a pen of exactly rawLimit points
         // is not cut off. (More than that, values stored since the count or a historian that
         // cannot count: read and left out, never stopped for.)
-        TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - near, type.givesBoundingValues());
+        TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - near);
         run(tag, rawParams(tag, start - near, end, true), w);
         if (w.limited) {
             return null;
         }
-        // (A historian that gives bounding values gave the value before the range as one, also
-        // beside a value at the start, as when the range was read alone: a point as read. One of
-        // no type known shows it does by a value before the read.)
-        Series data = (type.givesBoundingValues() || w.bounded) && w.before != null ? withPoint(w.before, raw, false)
-            : withPrior(tag, start, raw, type, w.before, near);
+        // (The bounding values a historian gave before the range, also beside a value at the start,
+        // as when the range was read alone: points as read, each of them.)
+        Series data = w.bounded ? w.withBounds(raw) : withPrior(tag, start, raw, type, w.before, near);
         // (The latest, whatever order the rows came in.)
         long storedAt = Long.MIN_VALUE;
         for (int i = 0; i < data.size(); i++) {
@@ -1218,61 +1216,66 @@ public final class HistoryService {
     static final class TallWriter extends TallRows {
         private final Series out;
         private final int limit;
-        /** Values stored before it are not the range's: only the last of them is kept, as {@link #before}. */
+        /** Values stored before it are not the range's (see {@link #bounds} and {@link #before}). */
         private final long from;
         /**
-         * The start of the read: a value before it is a bounding value, which takes its place within
-         * the limit as it did when the range was read alone, so the same ranges are read raw (each
-         * of them, as a tag stored under two paths has one for each).
+         * The start of the read: each value before it is a bounding value, kept as the range read
+         * alone kept it ({@link #bounds}), which takes its place within the limit, so the same ranges
+         * are read raw (each of them, as a tag stored under two paths has one for each).
          */
         private final long readFrom;
-        /**
-         * The historian gives a bounding value ({@link HistorianType#givesBoundingValues}): then any
-         * value before {@link #from} takes that place, as the range read alone had the last of them
-         * as its bounding value. (Else only one before {@link #readFrom} shows that it gives them.)
-         */
-        private final boolean bounds;
-        /** The bounding values read before the range, each taking a place within the limit. */
-        private int bounding;
+        /** The bounding values, in the order they came (a historian may give them last). */
+        final List<Point> bounds = new ArrayList<>();
         /** A value came before {@link #readFrom}: the historian gives bounding values. */
         boolean bounded;
         boolean limited;
-        /** The last value read before {@link #from} (null: none). */
+        /** The last value read from {@link #readFrom} to {@link #from}, the time read for it (null: none). */
         Point before;
 
         TallWriter(Series out, int limit) {
-            this(out, limit, Long.MIN_VALUE, Long.MIN_VALUE, false);
+            this(out, limit, Long.MIN_VALUE, Long.MIN_VALUE);
         }
 
-        TallWriter(Series out, int limit, long from, long readFrom, boolean bounds) {
+        TallWriter(Series out, int limit, long from, long readFrom) {
             this.out = out;
             this.limit = limit;
             this.from = from;
             this.readFrom = readFrom;
-            this.bounds = bounds;
         }
 
         @Override
         void point(long t, Object v, int q) {
-            if (t < from) {
-                bounded |= t < readFrom;
-                if (t < readFrom || bounds) {
-                    bounding++;
-                    // (Its room taken after the range's points, as a historian may give it last.)
-                    if (out.size() + bounding > limit) {
-                        limited = true;
-                    }
+            if (t < readFrom) {
+                bounded = true;
+                bounds.add(new Point(t, v, q));
+                // (Its room taken after the range's points, as a historian may give it last.)
+                if (out.size() + bounds.size() > limit) {
+                    limited = true;
                 }
+                return;
+            }
+            if (t < from) {
                 if (before == null || t >= before.t()) {
                     before = new Point(t, v, q);
                 }
                 return;
             }
-            if (out.size() + bounding >= limit) {
+            if (out.size() + bounds.size() >= limit) {
                 limited = true;
                 return;
             }
             out.add(t, v, q);
+        }
+
+        /** The range's points with the bounding values before them, oldest first, as the range read alone had them. */
+        Series withBounds(Series data) {
+            List<Point> sorted = new ArrayList<>(bounds);
+            sorted.sort(Comparator.comparingLong(Point::t));
+            Series with = data;
+            for (int i = sorted.size() - 1; i >= 0; i--) {
+                with = withPoint(sorted.get(i), with, false);
+            }
+            return with;
         }
     }
 

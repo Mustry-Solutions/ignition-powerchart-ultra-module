@@ -178,7 +178,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 
 ### Changed
 
-- **Fewer historian reads per pen.** A pen that surely has more values than it draws raw (its tag
+- **Fewer historian reads per pen.** A pen that likely has more values than it draws raw (its tag
   stores often enough, or its last read on this chart came aggregated over a range no longer) is
   read aggregated at once, without counting its values first: the read's own slice counts decide,
   and it is still read raw when they show it fits. On the Core historian a raw read takes the

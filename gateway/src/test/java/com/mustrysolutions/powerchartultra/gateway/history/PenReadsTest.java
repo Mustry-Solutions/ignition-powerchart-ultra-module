@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import com.inductiveautomation.ignition.common.sqltags.history.AggregationMode;
 
 import org.junit.jupiter.api.Test;
 
@@ -163,7 +164,7 @@ class PenReadsTest {
         long from = 100_000;
         long readFrom = from - HistoryService.NEAR_MS;
         // (A historian that gives the bounding value before the read: as when the range was read alone.)
-        HistoryService.TallWriter bounded = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom, false);
+        HistoryService.TallWriter bounded = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom);
         bounded.point(readFrom - 1, 1.0, GOOD);
         for (int i = 0; i < 5; i++) {
             bounded.point(from + i, 1.0, GOOD);
@@ -171,15 +172,15 @@ class PenReadsTest {
         assertTrue(bounded.limited);
         // (Values of the minute before the range: none of the range's, only the last kept.)
         Series out = new Series(Series.Mode.RAW);
-        HistoryService.TallWriter near = new HistoryService.TallWriter(out, 5, from, readFrom, false);
+        HistoryService.TallWriter near = new HistoryService.TallWriter(out, 5, from, readFrom);
         near.point(from - 2_000, 1.0, GOOD);
         near.point(from - 1_000, 2.0, GOOD);
         for (int i = 0; i < 5; i++) {
             near.point(from + i, 1.0, GOOD);
         }
         assertFalse(near.limited);
-        // (A historian that gives bounding values: the last of them was the range's bounding value.)
-        HistoryService.TallWriter bounds = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, readFrom, true);
+        // (A historian that gives bounding values reads the range alone: each before it is one.)
+        HistoryService.TallWriter bounds = new HistoryService.TallWriter(new Series(Series.Mode.RAW), 5, from, from);
         bounds.point(from - 1_000, 2.0, GOOD);
         for (int i = 0; i < 5; i++) {
             bounds.point(from + i, 1.0, GOOD);
@@ -310,6 +311,35 @@ class PenReadsTest {
                 .boundingValuesTwice().manager()).read(TAG, DAY + H, DAY + H + 100 * M, 100, 24, false, 0, type, false).series();
             assertEquals(Series.Mode.RAW, one.mode(), type.toString());
             assertNotEquals(Series.Mode.RAW, two.mode(), type.toString());
+        }
+    }
+
+    @Test
+    void aGuessWhoseSimpleMeanFailsCountsOnlyTheReadOfTheAverage() throws Exception {
+        // (60 values in the hour, under the raw limit: the rows the failed read wrote first are not
+        // counted again beside the average's, so it is read raw as the count would have it.)
+        for (Kind kind : Kind.values()) {
+            AggregatingHistorian h = new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD).failingSimpleMeanAfter(20);
+            Series s = read(h, DAY + H, DAY + 2 * H, 100, 0, true).series();
+            assertEquals(List.of(AggregationMode.SimpleAverage, AggregationMode.Average), h.means, kind.toString());
+            assertEquals(Series.Mode.RAW, s.mode(), kind.toString());
+        }
+    }
+
+    @Test
+    void everyBoundingValueBeforeTheRangeIsKept() throws Exception {
+        // (As the range read alone kept them: a calculation over the points before it, a moving
+        // average, sees each of them.)
+        for (HistorianType type : new HistorianType[] {HistorianType.UNKNOWN, HistorianType.TIMESCALEDB}) {
+            Series s = new HistoryService(new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H + 50 * M + 1, M, 4, GOOD)
+                .boundingValuesTwice().manager()).read(TAG, DAY + H, DAY + H + 50 * M, 100, 24, false, 0, type, false).series();
+            assertEquals(Series.Mode.RAW, s.mode(), type.toString());
+            int before = 0;
+            for (int i = 0; i < s.size(); i++) {
+                before += s.time(i) < DAY + H ? 1 : 0;
+            }
+            assertEquals(2, before, type.toString());
+            assertEquals(DAY + H, s.time(2), type.toString());
         }
     }
 

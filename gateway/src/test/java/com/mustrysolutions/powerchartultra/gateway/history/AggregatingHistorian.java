@@ -9,6 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
+import com.inductiveautomation.ignition.common.sqltags.history.AggregationMode;
 import com.inductiveautomation.ignition.common.sqltags.history.ReturnFormat;
 import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryFlags;
 import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryParams;
@@ -70,6 +71,10 @@ final class AggregatingHistorian {
     /** Its raw reads fail. */
     private boolean rawFails;
     private int aggregatesFail;
+    /** Its reads of the simple mean fail after this many rows (negative: they do not). */
+    private int simpleMeanRows = -1;
+    /** The mean each read of several aggregates asked for. */
+    final List<Object> means = new CopyOnWriteArrayList<>();
     private boolean bounds;
     private boolean boundsLast;
     private boolean boundsOnEdges;
@@ -140,6 +145,15 @@ final class AggregatingHistorian {
     }
 
     /**
+     * Its reads of the simple mean (SimpleAverage) fail after {@code rows} rows, as a historian
+     * without it might once it has written some: a read of its own average is answered.
+     */
+    AggregatingHistorian failingSimpleMeanAfter(int rows) {
+        simpleMeanRows = rows;
+        return this;
+    }
+
+    /**
      * Its raw reads asked for bounding values give them, as the TimescaleDB historian does (its
      * kind's default): the last value before the read and the first after it.
      */
@@ -206,6 +220,20 @@ final class AggregatingHistorian {
                     if (aggregatesFail > 0) {
                         aggregatesFail--;
                         w.finishWithError(new IllegalStateException("The historian did not aggregate."));
+                        return null;
+                    }
+                    means.add(p.getAggregationMode());
+                    if (simpleMeanRows >= 0 && p.getAggregationMode() == AggregationMode.SimpleAverage) {
+                        // (Its first rows written, then an error of the historian.)
+                        int[] left = {simpleMeanRows};
+                        StreamingDatasetWriter some = (StreamingDatasetWriter) Proxy.newProxyInstance(getClass().getClassLoader(),
+                            new Class<?>[] {StreamingDatasetWriter.class}, (px, m, a) -> switch (m.getName()) {
+                                case "write" -> left[0]-- > 0 ? m.invoke(w, a) : null;
+                                case "finish", "finishWithError" -> null;
+                                default -> m.invoke(w, a);
+                            });
+                        aggregates(p.getAliases(), p.getReturnSize(), from, to, some);
+                        w.finishWithError(new IllegalStateException("The historian has no simple mean."));
                         return null;
                     }
                     aggregates(p.getAliases(), p.getReturnSize(), from, to, w);

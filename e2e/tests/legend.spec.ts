@@ -184,6 +184,17 @@ test('on a phone with one pen, Load times gives the legend a way to its Pens she
     await expect(more).toHaveText('Load times');
     await more.click();
     await expect(page.getByTestId('pcu-legend-sheet-time')).toHaveText(/\d+\.\d\d s · query \d+\.\d\d s/);
+    // A pen whose row has the focus goes from the open sheet (another chart, from a link): the
+    // focus stays in the sheet, on its Close.
+    await close.click();
+    await page.evaluate((h) => { window.location.hash = h; }, `#pcu=${stateOf(TAGS.slice(0, 2))}`);
+    await expect(page.getByTestId('pcu-legend-item')).toHaveCount(2);
+    await more.click();
+    await expect(page.getByTestId('pcu-legend-sheet-row')).toHaveCount(2);
+    await page.getByTestId('pcu-legend-sheet-row').nth(1).locator('input').focus();
+    await page.evaluate((h) => { window.location.hash = h; }, `#pcu=${stateOf([TAGS[0]])}`);
+    await expect(page.getByTestId('pcu-legend-sheet-row')).toHaveCount(1);
+    await expect(close).toBeFocused();
     await context.close();
 });
 

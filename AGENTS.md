@@ -424,12 +424,12 @@ Perspective session.
       holds up to its end within a year, the latest whatever the rows' order (on a historian of no
       known type read by `lastBefore` before the data, as before, its edges' rows not known to be stored), as `lastBefore` finds it
       (`readRaw`, `NEAR_MS`; the bounding value the range read alone had takes its place within the
-      limit and in the series, also when it comes after the range's rows, `TallWriter`, `withPoint`:
-      one before the read, or on a historian that gives them, `HistorianType.givesBoundingValues`,
-      the last before the range); the last value
+      limit and in the series, each one, also when it comes after the range's rows, `TallWriter`,
+      `withBounds`: a value before the read; a historian that gives them,
+      `HistorianType.givesBoundingValues`, reads the range alone); the last value
       before a range by the historian's type (`lastBefore`: the nearest minute read raw at once, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
-      holds nothing, read no further; each window counted through its last millisecond, `lastIn`);
+      holds nothing, read no further; each wider window counted through its last millisecond, `lastIn`);
       a wide read of several aggregates, for lines and bars alike, made as one read, or on a gateway
       that orders their columns its own way (before 8.3.3 or a version not read,
       `aggregatesApart(Version)`, decided once and logged) one read per aggregate joined by time,
