@@ -536,10 +536,17 @@ public final class HistoryService {
 
     /** The series with {@code p} before its points, with a band of its value when {@code band}. */
     static Series withPoint(Point p, Series data, boolean band) {
+        return withPoints(List.of(p), data, band);
+    }
+
+    /** The series with {@code points} before its points, in their order, made once. */
+    static Series withPoints(List<Point> points, Series data, boolean band) {
         Series out = new Series(data.mode(), data.texts());
-        double d = Buckets.toDouble(p.v());
-        Double b = !band || Double.isNaN(d) ? null : d;
-        out.add(p.t(), p.v(), b, b, p.q());
+        for (Point p : points) {
+            double d = Buckets.toDouble(p.v());
+            Double b = !band || Double.isNaN(d) ? null : d;
+            out.add(p.t(), p.v(), b, b, p.q());
+        }
         for (int i = 0; i < data.size(); i++) {
             out.add(data.time(i), data.value(i), data.min(i), data.max(i), data.quality(i));
         }
@@ -1288,15 +1295,18 @@ public final class HistoryService {
             out.add(t, v, q);
         }
 
-        /** The range's points with the bounding values before them, oldest first, as the range read alone had them. */
+        /**
+         * The range's points with the bounding values before them, oldest first, as the range read
+         * alone had them, and the last value read in the time before the range after them (the
+         * nearer one, should a historian read with that time give a bounding value before it too).
+         */
         Series withBounds(Series data) {
             List<Point> sorted = new ArrayList<>(bounds);
             sorted.sort(Comparator.comparingLong(Point::t));
-            Series with = data;
-            for (int i = sorted.size() - 1; i >= 0; i--) {
-                with = withPoint(sorted.get(i), with, false);
+            if (before != null) {
+                sorted.add(before);
             }
-            return with;
+            return withPoints(sorted, data, false);
         }
     }
 

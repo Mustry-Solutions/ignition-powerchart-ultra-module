@@ -193,6 +193,14 @@ class PenReadsTest {
         }
         assertTrue(many.limited);
         assertEquals(5, many.bounds.size());
+        // (A bounding value before the read and values of the time before the range: the nearer kept after it.)
+        Series range = new Series(Series.Mode.RAW);
+        HistoryService.TallWriter both = new HistoryService.TallWriter(range, 5, from, readFrom);
+        both.point(from, 3.0, GOOD);
+        both.point(readFrom - 1_000, 1.0, GOOD);
+        both.point(from - 1_000, 2.0, GOOD);
+        Series drawn = both.withBounds(range);
+        assertEquals(List.of(readFrom - 1_000, from - 1_000, from), List.of(drawn.time(0), drawn.time(1), drawn.time(2)));
         assertEquals(5, out.size());
         assertEquals(from - 1_000, near.before.t());
     }

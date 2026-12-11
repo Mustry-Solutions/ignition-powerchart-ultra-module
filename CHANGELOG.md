@@ -41,8 +41,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   toolbar's Loading; "+N more" spins for a pen it folds away. A legend item's tooltip says the
   whole wait of the pen's last read and the historian's query on the gateway; **View > Load
   times** (also in Chart settings, kept in the browser) writes them after each pen's unit
-  (`0.42 s · query 0.35 s`), on a phone in the Pens sheet. Each pen's history and bars answer
-  carries `queryMs`, the historian's reads alone.
+  (`0.42 s · query 0.35 s`), on a phone in the Pens sheet. A pen's series and bars, once read,
+  carry `queryMs`, the historian's reads alone.
 - **Chart tags.** Tags replace folders: a chart carries up to 10, set in the Save, Save a copy
   and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
   configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to

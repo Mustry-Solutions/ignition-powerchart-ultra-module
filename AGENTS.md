@@ -425,7 +425,7 @@ Perspective session.
       known type read by `lastBefore` before the data, as before, its edges' rows not known to be stored), as `lastBefore` finds it
       (`readRaw`, `NEAR_MS`, the range read alone, as before, when that time would not read; the bounding value the range read alone had takes its place within the
       limit and in the series, each one, also when it comes after the range's rows, `TallWriter`,
-      `withBounds`: a value before the read; a historian that gives them,
+      `withBounds`: a value before the read, the nearer value of the time before the range after them; a historian that gives them,
       `HistorianType.givesBoundingValues`, reads the range alone); the last value
       before a range by the historian's type (`lastBefore`: the nearest minute read raw at once on a historian of a known type, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
