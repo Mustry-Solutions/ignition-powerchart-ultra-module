@@ -84,7 +84,8 @@ function paint(kind: 'fill' | 'stroke', color: string): { fill?: string; stroke?
 /**
  * A pen's swatch, or while its data is on its way a spinner in its colour in the same place (shown
  * only once the read takes a moment, so a quick read does not flicker): the legend's columns never
- * move. Said to a screen reader by the toolbar's status, not in the item's name, which stays the same.
+ * move. Said to a screen reader by the toolbar's status and the item's tooltip (on a phone's Pens sheet its
+ * row's description), not in the item's name, which stays the same.
  */
 export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData' | 'loading'> }) {
     const { pen } = props;

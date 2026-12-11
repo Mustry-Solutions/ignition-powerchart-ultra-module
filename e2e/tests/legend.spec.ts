@@ -208,6 +208,27 @@ test('on a phone with one pen, Load times gives the legend a way to its Pens she
     await context.close();
 });
 
+test('on a short phone the Pens sheet keeps the control the keyboard moves to clear of its head', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 340 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, `/trends#pcu=${stateOf([...TAGS, ROOT + 'Line1/Mode'])}`);
+    const more = page.getByTestId('pcu-legend-more');
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('pcu-legend-sheet-close')).toBeFocused();
+    // Up from Close, round to the last row and on up through every row.
+    for (let i = 0; i < 16; i++) {
+        await page.keyboard.press('Shift+Tab');
+        const clear = await page.evaluate(() => {
+            const a = document.activeElement as HTMLElement;
+            const head = document.querySelector('.pcu-legend-sheet__head')!;
+            return head.contains(a) || a.getBoundingClientRect().top >= head.getBoundingClientRect().bottom - 1;
+        });
+        expect(clear, `Shift+Tab ${i + 1}`).toBe(true);
+    }
+    await context.close();
+});
+
 test('on a phone a pinned trace\'s values take the legend\'s place', async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();

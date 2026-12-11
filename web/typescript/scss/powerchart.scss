@@ -1298,7 +1298,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // The phone's Pens sheet: every pen with its whole path, shown or hidden with a tap.
 .pcu-sheet-scrim { position: fixed; inset: 0; z-index: 30; background: var(--pcu-scrim); }
 .pcu-legend-sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80%; overflow: auto; background: var(--pcu-raised); border-radius: 12px 12px 0 0;
-    padding: 0 0 48px; font-size: 13px; }
+    padding: 0 0 48px; font-size: 13px;
+    // (A row the keyboard moves to is scrolled clear of the sticky head, never under it.)
+    scroll-padding-top: 48px; }
 .pcu-legend-sheet__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; height: 48px;
     padding: 0 4px 0 16px; background: var(--pcu-raised); border-bottom: 1px solid var(--pcu-line); font-weight: 600;
     .pcu-icon { width: 44px; height: 44px; font-size: 18px; } }
