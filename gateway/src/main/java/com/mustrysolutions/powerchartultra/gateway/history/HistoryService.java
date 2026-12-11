@@ -252,7 +252,8 @@ public final class HistoryService {
         Wide wide = null;
         boolean aggRead = false;
         long count;
-        if (!discrete && likelyMore(start, end, rawLimit, gapAfter, wasAggregated)) {
+        // (Only on a historian whose slices and Count are known, see HistorianType.)
+        if (!discrete && type != HistorianType.UNKNOWN && likelyMore(start, end, rawLimit, gapAfter, wasAggregated)) {
             // Surely more points than it may draw raw: read aggregated at once, with no count
             // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
             // more than rawLimit in the slices inside the range keeps the aggregates, at most
@@ -348,7 +349,8 @@ public final class HistoryService {
      */
     private Read readRaw(TagRef tag, long start, long end, int rawLimit, HistorianType type) throws Exception {
         Series raw = new Series(Series.Mode.RAW);
-        long near = nearBefore(start, end);
+        // (A historian of no known type reads the range alone, as it always did.)
+        long near = type == HistorianType.UNKNOWN ? 0 : nearBefore(start, end);
         // Room for the bounding value on each side, so a pen of exactly rawLimit points
         // is not cut off. (More than that, values stored since the count or a historian that
         // cannot count: read and left out, never stopped for.)
@@ -362,11 +364,12 @@ public final class HistoryService {
         // no type known shows it does by a value before the read.)
         Series data = (type.givesBoundingValues() || w.bounded) && w.before != null ? withPoint(w.before, raw, false)
             : withPrior(tag, start, raw, type, w.before, near);
+        // (The latest, whatever order the rows came in.)
         long storedAt = 0L;
-        for (int i = data.size() - 1; i >= 0; i--) {
-            if (data.time(i) <= end) {
-                storedAt = data.time(i) > end - PRIOR_WINDOWS[PRIOR_WINDOWS.length - 1] ? data.time(i) : 0L;
-                break;
+        for (int i = 0; i < data.size(); i++) {
+            long t = data.time(i);
+            if (t <= end && t > end - PRIOR_WINDOWS[PRIOR_WINDOWS.length - 1] && t > storedAt) {
+                storedAt = t;
             }
         }
         data.storedUntil(storedAt);

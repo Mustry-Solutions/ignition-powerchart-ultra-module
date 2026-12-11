@@ -408,8 +408,8 @@ Perspective session.
   - `history/`:
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
       (`Writer`), the time its platform reads took summed (`queryMs`); a line's slices its aggregates leave unsure told by their stored values within a
-      budget (`settle`); a line's reads (`read`): a pen likely to have more points than it may draw
-      raw (a guess by its store rate, or the browser's `wasAggregated`, `likelyMore`, which changes
+      budget (`settle`); a line's reads (`read`): on a historian of a known type, a pen likely to have
+      more points than it may draw raw (a guess by its store rate, or the browser's `wasAggregated`, `likelyMore`, which changes
       the reads made, never what is drawn) read aggregated with no count first, its slices' counts
       deciding (`WideWriter.Counts`: more than two over the raw points allowed inside the range
       keeps it, as a raw read takes up to two more when the count fails; fewer than allowed over
@@ -417,8 +417,9 @@ Perspective session.
       the end itself is in one and not the other; else, or when the read failed, it is counted and
       read as any other; what only an aggregated line reads, its unsure slices told, only once it
       is kept: `readWide`, `refined`), any other counted first; a raw read takes the minute before
-      its range with it (or as long as the range when shorter, `nearBefore`) for the value before
-      it, and what the historian holds up to its end within a year, as `lastBefore` finds it
+      its range with it (or as long as the range when shorter, `nearBefore`; a historian of no
+      known type reads the range alone, as before) for the value before it, and what the historian
+      holds up to its end within a year, the latest whatever the rows' order, as `lastBefore` finds it
       (`readRaw`, `NEAR_MS`; the bounding value the range read alone had takes its place within the
       limit and in the series, `TallWriter`, `withPoint`: one before the read, or on a historian
       that gives them, `HistorianType.givesBoundingValues`, the last before the range); the last value

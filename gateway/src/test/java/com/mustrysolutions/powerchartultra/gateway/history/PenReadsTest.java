@@ -392,4 +392,23 @@ class PenReadsTest {
         assertEquals(DAY + H - 60_000, h.rawReads.get(1)[0]);
         assertEquals(DAY + H - 5_001, h.rawReads.get(1)[1]);
     }
+
+    @Test
+    void aHistorianOfNoKnownTypeIsCountedAndReadAsTheRangeAlone() throws Exception {
+        // (Its slices, its Count and what it accepts are not known: the reads stay as they were.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, M, 4, GOOD);
+        HistoryService.Read r = new HistoryService(h.manager()).read(TAG, DAY + H, DAY + 2 * H, 1000, 24, false, 1_000,
+            HistorianType.UNKNOWN, true);
+        assertEquals(Series.Mode.RAW, r.series().mode());
+        assertEquals(1, h.countReads.size(), "counted first, the guess not taken");
+        assertTrue(h.aggregateReads.isEmpty());
+        assertTrue(h.rawReads.stream().anyMatch(x -> x[0] == DAY + H && x[1] == DAY + 2 * H), "the range alone");
+    }
+
+    @Test
+    void whatIsStoredUpToTheEndIsTheLatestWhateverTheOrderOfTheRows() throws Exception {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).add(DAY + 2 * H - 1_000, 2, GOOD)
+            .add(DAY + 2 * H - 2_000, 1, GOOD).add(DAY + H, 0, GOOD);
+        assertEquals(DAY + 2 * H - 1_000, read(h, DAY + H, DAY + 2 * H, 1000, 0, false).storedAt());
+    }
 }
