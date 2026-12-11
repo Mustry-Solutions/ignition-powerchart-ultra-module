@@ -456,6 +456,9 @@ class PenReadsTest {
         assertEquals(1, h.countReads.size(), "counted first, the guess not taken");
         assertTrue(h.aggregateReads.isEmpty());
         assertTrue(h.rawReads.stream().anyMatch(x -> x[0] == DAY + H && x[1] == DAY + 2 * H), "the range alone");
+        // (What it holds up to the end read first, before the data, as before.)
+        assertEquals(DAY + 2 * H - HistoryService.NEAR_MS + 1, h.rawReads.get(0)[0], "what it holds, first");
+        assertEquals(DAY + 2 * H, h.rawReads.get(0)[1]);
     }
 
     @Test

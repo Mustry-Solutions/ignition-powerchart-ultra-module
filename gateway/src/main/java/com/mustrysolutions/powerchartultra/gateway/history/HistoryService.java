@@ -245,9 +245,14 @@ public final class HistoryService {
             HistorianType type, boolean wasAggregated) throws Exception {
         // What the historian holds up to the end (taken before any data is read: a value
         // committed later, store and forward catching up, then counts as not held, so the browser
-        // keeps its live copy rather than losing it). A raw read finds it itself.
+        // keeps its live copy rather than losing it). A raw read finds it itself, but on a historian
+        // of no known type, whose rows at the range's edges are not known to be stored there.
         Point lastStored = null;
         boolean stored = false;
+        if (type == HistorianType.UNKNOWN) {
+            lastStored = lastBefore(tag, end + 1, type);
+            stored = true;
+        }
         Series agg = null;
         Wide wide = null;
         boolean aggRead = false;
@@ -284,7 +289,7 @@ public final class HistoryService {
             count = countPoints(tag, start, end, type);
         }
         if (count < 0 || count <= rawLimit) {
-            Read raw = readRaw(tag, start, end, rawLimit, type);
+            Read raw = readRaw(tag, start, end, rawLimit, type, lastStored);
             if (raw != null) {
                 return raw;
             }
@@ -349,7 +354,7 @@ public final class HistoryService {
      * {@link #lastBefore} finds it from the end: its last value up to the end within the longest of
      * {@link #PRIOR_WINDOWS}.
      */
-    private Read readRaw(TagRef tag, long start, long end, int rawLimit, HistorianType type) throws Exception {
+    private Read readRaw(TagRef tag, long start, long end, int rawLimit, HistorianType type, Point held) throws Exception {
         Series raw = new Series(Series.Mode.RAW);
         // (A historian of no known type reads the range alone, as it always did; one that gives
         // bounding values gives the value before the range itself.)
@@ -378,10 +383,9 @@ public final class HistoryService {
         // (None: 0, as lastBefore's null gave. A time before 1970 is a time.)
         storedAt = storedAt == Long.MIN_VALUE ? 0L : storedAt;
         if (type == HistorianType.UNKNOWN) {
-            // (What a historian of no known type gives at the range's edges, a bounding or seed
-            // value, is not known to be stored there: what it holds is read as it always was.)
-            Point last = lastBefore(tag, end + 1, type);
-            storedAt = last == null ? 0L : last.t();
+            // (What it gives at the range's edges, a bounding or seed value, is not known to be
+            // stored there: what it holds as read before the data, see read.)
+            storedAt = held == null ? 0L : held.t();
         }
         data.storedUntil(storedAt);
         return new Read(data, false, storedAt);
