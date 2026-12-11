@@ -195,9 +195,11 @@ export interface SavedHost {
 
 /**
  * How long after a list whose open counts were busy (`usageBusy`: another read of its database's counts held
- * their turn, as when two charts load together) the list is read once more; a second busy answer is left as it says.
+ * their turn, as when two charts load together) the list is read again, each wait for the next busy answer
+ * longer (a clean-up list may hold the turn for its whole 30 s budget); a busy answer past the last is left as
+ * it says.
  */
-export const COUNTS_BUSY_RETRY_MS = 3_000;
+export const COUNTS_BUSY_RETRY_MS: readonly number[] = [3_000, 10_000, 30_000];
 
 /** How far into a UTC day a session's daily open of the chart on screen may wait: the first hour. */
 export const DAILY_SPREAD_MS = 3_600_000;
@@ -268,8 +270,8 @@ export class SavedCharts {
     private dailyAsked = false;
     private dailyFailures = 0;
     private dailyRetryAt = 0;
-    /** Whether the list was read once more for counts that were busy, since a list last had them (`usageBusy`). */
-    private countsRetried = false;
+    /** How often the list was read again for counts that were busy, since a list last had them (`usageBusy`). */
+    private countsRetried = 0;
     private countsRetry: ReturnType<typeof setTimeout> | null = null;
     /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
     private lists = new ReplyOrder();
@@ -331,8 +333,8 @@ export class SavedCharts {
         this.lists.reset();
         this.access.reset();
         this.checkedAt = 0;
-        this.countsAgain(false);
-        this.countsRetried = false;
+        this.countsAgain(null);
+        this.countsRetried = 0;
         this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {},
             usageProblem: null, countingSince: null, unused: null, deleted: null }));
     }
@@ -370,11 +372,12 @@ export class SavedCharts {
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
                 usageProblem: r.usageProblem ?? null, countingSince: typeof r.countingSince === 'number' ? r.countingSince : null,
                 chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
-            // (Counts busy: the list read once more soon, so two charts loading together both get them.)
-            if (r.usageBusy !== true) this.countsRetried = false;
-            else if (!this.countsRetried) {
-                this.countsRetried = true;
-                this.countsAgain(true);
+            // (Counts busy: the list read again soon, later each time, so two charts loading together, or one
+            // beside a clean-up list, both get them.)
+            if (r.usageBusy !== true) this.countsRetried = 0;
+            else if (this.countsRetried < COUNTS_BUSY_RETRY_MS.length) {
+                this.countsAgain(COUNTS_BUSY_RETRY_MS[this.countsRetried]);
+                this.countsRetried++;
             }
             // (The clean-up list, while it is shown, is read again with the list: a chart saved, opened or
             // deleted since is no longer listed.)
@@ -396,18 +399,18 @@ export class SavedCharts {
     }
 
     /**
-     * The list read once more after `COUNTS_BUSY_RETRY_MS` (`on`), else that read no longer asked; only under the
-     * configuration it was asked under.
+     * The list read again after `wait` ms (one of `COUNTS_BUSY_RETRY_MS`), else (null) that read no longer asked;
+     * only under the configuration it was asked under.
      */
-    private countsAgain(on: boolean): void {
+    private countsAgain(wait: number | null): void {
         if (this.countsRetry !== null) clearTimeout(this.countsRetry);
         this.countsRetry = null;
-        if (!on) return;
+        if (wait === null) return;
         const generation = this.generation;
         this.countsRetry = setTimeout(() => {
             this.countsRetry = null;
             if (this.host.mounted() && generation === this.generation) void this.load(false);
-        }, COUNTS_BUSY_RETRY_MS);
+        }, wait);
     }
 
     /** Refresh: the list read again, and the clean-up list while it is shown once the list answered. */

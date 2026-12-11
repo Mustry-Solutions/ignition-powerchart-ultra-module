@@ -201,17 +201,19 @@ public final class SavedChartRequests {
         private final JsonObject out;
         private final String shown;
         private final boolean daily;
+        private final String table;
 
         private Read(Grant before, Grant n, JsonObject out) {
-            this(before, n, out, null, false);
+            this(before, n, out, null, false, null);
         }
 
-        private Read(Grant before, Grant n, JsonObject out, String shown, boolean daily) {
+        private Read(Grant before, Grant n, JsonObject out, String shown, boolean daily, String table) {
             this.before = before;
             this.n = n;
             this.out = out;
             this.shown = shown;
             this.daily = daily;
+            this.table = table;
         }
 
         /** The chart table the answer was read from (its service). */
@@ -240,6 +242,14 @@ public final class SavedChartRequests {
          */
         public boolean daily() {
             return daily;
+        }
+
+        /**
+         * The id the opens table of {@link #shown} held as the chart was read, on the same connection (null:
+         * none): its open is counted only in that table ({@link ChartViews#opened}).
+         */
+        public String table() {
+            return table;
         }
 
         /**
@@ -491,7 +501,10 @@ public final class SavedChartRequests {
         String id = str(req, "id", "");
         // (The star first, then the chart: what goes out is the chart as read last.)
         Stars st = starsOf(g, id);
-        ChartService.Opened o = g.charts().open(g.user(), id);
+        // (Opened to be shown, not to check it is still there: counted once it is sent, in the opens table read
+        // beside the chart.)
+        boolean show = bool(req, "shown", false);
+        ChartService.Opened o = show ? g.charts().openShown(g.user(), id) : g.charts().open(g.user(), id);
         Grant n = again(g);
         ReadStatus status = o.chart() == null ? o.status() : n.permissions().readStatus(n.user(), o.chart());
         JsonObject out = new JsonObject();
@@ -500,9 +513,9 @@ public final class SavedChartRequests {
         if (ok) {
             out.add("chart", st.of(o.chart()).on(full(o.chart(), ChartService.access(n.permissions(), n.user(), o.chart()))));
         }
-        // (Opened to be shown, not to check it is still there: counted once it is sent.)
-        boolean shown = ok && bool(req, "shown", false);
-        return new Read(g, n, out, shown ? o.chart().id() : null, shown && bool(req, "daily", false));
+        boolean shown = ok && show;
+        return new Read(g, n, out, shown ? o.chart().id() : null, shown && bool(req, "daily", false),
+            shown ? o.table() : null);
     }
 
     /**

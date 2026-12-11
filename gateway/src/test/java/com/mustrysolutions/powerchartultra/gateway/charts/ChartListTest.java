@@ -84,12 +84,15 @@ class ChartListTest {
         // (A few more and the scan goes on into the second page, past ties on its edge.)
         ChartService.Listing two = s.listing(ALICE, 340, asked::incrementAndGet);
         assertEquals(341, two.rows().size());
-        assertEquals(7, asked.get() - 8, "two pages read, those saved meanwhile, then the counts, the opens and the rows");
+        // (When counting started read again by every list, never kept: one statement now its marker is there.)
+        assertEquals(8, asked.get() - 8, "two pages read, those saved meanwhile, then the counts, when counting "
+            + "started, the opens and the rows");
         // Every chart she may open is read once over the pages, none left out at a page's edge.
         asked.set(0);
         ChartService.Listing all = s.listing(ALICE, MADE, asked::incrementAndGet);
         assertEquals(newestOpen(made, MADE), all.rows().stream().map(ChartRecord::id).toList());
-        assertEquals(8, asked.get(), "three pages read, those saved meanwhile, then the counts, the opens and the rows");
+        assertEquals(9, asked.get(), "three pages read, those saved meanwhile, then the counts, when counting started, "
+            + "the opens and the rows");
         // The answer: the newest it lists, said to be cut, the same as reading them all would give.
         for (int listed : new int[] {300, 340, 666}) {
             SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5,
@@ -226,8 +229,9 @@ class ChartListTest {
             assertTrue(l.rows().stream().allMatch(r -> r.title().equals("Saved again " + ties)));
             // (Two pages of the scan, then those saved meanwhile: at different times its second page holds
             // 601 saved later than where it is, so it stops there; at one time it reads all three. Then the
-            // counts, the opens (two statements, when counting started read first the first time, in three) and the rows.)
-            assertEquals(ties ? 2 + 3 + 4 : 2 + 2 + 7, asked.get(), "ties " + ties);
+            // counts, when counting started (three statements the first time, its marker written then, one after),
+            // the opens (two) and the rows.)
+            assertEquals(ties ? 2 + 3 + 5 : 2 + 2 + 7, asked.get(), "ties " + ties);
         }
     }
 
@@ -350,8 +354,8 @@ class ChartListTest {
         ChartRecord open = Charts.create(s, BOB, "Open", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.star(s, ALICE, shared.id(), true);
         // (The grant is asked when the list starts, then before each statement after the first: the
-        // candidates, the star counts, when counting started (the first list only: its marker looked up, the
-        // earliest open, the marker written), the open counts (two),
+        // candidates, the star counts, when counting started (every list: the first its marker looked up, the
+        // earliest open, the marker written; the second its marker read), the open counts (two),
         // the rows read again; then for the answer, and right before it is sent. Bob makes the chart private
         // once the scan has read it shared: before the counts in the first list, before the rows in the second.)
         for (int at : new int[] {3, 6}) {
@@ -372,7 +376,7 @@ class ChartListTest {
             }, Long.MAX_VALUE, System::currentTimeMillis, 10);
             JsonObject out = list.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject());
             assertEquals(1, made.get(), "made private during the list");
-            assertEquals(at == 3 ? 11 : 8, grants.get());
+            assertEquals(at == 3 ? 11 : 9, grants.get());
             // Neither listed nor told among her stars: by its id and status only.
             assertFalse(out.toString().contains("secret"), out.toString());
             assertEquals(List.of(open.id()), ids(out.getAsJsonArray("items")));

@@ -326,7 +326,7 @@ export const USAGE_NOTE = 'Opens are counted per day. A person is kept as a keye
 const capitalised = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /**
- * How often a saved chart was opened: its opens per week over the last 26 weeks as bars (the
+ * How often a saved chart was opened: its opens per week over the weeks the answer has (26) as bars (the
  * current week last), the opens and distinct viewers over them, when it was last opened, when it
  * was made and by whom. Counts only, never who opened it.
  */
@@ -418,7 +418,7 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
                                 <p className="pcu-small pcu-usage__week-text" data-testid="pcu-usage-week" aria-live="polite">
                                     {picked !== null ? weekText(picked) : 'Tap a week, or focus the weeks and use the arrow keys, for its opens.'}</p>
                                 <dl className="pcu-usage__facts">
-                                    <dt>Opens, 26 weeks</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
+                                    <dt>{`Opens, ${plural(weeks.length, 'week', 'weeks')}`}</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
                                     <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
                                     <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : capitalised(notOpenedSince(u.countingSince, props.tz, props.now))}</dd>
                                 </dl>

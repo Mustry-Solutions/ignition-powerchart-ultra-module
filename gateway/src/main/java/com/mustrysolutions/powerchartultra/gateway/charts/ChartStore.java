@@ -489,6 +489,28 @@ public final class ChartStore {
         }
     }
 
+    /** A chart as {@link #findShown} read it, with the id its opens table held on the same connection. */
+    public record Found(Optional<ChartRecord> chart, String table) {}
+
+    /**
+     * As {@link #find}, for a chart opened to be shown: on the same connection, right after, the id its
+     * opens table holds ({@link ChartOpens#tableOn}; null when it holds none or it could not be read), so the
+     * open is counted in the table the chart was read beside, never one a cache knew from before.
+     */
+    public Found findShown(String id) throws Exception {
+        String sql = "SELECT " + SUMMARY_COLUMNS + ", chart_state FROM " + table + " WHERE chart_id = ?";
+        try (Connection c = open()) {
+            Optional<ChartRecord> found;
+            try (PreparedStatement ps = prepare(c, sql)) {
+                ps.setString(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    found = rs.next() ? Optional.of(read(rs, true)) : Optional.empty();
+                }
+            }
+            return new Found(found, found.isPresent() ? opens.tableOn(c) : null);
+        }
+    }
+
     /** How many charts are not deleted, counted by the database (no chart is read). */
     public int countLive() throws Exception {
         String sql = "SELECT COUNT(*) FROM " + table + " WHERE " + NOT_DELETED;

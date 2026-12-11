@@ -14,7 +14,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    countingTooYoung, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
+    countingTooYoung, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
     sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
@@ -159,8 +159,8 @@ interface State {
     chartSort: ListSort;
     /** The tags picked in the filter: a chart must carry them all. */
     pickedTags: string[];
-    /** Every tag chip shown, not only the first few. */
-    chipsExpanded: boolean;
+    /** How many tag chips show besides the picked ones (`chartList.CHIPS_SHOWN`, more with each "more"). */
+    chipsLimit: number;
     /** The panel's inner width as last drawn: a long chart title is cut to two lines of it. */
     listW: number;
     /** The "+ Add…" menu under the pens is open. */
@@ -189,7 +189,7 @@ const VIS_ICON: Record<string, React.ReactElement> = {
  */
 export class SidePanel extends React.Component<SidePanelProps, State> {
     state: State = { tagTree: 0, chartFilter: '', filterApplied: '', groupsShown: GROUPS_SHOWN, groupsExpanded: [],
-        pickedTags: [], chipsExpanded: false,
+        pickedTags: [], chipsLimit: CHIPS_SHOWN,
         listW: 0, addOpen: false, ...SidePanel.keptPrefs() };
 
     /** How this browser last grouped and sorted the list. */
@@ -283,8 +283,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         if (prev.generation !== this.props.generation) {
             this.tags.restart();
             // (The Charts tab's filters were about the charts of the configuration before.)
-            if (this.state.pickedTags.length || this.state.chipsExpanded || this.state.rowMenu) {
-                this.setState({ pickedTags: [], chipsExpanded: false, rowMenu: null });
+            if (this.state.pickedTags.length || this.state.chipsLimit !== CHIPS_SHOWN || this.state.rowMenu) {
+                this.setState({ pickedTags: [], chipsLimit: CHIPS_SHOWN, rowMenu: null });
             }
         } else if (prev.hideTagsWithoutHistory !== this.props.hideTagsWithoutHistory) this.tags.restart(true);
         // (The clean-up held while its chip cannot be pressed, no longer an admin's or without counted opens:
@@ -906,8 +906,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const favs = favouriteRows(p.favourites ?? [], (cs: ChartSummary[]) => sortCharts(cs, sort), matches, filtering);
         const clear = clearable(p.favourites ?? [], Date.now(), p.deleted?.restoreDays ?? RESTORE_DAYS);
         const chips = memo.chips;
-        const { shown: chipsShown } = shownChips(chips, picked, this.state.chipsExpanded);
-        const chipsToggle = chipToggle(chips, picked, this.state.chipsExpanded);
+        const { shown: chipsShown } = shownChips(chips, picked, this.state.chipsLimit);
+        const chipsToggle = chipToggle(chips, picked, this.state.chipsLimit);
         const setPrefs = (next: Partial<ListPrefs>) => {
             const prefs = { group: this.state.chartGroup, sort: this.state.chartSort, ...next };
             const regroup = prefs.group !== this.state.chartGroup;
@@ -931,10 +931,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             <select className="pcu-select" value={sort} data-testid="pcu-chart-sort" aria-label="Sort the charts" disabled={unusedOnly}
                                 title={unusedOnly ? 'The charts nobody opens are listed least recently opened first' : undefined}
                                 onChange={(e) => setPrefs({ sort: e.target.value as ListSort })}>
-                                {SORTS.map((k) => {
-                                    const why = sortUnavailable(k, p.usageProblem);
-                                    return <option key={k} value={k} disabled={!!why} title={why ?? undefined}>{SORT_LABEL[k]}</option>;
-                                })}
+                                {/* (Why a sort is disabled is the usage problem's line under the list: a native
+                                    option shows no title.) */}
+                                {SORTS.map((k) => <option key={k} value={k} disabled={!!sortUnavailable(k, p.usageProblem)}>{SORT_LABEL[k]}</option>)}
                             </select></label>
                     </>}
                     <div className="pcu-spacer" />
@@ -960,7 +959,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             );
                         })}
                         {chipsToggle && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-more"
-                            aria-expanded={chipsToggle.expanded} onClick={() => this.setState({ chipsExpanded: !chipsToggle.expanded })}>
+                            aria-expanded={chipsToggle.expanded} onClick={() => this.setState({ chipsLimit: chipsToggle.limit })}>
                             {chipsToggle.label}</button>}
                         {filtering && <button type="button" className="pcu-link pcu-small" data-testid="pcu-tag-filter-clear"
                             onClick={() => {

@@ -54,8 +54,6 @@ final class ChartOpens {
      */
     static final String TABLE_ID_KEY = "id\u0000";
 
-    /** How long the markers read are kept before a list reads them again. */
-    static final long MARKERS_MAX_AGE_MS = 60_000;
     /** How long a failed index waits before the counting thread tries it again. */
     static final long INDEX_RETRY_MS = 60 * 60_000;
     /** Longest the daily prune may run (s): with its index it removes a day's rows, never the whole table. */
@@ -92,18 +90,6 @@ final class ChartOpens {
     private final LongSupplier clock;
     private final String usageTable;
 
-    /** When the table started counting (epoch ms), as its marker holds it; 0 until read. */
-    private volatile long countingSince;
-    /**
-     * The database {@link #countingSince} was read from ({@link #databaseOf}): a connection of the same
-     * name may be set to another database, whose start is its own.
-     */
-    private volatile String countingDb;
-    /**
-     * The table id {@link #countingSince} was read for (its marker's, {@link #tableId}; null: none yet): a table
-     * emptied in place or made again has another marker with another id, whose start is its own.
-     */
-    private volatile String countingId;
     /**
      * The database this table was last reached on ({@link #databaseOf}), learned by the store's check of its
      * tables and by every count; null until then. {@link ChartViews} counts one open of a database at a time.
@@ -114,8 +100,6 @@ final class ChartOpens {
      * connection is set to; null until then.
      */
     private volatile String tableId;
-    /** When the markers were last read (the clock's ms), so that a list reads them again after a while. */
-    private volatile long markersReadAt;
     /** Why the last prune of this table failed (null: none failed since one went through). */
     private volatile String pruneProblem;
     /** Whether the index is there; when it was last tried; whether its failure was logged. */
@@ -171,14 +155,6 @@ final class ChartOpens {
         return db != null ? db : "table\u0000" + usageTable;
     }
 
-    /**
-     * When the table started counting as last read or written on this gateway (0: never), reading nothing: what
-     * a list tells when its own read of it could not be made.
-     */
-    long knownCountingSince() {
-        return countingSince;
-    }
-
     /** The database {@code c} is on noted as this table's ({@link #countingLane}). */
     void reachedOn(Connection c) {
         database = databaseOf(c);
@@ -203,10 +179,10 @@ final class ChartOpens {
     }
 
     /**
-     * As above, for an open asked while this table was known by its id {@code queuedFor} ({@link
-     * #tableIdentity}; null: not known then). The markers are read first on the count's own connection,
-     * every time: a table without its marker (emptied in place, or made again) gets a new one now, with a new
-     * id and the counting start now, and the counting start known is taken from it. An open asked for another
+     * As above, for an open of a chart read beside the table's id {@code queuedFor} ({@link #tableOn}, in
+     * {@link #tableIdentity}'s form; null: none then). The markers are read first on the count's own
+     * connection, every time: a table without its marker (emptied in place, or made again) gets a new one now,
+     * with a new id and the counting start now. An open asked for another
      * id than the one the connection reaches then (the table emptied or made again, or the connection set to
      * another database) is not written: a {@link Moved} is thrown, and it is lost for the table it was asked for.
      */
@@ -218,19 +194,11 @@ final class ChartOpens {
         // (Whether the opens lost are in the markers as read or written on this very connection.)
         boolean inMarkers = false;
         try {
-            String db = databaseOf(c);
-            database = db;
-            String before = tableId;
+            database = databaseOf(c);
             Markers[] seen = new Markers[1];
-            long since = countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at, seen);
+            countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at, seen);
             Markers here = seen[0];
             String now = here == null ? null : here.id();
-            if (before != null && !before.equals(now)) {
-                // (Another table than the one known: its own counting start only.)
-                replace(since, db, now);
-            } else {
-                keepEarliest(since, db, now);
-            }
             // (By the id this very connection read, never the one kept for the table, which another thread
             // may have read on another connection meanwhile.)
             if (queuedFor != null && (now == null || !queuedFor.equals(TABLE_ID_KEY + now))) {
@@ -274,39 +242,8 @@ final class ChartOpens {
     }
 
     /**
-     * The counting start as read or written now on database {@code db} for the table of id {@code id}, kept
-     * unless an earlier one of that same table is known already: a read that began before a count moved it
-     * back never moves it forward again; one of another table (emptied in place or made again, so its marker
-     * has another id) or of another database (the connection set to another) is taken as it is. When the
-     * markers were read is noted with it.
-     */
-    private synchronized void keepEarliest(long since, String db, String id) {
-        long known = countingSince;
-        if (known == 0 || !sameTable(db, id) || since > 0 && since < known) {
-            countingSince = since;
-            countingDb = db;
-            countingId = id;
-        }
-        markersReadAt = clock.getAsLong();
-    }
-
-    /** Whether the counting start known was read from this database for the table of id {@code id}. */
-    private boolean sameTable(String db, String id) {
-        return db.equals(countingDb) && java.util.Objects.equals(id, countingId);
-    }
-
-    /** The counting start as just read from database {@code db} for the table of id {@code id}, taken as it is. */
-    private synchronized void replace(long since, String db, String id) {
-        countingSince = since;
-        countingDb = db;
-        countingId = id;
-        markersReadAt = clock.getAsLong();
-    }
-
-    /**
      * Which database {@code c} is on, as a key that names nothing ({@link DatabaseLane#database}): for the
-     * counting lanes and for which database a counting start was read from, never what the opens lost are
-     * kept under ({@link #tableIdentity}).
+     * counting lanes only, never what the opens lost are kept under ({@link #tableIdentity}).
      */
     static String databaseOf(Connection c) {
         return DatabaseLane.database(c);
@@ -320,11 +257,6 @@ final class ChartOpens {
                 ps.setString(2, COUNTING_SINCE);
                 ps.setLong(3, at);
             });
-        synchronized (this) {
-            if (countingSince > at) {
-                countingSince = at;
-            }
-        }
     }
 
     private void insertOpen(Connection c, String id, String chartId, long day, String viewer, long at)
@@ -668,10 +600,6 @@ final class ChartOpens {
      * start and markers are read again, so a count writes its marker anew, and its indexes are its new ones.
      */
     private synchronized void forget() {
-        countingSince = 0;
-        countingDb = null;
-        countingId = null;
-        markersReadAt = 0;
         tableId = null;
         indexed = false;
         indexTried = false;
@@ -694,59 +622,48 @@ final class ChartOpens {
     // ----- counting start -----
 
     /**
-     * When this table started counting opens (epoch ms): before it, nothing says whether a chart was
-     * opened. Kept for {@link #MARKERS_MAX_AGE_MS} once read (so a marker changed on the database, or the
-     * opens another gateway lost, are taken within a minute) unless {@code fresh} (the clean-up's gate:
-     * read from the database as it is now and taken as it is, never an earlier start kept from before, so a
-     * table wiped or made again counts its days again);
-     * else read on a connection of its own, {@code budget} run before the
-     * connection is taken and {@code step} before each statement (either throws to stop the read), each
-     * statement given up after {@code timeoutS}; a table without a marker gets it now, at its earliest
-     * open counted or else now. The markers of the opens lost are read with it. Throws why usage counts
-     * are unavailable.
-     */
-    long countingSince(ChartStore.Check budget, ChartStore.Check step, IntSupplier timeoutS) throws Exception {
-        long since = countingSince;
-        if (since > 0 && clock.getAsLong() - markersReadAt < MARKERS_MAX_AGE_MS) {
-            return since;
-        }
-        budget.run();
-        try (Connection c = views.open(false)) {
-            String db = databaseOf(c);
-            database = db;
-            Markers[] seen = new Markers[1];
-            long read = countingSince(c, timeoutS, step, Long.MAX_VALUE, seen);
-            String id = seen[0] == null ? null : seen[0].id();
-            keepEarliest(read, db, id);
-            // (The start of this table on this database: the earlier one kept only when it is of both too.)
-            synchronized (this) {
-                return sameTable(db, id) ? countingSince : read;
-            }
-        }
-    }
-
-    /**
      * The counting start and the opens lost as one request reads them ({@link #freshMarkers}): what a clean-up
-     * list or delete decides on. Nothing of the opens lost is kept for the table: each request reads its own.
+     * list or delete decides on, with the table they are of ({@link #tableIdentity}'s form; null: none read).
+     * Nothing of them is kept for the table: each request reads its own.
      */
-    record Read(long since, Lost lost) {}
+    record Read(long since, Lost lost, String table) {}
 
     /**
-     * The clean-up's gate: the counting start and the markers of the opens lost read from the database as it
-     * is now, on a connection of its own, as {@link #countingSince(ChartStore.Check, ChartStore.Check,
-     * IntSupplier)} reads them (a table without a marker gets it now), and the start taken as it is, never an
-     * earlier one kept from before, so a table wiped or made again counts its days again. The opens lost are
-     * as this read found them.
+     * When this table started counting opens (epoch ms; before it, nothing says whether a chart was opened)
+     * and the markers of the opens lost, read from the database as it is now on a connection of its own,
+     * never kept: so a table wiped or made again counts its days again. {@code budget} runs before the
+     * connection is taken and {@code step} before each statement (either throws to stop the read), each
+     * statement given up after {@code timeoutS}; a table without a marker gets it now, at its earliest open
+     * counted or else now. The clean-up's gate and warning.
      */
     Read freshMarkers(ChartStore.Check budget, ChartStore.Check step, IntSupplier timeoutS) throws Exception {
         budget.run();
         try (Connection c = views.open(false)) {
-            String db = databaseOf(c);
-            database = db;
-            Markers[] seen = new Markers[1];
-            long read = countingSince(c, timeoutS, step, Long.MAX_VALUE, seen);
-            replace(read, db, seen[0] == null ? null : seen[0].id());
-            return new Read(read, seen[0] == null ? null : seen[0].lost());
+            database = databaseOf(c);
+            return startOn(c, timeoutS, step);
+        }
+    }
+
+    /**
+     * The counting start and the markers on {@code c} ({@link #freshMarkers}), so a read of counts that
+     * follows on {@code c} is of that very table. Its failure, the start not known, is a {@link StartUnknown}.
+     */
+    private Read startOn(Connection c, IntSupplier timeoutS, ChartStore.Check step) throws Exception {
+        Markers[] seen = new Markers[1];
+        long read;
+        try {
+            read = countingSince(c, timeoutS, step, Long.MAX_VALUE, seen);
+        } catch (SQLException e) {
+            throw new StartUnknown(e);
+        }
+        Markers m = seen[0];
+        return new Read(read, m == null ? null : m.lost(), m == null || m.id() == null ? null : TABLE_ID_KEY + m.id());
+    }
+
+    /** The counting start could not be read or written (its statement failed): no counts are told. */
+    static final class StartUnknown extends Exception {
+        StartUnknown(SQLException cause) {
+            super(cause.getMessage(), cause);
         }
     }
 
@@ -892,6 +809,25 @@ final class ChartOpens {
         return new Markers(since, lost, named);
     }
 
+    /**
+     * The table's own id ({@link #tableIdentity}'s form) as its counting start marker holds it on {@code c},
+     * read only, best effort: null when there is no marker or id yet, or it could not be read (a table not
+     * made yet too). An open counted for it goes only into that table ({@link #countOpen}).
+     */
+    String tableOn(Connection c) {
+        try (PreparedStatement ps = ChartStore.prepare(c, "SELECT viewer FROM " + viewTable + " WHERE view_id = ?",
+                ChartStore.QUERY_TIMEOUT_S)) {
+            ps.setString(1, COUNTING_SINCE);
+            try (ResultSet rs = ps.executeQuery()) {
+                String v = rs.next() ? rs.getString(1) : null;
+                return v == null || v.isBlank() ? null : TABLE_ID_KEY + v;
+            }
+        } catch (Exception e) {
+            log.debugf("The opens table's id was not read with a chart: %s", e.toString());
+            return null;
+        }
+    }
+
     /** What the markers hold as read on one connection ({@link #markersOn}). */
     private record Markers(Long since, Lost lost, String id) {}
 
@@ -905,19 +841,23 @@ final class ChartOpens {
      * each in statements of at most {@link ChartStore#MAX_IDS}
      * ids. {@code budget} runs before the connection is taken and after the last statement, {@code step}
      * before each statement (either throws to stop the read there), and each statement is given up after
-     * {@code timeoutS} seconds.
+     * {@code timeoutS} seconds. First, on the same connection, when the table started counting
+     * ({@link #startOn}, a {@link StartUnknown} when it cannot be read or written), handed to {@code started}
+     * as soon as it is read, so it is told even when the counts after it fail: the counts and their start are
+     * of one table.
      */
-    Map<String, ChartUsage.Counts> openCounts(Collection<String> chartIds, long firstDay, ChartStore.Check budget,
-            ChartStore.Check step, IntSupplier timeoutS) throws Exception {
+    Counted openCounts(Collection<String> chartIds, long firstDay, ChartStore.Check budget, ChartStore.Check step,
+            IntSupplier timeoutS, java.util.function.LongConsumer started) throws Exception {
         List<String> all = new ArrayList<>(new LinkedHashSet<>(chartIds));
         Map<String, ChartUsage.Counts> out = new HashMap<>();
-        if (all.isEmpty()) {
-            return out;
-        }
         Map<String, long[]> recent = new HashMap<>();
         Map<String, Long> last = new HashMap<>();
+        long since;
         budget.run();
         try (Connection c = views.open(false)) {
+            database = databaseOf(c);
+            since = startOn(c, timeoutS, step).since();
+            started.accept(since);
             for (List<String> part : ChartStore.batches(all)) {
                 step.run();
                 // (The day a number of ours, written in: a batch binds its ids only, at most MAX_IDS.)
@@ -955,8 +895,11 @@ final class ChartOpens {
             long[] r = recent.getOrDefault(e.getKey(), new long[] {0, 0});
             out.put(e.getKey(), new ChartUsage.Counts(r[0], r[1], e.getValue()));
         }
-        return out;
+        return new Counted(since, out);
     }
+
+    /** A list's open counts and when the table they were read from started counting ({@link #openCounts}). */
+    record Counted(long countingSince, Map<String, ChartUsage.Counts> opens) {}
 
     /**
      * The rows of a chart's newest day of opens: an open's {@code last_at} falls on its row's day, so the
@@ -982,12 +925,15 @@ final class ChartOpens {
      * those weeks together, and when it was last opened (any day kept), all from one statement, so the
      * weeks and their total are read together: a row per week, one of the weeks together (week -1) and one
      * of the newest day ({@link #newestDay}, week -2), grouped in the database, so at most
-     * {@link #WEEKLY_ROWS} rows come back however many people opened it. {@code step} runs once the
-     * connection is taken, right before the statement (it throws to stop the read). The viewers of the
-     * weeks together are kept within what the weeks say (at least the most of one week, at most all of
-     * them added up).
+     * {@link #WEEKLY_ROWS} rows come back however many people opened it. First, on the same connection, when
+     * the table started counting ({@link #startOn}, a {@link StartUnknown} when it cannot be read or written),
+     * so the weeks and their start are of one table. {@code step} runs before each statement (it throws to
+     * stop the read), each given up after {@code timeoutS} seconds, what is left of the caller's budget. The
+     * viewers of the weeks together are kept within what the weeks say (at least the most of one week, at
+     * most all of them added up).
      */
-    ChartUsage.Report weeklyOpens(String chartId, long firstWeek, long now, ChartStore.Check step) throws Exception {
+    Weekly weeklyOpens(String chartId, long firstWeek, long now, ChartStore.Check step, IntSupplier timeoutS)
+            throws Exception {
         Map<Long, ChartUsage.Counts> weeks = new HashMap<>();
         long opens = 0;
         long most = 0;
@@ -1002,9 +948,12 @@ final class ChartOpens {
             + " GROUP BY view_week UNION ALL SELECT -1, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at)" + recent
             + " UNION ALL SELECT -2, COUNT(DISTINCT viewer), SUM(opens), MAX(last_at) FROM " + viewTable
             + " v WHERE v.chart_id = ? AND " + newestDay("v.chart_id");
+        long since;
         try (Connection c = views.open(false)) {
+            database = databaseOf(c);
+            since = startOn(c, timeoutS, step).since();
             step.run();
-            try (PreparedStatement ps = ChartStore.prepare(c, sql)) {
+            try (PreparedStatement ps = ChartStore.prepare(c, sql, timeoutS.getAsInt())) {
                 ps.setMaxRows(WEEKLY_ROWS);
                 ps.setString(1, chartId);
                 ps.setString(2, chartId);
@@ -1028,8 +977,12 @@ final class ChartOpens {
             }
         }
         viewers = Math.max(most, Math.min(added, viewers));
-        return new ChartUsage.Report(ChartUsage.weeks(weeks, now), new ChartUsage.Counts(opens, viewers, last));
+        return new Weekly(new ChartUsage.Report(ChartUsage.weeks(weeks, now), new ChartUsage.Counts(opens, viewers, last)),
+            since);
     }
+
+    /** A chart's weeks of opens and when the table they were read from started counting ({@link #weeklyOpens}). */
+    record Weekly(ChartUsage.Report report, long countingSince) {}
 
     /** A chart nobody opened lately ({@link #unused}), with when it was last opened (0: not in the days kept). */
     record UnusedChart(ChartRecord chart, long lastOpened) {}

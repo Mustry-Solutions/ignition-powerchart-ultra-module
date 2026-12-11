@@ -491,15 +491,19 @@ of its owner alone, nothing inherited from its folder; a file there from before 
 is made so before it is used, said at warn; where neither can be set, the log says so. Rows older than
 400 days are removed once a day per table, after an open was counted, in a turn of their own on the
 counting threads (never inside a count): a day of rows a statement, seven days a turn, the rest in the
-next turns, so a backlog catches up without holding the counts up; the day is taken as done only once
-none is left, and a removal that failed is tried again an hour later. A table nobody opens charts of
+next turns, so a backlog catches up in steps; the day is taken as done only once none is left, and a
+removal that failed is tried again an hour later. That turn is the database's own counting turn: its
+opens queued meanwhile wait behind it (up to seven statements of at most 10 seconds each), while other
+databases' opens are counted beside it. A table nobody opens charts of
 keeps its older rows until the next open. One row without a chart records when the table started
 counting, written by the first open counted or the first read that needs it, and never later than
 an open counted (an open from before a read wrote it moves it back), so a chart is not called unused
-for days nobody counted. Its start is the one of the database the connection reads now: a connection
-of the same name set to another database counts from that database's start, and the clean-up reads it
-from there each time, as the table holds it then: a table wiped or made again counts its 30 days
-again.
+for days nobody counted. Its start and the table's own id (a random id written with it) are read by
+every request that tells or decides on them, never kept: the list and a chart's usage read them on the
+same connection as their counts, the clean-up on its own, and an open is counted in the table whose id
+was read beside its chart, on the same connection. So a connection of the same name set to another
+database counts from that database's start and counts its opens there, and a table wiped or made again
+counts its 30 days again.
 
 Opens that could not be counted (the table could not be written, or its counting queue was full) are
 remembered in two more rows without a chart, written together by the next open counted (both or

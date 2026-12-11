@@ -35,7 +35,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 - **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
   under one heading), **Tag** or none; sort by **Name**, **Most viewed**, **Most starred** or
   **Least used**; the browser keeps both. Click several tags to see the charts that carry them
-  all; the text filter looks in titles, tags and owners, once typing pauses. A group shows its first
+  all; the text filter looks in titles, tags and owners, once typing pauses. The first 12 tag chips
+  show (the picked ones always), and **N more** shows 50 more a click. A group shows its first
   20 charts (**Show all**) and the first 30 groups show (**Show more groups**), so 5,000 charts with
   10 tags each stay quick. While the open counts cannot be read, **Most viewed** and **Least used**
   are disabled with why and the list is sorted by name. Tag suggestions offer only tags a save takes.
@@ -52,8 +53,11 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
     after opens are counted; when that fails, the configuration's status on the gateway page says why.
   - Counting never slows a chart down: a chart database that is slow or down loses only its own opens,
-    and the clean-up list warns when opens may be missing. When two charts load together and the open
-    counts are busy, the list reads them once more a few seconds later.
+    and the clean-up list warns when opens may be missing. When the open counts are busy (two charts
+    loading together, or a clean-up list being read), the list reads them again after 3, 10 and 30 seconds.
+  - The list, the opens dialog and the clean-up read when counting started with their counts, from the
+    table the connection reaches then, and an open is counted in the table its chart was read beside: a
+    connection set to another database, or a table emptied in place, shows its own counting start at once.
   - When the gateway cannot record when counting started (for example, the database user may not insert
     into the opens table), the list and the opens dialog show no counts and say why, and the clean-up list
     is not offered.

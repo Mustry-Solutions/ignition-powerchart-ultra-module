@@ -28,7 +28,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * databases taking turns, so a chart database that is slow or hangs holds one counting thread at most and
  * loses only the opens of its own tables. A count that cannot be made (its
  * queue full, the write failed) is logged at debug, remembered as lost for its chart table by the id the
- * table holds ({@link #keyOf}, {@link OpenLedger#lost}) and takes no minute: the next open of that chart by
+ * table held as the chart was read ({@link ChartOpens#tableOn}, {@link OpenLedger#lost}) and takes no minute: the next open of that chart by
  * that person is counted; an {@link Error} while counting too. Once
  * per person, chart of a chart table ({@link #keyOf}) and minute of the clock (UTC, by the time its answer
  * went, {@link #SAME_OPEN_MS}; an anonymous session: per session), decided at once whatever order two
@@ -142,18 +142,14 @@ public final class ChartViews {
      * A saved chart's answer went out at {@code at} to be shown to the session's user: counted in
      * {@code charts}' table on that day, unless the same person (an anonymous session: the same
      * session) was counted for the chart in the same minute of the clock ({@link #SAME_OPEN_MS}). Never throws.
+     * {@code daily}: the open of a chart that stayed on screen into another UTC day (the browser's daily
+     * open), which all anonymous sessions count once a chart, chart table and UTC day, since they are one
+     * viewer: a wall of anonymous displays makes one count a day, not one each, and none of them waits in the
+     * queue. {@code table}: the id the opens table held as the chart was read, on the same connection
+     * ({@link ChartService#openShown}; null: none yet), the one table it is counted in and waits under.
      */
-    public void opened(ChartService charts, String session, ChartUser user, String chartId, long at) {
-        opened(charts, session, user, chartId, at, false);
-    }
-
-    /**
-     * As above; {@code daily}: the open of a chart that stayed on screen into another UTC day (the browser's
-     * daily open), which all anonymous sessions count once a chart, chart table and UTC day, since they are
-     * one viewer: a wall of anonymous displays makes one count a day, not one each, and none of them waits in
-     * the queue.
-     */
-    public void opened(ChartService charts, String session, ChartUser user, String chartId, long at, boolean daily) {
+    public void opened(ChartService charts, String session, ChartUser user, String chartId, long at, boolean daily,
+            String table) {
         if (charts == null || chartId == null || chartId.isEmpty()) {
             return;
         }
@@ -161,9 +157,8 @@ public final class ChartViews {
         boolean anonymous = ANONYMOUS.equals(viewer);
         String once = anonymous ? "s\u0000" + session : "u\u0000" + viewer;
         ChartOpens opens = charts.opens();
-        String table = keyOf(opens);
         // (Its slots by the table as its configuration reaches it, its connection and prefix, which never
-        // changes as the table's own id is read, unlike keyOf. Reserved while its count waits or once it went
+        // changes as the table's own id is read. Reserved while its count waits or once it went
         // through; given back when it does not, below and in lost, so another display counts that day.)
         String slots = opens.usageTable();
         String daySlot = daily && anonymous ? slots + "\u0000" + chartId : null;
@@ -182,7 +177,10 @@ public final class ChartViews {
         }
         Count count = new Count(opens, table, chartId, viewer, key, at, daySlot);
         String database = count.lane;
-        ledger.queued(table, chartId, viewer, at);
+        // (A table without an id yet started counting with this open at the earliest: no clean-up asks of it.)
+        if (table != null) {
+            ledger.queued(table, chartId, viewer, at);
+        }
         boolean refused;
         boolean start = false;
         synchronized (lanes) {
@@ -306,10 +304,17 @@ public final class ChartViews {
         void drop();
     }
 
-    /** One open to count on the counting thread; while it waits, a delete from the clean-up list is refused. */
+    /**
+     * One open to count on the counting thread; while it waits, a clean-up list read leaves its chart out and
+     * answers for no later than its open ({@link #listedAt}), and a delete from that list by anyone but its viewer
+     * is refused ({@link #openedSince}).
+     */
     private final class Count implements Job {
         private final ChartOpens opens;
-        /** Its chart table as it was known when it was asked ({@link #keyOf}): its wait is kept under it. */
+        /**
+         * The id its table held as the chart was read ({@link ChartOpens#tableOn}; null: none then): it goes
+         * only into that table, is lost for it when the connection reaches another by then, and waits under it.
+         */
         private final String table;
         private final String chartId;
         private final String viewer;
@@ -317,18 +322,12 @@ public final class ChartViews {
         private final long at;
         /** The database it is counted in turn with ({@link ChartOpens#countingLane}), as known when it was asked. */
         final String lane;
-        /**
-         * Its table's own id when it was asked ({@link ChartOpens#tableIdentity}; null: not known then): it
-         * goes only into that table, and is lost for it when the connection reaches another by then.
-         */
-        private final String queuedFor;
         /** The anonymous daily slot it holds ({@link #firstAnonymousDaily}), or null. */
         final String daySlot;
 
         Count(ChartOpens opens, String table, String chartId, String viewer, String key, long at, String daySlot) {
             this.daySlot = daySlot;
             this.lane = opens.countingLane();
-            this.queuedFor = opens.tableIdentity();
             this.opens = opens;
             this.table = table;
             this.chartId = chartId;
@@ -337,30 +336,22 @@ public final class ChartViews {
             this.at = at;
         }
 
-        String table() {
-            return table;
-        }
-
         @Override
         public void run() {
-            ChartOpens.Lost keep = ledger.toKeep(keysOf(opens));
+            // (The opens lost of its own table: written to its markers when they do not hold them yet.)
+            ChartOpens.Lost keep = table == null ? null : ledger.toKeep(table);
             try {
-                boolean kept = opens.countOpen(chartId, viewer, at, keep, queuedFor);
-                if (kept) {
-                    for (String k : keysOf(opens)) {
-                        ledger.written(k, keep);
-                    }
-                }
+                opens.countOpen(chartId, viewer, at, keep, table);
             } catch (Throwable e) {
                 // (An Error too: the open is lost and its minute given back, then the Error goes on.)
                 log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
-                lost(this, e instanceof ChartOpens.Moved ? queuedFor : null);
+                lost(this);
                 if (e instanceof Error x) {
                     throw x;
                 }
                 return;
             } finally {
-                ledger.dequeued(table(), chartId, viewer, at);
+                dequeued(this);
             }
             // (Its table's indexes and prune in a turn of their own, after this count left the queue.)
             upkeepSoon(opens, lane, at);
@@ -369,18 +360,28 @@ public final class ChartViews {
         /** Not counted: lost, and only then no longer waiting, so a clean-up always sees one or the other. */
         @Override
         public void drop() {
-            lost(this, null);
-            ledger.dequeued(table(), chartId, viewer, at);
+            lost(this);
+            dequeued(this);
+        }
+    }
+
+    private void dequeued(Count c) {
+        if (c.table != null) {
+            ledger.dequeued(c.table, c.chartId, c.viewer, c.at);
         }
     }
 
     /**
-     * An open not counted: remembered for its table (where it is, once known), and its minute given back, an
-     * anonymous daily slot it held too ({@link #releaseAnonymousDaily}), so another display counts that day.
-     * {@code table} (null: where its table is now) names the table it is lost for.
+     * An open not counted: remembered for its table (the id it held as the chart was read, else the id read
+     * there last; none known: not remembered, since its table started counting no earlier than this open, so
+     * no clean-up asks of it), and its minute given back, an anonymous daily slot it held too
+     * ({@link #releaseAnonymousDaily}), so another display counts that day.
      */
-    private void lost(Count c, String table) {
-        ledger.lost(table != null ? table : keyOf(c.opens), c.at, c.at);
+    private void lost(Count c) {
+        String table = c.table != null ? c.table : c.opens.tableIdentity();
+        if (table != null) {
+            ledger.lost(table, c.at, c.at);
+        }
         synchronized (this) {
             counted.remove(c.key);
         }
@@ -449,59 +450,54 @@ public final class ChartViews {
 
     // ----- what a clean-up asks -----
 
+    // (Each of these by the id the table held as the asking request read its markers, ChartOpens.Read.table:
+    // what is kept of another table, one the connection reached before, never counts.)
+
     /**
-     * The time a clean-up of {@code opens}' table read at {@code now} answers for: {@code now}, or the open
-     * of the earliest count still waiting when that is earlier.
+     * The time a clean-up of {@code table} read at {@code now} answers for: {@code now}, or the open of the
+     * earliest count still waiting when that is earlier.
      */
-    long listedAt(ChartOpens opens, long now) {
-        return ledger.listedAt(keysOf(opens), now);
+    long listedAt(String table, long now) {
+        return table == null ? now : ledger.listedAt(table, now);
     }
 
     /**
-     * The charts of {@code opens}' table of which a count of an open still waits: a clean-up list read now
-     * leaves them out, since they were opened ({@link ChartService#unused}).
+     * The charts of {@code table} of which a count of an open still waits: a clean-up list read now leaves
+     * them out, since they were opened ({@link ChartService#unused}).
      */
-    Set<String> waitingCharts(ChartOpens opens) {
-        return ledger.waitingCharts(keysOf(opens));
+    Set<String> waitingCharts(String table) {
+        return table == null ? Set.of() : ledger.waitingCharts(table);
     }
 
     /**
      * Whether {@code chartId} was opened at or after {@code since} by someone other than {@code except}
-     * (null: by anyone): a count of such an open still waits, or one was counted that late
-     * ({@link ChartOpens#openedSince}, {@code step} run before its statement).
+     * (null: by anyone): a count of such an open still waits for {@code table}, or one was counted that late
+     * in {@code opens}' table ({@link ChartOpens#openedSince}, {@code step} run before its statement).
      */
-    boolean openedSince(ChartOpens opens, String chartId, long since, ChartUser except, ChartStore.Check step)
-            throws Exception {
+    boolean openedSince(ChartOpens opens, String table, String chartId, long since, ChartUser except,
+            ChartStore.Check step) throws Exception {
         String viewer = except == null ? null : viewerOf(except);
-        return ledger.waiting(keysOf(opens), chartId, viewer) || opens.openedSince(chartId, since, viewer, step);
+        return table != null && ledger.waiting(table, chartId, viewer)
+            || opens.openedSince(chartId, since, viewer, step);
     }
 
     /**
-     * Since when opens of {@code opens}' table after {@code since} may be missing (0: none lost then), of
-     * those lost on this gateway since it started and those its markers hold as the asking request read them
+     * Since when opens of {@code table} after {@code since} may be missing (0: none lost then), of those lost
+     * on this gateway since it started and those its markers hold as the asking request read them
      * ({@code marked}, {@link ChartOpens#freshMarkers}; null: none).
      */
-    long lostSince(ChartOpens opens, ChartOpens.Lost marked, long since) {
-        return ledger.lostSince(keysOf(opens), marked, since);
+    long lostSince(String table, ChartOpens.Lost marked, long since) {
+        return ledger.lostSince(table, marked, since);
     }
 
     /**
-     * What the opens of {@code opens}' table are kept under: the id the table itself holds
+     * What the upkeep of {@code opens}' table is kept under: the id the table itself holds
      * ({@link ChartOpens#tableIdentity}: the same whatever the connection to it is called or how its URL is
      * written), or, until that is read, the table by its connection's name ({@link ChartOpens#usageTable}).
      */
     static String keyOf(ChartOpens opens) {
         String id = opens.tableIdentity();
         return id != null ? id : opens.usageTable();
-    }
-
-    /**
-     * Every key the opens of {@code opens}' table may be kept under: its own id, once read, and its
-     * connection's name, under which what was kept before that was known stays.
-     */
-    private static List<String> keysOf(ChartOpens opens) {
-        String id = opens.tableIdentity();
-        return id == null ? List.of(opens.usageTable()) : List.of(id, opens.usageTable());
     }
 
     /**

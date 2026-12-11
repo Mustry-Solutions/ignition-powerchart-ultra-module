@@ -108,9 +108,9 @@ test('grouped by person, each owner has one heading; two tags picked show the ch
 
     // Two tags picked: only the chart that carries both.
     const chip = (tag: string) => carol.page.locator(`[data-testid=pcu-tag-filter-chip][data-tag="${tag}"]`);
-    // (A gateway with many tags shows the first ones; the rest are behind "more".)
+    // (A gateway with many tags shows the first ones; the rest are behind "more", a batch a click.)
     const more = carol.page.getByTestId('pcu-tag-filter-more');
-    if (await more.isVisible()) await more.click();
+    while (await more.isVisible() && await more.getAttribute('aria-expanded') === 'false') await more.click();
     await chip(kiln).click();
     await expect(chip(kiln)).toHaveAttribute('aria-pressed', 'true');
     await expect(rowOf(carol.page, onlyKiln)).toBeVisible();

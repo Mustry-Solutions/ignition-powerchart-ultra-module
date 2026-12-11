@@ -634,46 +634,47 @@ describe('the charts nobody opens', () => {
         expect(h.state.countingSince).toBeNull();
     });
 
-    test('counts busy (another chart\'s read held their turn): the list is read once more soon, then says so', async () => {
+    test('counts busy (another read held their turn): the list is read again after 3, 10 and 30 s, then says so', async () => {
         const h = harness();
         void h.charts.load();
         const busy = { items: [summary('a')], usageProblem: 'Open counts are being read already', usageBusy: true };
         h.ops('charts.list')[0].resolve(busy);
         await settle();
         expect(h.state.usageProblem).toContain('being read already');
-        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS - 1);
-        expect(h.ops('charts.list')).toHaveLength(1);
-        jest.advanceTimersByTime(1);
-        expect(h.ops('charts.list')).toHaveLength(2);
-        expect(h.ops('charts.list')[1].payload).toEqual({});
-        // Busy again: left as it says, no further read.
-        h.ops('charts.list')[1].resolve(busy);
-        await settle();
-        jest.advanceTimersByTime(10 * COUNTS_BUSY_RETRY_MS);
-        expect(h.ops('charts.list')).toHaveLength(2);
+        expect(COUNTS_BUSY_RETRY_MS).toEqual([3_000, 10_000, 30_000]);
+        // Each busy answer read again, each wait longer (a clean-up list may hold the turn its whole 30 s).
+        for (const [i, wait] of COUNTS_BUSY_RETRY_MS.entries()) {
+            jest.advanceTimersByTime(wait - 1);
+            expect(h.ops('charts.list')).toHaveLength(i + 1);
+            jest.advanceTimersByTime(1);
+            expect(h.ops('charts.list')).toHaveLength(i + 2);
+            expect(h.ops('charts.list')[i + 1].payload).toEqual({});
+            h.ops('charts.list')[i + 1].resolve(busy);
+            await settle();
+        }
+        // Busy past the last: left as it says, no further read.
+        jest.advanceTimersByTime(10 * 30_000);
+        expect(h.ops('charts.list')).toHaveLength(4);
         expect(h.state.usageProblem).toContain('being read already');
-        // Once a list had its counts, a later busy one is read once more again.
+        // Once a list had its counts, a later busy one is read again from the first wait.
         void h.charts.load();
-        h.ops('charts.list')[2].resolve({ items: [summary('a')] });
+        h.ops('charts.list')[4].resolve({ items: [summary('a')] });
         await settle();
         expect(h.state.usageProblem).toBeNull();
         void h.charts.load();
-        h.ops('charts.list')[3].resolve(busy);
+        h.ops('charts.list')[5].resolve(busy);
         await settle();
-        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS);
-        expect(h.ops('charts.list')).toHaveLength(5);
-        // A switch of configuration: a read once more asked before it is not made.
-        h.ops('charts.list')[4].resolve(busy);
-        await settle();
-        void h.charts.load();
-        h.ops('charts.list')[5].resolve({ items: [] });
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0]);
+        expect(h.ops('charts.list')).toHaveLength(7);
+        // A switch of configuration: a read again asked before it is not made.
+        h.ops('charts.list')[6].resolve({ items: [] });
         await settle();
         void h.charts.load();
-        h.ops('charts.list')[6].resolve(busy);
+        h.ops('charts.list')[7].resolve(busy);
         await settle();
         h.switchTo('other');
-        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS);
-        expect(h.ops('charts.list')).toHaveLength(7);
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0]);
+        expect(h.ops('charts.list')).toHaveLength(8);
     });
 
     test('the list keeps when counting started', async () => {

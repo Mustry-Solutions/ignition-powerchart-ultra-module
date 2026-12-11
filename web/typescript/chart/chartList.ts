@@ -217,27 +217,35 @@ export function tagChips(charts: Listed[], offered: string[], picked: string[] =
 
 /** Tag chips shown before "more": the rest stay a click away. */
 export const CHIPS_SHOWN = 12;
+/** Tag chips each "more" adds: a configuration with thousands of tags never draws them all at once. */
+export const CHIPS_MORE = 50;
 
 /**
- * The chips shown: all when `expanded`, else the first `CHIPS_SHOWN` and every picked one after them
- * (a picked tag is never hidden); `hidden` how many are left for "more".
+ * The chips shown: the first `limit` (`CHIPS_SHOWN` at first, `CHIPS_MORE` more with each "more") and every
+ * picked one after them (a picked tag is never hidden); `hidden` how many are left for "more".
  */
-export function shownChips(chips: TagChip[], picked: string[], expanded: boolean, max = CHIPS_SHOWN): { shown: TagChip[]; hidden: number } {
-    if (expanded || chips.length <= max) return { shown: chips, hidden: 0 };
+export function shownChips(chips: TagChip[], picked: string[], limit = CHIPS_SHOWN): { shown: TagChip[]; hidden: number } {
+    if (chips.length <= limit) return { shown: chips, hidden: 0 };
     const on = new Set(picked.map(tagKey));
-    const shown = chips.filter((c, i) => i < max || on.has(tagKey(c.tag)));
+    const shown = chips.filter((c, i) => i < limit || on.has(tagKey(c.tag)));
     return { shown, hidden: chips.length - shown.length };
 }
 
 /**
- * The one button that shows the tag chips past the first ones and puts them away again: its words ("N more",
- * or "Fewer" while they are shown) and whether they are shown (`aria-expanded`); null when there is nothing
- * to show or put away (the picked ones always show).
+ * The one button under the tag chips: while some are hidden, "N more" showing the next `CHIPS_MORE` of them
+ * (its words say how many it adds, and of how many when more stay hidden); once all show past the first ones,
+ * "Fewer", back to `CHIPS_SHOWN`. `expanded` (its `aria-expanded`) whether every chip shows, `limit` the limit
+ * a click sets; null when there is nothing to show or put away (the picked ones always show).
  */
-export function chipToggle(chips: TagChip[], picked: string[], expanded: boolean, max = CHIPS_SHOWN): { label: string; expanded: boolean } | null {
-    const folded = shownChips(chips, picked, false, max);
-    if (folded.hidden === 0) return null;
-    return expanded ? { label: 'Fewer', expanded: true } : { label: `${folded.hidden.toLocaleString('en')} more`, expanded: false };
+export function chipToggle(chips: TagChip[], picked: string[], limit = CHIPS_SHOWN): { label: string; expanded: boolean; limit: number } | null {
+    const { hidden } = shownChips(chips, picked, limit);
+    if (hidden > 0) {
+        const next = Math.min(hidden, CHIPS_MORE);
+        const label = next < hidden ? `${next} more of ${hidden.toLocaleString('en')}` : `${hidden.toLocaleString('en')} more`;
+        return { label, expanded: false, limit: limit + CHIPS_MORE };
+    }
+    if (limit <= CHIPS_SHOWN || shownChips(chips, picked, CHIPS_SHOWN).hidden === 0) return null;
+    return { label: 'Fewer', expanded: true, limit: CHIPS_SHOWN };
 }
 
 /** A heading of the list and its charts. */

@@ -319,29 +319,28 @@ Perspective session.
     - `ChartOpens` (package-private: reached through `ChartService` and `ChartViews` only): the opens
       table of a chart store, SQL only, handed its `SideTable`: an open counted for a
       chart, UTC day and viewer at the time its answer went (`countOpen`, an update, else an insert,
-      none when the markers read first on its own connection name another table than the one its count
-      was queued for (the id that read returned, `markersOn`, never the one kept for the table), `queuedFor`,
+      none when the markers read first on its own connection name another table than the one the chart
+      was read beside (the id that read returned, `markersOn`, never the one kept for the table), `queuedFor`,
       `Moved`, the open then lost for that one; a marker found gone, the table emptied in place,
-      written anew with a new id and counting from then, the counting start known
-      before replaced by the new marker's, `replace`, so the opens queued for the table as it was are lost, never counted into it,
+      written anew with a new id and counting from then, so the opens queued for the table as it was are lost, never counted into it,
       each decided by its statement's own result, a failure closing a statement or the connection after
       it only logged, `update`; the marker written first when there is none, never later than the
-      open, and moved back to an open counted after a read wrote it later, `notAfter`; the counting
-      start known kept the earliest of one table on one database (`databaseOf`, `DatabaseLane.database`,
-      and the table's id, `countingId`), one of another table (emptied in place or made again) or another
-      database, the connection set to another, taken as it is, `keepEarliest`, `sameTable`; the opens lost handed in written to their markers
+      open, and moved back to an open counted after a read wrote it later, `notAfter`; the opens lost handed in written to their markers
       when these do not cover them yet, each marker made when a read finds none and then updated, never
       told by an update's count, as MySQL's affected rows would, `mark`; whether they are in the
-      markers then, its answer), the counting start as last known, reading nothing, for a list whose own
-      read of it could not be made (`knownCountingSince`), rows past `ChartUsage.KEEP_DAYS` removed
+      markers then, its answer), the table's id as its marker holds it on a connection, read only and best
+      effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`), rows past `ChartUsage.KEEP_DAYS` removed
       a day at a time (`pruneOldestDay`, its oldest day before the cut-off found and removed, a 10 s
       statement timeout each, by the index on day); the marker row of when the table started counting (`COUNTING_SINCE`,
       `countingSince`: chart_id NULL, never pruned or counted, written by the first open counted or
       the first guarded read, never with the tables, the caller's step before each statement, the
-      markers read in one and kept a minute, `MARKERS_MAX_AGE_MS`, never for the clean-up's gate,
-      `freshMarkers`, which takes the value just read as it is, `replace`, so a table wiped counts its days
-      again, and hands its request the opens lost it read, `Read`, which the clean-up list and delete decide
-      on, nothing of them kept for the table); the database a table was reached on (`database`, `reachedOn`), its counting turn and
+      markers read in one by every request that tells or decides on them and never kept: a list's and a
+      chart's usage read them first on the very connection of their counts (`startOn`, `openCounts` with its
+      `started`, `Counted`; `weeklyOpens`, `Weekly`), the clean-up's on its own (`freshMarkers`), so a table
+      wiped or made again, or the connection set to another database, counts its days again at once; a
+      statement of them that failed `StartUnknown`; each hands its request the counting start, the opens
+      lost it read and the table's id, `Read`, which the clean-up list and delete decide on and ask
+      `ChartViews` by); the database a table was reached on (`database`, `reachedOn`), its counting turn and
       its lists' turn for counts (`countingLane`), where it is (`tableIdentity`: that database and
       the table, whatever the connection is called; null until reached); the index by chart and day and the
       one by day (`StoreSchema.viewIndex`, `dayIndex`) made with the table while it is new and
@@ -370,14 +369,14 @@ Perspective session.
       in the same statement as the marker, never changed, a marker from before ids given one once,
       `giveId`; `tableIdentity`, `TABLE_ID_KEY` before it); why its last prune failed, for the configuration's status (`pruneFailed`, `pruneProblem`,
       `ChartService.upkeepProblem`); whether someone but a viewer opened a chart since a time,
-      its days from that time's only (`openedSince`).
+      its days from that time's only (`openedSince`); the counts of a weekly read with the rest of the
+      budget as its statement's timeout, as a list's.
     - `OpenLedger` (package-private, `ChartViews`' own): what the gateway keeps in memory of the opens
-      beyond the rows, by the keys `ChartViews.keysOf` gives a table (its own id once read and its
-      connection's name and table), any of them asked: the opens lost per table, the first and the
+      beyond the rows, by the one id a table held as its chart was read (`ChartOpens.tableOn`), never by a
+      connection's name, so nothing of one table is told of another: the opens lost per table, the first and the
       newest (`lost`, `toKeep`, `lostSince` with what the markers hold, each part from the time asked on
-      only, `Lost.within`), forgotten `KEEP_MS` (91 days) after the newest (`forgetOld`), past
-      `MAX_TABLES` only those its table's markers hold (`written`); a restart forgets those not yet in
-      the markers; the counts still waiting per table, chart and viewer, a
+      only, `Lost.within`), forgotten `KEEP_MS` (91 days) after the newest (`forgetOld`); a restart forgets
+      those not yet in the markers; the counts still waiting per table, chart and viewer, a
       table with none no longer kept (`queued`, `dequeued`), so a clean-up list answers for the
       open of the earliest of them (`listedAt`), leaves the charts with one out (`waitingCharts`), and a
       delete from it sees one of someone else waiting (`waiting`).
@@ -414,11 +413,12 @@ Perspective session.
       counts of the charts kept after their star counts within `USAGE_BUDGET_MS` (5 s: read on the
       hook's `UsageThreads` and waited for that long at most, so a connection slow to come or the
       ownership read count too; past it, or on a failure, only `usageProblem`, `OVER_BUDGET`, or
-      `COUNTS_BUSY` when the queue is full or its database's turn is taken, never waited for, with the counting
-      start read first on its own, else as last known, `ChartOpens.knownCountingSince`, so the clean-up
-      chip does not hang on the counts; a counting start whose statement failed, its marker not read or
-      written, `START_UNKNOWN` with why and no counting start, never a day guessed, `countingStart`, as a
-      chart's usage says it) and the statement budget (`Statements`, the list's `ChartService.Scan` asked before every
+      `COUNTS_BUSY` when the queue is full or its database's turn is taken, never waited for (then no counting
+      start either), with the counting start read first on the counts' own connection, an empty list's too
+      (`ChartOpens.openCounts`), told even when the counts after it fail, so the clean-up
+      chip does not hang on the counts, and never one kept from before, which may be another table's; a
+      counting start whose statement failed, its marker not read or written, `START_UNKNOWN` with why and no
+      counting start, never a day guessed, `startUnknown`, as a chart's usage says it) and the statement budget (`Statements`, the list's `ChartService.Scan` asked before every
       statement but the first; synchronized, since the usage thread advances it while the list's thread
       waits and may stop waiting).
     - `ChartTags`: a chart's tags (at most `MAX_TAGS`, 10, of `MAX_TAG`, 40, characters, one per
@@ -437,13 +437,13 @@ Perspective session.
       and from when that list is offered, 30 days of counting (`UNUSED_FROM_DAYS`, `unusedFrom`); how
       long a deleted chart can be restored (`RESTORE_DAYS`, 30).
     - `UsageThreads`: the hook's threads for the lists' open counts and a chart's weeks
-      (`ChartService.usage`), at most `PER_DATABASE` (1) read of
+      (`ChartService.usage`), at most one read of
       one database queued or running (`ChartOpens.countingLane`, as the counting turns), a further one
       refused at once, never waited for (`submit`: a `RejectedExecutionException`, which a list tells as
       `ChartList.COUNTS_BUSY` and the clean-up as busy; the clean-up list's statements and a clean-up
       delete's reads of the opens too, `ChartService.inUsageTurn`), so one slow chart database holds one of
-      these threads at most and no request thread waits for it; a turn is a semaphore per database counted by its users
-      in the map's own compute, dropped with the last (`Turn`).
+      these threads at most and no request thread waits for it; the databases with a read on them a
+      concurrent set, a read adding its database or refused and taking it out as it ends (`busy`).
     - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on
       the day it went, on the hook's `counting` threads, each database with a queue of its own
       (`ChartOpens.countingLane`; `MAX_WAITING_PER_DATABASE`, 250, `MAX_WAITING`, 1,000, over the
@@ -456,9 +456,10 @@ Perspective session.
       one step, `firstInMinute`, so two requests in either order are one: the first open of a day always counts), a daily
       open (`daily`: a chart that stayed on screen into another UTC day) of all anonymous sessions
       together once a chart, table and day, before the queue (`firstAnonymousDaily`: held while its count
-      waits or once made, given back when it is not counted, `releaseAnonymousDaily`, `Count.daySlot`); what
-      it keeps of a table by where it is (`keyOf`, `ChartOpens.tableIdentity`), until that is known by
-      the connection's name (`usageTable`), and asked by both (`keysOf`), an open that could not
+      waits or once made, given back when it is not counted, `releaseAnonymousDaily`, `Count.daySlot`); an
+      open counted for, waiting under and lost for the id its table held as the chart was read (`opened`'s
+      `table`, `SavedChartRequests.Read.table`; none yet: counted, not waiting, and lost only for the id the
+      count then read, `Count.table`), a table's upkeep kept by where it is (`keyOf`), an open that could not
       be counted (refused by the queue, or its write failed, an `Error` too, which goes on after the
       table's turn is settled) given back its minute and remembered as lost before it leaves the counts
       waiting (`Count.drop`), so a clean-up delete always sees one or the other, in its `OpenLedger`
@@ -899,8 +900,9 @@ Perspective session.
     `matchesText`; every tag picked, `hasTags`; a tag picked or taken off by `tagKey`, `isPicked`,
     `togglePicked`), the tag chips (`tagChips`, each counted within what
     the other filters leave, a picked one kept while picked, the tags of charts shown before those
-    of none; the first `CHIPS_SHOWN` and the picked ones, the rest behind one button that shows and puts
-    them away, `shownChips`, `chipToggle`), a
+    of none; the first `CHIPS_SHOWN` and the picked ones, the rest behind one button that shows
+    `CHIPS_MORE` (50) more a click and puts them away once all show, so the chips drawn stay bounded,
+    `shownChips`, `chipToggle`), a
     recently deleted row's words (`DeletedChart`, `deletedFacts`, who deleted it, `deletedByText`, "you or an admin" to the owner of a row deleted before who deleted
     it was kept), the
     admins' unused chip (`unusedChip`, `unusedSince`: disabled with why without a counting start, the
@@ -1037,8 +1039,8 @@ Perspective session.
     from the component's clock, `check(true)` sent with `daily: true`, each session at its own moment of
     the day's first hour (`dailyDelay`, at random within `DAILY_SPREAD_MS`), the day taken once the gateway
     answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`); a list
-    whose counts were busy (`usageBusy`) read once more `COUNTS_BUSY_RETRY_MS` (3 s) later, a second busy
-    answer left as it says (`countsRetried`, `countsAgain`); no
+    whose counts were busy (`usageBusy`) read again after 3, 10 and 30 s (`COUNTS_BUSY_RETRY_MS`, a clean-up
+    list may hold the turn its whole 30 s), a busy answer past the last left as it says (`countsRetried`, `countsAgain`); no
     open counted in the Designer (`host.countsOpens`: neither `shown` on an open nor a daily one); the stored state of a
     saved chart read without opening it (`storedState`); a delete answered with its deletion, `Deletion`; a clean-up delete naming
     the clean-up list it came from (`CleanUpOrigin`: `listedAt`, and the `opensLostSince` it warned of for
@@ -1364,19 +1366,21 @@ Protocol:
   400 days removed once a day per table after an open was counted; indexes on `(chart_id,
   view_day)` and on `(view_day)`, made with the table while it is new and empty (for a table without
   them, after an open was counted, never on SQLite); a marker row says when the table started
-  counting, never later than an open counted, read from the database the connection reads now. An
+  counting, never later than an open counted, read by every request that tells or decides on it (a list
+  and a chart's usage on the connection of their counts), never kept. An
   open that could not be counted (its database's queue or the gateway's full, a
   write failed, or still waiting at shutdown) takes no minute and is remembered per
-  chart table by the random id the table holds in its counting start's marker row (its `viewer`; until
-  the gateway has read it, by its connection and prefix, and then both), never by its owner, for 91
+  chart table by the random id the table held in its counting start's marker row as the chart was read
+  (its `viewer`, read on the chart's own connection; none yet: not remembered, since that table starts
+  counting no earlier than the open), never by its owner or the connection's name, for 91
   days: in memory, and in two marker rows written with the next open counted (best effort: a restart
   forgets those not yet written); a count that finds the marker gone (the table emptied in place)
   writes a new one, a new id and counting from then, and the opens queued for the old id are lost, not
   counted. The key is one gateway's own. Each listed chart carries `tags`, `createdAt`, `ownerKey`, `opens30`,
   `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince`;
   without the table, or past the counts' 5 s budget, the list says `usageProblem` and has no counts,
-  its `countingSince` still told when read first on its own or known from before (`usageBusy: true` when
-  another read of the database's counts held their turn: the browser reads the list once more); a
+  its `countingSince` still told when read first on the counts' connection, never one kept (none with `usageBusy: true`, when
+  another read of the database's counts held their turn: the browser reads the list again after 3, 10 and 30 s); a
   counting start that could not be read or written (`ChartList.START_UNKNOWN`) is a `usageProblem` with
   why and no `countingSince`, in a chart's usage a `problem` without weeks.
   `charts.list {unused: true}` (an admin only, else `forbidden`) answers `{items, unused: true,

@@ -1,5 +1,5 @@
 import {
-    CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
+    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, unusedSince, UNUSED_DAYS, UNUSED_FROM_DAYS
 } from '../chart/chartList';
 
@@ -94,29 +94,54 @@ describe('chartList', () => {
         expect(togglePicked(['Line 1'], 'LINE\u00a01')).toEqual([]);
         expect(togglePicked(['Line 1'], 'Kiln')).toEqual(['Line 1', 'Kiln']);
         const chips = Array.from({ length: CHIPS_SHOWN + 2 }, (_, i) => ({ tag: `Area ${i}`, count: 1, offered: false }));
-        expect(shownChips(chips, ['area\u00a0' + (CHIPS_SHOWN + 1)], false).shown.map((c) => c.tag))
+        expect(shownChips(chips, ['area\u00a0' + (CHIPS_SHOWN + 1)]).shown.map((c) => c.tag))
             .toContain(`Area ${CHIPS_SHOWN + 1}`);
     });
 
     it('shows the first chips and every picked one, the rest behind "more"', () => {
         const chips = Array.from({ length: 20 }, (_, i) => ({ tag: `T${i}`, count: 20 - i, offered: false }));
         expect(CHIPS_SHOWN).toBe(12);
-        const few = shownChips(chips, ['t18'], false);
+        const few = shownChips(chips, ['t18']);
         expect(few.shown.map((c) => c.tag)).toEqual([...chips.slice(0, 12).map((c) => c.tag), 'T18']);
         expect(few.hidden).toBe(7);
-        expect(shownChips(chips, [], true)).toEqual({ shown: chips, hidden: 0 });
-        expect(shownChips(chips.slice(0, 5), [], false).hidden).toBe(0);
+        expect(shownChips(chips, [], 20)).toEqual({ shown: chips, hidden: 0 });
+        expect(shownChips(chips.slice(0, 5), []).hidden).toBe(0);
     });
 
     it('shows and puts away the rest with one button that says whether they are shown', () => {
         const chips = Array.from({ length: 20 }, (_, i) => ({ tag: `T${i}`, count: 20 - i, offered: false }));
-        expect(chipToggle(chips, ['t18'], false)).toEqual({ label: '7 more', expanded: false });
-        expect(chipToggle(chips, ['t18'], true)).toEqual({ label: 'Fewer', expanded: true });
+        expect(chipToggle(chips, ['t18'])).toEqual({ label: '7 more', expanded: false, limit: CHIPS_SHOWN + CHIPS_MORE });
+        expect(chipToggle(chips, ['t18'], CHIPS_SHOWN + CHIPS_MORE)).toEqual({ label: 'Fewer', expanded: true, limit: CHIPS_SHOWN });
         // Nothing behind it: no button, shown or not.
-        expect(chipToggle(chips.slice(0, 5), [], false)).toBeNull();
-        expect(chipToggle(chips.slice(0, 5), [], true)).toBeNull();
+        expect(chipToggle(chips.slice(0, 5), [])).toBeNull();
+        expect(chipToggle(chips.slice(0, 5), [], CHIPS_SHOWN + CHIPS_MORE)).toBeNull();
         // (Every chip past the first ones picked: none left to show.)
-        expect(chipToggle(chips.slice(0, 14), ['T12', 'T13'], true)).toBeNull();
+        expect(chipToggle(chips.slice(0, 14), ['T12', 'T13'], CHIPS_SHOWN + CHIPS_MORE)).toBeNull();
+    });
+
+    it('draws a bounded number of chips however many tags there are, each "more" adding a batch', () => {
+        const chips = Array.from({ length: 5_000 }, (_, i) => ({ tag: `T${i}`, count: 1, offered: false }));
+        const picked = ['T4999', 'T3000'];
+        let limit = CHIPS_SHOWN;
+        const first = shownChips(chips, picked, limit);
+        expect(first.shown.length).toBe(CHIPS_SHOWN + picked.length);
+        expect(first.shown.map((c) => c.tag)).toEqual(expect.arrayContaining(['T4999', 'T3000']));
+        const button = chipToggle(chips, picked, limit);
+        expect(button).toEqual({ label: `${CHIPS_MORE} more of ${(5_000 - CHIPS_SHOWN - 2).toLocaleString('en')}`, expanded: false, limit: CHIPS_SHOWN + CHIPS_MORE });
+        limit = button!.limit;
+        const second = shownChips(chips, picked, limit);
+        expect(second.shown.length).toBe(CHIPS_SHOWN + CHIPS_MORE + picked.length);
+        expect(second.shown.map((c) => c.tag)).toEqual(expect.arrayContaining(['T4999', 'T3000']));
+        // Click after click until every chip shows, never more than a batch at a time.
+        let clicks = 1;
+        for (let b = chipToggle(chips, picked, limit); b && !b.expanded; b = chipToggle(chips, picked, limit)) {
+            const before = shownChips(chips, picked, limit).shown.length;
+            limit = b.limit;
+            expect(shownChips(chips, picked, limit).shown.length - before).toBeLessThanOrEqual(CHIPS_MORE);
+            clicks++;
+        }
+        expect(clicks).toBe(Math.ceil((5_000 - CHIPS_SHOWN) / CHIPS_MORE));
+        expect(chipToggle(chips, picked, limit)).toEqual({ label: 'Fewer', expanded: true, limit: CHIPS_SHOWN });
     });
 
     it('judges unused charts from 90 days ago, or from when counting started when that is later', () => {

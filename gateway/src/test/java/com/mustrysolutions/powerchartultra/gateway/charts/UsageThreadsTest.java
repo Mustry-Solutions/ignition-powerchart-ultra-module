@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,15 +42,15 @@ class UsageThreadsTest {
         long before = System.nanoTime();
         assertThrows(RejectedExecutionException.class, () -> usage.submit("t", () -> "second"));
         assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "refused at once");
-        assertEquals(1, usage.users("t"), "its turn given back");
+        assertTrue(usage.busy("t"), "the first's still");
         // Another table's read is not held up meanwhile.
         assertEquals("other", usage.submit("u", () -> "other").get(5, TimeUnit.SECONDS));
         release.countDown();
         assertEquals("first", first.get(5, TimeUnit.SECONDS));
-        assertEquals(0, waitForUsers("t", 0));
+        assertFalse(waitWhileBusy("t"));
         assertEquals("next", usage.submit("t", () -> "next").get(5, TimeUnit.SECONDS));
-        assertEquals(0, waitForUsers("t", 0));
-        assertEquals(0, usage.tables(), "no turn left behind");
+        assertFalse(waitWhileBusy("t"));
+        assertEquals(0, usage.databases(), "none left busy");
     }
 
     @Test
@@ -61,7 +62,7 @@ class UsageThreadsTest {
             full.submit("a", () -> release.await(5, TimeUnit.SECONDS));
             full.submit("b", () -> "queued");
             assertThrows(RejectedExecutionException.class, () -> full.submit("c", () -> "refused"));
-            assertEquals(0, full.users("c"), "its turn given back");
+            assertFalse(full.busy("c"), "free again");
             release.countDown();
         } finally {
             tiny.shutdownNow();
@@ -74,16 +75,17 @@ class UsageThreadsTest {
             throw new IllegalStateException("database down");
         });
         assertThrows(Exception.class, () -> failed.get(5, TimeUnit.SECONDS));
+        assertFalse(waitWhileBusy("t"), "free again");
         assertEquals("next", usage.submit("t", () -> "next").get(5, TimeUnit.SECONDS));
-        assertEquals(0, waitForUsers("t", 0));
+        assertFalse(waitWhileBusy("t"));
     }
 
-    /** The users of {@code table} once they are {@code n}, or after 5 s. */
-    private int waitForUsers(String table, int n) throws InterruptedException {
+    /** Whether {@code database} is still busy once it is free, or after 5 s. */
+    private boolean waitWhileBusy(String database) throws InterruptedException {
         long until = System.currentTimeMillis() + 5_000;
-        while (usage.users(table) != n && System.currentTimeMillis() < until) {
+        while (usage.busy(database) && System.currentTimeMillis() < until) {
             Thread.sleep(5);
         }
-        return usage.users(table);
+        return usage.busy(database);
     }
 }

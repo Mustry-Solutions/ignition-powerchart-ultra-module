@@ -68,17 +68,6 @@ public final class ChartTags {
             offered = List.copyOf(out);
         }
 
-        /** The configuration's spelling of this tag, null when it does not offer it. */
-        public String offeredAs(String tag) {
-            String k = key(tag);
-            for (String o : offered) {
-                if (key(o).equals(k)) {
-                    return o;
-                }
-            }
-            return null;
-        }
-
         /** Its offered tags by their key, for many lookups. */
         Map<String, String> byKey() {
             Map<String, String> out = new java.util.HashMap<>();

@@ -48,9 +48,10 @@ public final class ChartService {
 
     public static final int MAX_TITLE = 200;
     /**
-     * Most UTF-8 bytes in a title or a tag: what a String column holds on a database that
-     * counts its length in bytes (Oracle's VARCHAR2(255) by default), so a title of 200 characters
-     * with many accented letters or symbols is refused rather than cut short.
+     * Most UTF-8 bytes in a title: what a String column holds on a database that counts its length in bytes
+     * ({@link StoreSchema#MAX_STRING}, as Oracle's VARCHAR2 by default), so a title of {@link #MAX_TITLE}
+     * characters with many accented letters or symbols is refused rather than cut short. (A tag is at most
+     * {@link ChartTags#MAX_TAG} characters and the tags are kept together in a text column.)
      */
     public static final int MAX_TEXT_BYTES = StoreSchema.MAX_STRING;
     public static final int MAX_ROLES = 50;
@@ -72,7 +73,15 @@ public final class ChartService {
     /** What the user may do with a chart in a list or after opening it. */
     public record Access(boolean canEdit, boolean canShare, boolean mine) {}
 
-    public record Opened(ReadStatus status, ChartRecord chart, Access access) {}
+    /**
+     * What opening a chart came to; {@code table}: for a chart opened to be shown ({@link #openShown}), the id
+     * its opens table held as the chart was read, on the same connection (null: none, or another open).
+     */
+    public record Opened(ReadStatus status, ChartRecord chart, Access access, String table) {
+        public Opened(ReadStatus status, ChartRecord chart, Access access) {
+            this(status, chart, access, null);
+        }
+    }
 
     /**
      * A chart in the user's favourites: {@code chart} only when the user may open it, else
@@ -240,16 +249,35 @@ public final class ChartService {
     }
 
     public Opened open(ChartUser user, String id) throws ChartException {
-        return open(permissions, user, id);
+        return open(permissions, user, id, false);
+    }
+
+    /**
+     * As {@link #open(ChartUser, String)}, for a chart opened to be shown: with the id its opens table held as
+     * it was read ({@link Opened#table}), which its open is counted for.
+     */
+    public Opened openShown(ChartUser user, String id) throws ChartException {
+        return open(permissions, user, id, true);
     }
 
     private Opened open(ChartPermissions permissions, ChartUser user, String id) throws ChartException {
+        return open(permissions, user, id, false);
+    }
+
+    private Opened open(ChartPermissions permissions, ChartUser user, String id, boolean shown) throws ChartException {
         if (id == null || id.isBlank() || id.length() > 64) {
             return new Opened(ReadStatus.NOT_FOUND, null, null);
         }
         Optional<ChartRecord> found;
+        String table = null;
         try {
-            found = store.find(id.trim());
+            if (shown) {
+                ChartStore.Found f = store.findShown(id.trim());
+                found = f.chart();
+                table = f.table();
+            } else {
+                found = store.find(id.trim());
+            }
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
@@ -260,7 +288,7 @@ public final class ChartService {
             return new Opened(status, null, null);
         }
         ChartRecord chart = found.get();
-        return new Opened(ReadStatus.OK, chart, access(permissions, user, chart));
+        return new Opened(ReadStatus.OK, chart, access(permissions, user, chart), table);
     }
 
     /** Saves a new chart owned by the user the guard names, allowed again right before the write. */
@@ -478,7 +506,9 @@ public final class ChartService {
             // threads in the table's database turn, as the list's own.)
             boolean opened;
             try {
-                opened = inUsageTurn(from.views(), () -> guard.now(), DELETE_BUSY, step -> () -> {
+                // (The grant as the delete needs it, each step: an admin role lost meanwhile is refused as it is.)
+                opened = inUsageTurn(from.views(), () -> mayEdit(sameUser(guard.now(), user), current), DELETE_BUSY,
+                        step -> () -> {
                     step.run();
                     ChartOpens.Read start;
                     try {
@@ -494,7 +524,8 @@ public final class ChartService {
                     try {
                         return from.views() == null
                             ? store.opens().openedSince(current.id(), from.listedAt(), null, step)
-                            : from.views().openedSince(store.opens(), current.id(), from.listedAt(), user, step);
+                            : from.views().openedSince(store.opens(), start.table(), current.id(), from.listedAt(),
+                                user, step);
                     } catch (ChartException e) {
                         throw e;
                     } catch (Exception e) {
@@ -502,7 +533,8 @@ public final class ChartService {
                     }
                 });
             } catch (ChartException e) {
-                if (e.code() == Code.TIMEOUT || e.code() == Code.STALE || String.valueOf(e.getMessage()).startsWith(CANNOT_TELL)) {
+                // (A refusal is said as it is, the grant's too; only a storage failure is one that cannot tell.)
+                if (e.code() != Code.STORAGE) {
                     throw e;
                 }
                 throw cannotTell(e.getMessage());
@@ -782,20 +814,20 @@ public final class ChartService {
         };
         java.util.function.IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
         try {
-            java.util.concurrent.Future<Weekly> read = usage.submit(store.opens().countingLane(), () -> {
+            // (The counting start read first on the weeks' own connection, so both are of one table; not known,
+            // no weeks told: nothing reads as not opened since a day it does not know.)
+            java.util.concurrent.Future<ChartOpens.Weekly> read = usage.submit(store.opens().countingLane(), () -> {
                     step.run();
-                    ChartUsage.Report r = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, step);
-                    // (Not known, no weeks told: nothing reads as not opened since a day it does not know.)
-                    return new Weekly(r, ChartList.countingStart(store, step, step, left));
+                    return store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, step, left);
                 });
-            Weekly w;
+            ChartOpens.Weekly w;
             try {
                 w = read.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (java.util.concurrent.ExecutionException e) {
                 throw e.getCause() instanceof Exception x ? x : e;
             }
             report = w.report();
-            since = w.since();
+            since = w.countingSince();
         } catch (java.util.concurrent.TimeoutException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -803,6 +835,8 @@ public final class ChartService {
             problem = ChartList.OVER_BUDGET;
         } catch (java.util.concurrent.RejectedExecutionException e) {
             problem = ChartList.COUNTS_BUSY;
+        } catch (ChartOpens.StartUnknown e) {
+            problem = ChartList.startUnknown(e);
         } catch (ChartException e) {
             if (ChartList.OVER_BUDGET.equals(e.getMessage())) {
                 problem = ChartList.OVER_BUDGET;
@@ -826,10 +860,6 @@ public final class ChartService {
         return usage(user, id, scan, UsageThreads.forTests());
     }
 
-    /** A chart's weeks of opens and the counting start, as read on the usage threads. */
-    private record Weekly(ChartUsage.Report report, long since) {
-    }
-
     /**
      * The charts nobody uses, for an admin: made and last saved before the cut-off (saving is use) and
      * not opened since, the cut-off {@link ChartUsage#unusedSince} ({@link ChartUsage#UNUSED_DAYS} days
@@ -849,12 +879,11 @@ public final class ChartService {
         }
         long countingSince;
         long since;
-        // (Read from now, or from the open of the earliest count still waiting: a delete from it asks whether
-        // the chart was opened since, ChartViews.openedSince.)
+        long listedAt;
         long now0 = clock.getAsLong();
-        long listedAt = views == null ? now0 : views.listedAt(store.opens(), now0);
         List<ChartOpens.UnusedChart> found;
         ChartOpens.Lost markers;
+        String table;
         try {
             CleanUpRead r = inUsageTurn(views, scan::check, ChartList.CLEAN_UP_BUSY, step -> () -> {
                 step.run();
@@ -862,8 +891,12 @@ public final class ChartService {
                 // markers of the opens lost as this list read them warn of what it says.)
                 ChartOpens.Read read = store.opens().freshMarkers(step, step, () -> ChartStore.QUERY_TIMEOUT_S);
                 long start = read.since();
+                // (Read from when it started, or from the open of the earliest count still waiting for the table
+                // these markers are of: a delete from it asks whether the chart was opened since,
+                // ChartViews.openedSince.)
+                long at = views == null ? now0 : views.listedAt(read.table(), now0);
                 // (From the time it answers for, as a delete from it is judged: ChartService.delete.)
-                if (ChartUsage.unusedFrom(start) > listedAt) {
+                if (ChartUsage.unusedFrom(start) > at) {
                     throw new ChartException(Code.CONFLICT, "Opens are counted since " + day(start)
                         + " (UTC), too short to tell which charts nobody opens: they can be listed from "
                         + day(ChartUsage.unusedFrom(start)) + ".");
@@ -872,16 +905,18 @@ public final class ChartService {
                 step.run();
                 // (Taken before the statement: a chart whose open waits to be counted was opened, so it is left
                 // out, whether its count lands before the statement reads or after; as many more read for them.)
-                Set<String> opened = views == null ? Set.of() : views.waitingCharts(store.opens());
+                Set<String> opened = views == null ? Set.of() : views.waitingCharts(read.table());
                 List<ChartOpens.UnusedChart> rows = new ArrayList<>(store.opens().unused(cutOff,
                     max + 1 + opened.size(), step));
                 rows.removeIf(u -> opened.contains(u.chart().id()));
-                return new CleanUpRead(start, cutOff, rows, read.lost());
+                return new CleanUpRead(start, cutOff, rows, read.lost(), read.table(), at);
             });
+            listedAt = r.listedAt();
             countingSince = r.countingSince();
             since = r.since();
             found = r.rows();
             markers = r.lost();
+            table = r.table();
         } catch (ChartException e) {
             if (e.code() == Code.TIMEOUT || e.code() == Code.STALE) {
                 throw e;
@@ -930,7 +965,7 @@ public final class ChartService {
             }
         }
         return new Unused(List.copyOf(rows), more, starred, counts, problem, countingSince, since,
-            views == null ? 0 : views.lostSince(store.opens(), markers, since), listedAt);
+            views == null ? 0 : views.lostSince(table, markers, since), listedAt);
     }
 
     /**
@@ -977,7 +1012,8 @@ public final class ChartService {
     }
 
     /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */
-    private record CleanUpRead(long countingSince, long since, List<ChartOpens.UnusedChart> rows, ChartOpens.Lost lost) {}
+    private record CleanUpRead(long countingSince, long since, List<ChartOpens.UnusedChart> rows, ChartOpens.Lost lost,
+            String table, long listedAt) {}
 
     /** The UTC day of an instant, as ISO text. */
     private static String day(long epochMs) {

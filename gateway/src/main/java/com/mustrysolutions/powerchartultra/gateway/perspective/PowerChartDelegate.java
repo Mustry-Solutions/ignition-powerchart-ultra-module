@@ -494,7 +494,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         // (A saved chart opened to be shown: counted only when its answer went out, not one answered at
         // its deadline already, on the day it went; best effort, on a thread of its own.)
         if (sent && a.shown() != null && services.views() != null && !designer) {
-            services.views().opened(a.charts(), sessionId, a.user(), a.shown(), at, a.daily());
+            services.views().opened(a.charts(), sessionId, a.user(), a.shown(), at, a.daily(), a.table());
         }
     }
 
