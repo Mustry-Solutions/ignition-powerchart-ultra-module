@@ -6,7 +6,7 @@ description: Save charts with tags, find them by person or tag, see how often th
 ## Save a chart
 
 Click **Save** in the title bar. Give the chart a **Title**, optional **Tags** (type one and press
-Enter or a comma, or pick a suggestion; the configuration's tags come first, then those other charts
+Enter or a comma (a full-width or ideographic one too), or pick a suggestion; the configuration's tags come first, then those other charts
 carry that a save would take), and pick **Who can open
 it** (see [Sharing and links](/guide/sharing/)). A chart has up to 10 tags. When the configuration
 offers only its own tags, the dialog says so and suggests those, and Enter picks the one you typed (else
@@ -55,7 +55,8 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
 ## How often a chart is opened
 
 Each row shows an eye with how often the chart was opened in the last 30 days; its tooltip says by
-how many people and when it was last opened. Click it (or ⋯ > **Usage…** for the chart on screen)
+how many people and when it was last opened. While the list could not read the counts, the eye stays
+without a number, and still opens the chart's opens per week. Click it (or ⋯ > **Usage…** for the chart on screen)
 for its opens per week over the last 26 weeks (tap a week, or focus the weeks and use the arrow
 keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
@@ -84,7 +85,7 @@ on screen is deleted as ⋯ > **Delete** does, and what is on screen stays as an
 day and made before it, the least recently opened first, then the oldest, as one list with each
 chart's owner, when it was last opened and when it was last saved. The cut-off is 90 days ago, or
 the day counting started when that is later: the list is offered once opens have been counted for
-30 days (before that a line under the filters says from when), and from 30 to 90 days it says **Not opened since** that
+30 days by the gateway's clock (before that a line under the filters says from when), and from 30 to 90 days it says **Not opened since** that
 day and lists the charts made before it; while the list is on, the chip says the cut-off it was read
 for. If the gateway could not count some opens since then, a warning above the list and in the
 delete's dialog says since when: such a chart may have been opened (the gateway remembers opens lost

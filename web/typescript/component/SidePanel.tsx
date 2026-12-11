@@ -14,7 +14,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    countingTooYoung, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
+    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
     sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
@@ -62,6 +62,8 @@ export interface SidePanelProps {
     usageProblem?: string | null;
     /** When the chart table started counting opens (the list's word; null: not said). */
     countingSince?: number | null;
+    /** What the list says of the admins' clean-up by the gateway's clock (null: not said). */
+    cleanUp?: CleanUpTimes | null;
     /** The charts nobody opens, as the gateway read them for an admin's clean-up (null: not asked). */
     unused?: UnusedCharts | null;
     /** Reads the charts nobody opens on the gateway (`on`), or puts that list away. */
@@ -290,7 +292,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // (The clean-up held while its chip cannot be pressed, no longer an admin's or without counted opens:
         // put away, so it is not read on with every list nor shown again once the chip comes back.)
         const p = this.props;
-        if (p.unused && (!p.isAdmin || countingTooYoung(p.countingSince, Date.now()))) p.onUnused?.(false);
+        if (p.unused && (!p.isAdmin || countingTooYoung(p.cleanUp))) p.onUnused?.(false);
         this.askDeleted();
         this.focusAfterRestore();
     }
@@ -699,7 +701,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // close, the user and the admin role gone or counting too young; never by a list that could not read its
         // counts this time, which only keeps the chip from being turned on.)
         const unusedOnly = !!p.unused && !!p.isAdmin;
-        const unusedInfo = unusedChip(p.countingSince, p.usageProblem, p.tz, now, unusedOnly ? p.unused : null);
+        const unusedInfo = unusedChip(p.cleanUp, p.usageProblem, p.tz, now, unusedOnly ? p.unused : null);
         // (The clean-up is one flat list in the gateway's order: least recently opened first.)
         // (Without open counts, Most viewed and Least used cannot order anything: by name meanwhile, the choice kept.)
         const sort: ListSort = sortInUse(this.state.chartSort, p.usageProblem);
@@ -756,9 +758,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             // (In the clean-up list: whose it is, when last opened and last saved, in place of the opens.)
             const facts = unusedOnly ? unusedFacts(c, p.unused?.countingSince ?? p.countingSince, p.tz, now) : null;
             const opens = facts ? null : opensText(c, p.tz, now, p.countingSince);
+            // (Its counts not known, the list's read of them busy or failed: its eye stays, without a number, since
+            // the usage dialog reads them on its own and reads again while they are busy.)
+            const unknown = !facts && countsUnknown(c, p.usageProblem) && !!p.onUsage;
             // (A read-only view deletes nothing.)
             const del = !!(c.canEdit && p.onDeleteChart && !p.readOnly);
-            const room = titleRoom(opens !== null, del);
+            const room = titleRoom(opens !== null || unknown, del);
             const menuKey = `${where}\u0000${c.id}`;
             const menuOpen = this.state.rowMenu === menuKey;
             return (
@@ -781,6 +786,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             title={`${opens}\nClick for its opens per week`} aria-label={`Usage of ${c.title}: ${opens}`}
                             onClick={() => p.onUsage?.(c)}>
                             {EYE_ICON}<span className="pcu-opens__count" data-testid="pcu-chart-opens">{(c.opens30 ?? 0).toLocaleString('en')}</span>
+                        </button>
+                    )}
+                    {unknown && (
+                        <button type="button" className="pcu-opens" data-testid="pcu-chart-usage" data-id={c.id}
+                            title={`Open counts not shown: ${p.usageProblem}\nClick for its opens per week`}
+                            aria-label={`Usage of ${c.title}: open counts not shown`} onClick={() => p.onUsage?.(c)}>
+                            {EYE_ICON}
                         </button>
                     )}
                     {star(c.id, c.title, !!c.starred, c.stars)}

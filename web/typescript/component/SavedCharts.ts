@@ -13,7 +13,7 @@ import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarUser, StarWish, wishesFor,
     withoutWish, withWish
 } from '../chart/favourites';
-import type { DeletedChart } from '../chart/chartList';
+import { cleanUpOf, type CleanUpTimes, type DeletedChart } from '../chart/chartList';
 import { ReplyOrder } from '../chart/replyOrder';
 import { ChartState } from '../chart/state';
 import { backoff, codeOf, errorText } from './errors';
@@ -97,6 +97,8 @@ export interface SavedState {
     usageProblem?: string | null;
     /** When the chart table started counting opens (the list's `countingSince`; absent: not said). */
     countingSince?: number | null;
+    /** What the list says of the admins' clean-up by the gateway's clock (`cleanUpOf`; null: not said). */
+    cleanUp?: CleanUpTimes | null;
     /** The charts nobody opens, as an admin's clean-up reads them on the gateway (null: not asked). */
     unused?: UnusedCharts | null;
     /** The charts deleted lately that the user may see, while the Charts tab shows (null: not read). */
@@ -211,20 +213,37 @@ export function busyWait(tries: number, random: () => number = Math.random): num
     return COUNTS_BUSY_RETRY_MS[tries] + Math.floor(random() * COUNTS_BUSY_JITTER_MS);
 }
 
-/** The open counts of `items` as `before` showed them, for those of its charts the gateway sent none of (counts busy). */
-function withCounts(items: ChartSummary[], before: ChartSummary[]): ChartSummary[] {
-    const shown = new Map(before.map((c) => [c.id, c]));
-    return items.map((c) => {
-        const was = shown.get(c.id);
-        return was && c.opens30 === undefined && was.opens30 !== undefined
-            ? { ...c, opens30: was.opens30, viewers30: was.viewers30, lastOpened: was.lastOpened } : c;
-    });
+/**
+ * The charts with open counts as the list and favourites on screen showed them, by id, made once for both
+ * lists of an answer (the list's own counts winning over a favourite's).
+ */
+function countsShown(before: ChartSummary[], favsBefore: Favourite<ChartSummary>[]): Map<string, ChartSummary> {
+    const shown = new Map<string, ChartSummary>();
+    for (const f of favsBefore) if (f.chart && f.chart.opens30 !== undefined) shown.set(f.chart.id, f.chart);
+    for (const c of before) if (c.opens30 !== undefined) shown.set(c.id, c);
+    return shown;
 }
 
-/** The same for the favourites, their charts' counts from the list or the favourites shown before. */
-function favouritesWithCounts(favs: Favourite<ChartSummary>[], before: ChartSummary[], favsBefore: Favourite<ChartSummary>[]): Favourite<ChartSummary>[] {
-    const shown = [...before, ...favsBefore.flatMap((f) => (f.chart ? [f.chart] : []))];
-    return favs.map((f) => (f.chart ? { ...f, chart: withCounts([f.chart], shown)[0] } : f));
+/** A chart with the open counts `shown` holds for it, when the gateway sent none of its own (counts busy). */
+function withCounts(c: ChartSummary, shown: Map<string, ChartSummary>): ChartSummary {
+    const was = c.opens30 === undefined ? shown.get(c.id) : undefined;
+    return was ? { ...c, opens30: was.opens30, viewers30: was.viewers30, lastOpened: was.lastOpened } : c;
+}
+
+/**
+ * A list answer's charts and favourites with the counts shown before kept where it has none (counts busy):
+ * one lookup made for both, so a list of thousands with as many favourites takes one pass over each.
+ */
+export function keptCounts(items: ChartSummary[], favs: Favourite<ChartSummary>[], before: ChartSummary[],
+    favsBefore: Favourite<ChartSummary>[]): { charts: ChartSummary[]; favourites: Favourite<ChartSummary>[] } {
+    const shown = countsShown(before, favsBefore);
+    return { charts: items.map((c) => withCounts(c, shown)),
+        favourites: favs.map((f) => (f.chart ? { ...f, chart: withCounts(f.chart, shown) } : f)) };
+}
+
+/** Half the time since `sent` (this clock, ms): added to a request's time, about when the gateway answered it. */
+function midway(sent: number): number {
+    return Math.max(0, Math.round((Date.now() - sent) / 2));
 }
 
 /** What the gateway says of an open it counts: the UTC day (days since 1970) and the time (epoch ms), else null. */
@@ -381,7 +400,7 @@ export class SavedCharts {
         this.countsAgain(null);
         this.countsRetried = 0;
         this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {},
-            usageProblem: null, countingSince: null, unused: null, deleted: null }));
+            usageProblem: null, countingSince: null, cleanUp: null, unused: null, deleted: null }));
     }
 
     // ----- the list -----
@@ -402,7 +421,8 @@ export class SavedCharts {
         const accessSeq = this.access.issue();
         try {
             const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; usageProblem?: string;
-                usageBusy?: boolean; countingSince?: number; truncated?: boolean }>('charts.list', {});
+                usageBusy?: boolean; countingSince?: number; unusedSince?: number; unusedFrom?: number; cleanUpReady?: boolean;
+                truncated?: boolean }>('charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
             // The open chart's star and what the user may do with it follow the list, the gateway's word on
@@ -420,11 +440,13 @@ export class SavedCharts {
             const retrying = r.usageBusy === true && this.countsRetried < COUNTS_BUSY_RETRY_MS.length;
             this.host.update((s) => {
                 const keep = retrying && s.charts !== null && s.usageProblem === null && s.countingSince !== null;
-                return { charts: keep ? withCounts(r.items, s.charts!) : r.items,
-                    favourites: keep ? favouritesWithCounts(r.favourites ?? [], s.charts!, s.favourites ?? []) : r.favourites ?? [],
+                const kept = keep ? keptCounts(r.items, r.favourites ?? [], s.charts!, s.favourites ?? []) : null;
+                return { charts: kept ? kept.charts : r.items,
+                    favourites: kept ? kept.favourites : r.favourites ?? [],
                     favouritesProblem: r.favouritesProblem ?? null,
                     usageProblem: keep ? null : r.usageProblem ?? null,
                     countingSince: keep ? s.countingSince : typeof r.countingSince === 'number' ? r.countingSince : null,
+                    cleanUp: keep ? s.cleanUp ?? null : cleanUpOf(r),
                     chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved };
             });
             // (Counts busy: the list read again soon, later each time, so two charts loading together, or one
@@ -752,11 +774,12 @@ export class SavedCharts {
             || now - this.shownOn.at < DAILY_MIN_GAP_MS) return;
         const id = saved.id;
         this.dailyAsked = true;
+        const sent = Date.now();
         void this.check(true).then((came) => {
             this.dailyAsked = false;
             if (this.shownOn?.id !== id) return;
             if (came.came === 'answered') {
-                this.counted(id, came, now, day);
+                this.counted(id, came, now + midway(sent), day);
                 this.dailyFailures = 0;
                 this.dailyRetryAt = 0;
             } else {
@@ -766,8 +789,10 @@ export class SavedCharts {
     }
 
     /**
-     * An open of `id` asked at `now` (this clock) counted by the gateway: on the day it says (else `day`), its
-     * clock's lead on this one kept from the time it says.
+     * An open of `id` counted by the gateway, `now` (this clock) halfway between its request and its answer, as
+     * near as can be told to when the gateway put its answer together: on the day it says (else `day`), its
+     * clock's lead on this one kept from the time it says. (What is left of the request's latency in that lead,
+     * at most half of it, only moves when the next day is asked; `DAILY_MIN_GAP_MS` holds whatever it is.)
      */
     private counted(id: string, c: Counted, now: number, day: number): void {
         if (c.countedAt !== null) this.gatewayAhead = c.countedAt - now;
@@ -826,7 +851,8 @@ export class SavedCharts {
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
             if (r.status !== 'ok' || !r.chart) return { status: r.status };
             // (The day the gateway counted it on, not this clock's: answered after midnight, it is the new day's.)
-            this.counted(id, countedOf(r), now, Math.floor((now + this.gatewayAhead) / 86_400_000));
+            const mid = now + midway(now);
+            this.counted(id, countedOf(r), mid, Math.floor((mid + this.gatewayAhead) / 86_400_000));
             return { chart: this.toSaved(r.chart, now), damaged: !!r.chart.damaged };
         } catch (error) {
             if (!this.host.mounted() || gen !== this.host.generation()) return null;

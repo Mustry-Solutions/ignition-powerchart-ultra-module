@@ -24,8 +24,8 @@ public final class ChartUsage {
     /** A chart nobody opened in this many days (made before them) is unused, once opens were counted that long. */
     public static final int UNUSED_DAYS = 90;
     /**
-     * How long opens are counted before the charts nobody opens are listed at all (as the browser's
-     * {@code chartList.UNUSED_FROM_DAYS}): before it, too few days say a chart is not used.
+     * How long opens are counted before the charts nobody opens are listed at all (the list tells the
+     * browser whether it is yet, {@code cleanUpReady}): before it, too few days say a chart is not used.
      */
     public static final int UNUSED_FROM_DAYS = 30;
     /** How long a deleted chart can be restored: past it, it is not offered nor restored. */

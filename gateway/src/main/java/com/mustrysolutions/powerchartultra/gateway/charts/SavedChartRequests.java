@@ -442,6 +442,13 @@ public final class SavedChartRequests {
         // not hang on the counts.)
         if (l.countingSince() > 0) {
             out.addProperty("countingSince", l.countingSince());
+            // (Whether the clean-up list is offered yet, and its cut-off, by this gateway's clock, the one
+            // its own refusal goes by: the browser's clock never decides it.)
+            long now = clock.getAsLong();
+            long from = ChartUsage.unusedFrom(l.countingSince());
+            out.addProperty("unusedSince", ChartUsage.unusedSince(l.countingSince(), now));
+            out.addProperty("unusedFrom", from);
+            out.addProperty("cleanUpReady", now >= from);
         }
         return new Read(g, n, out);
     }

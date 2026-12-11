@@ -816,20 +816,22 @@ final class ChartOpens {
      */
     static final int TABLE_ON_TIMEOUT_S = 1;
     /**
-     * What {@link #tableOn} answers when the opens table is there but its id could not be read in
-     * {@link #TABLE_ON_TIMEOUT_S} (or the read failed): the open is not counted, it is lost
-     * ({@link ChartViews#opened}). Never an id: no table's id has this form.
+     * What {@link #tableOn} answers when the opens table was found (made, or found by its last check, also
+     * one a failed read marked to be checked again) but its id could not be read in {@link #TABLE_ON_TIMEOUT_S}
+     * or the read failed otherwise: the open is not counted, it is lost ({@link ChartViews#opened}). Never an
+     * id: no table's id has this form.
      */
     static final String NOT_READ = "not-read";
 
     /**
      * The table's own id ({@link #tableIdentity}'s form) as its counting start marker holds it on {@code c},
      * read only, within {@link #TABLE_ON_TIMEOUT_S} where the driver honours a statement's timeout: null when
-     * there is no marker or id yet, or the opens table could not be made or may be gone (so the count goes on
-     * and makes it, {@link ChartStore.SideTable#open}); {@link #NOT_READ} when the read failed or ran out of
-     * time while the table was there. A failed read marks the table to be checked again
-     * ({@link ChartStore.SideTable#checkAgain}), so one dropped meanwhile is made again by a use a minute
-     * later. An open counted for an id goes only into that table ({@link #countOpen}).
+     * there is no marker or id yet, or the opens table could not be made (so the count goes on and tries to
+     * make it, {@link ChartStore.SideTable#open}); {@link #NOT_READ} whenever the read failed or ran out of
+     * time while the table was found, a second failure as the first. A failed read marks the table to be
+     * checked again ({@link ChartStore.SideTable#checkAgain}), so one dropped meanwhile is made again a minute
+     * later on the counting threads ({@link #recheck}). An open counted for an id goes only into that table
+     * ({@link #countOpen}).
      */
     String tableOn(Connection c) {
         try (PreparedStatement ps = ChartStore.prepare(c, "SELECT viewer FROM " + viewTable + " WHERE view_id = ?",
@@ -841,11 +843,34 @@ final class ChartOpens {
             }
         } catch (Exception e) {
             log.debugf("The opens table's id was not read with a chart: %s", e.toString());
-            boolean made = views.made();
-            // (A table dropped meanwhile fails so too: it is checked again by a use a minute later, made
-            // again when it is missing, as when a count finds it may be gone.)
+            // (Whatever the failure, a time out or another, while the table was found: NOT_READ every time, also
+            // once an earlier failure marked it to be checked again, so no open of it is counted without the id
+            // a clean-up asks by. A table dropped meanwhile fails so too: it is checked again on the counting
+            // threads a minute later, made again when it is missing, ChartViews.opened, recheck.)
+            boolean found = views.found();
             views.checkAgain();
-            return made ? NOT_READ : null;
+            return found ? NOT_READ : null;
+        }
+    }
+
+    /** Whether a read found the table may be gone and its check again is due ({@link #recheck}). */
+    boolean recheckDue() {
+        return views.recheckDue();
+    }
+
+    /**
+     * The table checked again where a read found it may be gone and its minute has passed: found, it is
+     * used as before; missing, made again (a new marker and id with the next open counted). On the counting
+     * threads only (it may make the table). Never throws.
+     */
+    void recheck() {
+        if (!views.recheckDue()) {
+            return;
+        }
+        try (Connection c = views.open(true)) {
+            log.debugf("The opens table %s was checked again", viewTable);
+        } catch (Exception e) {
+            log.debugf("The opens table %s could not be checked again: %s", viewTable, e.toString());
         }
     }
 

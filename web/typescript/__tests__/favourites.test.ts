@@ -1,5 +1,5 @@
 import {
-    applyStar, byStars, Favourite, favouriteRows, readWishes, STAR_WISH_TTL, starAction, Starred, StarOutcome, StarQueue, StarReply, starsText,
+    applyStar, Favourite, favouriteRows, readWishes, STAR_WISH_TTL, starAction, Starred, StarOutcome, StarQueue, StarReply, starsText,
     unavailable, wishesFor, withoutWish, withWish
 } from '../chart/favourites';
 
@@ -27,11 +27,6 @@ describe('favourites', () => {
         expect(starAction(false, false)).toBe('Sign in to star charts');
     });
 
-    test('most starred first, then by title; private charts count as none', () => {
-        const list = [c('a', 'beta', 1), c('b', 'Alpha', 1), c('c', 'gamma', 5), c('d', 'delta', null)];
-        expect(byStars(list).map((x) => x.id)).toEqual(['c', 'b', 'a', 'd']);
-    });
-
     test('favourites: open ones by title or stars, then the unavailable ones as they came', () => {
         const favs: Favourite<Starred>[] = [
             { id: 'x', status: 'removed', starredAt: 3 },
@@ -40,7 +35,7 @@ describe('favourites', () => {
             { id: 'b', status: 'ok', starredAt: 1, chart: c('b', 'alpha', 2, true) }
         ];
         expect(favouriteRows(favs).map((f) => f.id)).toEqual(['b', 'a', 'x', 'y']);
-        expect(favouriteRows(favs, byStars).map((f) => f.id)).toEqual(['a', 'b', 'x', 'y']);
+        expect(favouriteRows(favs, (xs) => [...xs].sort((p, q) => (q.stars ?? 0) - (p.stars ?? 0))).map((f) => f.id)).toEqual(['a', 'b', 'x', 'y']);
         // A filter matches by text, which only the open ones have.
         expect(favouriteRows(favs, undefined, (x) => x.title === 'Zulu', true).map((f) => f.id)).toEqual(['a']);
     });

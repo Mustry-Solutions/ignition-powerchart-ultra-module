@@ -1,6 +1,6 @@
 import {
     CHIPS_MORE, CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
-    unusedChip, unusedFacts, unusedSince, UNUSED_DAYS, UNUSED_FROM_DAYS
+    unusedChip, unusedFacts, UNUSED_DAYS, cleanUpOf, countingTooYoung, countsUnknown, type CleanUpTimes
 } from '../chart/chartList';
 
 const DAY = 86_400_000;
@@ -55,6 +55,10 @@ describe('chartList', () => {
         expect(ids('name')).toEqual(['a', 'b', 'c', 'd']);
         expect(ids('viewed')).toEqual(['c', 'a', 'b', 'd']);
         expect(ids('starred')).toEqual(['a', 'b', 'c', 'd']);
+        // (Most starred first, then by title ignoring case; a chart without stars counts as none.)
+        expect(sortCharts([chart('x', { title: 'beta', stars: 1 }), chart('y', { title: 'Alpha', stars: 1 }),
+            chart('z', { title: 'gamma', stars: 5 }), chart('w', { title: 'delta', stars: null })], 'starred').map((c) => c.id))
+            .toEqual(['z', 'y', 'x', 'w']);
         // (Never opened first, the oldest made first; then by when they were last opened.)
         expect(ids('leastUsed')).toEqual(['d', 'c', 'a', 'b']);
     });
@@ -144,19 +148,28 @@ describe('chartList', () => {
         expect(chipToggle(chips, picked, limit)).toEqual({ label: 'Fewer', expanded: true, limit: CHIPS_SHOWN });
     });
 
-    it('judges unused charts from 90 days ago, or from when counting started when that is later', () => {
+    // (What the gateway's list says of the clean-up by its clock, here the gateway's clock at `at`.)
+    const said = (countingSince: number, at = NOW): CleanUpTimes => ({ countingSince, since: Math.max(countingSince, at - 90 * DAY),
+        from: countingSince + 30 * DAY, ready: at >= countingSince + 30 * DAY });
+
+    it('judges unused charts by the cut-off the gateway says: 90 days ago, or from when counting started when later', () => {
         expect(UNUSED_DAYS).toBe(90);
-        expect(unusedSince(NOW - 400 * DAY, NOW)).toBe(NOW - 90 * DAY);
-        expect(unusedSince(NOW - 20 * DAY, NOW)).toBe(NOW - 20 * DAY);
-        expect(unusedSince(null, NOW)).toBeNull();
-        expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened in 90 days', disabled: false });
-        expect(unusedChip(NOW - 40 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Sat 31 Oct', disabled: false });
+        expect(unusedChip(said(NOW - 400 * DAY), null, 'UTC', NOW)).toMatchObject({ label: 'Not opened in 90 days', disabled: false });
+        expect(unusedChip(said(NOW - 40 * DAY), null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Sat 31 Oct', disabled: false });
         // Without counted opens no chart is called unused: the chip says why and does nothing.
         expect(unusedChip(null, 'Usage counts are unavailable: no table', 'UTC', NOW))
             .toEqual({ label: 'Not opened in 90 days', title: 'Unavailable: Usage counts are unavailable: no table', disabled: true });
         // (The counts failed, but the gateway said since when it counts: the clean-up is read on its own.)
-        expect(unusedChip(NOW - 400 * DAY, 'Usage counts are unavailable: busy', 'UTC', NOW).disabled).toBe(false);
+        expect(unusedChip(said(NOW - 400 * DAY), 'Usage counts are unavailable: busy', 'UTC', NOW).disabled).toBe(false);
         expect(unusedChip(null, null, 'UTC', NOW).disabled).toBe(true);
+    });
+
+    it('reads the clean-up\'s times from a list answer, all of them or none', () => {
+        expect(cleanUpOf({ countingSince: 5, unusedSince: 6, unusedFrom: 7, cleanUpReady: false }))
+            .toEqual({ countingSince: 5, since: 6, from: 7, ready: false });
+        expect(cleanUpOf({ countingSince: 5, unusedSince: 6, unusedFrom: 7 })).toBeNull();
+        expect(cleanUpOf({ unusedSince: 6, unusedFrom: 7, cleanUpReady: true })).toBeNull();
+        expect(cleanUpOf({})).toBeNull();
     });
 
     it('says the cut-off the clean-up on screen was read for, whatever the list\'s counts say', () => {
@@ -164,19 +177,38 @@ describe('chartList', () => {
         const shown = { since: NOW - 40 * DAY, countingSince: NOW - 40 * DAY };
         expect(unusedChip(null, 'Usage counts are unavailable: busy', 'UTC', NOW, shown))
             .toMatchObject({ label: 'Not opened since Sat 31 Oct', disabled: false });
-        expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW, shown).label).toBe('Not opened since Sat 31 Oct');
-        expect(unusedChip(NOW - 40 * DAY, null, 'UTC', NOW, { since: NOW - 90 * DAY, countingSince: NOW - 400 * DAY }).label)
+        expect(unusedChip(said(NOW - 400 * DAY), null, 'UTC', NOW, shown).label).toBe('Not opened since Sat 31 Oct');
+        expect(unusedChip(said(NOW - 40 * DAY), null, 'UTC', NOW, { since: NOW - 90 * DAY, countingSince: NOW - 400 * DAY }).label)
             .toBe('Not opened in 90 days');
         // (Not answered yet: the list's words.)
-        expect(unusedChip(NOW - 400 * DAY, null, 'UTC', NOW, { since: null, countingSince: null }).label).toBe('Not opened in 90 days');
+        expect(unusedChip(said(NOW - 400 * DAY), null, 'UTC', NOW, { since: null, countingSince: null }).label).toBe('Not opened in 90 days');
     });
 
-    it('offers the clean-up only once opens have been counted 30 days, saying from when before', () => {
-        expect(UNUSED_FROM_DAYS).toBe(30);
-        expect(unusedChip(NOW - 10 * DAY, null, 'UTC', NOW)).toEqual({ label: 'Not opened in 90 days', disabled: true,
+    it('offers the clean-up only once the gateway says opens have been counted 30 days, saying from when before', () => {
+        expect(unusedChip(said(NOW - 10 * DAY), null, 'UTC', NOW)).toEqual({ label: 'Not opened in 90 days', disabled: true,
             title: 'Available from Wed 30 Dec: opens are counted since Mon 30 Nov.' });
-        expect(unusedChip(NOW - 30 * DAY, null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Tue 10 Nov', disabled: false });
-        expect(unusedChip(NOW - 30 * DAY + 1, null, 'UTC', NOW).disabled).toBe(true);
+        expect(unusedChip(said(NOW - 30 * DAY), null, 'UTC', NOW)).toMatchObject({ label: 'Not opened since Tue 10 Nov', disabled: false });
+        expect(unusedChip(said(NOW - 30 * DAY + 1), null, 'UTC', NOW).disabled).toBe(true);
+        expect(countingTooYoung(said(NOW - 30 * DAY + 1))).toBe(true);
+        expect(countingTooYoung(said(NOW - 30 * DAY))).toBe(false);
+        expect(countingTooYoung(null)).toBe(false);
+    });
+
+    it('keeps a row\'s usage eye while its counts are not known', () => {
+        expect(countsUnknown(chart('a'), 'Open counts are being read already')).toBe(true);
+        expect(countsUnknown(chart('a', { opens30: 0 }), 'Open counts are being read already')).toBe(false);
+        expect(countsUnknown(chart('a'), null)).toBe(false);
+    });
+
+    it('goes by the gateway\'s word, never this workstation\'s clock', () => {
+        // (This clock two days ahead of the gateway's, which says not yet: not offered.)
+        const notYet = said(NOW - 29 * DAY);
+        expect(unusedChip(notYet, null, 'UTC', NOW + 2 * DAY).disabled).toBe(true);
+        expect(countingTooYoung(notYet)).toBe(true);
+        // (This clock two days behind, the gateway's says it is: offered.)
+        const ready = said(NOW - 30 * DAY);
+        expect(unusedChip(ready, null, 'UTC', NOW - 2 * DAY).disabled).toBe(false);
+        expect(countingTooYoung(ready)).toBe(false);
     });
 
     it('compares tags and owners by their letters alone, whatever the browser\'s language', () => {

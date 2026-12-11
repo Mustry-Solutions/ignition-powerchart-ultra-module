@@ -148,8 +148,11 @@ public final class ChartViews {
      * viewer: a wall of anonymous displays makes one count a day, not one each, and none of them waits in the
      * queue. {@code table}: the id the opens table held as the chart was read, on the same connection
      * ({@link ChartService#openShown}; null: none yet), the one table it is counted in and waits under;
-     * {@link ChartOpens#NOT_READ}, not read within {@link ChartOpens#TABLE_ON_TIMEOUT_S}: not counted,
-     * remembered as lost for the table read there last ({@link ChartOpens#tableIdentity}), its minute untaken.
+     * {@link ChartOpens#NOT_READ}, not read within {@link ChartOpens#TABLE_ON_TIMEOUT_S} or the read failed
+     * while the table was found (every such open, a second as the first): not counted, remembered as lost for
+     * the table read there last ({@link ChartOpens#tableIdentity}; none known since the gateway started: not
+     * remembered), its minute untaken, and the table checked again once its minute passed
+     * ({@link ChartOpens#recheck}).
      */
     public void opened(ChartService charts, String session, ChartUser user, String chartId, long at, boolean daily,
             String table) {
@@ -167,6 +170,9 @@ public final class ChartViews {
             if (known != null) {
                 ledger.lost(known, at, at);
             }
+            // (A table that may be gone checked again on the counting threads, its minute passed: else no count
+            // would ever make it again while every read of its id fails.)
+            recheckSoon(opens, at);
             return;
         }
         // (Its slots by the table as its configuration reaches it, its connection and prefix, which never
@@ -401,7 +407,8 @@ public final class ChartViews {
     }
 
     /**
-     * A chart table's upkeep: its indexes where they are due ({@link ChartOpens#ensureIndex}) and its prune
+     * A chart table's upkeep: its check again where a read found it may be gone ({@link ChartOpens#recheck}),
+     * its indexes where they are due ({@link ChartOpens#ensureIndex}) and its prune
      * ({@link #prune}), in a turn of their own in its database's queue, after the count that asked for it
      * left it: so neither holds a count in hand (a clean-up sees no count waiting for them, shutdown none
      * running), and the database's counts still go one at a time with them. Skipped at shutdown. At most one
@@ -425,6 +432,7 @@ public final class ChartViews {
             boolean more = false;
             try {
                 if (!draining) {
+                    opens.recheck();
                     opens.ensureIndex();
                     more = prune(opens, table, at);
                 }
@@ -440,6 +448,32 @@ public final class ChartViews {
         @Override
         public void drop() {
             upkeepQueued.remove(table);
+        }
+    }
+
+    /**
+     * {@code opens}' table's upkeep queued in its database's turn when a read of its id found it may be gone and
+     * its check again is due ({@link ChartOpens#recheck}): its queue made and its turn started when no count
+     * waits, as for a count. At most one upkeep waits per table.
+     */
+    private void recheckSoon(ChartOpens opens, long at) {
+        String table = keyOf(opens);
+        if (draining || !opens.recheckDue() || !upkeepQueued.add(table)) {
+            return;
+        }
+        String lane = opens.countingLane();
+        boolean start = false;
+        synchronized (lanes) {
+            ArrayDeque<Job> queue = lanes.get(lane);
+            if (queue == null) {
+                queue = new ArrayDeque<>();
+                lanes.put(lane, queue);
+                start = true;
+            }
+            queue.add(new Upkeep(opens, table, lane, at));
+        }
+        if (start) {
+            turn(lane);
         }
     }
 

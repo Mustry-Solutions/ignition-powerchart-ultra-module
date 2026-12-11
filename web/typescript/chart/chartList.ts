@@ -52,8 +52,6 @@ export function sortInUse(sort: ListSort, usageProblem: string | null | undefine
 
 /** How long a chart goes unopened before the admins' clean-up lists it (the gateway's `ChartUsage.UNUSED_DAYS`). */
 export const UNUSED_DAYS = 90;
-/** How long opens are counted before the clean-up is offered: a chart nobody opened in less says little. */
-export const UNUSED_FROM_DAYS = 30;
 /** How long the gateway keeps a day's opens (its `ChartUsage.KEEP_DAYS`). */
 export const KEEP_DAYS = 400;
 const DAY = 86_400_000;
@@ -121,30 +119,41 @@ export function hasTags(c: Listed, picked: string[]): boolean {
 }
 
 /**
- * From when a chart nobody opened is unused, as the gateway judges it: `UNUSED_DAYS` days ago, or
- * when the chart table started counting opens when that is later (before it nothing says whether a
- * chart was opened). Null without a counting start (opens not counted).
+ * What the gateway's list says of the admins' clean-up, by its own clock (the one its refusal goes by, never
+ * this one's): when its table started counting opens, the cut-off a clean-up list read now would use
+ * (`unusedSince`: 90 days ago, or the counting start when later), from when it is offered (`unusedFrom`, 30
+ * days of counting) and whether it is yet (`ready`).
  */
-export function unusedSince(countingSince: number | null | undefined, now: number): number | null {
-    if (typeof countingSince !== 'number' || countingSince <= 0) return null;
-    return Math.max(countingSince, now - UNUSED_DAYS * DAY);
+export interface CleanUpTimes {
+    countingSince: number;
+    since: number;
+    from: number;
+    ready: boolean;
+}
+
+/** The clean-up's times as a list answer says them, else null (no counting start, or a field missing). */
+export function cleanUpOf(r: { countingSince?: unknown; unusedSince?: unknown; unusedFrom?: unknown; cleanUpReady?: unknown }): CleanUpTimes | null {
+    const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+    return n(r.countingSince) && n(r.unusedSince) && n(r.unusedFrom) && typeof r.cleanUpReady === 'boolean'
+        ? { countingSince: r.countingSince as number, since: r.unusedSince as number, from: r.unusedFrom as number, ready: r.cleanUpReady }
+        : null;
 }
 
 /**
- * Whether opens have been counted too short a time for the clean-up (fewer than `UNUSED_FROM_DAYS` days, as
- * the gateway judges it); false when it is not known, a list that could not read its counts this time.
+ * Whether opens have been counted too short a time for the clean-up, as the gateway's list said; false when
+ * it is not known, a list that could not read its counts this time.
  */
-export function countingTooYoung(countingSince: number | null | undefined, now: number): boolean {
-    return typeof countingSince === 'number' && countingSince + UNUSED_FROM_DAYS * DAY > now;
+export function countingTooYoung(cleanUp: CleanUpTimes | null | undefined): boolean {
+    return cleanUp?.ready === false;
 }
 
 /**
  * What the admins' unused chip says: "Not opened in 90 days", or while counting is younger than that,
  * "Not opened since <its start>", and its tooltip. Disabled with why when the opens are not counted, and
- * until they have been counted `UNUSED_FROM_DAYS` days ("Available from <date>"). While a clean-up list is
+ * until the gateway says the clean-up is offered ("Available from <date>"). While a clean-up list is
  * shown, `shown` (its answer's cut-off) decides the words, whatever the regular list's counts say.
  */
-export function unusedChip(countingSince: number | null | undefined, usageProblem: string | null | undefined, tz: string,
+export function unusedChip(cleanUp: CleanUpTimes | null | undefined, usageProblem: string | null | undefined, tz: string,
     now: number, shown?: CleanUpBasis | null): { label: string; title: string; disabled: boolean } {
     if (shown && typeof shown.since === 'number') {
         // (The clean-up on screen says what it was read for: the cut-off the gateway used, never the list's.)
@@ -152,18 +161,15 @@ export function unusedChip(countingSince: number | null | undefined, usageProble
     }
     // (The counts of the list failed: the clean-up is read on its own, so only a counting start not known
     // keeps it off.)
-    if (usageProblem && !(typeof countingSince === 'number' && countingSince > 0)) {
-        return { label: `Not opened in ${UNUSED_DAYS} days`, title: `Unavailable: ${usageProblem}`, disabled: true };
-    }
-    const since = unusedSince(countingSince, now);
-    if (since === null) {
-        return { label: `Not opened in ${UNUSED_DAYS} days`, title: 'Unavailable: the gateway did not say since when it counts opens.', disabled: true };
-    }
-    if (countingSince! + UNUSED_FROM_DAYS * DAY > now) {
+    if (!cleanUp) {
         return { label: `Not opened in ${UNUSED_DAYS} days`, disabled: true,
-            title: `Available from ${formatBoxDate(countingSince! + UNUSED_FROM_DAYS * DAY, tz, now)}: opens are counted since ${formatBoxDate(countingSince!, tz, now)}.` };
+            title: usageProblem ? `Unavailable: ${usageProblem}` : 'Unavailable: the gateway did not say since when it counts opens.' };
     }
-    return cleanUpWords(since, since > now - UNUSED_DAYS * DAY, tz, now);
+    if (!cleanUp.ready) {
+        return { label: `Not opened in ${UNUSED_DAYS} days`, disabled: true,
+            title: `Available from ${formatBoxDate(cleanUp.from, tz, now)}: opens are counted since ${formatBoxDate(cleanUp.countingSince, tz, now)}.` };
+    }
+    return cleanUpWords(cleanUp.since, cleanUp.since === cleanUp.countingSince, tz, now);
 }
 
 /** What a clean-up list answered for: the cut-off the gateway used (`unusedSince`) and its `countingSince`. */
@@ -340,6 +346,14 @@ export function opensText(c: Listed, tz: string, now: number, countingSince?: nu
     const by = c.opens30 > 0 ? ` by ${(c.viewers30 ?? 0).toLocaleString('en')} ${c.viewers30 === 1 ? 'person' : 'people'}` : '';
     const last = c.lastOpened ? `, last opened ${formatBoxTime(c.lastOpened, tz, now)}` : `, ${notOpenedSince(countingSince, tz, now)}`;
     return `${opens}${by} in the last 30 days${last}`;
+}
+
+/**
+ * Whether a row's open counts are not known (the list could not read them this time, `usageProblem`): its
+ * usage eye stays then, without a number, since a chart's usage is read on its own.
+ */
+export function countsUnknown(c: Listed, usageProblem: string | null | undefined): boolean {
+    return typeof c.opens30 !== 'number' && !!usageProblem;
 }
 
 /**

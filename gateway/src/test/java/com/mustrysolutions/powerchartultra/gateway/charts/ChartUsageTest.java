@@ -448,6 +448,10 @@ class ChartUsageTest {
         assertEquals(NOW - 10 * DAY, countingSince(service(db)));
         JsonObject list = as(s, ALICE).handle("charts.list", new JsonObject());
         assertEquals(NOW - 10 * DAY, list.get("countingSince").getAsLong());
+        // (The clean-up offered by the gateway's clock: not yet, from 30 days after the start.)
+        assertFalse(list.get("cleanUpReady").getAsBoolean());
+        assertEquals(NOW + 20 * DAY, list.get("unusedFrom").getAsLong());
+        assertEquals(NOW - 10 * DAY, list.get("unusedSince").getAsLong());
         try (var conn = db.open()) {
             boolean found = false;
             try (var rs = conn.getMetaData().getIndexInfo(null, null, StoreSchema.cased("pcu_chart_view",
@@ -475,7 +479,10 @@ class ChartUsageTest {
         }
         // (The clock not moved on: nothing kept from the read before.)
         assertEquals(NOW - 40 * DAY, countingSince(s));
-        assertEquals(NOW - 40 * DAY, as(s, ALICE).handle("charts.list", new JsonObject()).get("countingSince").getAsLong());
+        JsonObject list = as(s, ALICE).handle("charts.list", new JsonObject());
+        assertEquals(NOW - 40 * DAY, list.get("countingSince").getAsLong());
+        assertTrue(list.get("cleanUpReady").getAsBoolean());
+        assertEquals(NOW - 40 * DAY, list.get("unusedSince").getAsLong());
     }
 
     @ParameterizedTest
@@ -1463,7 +1470,30 @@ class ChartUsageTest {
         assertEquals(0, opensRows(db));
         assertEquals(NOW, views.ledger().toKeep(table).first(), "lost for the table read there last");
         assertEquals(0, views.ledger().tablesWaiting());
+        // Still locked, a second open (the first marked the table to be checked again): not read either, lost
+        // for that table too, never queued as a count without its id.
+        clock.set(NOW + 2_000);
+        SavedChartRequests.Read second = as(s, BOB, views).read("charts.open",
+            ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true}"));
+        assertEquals(ChartOpens.NOT_READ, second.table(), "a second failure is not taken for a table gone");
+        views.opened(second.charts(), "s2", second.user(), second.shown(), NOW + 2_000, second.daily(), second.table());
+        assertTrue(queue.isEmpty(), "no count, and the check again not due within its minute");
+        assertEquals(NOW + 2_000, views.ledger().toKeep(table).last());
+        // A minute on, still locked: lost again, and the table checked again on the counting threads, found.
+        clock.set(NOW + ChartStore.SIDE_TABLE_RETRY_MILLIS + 5_000);
+        SavedChartRequests.Read third = as(s, BOB, views).read("charts.open",
+            ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true}"));
+        assertEquals(ChartOpens.NOT_READ, third.table());
+        views.opened(third.charts(), "s2", third.user(), third.shown(), clock.get(), third.daily(), third.table());
+        assertEquals(1, queue.size(), "its check again, in its database's turn");
+        while (!queue.isEmpty()) {
+            queue.poll().run();
+        }
+        assertFalse(s.opens().recheckDue(), "found again");
+        assertEquals(0, opensRows(db));
+        assertEquals(0, views.ledger().tablesWaiting());
         // Unlocked, the same person's next open in that minute is counted: the lost one took no minute.
+        clock.set(NOW);
         locked.set(false);
         SavedChartRequests.Read again = as(s, BOB, views).read("charts.open",
             ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true}"));

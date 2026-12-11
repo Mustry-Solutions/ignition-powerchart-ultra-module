@@ -160,12 +160,6 @@ export function byTitle<T extends Starred>(items: T[]): T[] {
     return [...items].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
 
-/** Charts by star count, the most first, then by title. */
-export function byStars<T extends Starred>(items: T[]): T[] {
-    return [...items].sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0)
-        || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
-}
-
 /**
  * The Favourites section: the ones the user may open, in the list's order (`order`, by title
  * when none is given), then the ones that cannot be opened, as the gateway ordered them. A

@@ -270,6 +270,19 @@ public final class ChartStore {
         }
 
         /**
+         * Whether the table was made or found by its last check, whether or not a use found since that it may
+         * be gone ({@link #checkAgain}): a failed read of it then is no sign it is missing.
+         */
+        boolean found() {
+            return problem == null;
+        }
+
+        /** Whether a use found the table may be gone and its check again is due ({@link #open(boolean)} makes it). */
+        boolean recheckDue() {
+            return suspect && problem == null && retryDue();
+        }
+
+        /**
          * A statement on the table failed in a way that may mean it is gone (dropped, or a SQLite database
          * made again): a use {@link #SIDE_TABLE_RETRY_MILLIS} later checks it again, as one that could not be
          * created, and makes it again when it is missing. Meanwhile it is used as it is.

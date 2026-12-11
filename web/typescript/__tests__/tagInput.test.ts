@@ -115,4 +115,13 @@ describe('an input method composing', () => {
         expect(endsTags('Line 1,', false)).toBe(true);
         expect(endsTags('Line 1', false)).toBe(false);
     });
+
+    it('takes a full-width or an ideographic comma for a comma where a tag is typed', () => {
+        // (As an input method types them, at compositionend or in an input's change alike.)
+        expect(endsTags('\u30E9\u30A4\u30F3\uFF0C', false)).toBe(true);
+        expect(endsTags('\u7EBF\u4E00\u3001', false)).toBe(true);
+        expect(endsTags('\u7EBF\u4E00\u3001', true)).toBe(false);
+        expect(addTags([], 'Line 1\uFF0CLine 2\u3001Kiln', OPEN)).toEqual({ tags: ['Line 1', 'Line 2', 'Kiln'], rest: '' });
+        expect(addTags([], 'Line 1\uFF0C', OPEN)).toEqual({ tags: ['Line 1'], rest: '' });
+    });
 });

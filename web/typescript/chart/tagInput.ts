@@ -4,7 +4,8 @@
  * trimmed with its runs of white space one space (`squeeze`), 1 to 40 characters, at most 10, two that differ
  * only in case one, the configuration's spelling of a tag it offers. When users may not make tags,
  * only the configuration's tags (and those the chart carries already) can be added. A comma separates
- * tags where they are typed, so a typed tag has none; a tag picked whole (a suggestion) is added as it
+ * tags where they are typed (a full-width or an ideographic comma too, as an input method types one:
+ * `SEPARATOR`), so a typed tag has none; a tag picked whole (a suggestion) is added as it
  * is (`addTag`), and the configuration's tags have none (the gateway refuses one with a comma). Pure.
  */
 
@@ -24,6 +25,13 @@ export interface TagRules {
 const key = (t: string) => t.toLowerCase();
 
 /**
+ * What ends a typed tag: a comma, also the full-width one (U+FF0C) and the ideographic one (U+3001) an input
+ * method types for it. The browser's only: the gateway refuses the ASCII comma alone, and a tag typed with
+ * the others is split here before it is sent.
+ */
+export const SEPARATOR = /[,\uFF0C\u3001]/;
+
+/**
  * Each run of white space one space, then trimmed: white space as the gateway's `ChartTags.squeeze`
  * reads it (Unicode's, a no-break space too, and the zero-width no-break space), so a tag typed with
  * a no-break space is the same tag as one typed with a space.
@@ -40,7 +48,7 @@ export function squeeze(t: string): string {
  * cannot be added, with why (`refused`); `rest` is what stays typed (that one and the rest).
  */
 export function addTags(current: string[], typed: string, rules: TagRules): { tags: string[]; refused?: string; rest: string } {
-    const parts = typed.split(',');
+    const parts = typed.split(SEPARATOR);
     let tags = [...current];
     for (let i = 0; i < parts.length; i++) {
         const r = addTag(tags, parts[i], rules);
@@ -160,5 +168,5 @@ export function composing(e: { isComposing?: boolean; keyCode?: number }): boole
  * then, not at the next key.
  */
 export function endsTags(value: string, composingNow: boolean): boolean {
-    return !composingNow && value.includes(',');
+    return !composingNow && SEPARATOR.test(value);
 }

@@ -56,6 +56,7 @@ import { alarmPen, compareErrors, headComparisons, LegendPen, legendPens, readou
 import { headShows, LegendHead } from './LegendHead';
 import { CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog, UsageDialog } from './Dialogs';
 import { usedTags } from '../chart/tagInput';
+import type { CleanUpTimes } from '../chart/chartList';
 import { DerivedDraft, DerivedEditor, DraftCheck } from './DerivedEditor';
 import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
 import { ChartOutput } from './ChartOutput';
@@ -191,6 +192,8 @@ interface State {
     usageProblem?: string | null;
     /** When the chart table started counting opens (the list's word). */
     countingSince?: number | null;
+    /** What the list says of the admins' clean-up by the gateway's clock (null: not said). */
+    cleanUp?: CleanUpTimes | null;
     /** The charts nobody opens, read on the gateway for an admin's clean-up (null: not asked). */
     unused?: UnusedCharts | null;
     /** The charts deleted lately, while their list is open (null: closed). */
@@ -1690,6 +1693,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private now = () => Date.now();
 
+    /** The tags of the charts listed for the Save dialog, worked out again only when the list changed. */
+    private usedTagsMemo: { charts: ChartSummary[] | null; tags: string[] } | null = null;
+
+    private usedTagsOf(charts: ChartSummary[] | null): string[] {
+        if (!this.usedTagsMemo || this.usedTagsMemo.charts !== charts) {
+            this.usedTagsMemo = { charts, tags: usedTags(charts ?? []) };
+        }
+        return this.usedTagsMemo.tags;
+    }
+
     private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr): ChartState => {
         const next = { ...pickRange(this.state.chart, start, end, live, this.now(), this.maxRange), expr };
         this.setChart(next, { keepExpr: true });
@@ -2761,7 +2774,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             chartsTruncated={!!s.config?.savesCharts && s.chartsTruncated}
                             usageProblem={s.config?.savesCharts ? s.usageProblem : null} chartTags={s.config?.chartTags ?? NO_TAGS} isAdmin={!!s.user.isAdmin}
-                            countingSince={s.countingSince ?? null} unused={s.unused ?? null}
+                            countingSince={s.countingSince ?? null} cleanUp={s.cleanUp ?? null} unused={s.unused ?? null}
                             onUnused={(on) => void this.savedCharts.loadUnused(!on)}
                             deleted={s.deleted ?? null}
                             onDeleted={s.config?.savesCharts && s.user.authenticated ? (on) => void this.savedCharts.loadDeleted(!on) : undefined}
@@ -3033,7 +3046,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const close = () => this.setState({ dialog: null, dialogBusy: false, dialogError: null });
         if (d.kind === 'save') {
             return <SaveDialog mode={d.mode} initial={d.initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare}
-                tagRules={{ offered: s.config?.chartTags ?? NO_TAGS, usersCreate: s.config?.usersCreateTags !== false }} usedTags={usedTags(s.charts ?? [])}
+                tagRules={{ offered: s.config?.chartTags ?? NO_TAGS, usersCreate: s.config?.usersCreateTags !== false }} usedTags={this.usedTagsOf(s.charts)}
                 roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={(v) => void this.savedDialogs.submitSave(v)} onClose={close} />;
         }
         // (From the clean-up list while the gateway lost opens: the chart may have been opened, said plainly.)

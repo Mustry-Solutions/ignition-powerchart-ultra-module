@@ -331,8 +331,10 @@ Perspective session.
       markers then, its answer), the table's id as its marker holds it on a connection, read only and best
       effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`), within
       `TABLE_ON_TIMEOUT_S` (1 s, so a locked opens table holds an open up that long at most; not read then,
-      the table there, `NOT_READ`: the open not counted, lost; a failed read has the table checked again,
-      `SideTable.checkAgain`, so one dropped meanwhile is made again), rows past `ChartUsage.KEEP_DAYS` removed
+      or the read failed otherwise while the table was found, `SideTable.found`, a second failure as the first,
+      `NOT_READ`: the open not counted, lost; a failed read has the table checked again, `SideTable.checkAgain`,
+      on the counting threads once its minute passed, `recheck`, `recheckDue`, `ChartViews.recheckSoon`, so one
+      dropped meanwhile is made again), rows past `ChartUsage.KEEP_DAYS` removed
       a day at a time (`pruneOldestDay`, its oldest day before the cut-off found and removed, a 10 s
       statement timeout each, by the index on day); the marker row of when the table started counting (`COUNTING_SINCE`,
       `countingSince`: chart_id NULL, never pruned or counted, written by the first open counted or
@@ -475,7 +477,8 @@ Perspective session.
       restart forgetting the opens lost not yet in the markers); what a clean-up delete asks of it (`listedAt`,
       `openedSince` leaving out the deleting user, `lostSince`); a
       viewer as a keyed code of its identity, all anonymous sessions together one viewer, `ANONYMOUS`
-      (`viewerOf`); a chart table's upkeep (its missing indexes and the prune of its old opens) a turn of
+      (`viewerOf`); a chart table's upkeep (its check again where a read of its id found it may be gone,
+      its missing indexes and the prune of its old opens) a turn of
       its own in its database's queue after the count that asked for it left it (`Upkeep`, `upkeepSoon`, a
       `Job` beside `Count`, at most one per table, skipped at shutdown), so it never holds a count in
       hand; each chart table's old opens pruned once a day after an open was counted, a day per statement
@@ -915,10 +918,12 @@ Perspective session.
     `shownChips`, `chipToggle`), a
     recently deleted row's words (`DeletedChart`, `deletedFacts`, who deleted it, `deletedByText`, "you or an admin" to the owner of a row deleted before who deleted
     it was kept), the
-    admins' unused chip (`unusedChip`, `unusedSince`: disabled with why without a counting start, the
+    admins' unused chip (`unusedChip`, by what the list says of the clean-up by the gateway's clock,
+    `CleanUpTimes`, `cleanUpOf`, never this clock: disabled with why without a counting start, the
     list's counts failing alone not; while a clean-up list is shown, its words from that answer's own
     cut-off, `CleanUpBasis`;
-    `countingTooYoung`, what alone puts a clean-up shown away besides the admin role gone), a
+    `countingTooYoung`, the gateway's `cleanUpReady` false, what alone puts a clean-up shown away besides
+    the admin role gone), a row whose counts are not known keeping its usage eye (`countsUnknown`), a
     chart's opens in words (`opensText`, `notOpenedSince`), a clean-up row's owner, last open and
     last save (`unusedFacts`), the choices the browser keeps (`readPrefs`), the sorts the open counts
     decide disabled with why while the list cannot read them, by name meanwhile (`sortUnavailable`,
@@ -927,7 +932,8 @@ Perspective session.
     `localeCompare` with options on every comparison).
   - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (white space as `ChartTags.squeeze`
     reads it, `squeeze`, also of the configuration's tags as `init` is read, `ConfigLink.asRead`;
-    `addTags` split at commas, `addTag` one picked whole, what Enter picks when users may not make
+    `addTags` split at commas, full-width and ideographic ones too (`SEPARATOR`, the browser's only),
+    `addTag` one picked whole, what Enter picks when users may not make
     tags, the tag typed else the first suggestion, `enterPick`, `startTags` a copy's tags and those left out, `suggestions`
     ranked before they are cut, a tag of other charts only when a save takes it, `savable`, `usedTags`;
     Enter, a comma or Backspace while an input method composes left to it, `composing`, a comma it put in
@@ -1051,14 +1057,15 @@ Perspective session.
     from the component's clock, `check(true)` sent with `daily: true`, each session at its own moment of
     the day's first hour (`dailyDelay`, at random within `DAILY_SPREAD_MS`), the day taken once the gateway
     answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`), by the
-    gateway's day: its clock's lead on this one kept from each counted open's `countedAt` (`gatewayAhead`,
-    `counted`), never sooner than `DAILY_MIN_GAP_MS` (an hour) after the last open counted, so no clock makes
+    gateway's day: its clock's lead on this one kept from each counted open's `countedAt`, against the
+    midpoint of its request and answer (`gatewayAhead`, `counted`, `midway`), never sooner than `DAILY_MIN_GAP_MS` (an hour) after the last open counted, so no clock makes
     a request loop; a list
     whose counts were busy (`usageBusy`) read again after 3, 10 and 30 s (`COUNTS_BUSY_RETRY_MS`, a clean-up
     list may hold the turn its whole 30 s), each with up to a second more at random (`busyWait`,
     `COUNTS_BUSY_JITTER_MS`), a busy answer past the last left as it says (`countsRetried`, `countsAgain`),
     while reads again are still to come the counts, counting start and sort the list showed kept and the busy
-    word held (`withCounts`, `favouritesWithCounts`; a list that showed none yet says it at once), a read again
+    word held (`keptCounts`, one lookup for the list and the favourites; a list that showed none yet says it
+    at once), the clean-up's times kept with them (`cleanUp`), a read again
     still waiting dropped once a list has its counts (a Refresh's too); the
     day a chart's open was counted on taken from the gateway's answer (`countedDay`), never this clock's; no
     open counted in the Designer (`host.countsOpens`: neither `shown` on an open nor a daily one); the stored state of a
@@ -1402,7 +1409,9 @@ Protocol:
   forgets those not yet written); a count that finds the marker gone (the table emptied in place)
   writes a new one, a new id and counting from then, and the opens queued for the old id are lost, not
   counted. The key is one gateway's own. Each listed chart carries `tags`, `createdAt`, `ownerKey`, `opens30`,
-  `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince`;
+  `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince` and, with
+  it, by the gateway's clock, `unusedSince` (the cut-off a clean-up list read now uses), `unusedFrom` (from
+  when it is offered) and `cleanUpReady` (whether it is yet), which the browser's chip goes by;
   without the table, or past the counts' 5 s budget, the list says `usageProblem` and has no counts,
   its `countingSince` still told when read first on the counts' connection, never one kept (none with `usageBusy: true`, when
   another read of the database's counts held their turn: the browser reads the list again after 3, 10 and 30 s,
@@ -1413,7 +1422,7 @@ Protocol:
   `charts.list {unused: true}` (an admin only, else `forbidden`) answers `{items, unused: true,
   unusedSince, countingSince, listedAt, opensLostSince?, truncated?}` once counting has run 30 days
   (`ChartUsage.UNUSED_FROM_DAYS`, before that refused as a conflict saying from when; the browser
-  offers it from then too, `chartList.UNUSED_FROM_DAYS`): the charts made and last saved before
+  offers it from then too, as the list's `cleanUpReady` says): the charts made and last saved before
   `unusedSince` (90 days ago, or `countingSince` when later) and not opened since, least recently
   opened first, then the oldest made, at most 5,000, each as its row read last (one deleted or
   saved meanwhile left out, one whose open waits to be counted, taken before its statement, too);

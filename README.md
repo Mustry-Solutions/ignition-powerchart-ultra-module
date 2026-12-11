@@ -507,8 +507,9 @@ timeout: a table locked meanwhile (a removal of old rows that took a table lock)
 by about a second at most where the driver honours the timeout (one that does not can hold it until the
 request's deadline), and the open is then not counted but remembered as lost (once the gateway has read
 the table's id since it started: right after a restart, before any open or list read it, such an open is
-lost without being remembered). A failed read also has the table checked again a minute later, so one
-dropped meanwhile is made again. So a connection of the same name set to another
+lost without being remembered). Every open whose read fails so while the table is there is lost so,
+the second as the first, never counted without the id a clean-up asks by. A failed read also has the
+table checked again a minute later, on the counting threads, so one dropped meanwhile is made again. So a connection of the same name set to another
 database counts from that database's start and counts its opens there, and a table wiped or made again
 counts its 30 days again.
 
@@ -550,13 +551,17 @@ The minute an open is counted once in is kept by the connection's name and table
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
 counted as another viewer, and it knows only the opens it lost itself and those the table's rows
 hold. Each list reads its open counts on two threads of the module's own, at most one read of a
-database at a time (the database as the counting names it): a list of any chart table there while
-another list's counts of that database are being read shows no counts this time and says so, and the
-Charts tab and a chart's opens dialog read them again after about 3, 10 and 30 seconds (each with up to
-a second more at random, so lists that met one busy read do not ask together). So a slow chart database
-holds one of these threads at most, no request waits for it, and the other databases' counts are left
-alone. The clean-up list and a delete from it, which have 30 seconds, wait for that read twice, 0.3
-seconds each, before they say the counts are busy. The
+database at a time (the database as the counting names it). A list or a chart's opens that would read a
+database's counts while another read of them runs is refused at once: the list shows no new counts this
+time, and the Charts tab and a chart's opens dialog read them again after about 3, 10 and 30 seconds
+(each with up to a second more at random, so lists that met one busy read do not ask together). While
+those reads again are still to come, the Charts tab keeps the counts, the counting start and the sort it
+already showed, and says the counts are being read already only once the last of them is busy too (a
+first list without counts says it at once and lists by name meanwhile); each row keeps its eye, which
+opens the chart's opens per week, read on their own. A list's own read of its counts takes up to its
+budget, about 5 seconds, and a clean-up list's up to 30 seconds: a slow chart database holds one of
+these threads at most, and the other databases' counts are left alone. The clean-up list and a delete
+from it wait for another read twice, 0.3 seconds each, before they say the counts are busy. The
 table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
 `<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
 with plain SQL in the same setup as the table, while it is new and empty. A table that exists
@@ -661,7 +666,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 ### Tags and the Charts tab
 
 - A chart carries up to 10 tags, set in the Save, Save a copy and Rename dialogs: type a tag
-  and press Enter or a comma, or pick a suggestion (the configuration's Chart Tags first, then
+  and press Enter or a comma (a full-width or ideographic comma from an input method too, as it is
+  committed), or pick a suggestion (the configuration's Chart Tags first, then
   the tags in use, only those a save would take: a tag from before, too long or with a comma, stays
   on its chart but is not suggested); Backspace takes the last one off. When the configuration does not let users
   create tags (**Users May Create Tags** off), only its own can be picked, and the dialog says so;
@@ -770,7 +776,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   was opened). It is read again with the list (also when the list fails, and its own answer is shown
   whatever the list or the favourites came to), by the refresh button once the list answered, and after
   each delete.
-  It is offered once opens have been counted for 30 days: before that it is unavailable and a line
+  It is offered once opens have been counted for 30 days, by the gateway's clock (the list says whether
+  it is offered yet, so a workstation's clock never decides it): before that it is unavailable and a line
   under the filters says from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
   made before then; while it is on, the chip says the cut-off the clean-up list was read for. It
   cannot be turned on, with why, when the gateway cannot say since when it counts (the list's counts

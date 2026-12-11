@@ -1,7 +1,7 @@
 import { chartActions, savedTarget, stillAsked } from '../chart/actions';
 import { STAR_WISHES_KEY } from '../chart/favourites';
 import { ChartState, defaultState } from '../chart/state';
-import { busyWait, COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
+import { busyWait, COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, keptCounts, SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -703,8 +703,10 @@ describe('the charts nobody opens', () => {
         void h.charts.load();
         h.ops('charts.list')[0].resolve({ items: [{ ...summary('a'), opens30: 4, viewers30: 2, lastOpened: T0 - 1 }],
             favourites: [{ id: 'a', status: 'ok', starredAt: 1, chart: { ...summary('a', true), opens30: 4, viewers30: 2, lastOpened: T0 - 1 } }],
-            countingSince: T0 - 5 });
+            countingSince: T0 - 5, unusedSince: T0 - 5, unusedFrom: T0 + 9, cleanUpReady: false });
         await settle();
+        const cleanUp = { countingSince: T0 - 5, since: T0 - 5, from: T0 + 9, ready: false };
+        expect(h.state.cleanUp).toEqual(cleanUp);
         const busy = { items: [summary('a'), summary('b')], favourites: [{ id: 'a', status: 'ok', starredAt: 1, chart: summary('a', true) }],
             usageProblem: 'Open counts are being read already', usageBusy: true };
         void h.charts.load();
@@ -713,6 +715,7 @@ describe('the charts nobody opens', () => {
         const kept = () => {
             expect(h.state.usageProblem).toBeNull();
             expect(h.state.countingSince).toBe(T0 - 5);
+            expect(h.state.cleanUp).toEqual(cleanUp);
             expect(h.state.charts!.map((c) => c.opens30)).toEqual([4, undefined]);
             expect(h.state.charts![0]).toMatchObject({ viewers30: 2, lastOpened: T0 - 1 });
             expect(h.state.favourites![0].chart).toMatchObject({ opens30: 4, viewers30: 2 });
@@ -728,7 +731,38 @@ describe('the charts nobody opens', () => {
         // The last read again busy too: said, the counts gone with it.
         expect(h.state.usageProblem).toContain('being read already');
         expect(h.state.countingSince).toBeNull();
+        expect(h.state.cleanUp).toBeNull();
         expect(h.state.charts![0].opens30).toBeUndefined();
+    });
+
+    test('keeps the counts of thousands of charts and favourites in one pass over each', () => {
+        const n = 5_000;
+        const before = Array.from({ length: n }, (_, i) => ({ ...summary(`c${i}`), opens30: i, viewers30: 1, lastOpened: T0 - i }));
+        const favsBefore = before.map((c) => ({ id: c.id, status: 'ok' as const, starredAt: 1, chart: c }));
+        const items = Array.from({ length: n }, (_, i) => summary(`c${i}`));
+        const favs = items.map((c) => ({ id: c.id, status: 'ok' as const, starredAt: 1, chart: c }));
+        const started = Date.now();
+        const kept = keptCounts(items, favs, before, favsBefore);
+        // (One lookup for both: a few ms, where one made per favourite froze the tab for seconds.)
+        expect(Date.now() - started).toBeLessThan(1_000);
+        expect(kept.charts[4_321]).toMatchObject({ id: 'c4321', opens30: 4_321, viewers30: 1, lastOpened: T0 - 4_321 });
+        expect(kept.favourites[17].chart).toMatchObject({ id: 'c17', opens30: 17 });
+        // (A chart the gateway sent counts of keeps its own.)
+        expect(keptCounts([{ ...summary('c1'), opens30: 99 }], [], before, []).charts[0].opens30).toBe(99);
+    });
+
+    test('the list says by the gateway\'s clock whether the clean-up is offered yet', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [], countingSince: T0 - 40 * 86_400_000, unusedSince: T0 - 40 * 86_400_000,
+            unusedFrom: T0 - 10 * 86_400_000, cleanUpReady: true });
+        await settle();
+        expect(h.state.cleanUp).toEqual({ countingSince: T0 - 40 * 86_400_000, since: T0 - 40 * 86_400_000,
+            from: T0 - 10 * 86_400_000, ready: true });
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve({ items: [], usageProblem: 'Usage counts are unavailable: no table' });
+        await settle();
+        expect(h.state.cleanUp).toBeNull();
     });
 
     test('the list keeps when counting started', async () => {
