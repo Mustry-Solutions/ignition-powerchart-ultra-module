@@ -413,7 +413,8 @@ Perspective session.
       the reads made, never what is drawn) read aggregated with no count first, its slices' counts
       deciding (`WideWriter.Counts`: more than two over the raw points allowed inside the range
       keeps it, as a raw read takes up to two more when the count fails; fewer than allowed over
-      every slice, each with a usable count and a row (`planned`), reads it raw; a value stored at
+      every slice, each with a usable count and a row (`planned`; on a historian that
+      `omitsEmptySlices`, no row is an empty slice), reads it raw; a value stored at
       the end itself is in one and not the other; else, or when the read failed, it is counted and
       read as any other; what only an aggregated line reads, its unsure slices told, only once it
       is kept: `readWide`, `refined`), any other counted first; a raw read takes the minute before

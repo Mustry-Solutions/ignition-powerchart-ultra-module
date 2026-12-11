@@ -459,6 +459,18 @@ class PenReadsTest {
     }
 
     @Test
+    void whatWasStoredBefore1970IsStoredAtItsOwnTime() throws Exception {
+        // (A chart of February 1970 whose one value was stored on the last day of 1969.)
+        long feb = 32 * 24 * H;
+        for (Kind kind : Kind.values()) {
+            AggregatingHistorian h = new AggregatingHistorian(kind).add(-24 * H, 3, GOOD);
+            HistoryService.Read r = read(h, feb, feb + H, 1000, 0, false);
+            assertEquals(-24 * H, r.series().time(0), kind.name());
+            assertEquals(-24 * H, r.storedAt(), kind.name());
+        }
+    }
+
+    @Test
     void whatIsStoredUpToTheEndIsTheLatestWhateverTheOrderOfTheRows() throws Exception {
         AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).add(DAY + 2 * H - 1_000, 2, GOOD)
             .add(DAY + 2 * H - 2_000, 1, GOOD).add(DAY + H, 0, GOOD);

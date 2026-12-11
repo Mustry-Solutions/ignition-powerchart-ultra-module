@@ -368,13 +368,15 @@ public final class HistoryService {
         Series data = (type.givesBoundingValues() || w.bounded) && w.before != null ? withPoint(w.before, raw, false)
             : withPrior(tag, start, raw, type, w.before, near);
         // (The latest, whatever order the rows came in.)
-        long storedAt = 0L;
+        long storedAt = Long.MIN_VALUE;
         for (int i = 0; i < data.size(); i++) {
             long t = data.time(i);
             if (t <= end && t > end - PRIOR_WINDOWS[PRIOR_WINDOWS.length - 1] && t > storedAt) {
                 storedAt = t;
             }
         }
+        // (None: 0, as lastBefore's null gave. A time before 1970 is a time.)
+        storedAt = storedAt == Long.MIN_VALUE ? 0L : storedAt;
         data.storedUntil(storedAt);
         return new Read(data, false, storedAt);
     }
