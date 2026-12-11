@@ -166,13 +166,14 @@ export class BarsLoader {
         const comparisons = this.comparisons();
         const key = this.keyOf(bars, comparisons);
         if (!bars.length) {
+            // (A read on its way is given up: its bars would show for no bar pen, its pens stop spinning.)
             this.cover = null;
+            const dropped = 'bars' in this.reads;
+            this.reads = {};
+            this.giveUpLoads(dropped);
             this.done = {};
             this.owed = null;
             for (const k of Object.keys(this.owedPens)) this.forgive(k);
-            // (A read on its way is given up: its bars would show for no bar pen, its pens stop spinning.)
-            this.reads = {};
-            this.giveUpLoads();
             const s = this.host.state();
             if (Object.keys(s.barData).length || Object.keys(s.compareBars).length) this.host.update(() => ({ barData: {}, compareBars: {} }));
             return;
@@ -315,13 +316,19 @@ export class BarsLoader {
         });
     }
 
-    /** The chart's own bars read on its way given up: its pens stop spinning (no update when none did). */
-    private giveUpLoads(): void {
-        this.host.update((s) => {
-            const was = s.loads ?? {};
-            const loads = abandon(was, 'b');
-            return loads === was ? null : { loads };
-        });
+    /**
+     * The chart's own bars read on its way given up: its pens stop spinning. No update when none
+     * did and no read was `dropped` just now: schedule runs from the chart's componentDidUpdate
+     * whenever its `chart` is another object, and while an update of another lane waits (a gateway
+     * event's), React replays a functional update of the chart on each sync render, a new `chart`
+     * every time: any update asked there, one that changes nothing too, renders again, and the
+     * chart looped until React stopped it (error #185, in the brush and sync e2e tests). (A read
+     * dropped updates whatever the state shows: its spinners may be in an update not yet applied.)
+     */
+    private giveUpLoads(dropped = false): void {
+        const was = this.host.state().loads ?? {};
+        if (!dropped && abandon(was, 'b') === was) return;
+        this.host.update((s) => ({ loads: abandon(s.loads ?? {}, 'b') }));
     }
 
     /**
@@ -335,11 +342,11 @@ export class BarsLoader {
     private async query(): Promise<void> {
         const { chart, bars: pens, tz } = this.host.view();
         const comparisons = this.comparisons();
-        // (No bar pens: a read of them on its way no longer counts, nor do its spinners.)
-        if (!pens.length) {
-            this.giveUpLoads();
-            return;
-        }
+        // (No bar pens since this read was scheduled, with no schedule since: nothing is read, and a
+        // read on its way still lands, its bars and its pens' times with it; the next schedule without
+        // bar pens gives it up. A calculation's input needed as bars only while its editor is open
+        // keeps its bars for when the editor opens again, which reads no bars.)
+        if (!pens.length) return;
         const start = chart.start;
         const now = this.host.now();
         const end = chart.live ? now : Math.min(chart.end, now);
@@ -377,10 +384,11 @@ export class BarsLoader {
         // bars are empty, nothing is read, and a read of it on its way is dropped; the bars' clock
         // reads it every 30 seconds until it has started.)
         const notYet = (stream: string) => {
+            const dropped = stream in this.reads;
             delete this.reads[stream];
             delete this.done[stream];
             this.forgive(stream);
-            if (stream === 'bars') this.giveUpLoads();
+            if (stream === 'bars') this.giveUpLoads(dropped);
         };
 
         // The chart's own bars.

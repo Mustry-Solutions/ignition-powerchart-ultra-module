@@ -30,7 +30,10 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
         sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
     });
     const view = () => ({ chart: state.chart, pens: [{ id: 'h1', path: '[default]Tank/Level', discrete: false }], bars, width: 800, comparisons, maxRange: Infinity, tz: 'UTC', liveDelivery: over.liveDelivery });
-    const update = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
+    // (`held`: updates queued, as React may apply a timer's update after a click's, until `flush`.)
+    const updates = { n: 0, held: null as null | Array<() => void> };
+    const apply = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
+    const update = (fn: (s: any) => any, done?: () => void) => { updates.n++; if (updates.held) updates.held.push(() => apply(fn, done)); else apply(fn, done); };
     const barsHost: BarsHost = { request, now: () => Date.now(), view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
     const historyHost: LoaderHost = {
         request, view, state: () => state, update, generation: () => gen, mounted: () => true, penName: (id) => id,
@@ -41,7 +44,9 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
     const history = new HistoryLoader(historyHost, count);
     const ops = (op: string) => sent.filter((s) => s.op === op);
     return {
-        state, sent, said, bars: loader, history, ops,
+        state, sent, said, bars: loader, history, ops, updates,
+        hold: () => { updates.held = []; },
+        flush: () => { const q = updates.held ?? []; updates.held = null; q.forEach((f) => f()); },
         nextChart: () => { gen++; history.reset(); loader.reset(); },
         setBars: (b: BarPen[]) => { bars = b; },
         setComparisons: (c: Comparison[]) => { comparisons = c; }
@@ -102,6 +107,12 @@ describe('bars per period', () => {
         expect(h.state.loads!.p2).toEqual({ loading: false, path: '[default]Tank/Level' });
     });
 
+    test('with no bar pen and none waiting, scheduling updates nothing (it runs from the chart\'s componentDidUpdate)', () => {
+        const h = harness({ bars: [], span: 3 * H });
+        for (let i = 0; i < 3; i++) h.bars.schedule(true);
+        expect(h.updates.n).toBe(0);
+    });
+
     test('a bars read given up stops its spinners at once, and its answer says no times', async () => {
         const h = harness({ bars: [flow], span: 3 * H });
         h.bars.schedule(true);
@@ -116,6 +127,39 @@ describe('bars per period', () => {
         own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 } } });
         await settle();
         expect(h.state.loads!.p1.totalMs).toBeUndefined();
+    });
+
+    test('a bars read dropped before its spinners were applied still stops them', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.hold();
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(1);
+        // (The pen is no longer shown as bars before the read's spinners were applied.)
+        h.setBars([]);
+        h.bars.schedule(true);
+        h.flush();
+        expect(h.state.loads?.p1?.loading ?? false).toBe(false);
+    });
+
+    test('a read finding no bar pens left, with no schedule since, reads nothing: a read on its way lands, bars and times', async () => {
+        const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        const [own, earlier] = h.ops('bars');
+        // (A calculation's editor closed before the next read ran: its input is needed as bars only
+        // while it is open, and opening it again reads no bars.)
+        h.bars.schedule(true);
+        h.setBars([]);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(2);
+        jest.advanceTimersByTime(300);
+        own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 } } });
+        earlier.resolve({ pens: { p1: bars([T0 - H - day.shift], [4]) } });
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5]);
+        expect(h.state.compareBars.day.p1.data!.v).toEqual([4]);
+        expect(h.state.loads!.p1).toMatchObject({ loading: false, queryMs: 120 });
     });
 
     test('bars read for an earlier setting or chart are dropped', async () => {
