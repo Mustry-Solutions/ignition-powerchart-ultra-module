@@ -83,7 +83,10 @@ export interface ToolbarProps extends ViewChoice {
     maxRange: number;
     /** The time picker's quick ranges; undefined: the built-in list. */
     quickRanges?: QuickRange[];
+    /** A read on its way: the chart's history or any pen's (chart/loadTimes.ts). */
     loading: boolean;
+    /** No legend shows the pens' spinners (a phone's readout in its place): "Loading" is seen here too. */
+    loadingSeen?: boolean;
     panelOpen: boolean;
     exporting: boolean;
     narrow: boolean;
@@ -121,6 +124,9 @@ export interface ToolbarProps extends ViewChoice {
     /** A click adds a trace (else it moves the one there is). */
     multiPin: boolean;
     onMultiPin(on: boolean): void;
+    /** The legend says each pen's load times. */
+    loadTimes: boolean;
+    onLoadTimes(on: boolean): void;
     onNoteMode(on: boolean): void;
     onExport(kind: 'csv' | 'xlsx'): void;
     onPanel(): void;
@@ -174,6 +180,53 @@ const ICON: Record<string, React.ReactElement> = {
  * actions. The second row holds what is on it (plots, notes, view, export) and, on the
  * right, the zoom history and the time picker with its arrows, zoom out and Live.
  */
+/** How long a read runs before it is said: as the legend's spinners, so a quick read (the 5 s clock's) is not. */
+export const LOADING_SAID_MS = 250;
+
+/**
+ * "Loading" to a screen reader, once a read has run `LOADING_SAID_MS`, and cleared when none runs
+ * (a live region always there, so each change is said); seen too while no legend shows the pens'
+ * spinners (`seen`).
+ */
+export class LoadingStatus extends React.Component<{ loading: boolean; seen?: boolean }, { said: boolean }> {
+    state = { said: false };
+    private timer: ReturnType<typeof setTimeout> | null = null;
+
+    componentDidMount() {
+        this.follow();
+    }
+
+    componentDidUpdate(prev: { loading: boolean }) {
+        if (prev.loading !== this.props.loading) this.follow();
+    }
+
+    componentWillUnmount() {
+        if (this.timer) clearTimeout(this.timer);
+    }
+
+    private follow() {
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = null;
+        if (!this.props.loading) {
+            if (this.state.said) this.setState({ said: false });
+            return;
+        }
+        this.timer = setTimeout(() => {
+            this.timer = null;
+            this.setState({ said: true });
+        }, LOADING_SAID_MS);
+    }
+
+    render() {
+        const said = this.state.said;
+        return (
+            <span className={this.props.seen ? 'pcu-loading' : 'pcu-sr'} role="status" data-testid="pcu-loading">
+                {said && this.props.seen ? <span className="pcu-spinner" aria-hidden="true" /> : null}{said ? 'Loading' : ''}
+            </span>
+        );
+    }
+}
+
 export class Toolbar extends React.Component<ToolbarProps, State> {
     state: State = { menu: null };
     private root = React.createRef<HTMLDivElement>();
@@ -462,6 +515,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {this.item('Notes', () => p.onNotes(!p.notes), { checked: p.notes, role: 'menuitemcheckbox', testId: 'pcu-notes-toggle' })}
                         {this.item('Alarms', () => p.onAlarms(!p.alarms), { checked: p.alarms, role: 'menuitemcheckbox', disabled: !p.alarmsAvailable,
                             testId: 'pcu-alarms', title: p.alarmsAvailable ? undefined : 'No alarm journal is set in this configuration' })}
+                        {this.item('Load times', () => p.onLoadTimes(!p.loadTimes), { checked: p.loadTimes, role: 'menuitemcheckbox', testId: 'pcu-load-times',
+                            title: 'Beside each pen in the legend: the whole wait of its last read and, of it, the historian\'s query' })}
                         <div className="pcu-menu__head">Traces</div>
                         {/* (Several traces with a plain click or tap: Alt-click does it too, but no phone has an Alt key.) */}
                         {this.item('A click adds a trace', () => p.onMultiPin(!p.multiPin), { checked: p.multiPin, role: 'menuitemcheckbox',
@@ -528,7 +583,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             title="The chart on screen differs from the saved one">Changed</span>}
                         {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? `Shared with ${p.roles.join(', ')}` : VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
-                    {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}
+                    {/* (Each pen's spinner in the legend shows its load; this says it to a screen reader, and
+                        shows it while the legend is away.) */}
+                    <LoadingStatus loading={p.loading} seen={p.loadingSeen} />
                     <div className="pcu-spacer" />
                     {(p.narrow || p.medium) && tools}
                     {this.renderChartActions()}

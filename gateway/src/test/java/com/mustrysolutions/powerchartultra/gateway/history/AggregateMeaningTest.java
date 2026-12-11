@@ -103,20 +103,26 @@ class AggregateMeaningTest {
 
     @Test
     void onTheTimescaleDbHistorianAWindowWithNoCountRowHasNothingStoredAndIsNotReadRaw() throws Exception {
-        // (Nothing stored in the year before: one Count per window, no raw read.)
+        // (Nothing stored in the year before: the nearest window read raw, as a Count would cost as
+        // much, then one Count per window, no raw read.)
         AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H, M, 4, GOOD);
         assertNull(new HistoryService(h.manager()).lastBefore(TAG, DAY, h.type()));
-        assertEquals(HistoryService.PRIOR_WINDOWS.length, h.countReads.size());
-        assertEquals(0, h.rawReads.size());
+        assertEquals(HistoryService.PRIOR_WINDOWS.length - 1, h.countReads.size());
+        assertEquals(1, h.rawReads.size());
+        assertEquals(DAY - HistoryService.NEAR_MS, h.rawReads.get(0)[0]);
         // (Where its type is not known, a Count of 0 may leave values out: each window read raw.)
         AggregatingHistorian unknown = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H, M, 4, GOOD);
         assertNull(new HistoryService(unknown.manager()).lastBefore(TAG, DAY, HistorianType.UNKNOWN));
         assertEquals(HistoryService.PRIOR_WINDOWS.length, unknown.rawReads.size());
-        // (A tag with no history at all: its range read raw once, nothing before or after it.)
-        AggregatingHistorian none = new AggregatingHistorian(Kind.TIMESCALEDB);
+        // (Each counted first, the nearest too, as before: such a historian may refuse a read of many rows.)
+        assertEquals(HistoryService.PRIOR_WINDOWS.length, unknown.countReads.size());
+        // (A tag with no history at all: its range read raw once with its bounding values, then the
+        // value before it searched as above, nothing before or after it.)
+        AggregatingHistorian none = new AggregatingHistorian(Kind.TIMESCALEDB).boundingValues();
         Series s = new HistoryService(none.manager()).query(TAG, DAY, DAY + H, 100, 10, false, 0, none.type());
         assertEquals(0, s.size());
-        assertEquals(1, none.rawReads.size());
+        assertEquals(2, none.rawReads.size());
+        assertEquals(DAY, none.rawReads.get(0)[0], "the range alone");
     }
 
     @Test
@@ -128,10 +134,13 @@ class AggregateMeaningTest {
         assertEquals(DAY, p.t());
         assertEquals(42.0, ((Number) p.v()).doubleValue(), 1e-9);
         assertEquals(1, h.rawReads.size(), "its first window read raw once");
-        // (And a value one millisecond later is not before DAY + 1: nothing is, and nothing read raw.)
+        assertEquals(0, h.countReads.size(), "and not counted first");
+        // (And a value one millisecond later is not before DAY + 1: nothing is, and only the nearest
+        // window read raw.)
         AggregatingHistorian later = new AggregatingHistorian(Kind.TIMESCALEDB).add(DAY + 1, 42, GOOD);
         assertNull(new HistoryService(later.manager()).lastBefore(TAG, DAY + 1, later.type()));
-        assertEquals(0, later.rawReads.size());
+        assertEquals(1, later.rawReads.size());
+        assertEquals(HistoryService.PRIOR_WINDOWS.length - 1, later.countReads.size());
     }
 
     @Test

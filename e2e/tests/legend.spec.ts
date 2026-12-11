@@ -18,6 +18,23 @@ const TAGS = ['Line1/Flow', 'Line2/Flow', 'Line1/Pressure', 'Line2/Pressure', 'L
 const MANY = [...TAGS, { expr: 'derivative({#p1}, 3600)' }, { expr: '{#p1} - {#p2}' }, { expr: 'avg({#p3}, {#p4})' },
     { expr: 'offset({#p5}, -2)' }, { expr: 'sum({#p1}, {#p2})' }, { expr: 'scale({#p6}, 0.5)' }];
 
+/** Every message from the gateway reaches the page `ms` ms later, in order, while set: a read then takes a moment. */
+async function slowGateway(page: Page) {
+    const slow = { ms: 0 };
+    await page.routeWebSocket(/.*/, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((m) => server.send(m));
+        // (Each message no earlier than its delay and never before the one before it, as a websocket
+        // keeps them: timers of different lengths could swap two once the delay drops.)
+        let chain = Promise.resolve();
+        server.onMessage((m) => {
+            const at = Date.now() + slow.ms;
+            chain = chain.then(() => new Promise<void>((done) => setTimeout(done, Math.max(0, at - Date.now())))).then(() => ws.send(m));
+        });
+    });
+    return slow;
+}
+
 async function legendBox(page: Page) {
     const b = (await page.getByTestId('pcu-legend').boundingBox())!;
     return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
@@ -46,6 +63,48 @@ test('the legend names pens by their tag paths, under the chart, without values'
     }
     await expect(page.getByTestId('pcu-trace-box').filter({ hasText: 'Line1/Flow' })).toContainText(/[\d,.]+ m³\/h/);
     expect(text).not.toMatch(/\d+\.\d+ (m³\/h|bar)|Latest|At \d/);
+});
+
+test('each pen spins while its data is on its way, and says its load times: in its tooltip, and beside it with View > Load times', async ({ page }) => {
+    const slow = await slowGateway(page);
+    await openChart(page, `/trends#pcu=${stateOf([TAGS[0], TAGS[2]])}`);
+    const items = page.getByTestId('pcu-legend-item');
+    await expect(items).toHaveCount(2);
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(0);
+    // Its tooltip says both times, whether or not the legend does; the legend does not by default.
+    await expect(items.first()).toHaveAttribute('title', /\nTotal wait \d+\.\d\d s: from asking the gateway to this pen's data in the browser\.\nQuery \d+\.\d\d s: the historian's read on the gateway\./);
+    await expect(page.getByTestId('pcu-legend-time')).toHaveCount(0);
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-load-times').click();
+    await page.keyboard.press('Escape');
+    const times = page.getByTestId('pcu-legend-time');
+    await expect(times).toHaveCount(2);
+    await expect(times.first()).toHaveText(/^\d+\.\d\d s · query \d+\.\d\d s$/);
+    // (Each in the room kept for the widest, whatever it says: no label beside it moves.)
+    const widths = await times.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    expect(new Set(widths).size).toBe(1);
+    // A slow read: each pen spins in its swatch's place, the toolbar says it to a screen reader, and the legend does not move.
+    const box = (await page.getByTestId('pcu-legend').boundingBox())!;
+    slow.ms = 1500;
+    await page.getByTestId('pcu-zoom-out').first().click();
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(2);
+    await expect(page.getByTestId('pcu-loading')).toHaveText('Loading');
+    await expect(page.getByTestId('pcu-loading')).toHaveClass('pcu-sr');
+    expect((await page.getByTestId('pcu-legend').boundingBox())!.height).toBe(box.height);
+    slow.ms = 0;
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId('pcu-loading')).toHaveText('');
+    // Its whole wait holds the slow link; the historian's query does not.
+    const [total, query] = ((await times.first().textContent()) ?? '').match(/[\d.]+/g)!.map(Number);
+    expect(total).toBeGreaterThanOrEqual(1.4);
+    expect(query).toBeLessThan(total);
+    // Kept in the browser: still on after a reload, and off again from the menu.
+    await page.reload();
+    await expect(page.getByTestId('pcu-legend-time')).toHaveCount(2);
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-load-times').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pcu-legend-time')).toHaveCount(0);
 });
 
 test('more pens than fit: "+N more" opens the legend in place, and folds it again', async ({ page }) => {
@@ -89,6 +148,87 @@ test('a click hides a pen, Alt-click shows only it, and again every pen', async 
     for (let i = 0; i < 3; i++) await expect(items.nth(i)).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('on a phone with one pen, Load times gives the legend a way to its Pens sheet, where the times are', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, `/trends#pcu=${stateOf([TAGS[0]])}`);
+    await expect(page.getByTestId('pcu-legend-item')).toHaveCount(1);
+    await expect(page.getByTestId('pcu-legend-more')).toHaveCount(0);
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-load-times').click();
+    await page.keyboard.press('Escape');
+    const more = page.getByTestId('pcu-legend-more');
+    await expect(more).toHaveText('Load times');
+    // From the keyboard: the sheet takes the focus and keeps it, and gives it back as it closes.
+    await more.focus();
+    await page.keyboard.press('Enter');
+    const close = page.getByTestId('pcu-legend-sheet-close');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByTestId('pcu-legend-sheet').locator(':focus')).toHaveCount(1);
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pcu-legend-sheet')).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    await close.press('Enter');
+    await expect(more).toBeFocused();
+    // Closed by a click on its backdrop, which takes the focus away first: back on its opener too.
+    await page.keyboard.press('Enter');
+    await expect(close).toBeFocused();
+    await page.locator('.pcu-sheet-scrim').click({ position: { x: 10, y: 10 } });
+    await expect(page.getByTestId('pcu-legend-sheet')).toHaveCount(0);
+    await expect(more).toBeFocused();
+    // Wider than a phone with the sheet open: the sheet goes, the focus stays in the legend.
+    await page.keyboard.press('Enter');
+    await expect(close).toBeFocused();
+    await page.setViewportSize({ width: 1100, height: 844 });
+    await expect(page.getByTestId('pcu-legend-sheet')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-legend').locator(':focus')).toHaveCount(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(more).toHaveText('Load times');
+    await more.click();
+    await expect(page.getByTestId('pcu-legend-sheet-time')).toHaveText(/\d+\.\d\d s · query \d+\.\d\d s/);
+    // Its checkbox keeps its name; the times describe it.
+    const box = page.getByTestId('pcu-legend-sheet-row').locator('input');
+    await expect(box).toHaveAccessibleDescription(/\d+\.\d\d s · query \d+\.\d\d s/);
+    await expect(box).not.toHaveAccessibleName(/query/);
+    // A pen whose row has the focus goes from the open sheet (another chart, from a link): the
+    // focus stays in the sheet, on its Close.
+    await close.click();
+    await page.evaluate((h) => { window.location.hash = h; }, `#pcu=${stateOf(TAGS.slice(0, 2))}`);
+    await expect(page.getByTestId('pcu-legend-item')).toHaveCount(2);
+    await more.click();
+    await expect(page.getByTestId('pcu-legend-sheet-row')).toHaveCount(2);
+    await page.getByTestId('pcu-legend-sheet-row').nth(1).locator('input').focus();
+    await page.evaluate((h) => { window.location.hash = h; }, `#pcu=${stateOf([TAGS[0]])}`);
+    await expect(page.getByTestId('pcu-legend-sheet-row')).toHaveCount(1);
+    await expect(close).toBeFocused();
+    await context.close();
+});
+
+test('on a short phone the Pens sheet keeps the control the keyboard moves to clear of its head', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 340 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, `/trends#pcu=${stateOf([...TAGS, ROOT + 'Line1/Mode'])}`);
+    const more = page.getByTestId('pcu-legend-more');
+    await more.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('pcu-legend-sheet-close')).toBeFocused();
+    // Up from Close, round to the last row and on up through every row.
+    for (let i = 0; i < 16; i++) {
+        await page.keyboard.press('Shift+Tab');
+        const clear = await page.evaluate(() => {
+            const a = document.activeElement as HTMLElement;
+            const head = document.querySelector('.pcu-legend-sheet__head')!;
+            return head.contains(a) || a.getBoundingClientRect().top >= head.getBoundingClientRect().bottom - 1;
+        });
+        expect(clear, `Shift+Tab ${i + 1}`).toBe(true);
+    }
+    await context.close();
+});
+
 test('on a phone a pinned trace\'s values take the legend\'s place', async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
@@ -125,6 +265,29 @@ test('on a phone a pinned trace\'s values take the legend\'s place', async ({ br
     await page.getByTestId('pcu-readout-close').click();
     await expect(readout).toHaveCount(0);
     await expect(legend).toBeVisible();
+    await context.close();
+});
+
+test('on a phone a read on its way is seen in the toolbar while a pinned trace\'s values take the legend\'s place', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    const slow = await slowGateway(page);
+    await openChart(page, `/trends#pcu=${stateOf([TAGS[0], TAGS[2]])}`);
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.touchscreen.tap(plot.x + plot.width * 0.6, plot.y + 100);
+    await expect(page.getByTestId('pcu-readout')).toBeVisible();
+    const loading = page.getByTestId('pcu-loading');
+    await expect(loading).toHaveText('');
+    slow.ms = 1500;
+    // (Zoom out on the toolbar, or in its chart menu where the toolbar has no room for it.)
+    const zoomOut = page.getByTestId('pcu-zoom-out').filter({ visible: true });
+    if (!(await zoomOut.count())) await page.getByTestId('pcu-chart-menu').click();
+    await zoomOut.first().click();
+    await expect(loading).toHaveText('Loading');
+    await expect(loading).toHaveClass('pcu-loading');
+    await expect(loading).toBeVisible();
+    slow.ms = 0;
+    await expect(loading).toHaveText('', { timeout: 15_000 });
     await context.close();
 });
 

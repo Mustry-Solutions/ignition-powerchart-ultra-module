@@ -30,7 +30,10 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
         sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
     });
     const view = () => ({ chart: state.chart, pens: [{ id: 'h1', path: '[default]Tank/Level', discrete: false }], bars, width: 800, comparisons, maxRange: Infinity, tz: 'UTC', liveDelivery: over.liveDelivery });
-    const update = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
+    // (`held`: updates queued, as React may apply a timer's update after a click's, until `flush`.)
+    const updates = { n: 0, held: null as null | Array<() => void> };
+    const apply = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
+    const update = (fn: (s: any) => any, done?: () => void) => { updates.n++; if (updates.held) updates.held.push(() => apply(fn, done)); else apply(fn, done); };
     const barsHost: BarsHost = { request, now: () => Date.now(), view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
     const historyHost: LoaderHost = {
         request, view, state: () => state, update, generation: () => gen, mounted: () => true, penName: (id) => id,
@@ -41,7 +44,9 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
     const history = new HistoryLoader(historyHost, count);
     const ops = (op: string) => sent.filter((s) => s.op === op);
     return {
-        state, sent, said, bars: loader, history, ops,
+        state, sent, said, bars: loader, history, ops, updates,
+        hold: () => { updates.held = []; },
+        flush: () => { const q = updates.held ?? []; updates.held = null; q.forEach((f) => f()); },
         nextChart: () => { gen++; history.reset(); loader.reset(); },
         setBars: (b: BarPen[]) => { bars = b; },
         setComparisons: (c: Comparison[]) => { comparisons = c; }
@@ -86,6 +91,75 @@ describe('bars per period', () => {
         expect(b.data!.t).toEqual([T0 - 2 * H, T0 - H]);
         expect(b.data!.ends).toEqual([T0 - H, T0]);
         expect(b.data!.v).toEqual([4, 9]);
+    });
+
+    test('a bar pen loads until its bars come, then says its whole wait and the historian\'s query; one that failed has no times', async () => {
+        const level: BarPen = { ...flow, id: 'p2', path: '[default]Tank/Level' };
+        const h = harness({ bars: [flow, level], span: 3 * H });
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        const own = h.ops('bars')[0];
+        expect(h.state.loads).toMatchObject({ p1: { loading: true }, p2: { loading: true } });
+        jest.advanceTimersByTime(300);
+        own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 }, p2: { error: 'busy', message: 'Busy.' } } });
+        await settle();
+        expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 300, queryMs: 120, path: '[default]Line1/Flow' });
+        expect(h.state.loads!.p2).toEqual({ loading: false, path: '[default]Tank/Level' });
+    });
+
+    test('with no bar pen and none waiting, scheduling updates nothing (it runs from the chart\'s componentDidUpdate)', () => {
+        const h = harness({ bars: [], span: 3 * H });
+        for (let i = 0; i < 3; i++) h.bars.schedule(true);
+        expect(h.updates.n).toBe(0);
+    });
+
+    test('a bars read given up stops its spinners at once, and its answer says no times', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        const own = h.ops('bars')[0];
+        expect(h.state.loads!.p1.loading).toBe(true);
+        // (The pen is no longer shown as bars: nothing is read in its place.)
+        h.setBars([]);
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.state.loads!.p1.loading).toBe(false);
+        own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 } } });
+        await settle();
+        expect(h.state.loads!.p1.totalMs).toBeUndefined();
+    });
+
+    test('a bars read dropped before its spinners were applied still stops them', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.hold();
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(1);
+        // (The pen is no longer shown as bars before the read's spinners were applied.)
+        h.setBars([]);
+        h.bars.schedule(true);
+        h.flush();
+        expect(h.state.loads?.p1?.loading ?? false).toBe(false);
+    });
+
+    test('a read finding no bar pens left, with no schedule since, reads nothing: a read on its way lands, bars and times', async () => {
+        const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        const [own, earlier] = h.ops('bars');
+        // (A calculation's editor closed before the next read ran: its input is needed as bars only
+        // while it is open, and opening it again reads no bars.)
+        h.bars.schedule(true);
+        h.setBars([]);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(2);
+        jest.advanceTimersByTime(300);
+        own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 } } });
+        earlier.resolve({ pens: { p1: bars([T0 - H - day.shift], [4]) } });
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5]);
+        expect(h.state.compareBars.day.p1.data!.v).toEqual([4]);
+        expect(h.state.loads!.p1).toMatchObject({ loading: false, queryMs: 120 });
     });
 
     test('bars read for an earlier setting or chart are dropped', async () => {
@@ -560,6 +634,38 @@ describe('bars per period', () => {
             expect(h.state.barData.p1.data!.v).toEqual([2, 3, 8, 9]);
             // Then from 13:00.
             expect(move(10 * MIN).payload.start).toBe(T0 + H);
+        });
+
+        test('a refresh of the open periods spins but keeps the times of the read of the whole range', async () => {
+            const h = harness({ bars: [flow], span: 3 * H });
+            const move = (ms: number) => {
+                jest.advanceTimersByTime(ms);
+                h.state.chart = { start: Date.now() - 3 * H, end: Date.now(), live: true };
+                h.bars.schedule(true);
+                jest.advanceTimersByTime(0);
+                return h.ops('bars')[h.ops('bars').length - 1];
+            };
+            const first = move(2 * MIN);
+            jest.advanceTimersByTime(8000);
+            first.resolve({ pens: { p1: { ...read(T0 - 3 * H, T0 + H, [1, 2, 3, 4]), queryMs: 7900 } } });
+            await settle();
+            expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 8000, queryMs: 7900 });
+            const r = move(10 * MIN);
+            expect(r.payload.start).toBe(T0);
+            expect(h.state.loads!.p1).toMatchObject({ loading: true, totalMs: 8000 });
+            r.resolve({ pens: { p1: { ...read(T0, T0 + H, [5]), queryMs: 30 } } });
+            await settle();
+            expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 8000, queryMs: 7900, path: '[default]Line1/Flow' });
+            // (One that fails, busy, leaves the bars and their times as they are.)
+            const busy = move(10 * MIN);
+            busy.resolve({ pens: { p1: { error: 'busy', message: 'Busy.' } } });
+            await settle();
+            expect(h.state.barData.p1.data!.v).toEqual([1, 2, 3, 5]);
+            expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 8000, queryMs: 7900, path: '[default]Line1/Flow' });
+            const failed = move(10 * MIN);
+            failed.reject(Object.assign(new Error('Timed out.'), { code: 'timeout' }));
+            await settle();
+            expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 8000, queryMs: 7900, path: '[default]Line1/Flow' });
         });
 
         test('a comparison reads only its earlier period\'s open bars again, kept with its shift', async () => {

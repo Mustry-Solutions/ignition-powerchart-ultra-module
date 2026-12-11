@@ -3,6 +3,7 @@ import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } 
 import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
 import { LegendPen, ReadoutRow } from '../chart/legend';
+import { LOAD_TEXT_ROOM } from '../chart/loadTimes';
 import { themedCss } from '../chart/ink';
 
 export type LegendMode = 'full' | 'clean' | 'phone';
@@ -78,6 +79,23 @@ const CHAIN = (
  */
 function paint(kind: 'fill' | 'stroke', color: string): { fill?: string; stroke?: string; style?: React.CSSProperties } {
     return color.startsWith('var(') || color.startsWith('color-mix(') ? { style: { [kind]: color } } : { [kind]: color };
+}
+
+/**
+ * A pen's swatch, or while its data is on its way a spinner in its colour in the same place (shown
+ * only once the read takes a moment, so a quick read does not flicker): the legend's columns never
+ * move. Said to a screen reader by the toolbar's status and the item's tooltip (on a phone's Pens sheet its
+ * row's description), not in the item's name, which stays the same.
+ */
+export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData' | 'loading'> }) {
+    const { pen } = props;
+    return (
+        <span className={`pcu-legend__swatchbox${pen.loading ? ' pcu-legend__swatchbox--loading' : ''}`}
+            data-testid={pen.loading ? 'pcu-legend-loading' : undefined}>
+            <Swatch pen={pen} />
+            {pen.loading && <span className="pcu-legend__spin" style={{ borderTopColor: themedCss(pen.color) }} aria-hidden="true" />}
+        </span>
+    );
 }
 
 /** A pen's swatch, 20 x 10: its line in its dash, an area, bars, a dot, or a lane's state colours. */
@@ -160,6 +178,15 @@ interface Layout {
     items: Map<string, { fit: FittedLabel; qualifier?: string }>;
 }
 
+/** Legends made, for their element ids. */
+let legends = 0;
+
+/** Where the keyboard focus was before an update (`Legend.getSnapshotBeforeUpdate`). */
+interface Focused {
+    grid: boolean;
+    sheet: boolean;
+}
+
 /**
  * The legend, under the time axis: a grid whose columns follow the pens' labels and the width only
  * (never a value or the time), so pointing at the chart or live data never changes its size.
@@ -170,6 +197,10 @@ export class Legend extends React.Component<Props, State> {
     state: State = { expanded: false, pop: false, sheet: false, focus: 0, font: FONT };
     private root: HTMLDivElement | null = null;
     private layoutCache: { key: string; value: Layout } | null = null;
+    /** The item that is the grid's tab stop as drawn: the one with the focus, else the last one shown. */
+    private tabStop = 0;
+    /** The start of its element ids, its own on a page of several charts. */
+    private readonly uid = `pcu-legend-${++legends}`;
     private measureCache: { font: string; measure: (s: string) => number } | null = null;
 
     /**
@@ -207,7 +238,37 @@ export class Legend extends React.Component<Props, State> {
         document.removeEventListener('keydown', this.onEscape, true);
     }
 
-    componentDidUpdate(prev: Props): void {
+    /**
+     * Where the keyboard focus was before an update: in the grid, which may fold its item away, or
+     * in the phone's Pens sheet, which may close.
+     */
+    getSnapshotBeforeUpdate(): Focused {
+        const a = document.activeElement;
+        return { grid: !!this.grid()?.contains(a), sheet: !!this.root?.querySelector('.pcu-legend-sheet')?.contains(a) };
+    }
+
+    private grid(): HTMLElement | null {
+        return this.root?.querySelector<HTMLElement>('.pcu-legend__grid') ?? null;
+    }
+
+    componentDidUpdate(prev: Props, prevState: State, was?: Focused): void {
+        // (An item with the focus folded away, as a phone's first load time does to its last pen:
+        // the focus goes to the button that shows it, else the tab stop, never out of the legend. Only
+        // a focus dropped: one an editor took as it opened stays there.)
+        const grid = this.grid();
+        const dropped = !document.activeElement || document.activeElement === document.body;
+        const back = () => (grid?.querySelector<HTMLElement>('.pcu-legend__more')
+            ?? grid?.querySelectorAll<HTMLElement>('[data-legend-key]')[this.tabStop])?.focus();
+        if (was?.grid && grid && dropped) back();
+        // (The phone's Pens sheet is modal: opened, the focus goes to its Close, as when a row with
+        // the focus went from it, as another chart's pens do; gone with the focus in it, closed or no
+        // longer a phone's, back to the button that opened it. Closed with nothing focused, as a click
+        // on its backdrop leaves it, back there too.)
+        const close = () => this.root?.querySelector<HTMLElement>('[data-testid="pcu-legend-sheet-close"]')?.focus();
+        const sheet = !!this.root?.querySelector('.pcu-legend-sheet');
+        if (this.state.sheet && !prevState.sheet) close();
+        else if (dropped && was?.sheet && sheet) close();
+        else if (dropped && (was?.sheet || prevState.sheet) && !sheet) back();
         this.tellHeight();
         if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {
@@ -220,6 +281,17 @@ export class Legend extends React.Component<Props, State> {
         const t = e.target as Element | null;
         if (t && t.closest && (t.closest('.pcu-legend-pop') || t.closest('.pcu-legend__more'))) return;
         this.setState({ pop: false });
+    };
+
+    /** Tab and Shift+Tab go round the sheet's controls, never to the chart behind it. */
+    private onSheetKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.key !== 'Tab') return;
+        const stops = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button, input'));
+        if (!stops.length) return;
+        const at = stops.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at < 0 || at === stops.length - 1 ? 0 : at + 1);
+        e.preventDefault();
+        stops[next].focus();
     };
 
     private onEscape = (e: KeyboardEvent) => {
@@ -240,10 +312,23 @@ export class Legend extends React.Component<Props, State> {
         return this.chromeBase(p, pad) + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0);
     }
 
-    /** The chrome without the unit and qualifier: what a label over more lines leaves (they flow after it then). */
+    /**
+     * The chrome without the unit and qualifier: what a label over more lines leaves (they flow after
+     * it then). The load times stay beside the label either way, in room kept for the widest they
+     * say, so a new read never moves the columns or wraps a label again.
+     */
     private chromeBase(p: LegendPen, pad: number): number {
         const glyph = p.label.kind === 'calc' || p.label.kind === 'bound';
-        return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.error ? 6 + 14 : 0) + 4 + (this.editAlways() ? EDIT_W[this.props.mode] : 0);
+        return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.error ? 6 + 14 : 0) + 4 + (this.editAlways() ? EDIT_W[this.props.mode] : 0)
+            + (this.timesBeside(p) ? 6 + this.measure()(LOAD_TEXT_ROOM) : 0);
+    }
+
+    /**
+     * Whether an item says its load times after its unit: on a desktop while View > Load times is on.
+     * A phone keeps its two columns for the labels and says them in its Pens sheet; a tooltip always.
+     */
+    private timesBeside(p: LegendPen): boolean {
+        return p.load !== undefined && this.props.mode === 'full';
     }
 
     /**
@@ -271,7 +356,7 @@ export class Legend extends React.Component<Props, State> {
     private layout(): Layout {
         const { pens, width, mode } = this.props;
         const key = JSON.stringify([width, mode, this.state.font, this.editAlways(), pens.map((p) => [p.id, fullLabel(p.label), p.label.kind, [...p.label.keep],
-            p.unit, p.qualifier?.long, !!p.error])]);
+            p.unit, p.qualifier?.long, !!p.error, p.load !== undefined])]);
         if (this.layoutCache && this.layoutCache.key === key) return this.layoutCache.value;
         const m = this.measure();
         const pad = mode === 'clean' ? 8 : 12;
@@ -339,15 +424,21 @@ export class Legend extends React.Component<Props, State> {
         const wrap = (fit.lines ?? 1) > 1;
         const unit = p.unit && <span className="pcu-legend__unit">{p.unit}</span>;
         const qual = qualifier && <span className="pcu-legend__qual">{qualifier}</span>;
+        // (Its tooltip says the same in words, for a screen reader too.)
+        // (Always the room kept for it, empty or not, its padding with it, so the label beside it
+        // never moves.)
+        const time = this.timesBeside(p) && <span className="pcu-legend__time" data-testid="pcu-legend-time" aria-hidden="true"
+            style={{ flexBasis: 4 + this.measure()(LOAD_TEXT_ROOM) }}>{p.load}</span>;
         const content = (
             <>
-                <Swatch pen={p} />
+                <LoadSwatch pen={p} />
                 <KindGlyph label={p.label} />
                 <span className={labelClass('pcu-legend__label', fit)}>
                     <LabelText fit={fit} />{wrap && unit ? <> {unit}</> : null}{wrap && qual ? <> {qual}</> : null}
                 </span>
                 {!wrap && unit}
                 {!wrap && qual}
+                {time}
                 {p.error && <span className="pcu-legend__status" aria-label="Error">⚠</span>}
             </>
         );
@@ -365,7 +456,7 @@ export class Legend extends React.Component<Props, State> {
         }
         const toggle = (
             <button key={p.id} type="button" className={cls} aria-pressed={p.visible} data-testid="pcu-legend-item" data-id={p.id}
-                data-legend-key={p.id} tabIndex={index === this.state.focus ? 0 : -1} title={this.tip(p)} {...point}
+                data-legend-key={p.id} tabIndex={index === this.tabStop ? 0 : -1} title={this.tip(p)} {...point}
                 onFocus={() => { if (this.state.focus !== index) this.setState({ focus: index }); }}
                 onClick={(e) => (e.altKey ? this.props.onSolo(p.id) : this.props.onToggle(p.id))}>
                 {content}
@@ -380,7 +471,7 @@ export class Legend extends React.Component<Props, State> {
                 {...point}>
                 {toggle}
                 <button type="button" className="pcu-legend__edit" data-testid="pcu-legend-edit" data-id={p.id}
-                    tabIndex={index === this.state.focus ? 0 : -1} aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
+                    tabIndex={index === this.tabStop ? 0 : -1} aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
                     title="Settings of this pen" onClick={() => onEdit(p.id)}>{PENCIL}</button>
             </span>
         );
@@ -391,16 +482,23 @@ export class Legend extends React.Component<Props, State> {
         const s = this.state;
         const layout = this.layout();
         const capacity = layout.cols * rows;
-        const overflow = pens.length > capacity;
+        // (A phone says load times only in its Pens sheet: with them on and a pen's times there to
+        // say, the legend always has a way there, in a free cell, else in place of its last pen.)
+        const timesSheet = mode === 'phone' && pens.some((p) => !!p.load);
+        const overflow = pens.length > capacity || (timesSheet && pens.length >= capacity && capacity > 1);
         const expanded = mode === 'full' && s.expanded && overflow;
         const shown = overflow && !expanded ? pens.slice(0, Math.max(0, capacity - 1)) : pens;
+        this.tabStop = Math.min(s.focus, Math.max(0, shown.length - 1));
         const rowH = layout.rowH;
         const gap = ROW_GAP[mode];
         const folded = rows * rowH + (rows - 1) * gap;
         const prefixShown = mode !== 'clean' && !!prefix;
         const hasHead = prefixShown || !!head || !!error;
-        const more = overflow && (
+        // (A pen folded away that is loading: a spinner on the button that shows it.)
+        const foldedLoading = !expanded && pens.slice(shown.length).some((p) => p.loading);
+        const more = (overflow || timesSheet) && (
             <button type="button" className="pcu-legend__more" data-testid="pcu-legend-more"
+                aria-describedby={foldedLoading ? `${this.uid}-more-loading` : undefined}
                 aria-expanded={mode === 'full' ? expanded : mode === 'clean' ? s.pop : s.sheet}
                 onClick={() => {
                     // (The items move under the pointer: none may stay emphasised by a leave that never comes.)
@@ -409,7 +507,10 @@ export class Legend extends React.Component<Props, State> {
                     else if (mode === 'clean') this.setState({ pop: !s.pop });
                     else this.setState({ sheet: true });
                 }}>
-                {expanded ? 'Show fewer' : `+${pens.length - shown.length} more`}
+                {foldedLoading && <span className="pcu-legend__spin" data-testid="pcu-legend-more-loading" aria-hidden="true" />}
+                {expanded ? 'Show fewer' : overflow ? `+${pens.length - shown.length} more` : 'Load times'}
+                {/* (Its spinner said to a screen reader, its name the same.) */}
+                {foldedLoading && <span id={`${this.uid}-more-loading`} hidden>A pen it shows is loading</span>}
             </button>
         );
         return (
@@ -475,13 +576,14 @@ export class Legend extends React.Component<Props, State> {
         let group: string | undefined;
         return (
             <div className="pcu-sheet-scrim" onClick={() => this.setState({ sheet: false })}>
-                <div className="pcu-legend-sheet" role="dialog" aria-label="Pens" data-testid="pcu-legend-sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="pcu-legend-sheet" role="dialog" aria-modal="true" aria-label="Pens" data-testid="pcu-legend-sheet"
+                    onClick={(e) => e.stopPropagation()} onKeyDown={this.onSheetKey}>
                     <div className="pcu-legend-sheet__head">
                         <span>Pens</span>
                         <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-legend-sheet-close"
                             onClick={() => this.setState({ sheet: false })}>×</button>
                     </div>
-                    {pens.map((p) => {
+                    {pens.map((p, index) => {
                         const heading = p.group && p.group !== group ? p.group : null;
                         group = p.group;
                         return (
@@ -490,19 +592,27 @@ export class Legend extends React.Component<Props, State> {
                                     {p.groupUnits && <span className="pcu-plotgroup__units"> · {p.groupUnits}</span>}</div>}
                                 <div className="pcu-legend-sheet__line">
                                 <label className={`pcu-legend-sheet__row${p.visible ? '' : ' pcu-legend__item--off'}`} data-testid="pcu-legend-sheet-row" data-id={p.id}>
-                                    <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)} />
-                                    <Swatch pen={p} />
+                                    <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)}
+                                    aria-describedby={p.loading || p.load ? `${this.uid}-load-${index}` : undefined} />
+                                    <LoadSwatch pen={p} />
                                     <span className="pcu-legend-sheet__text">
                                         <span className="pcu-legend-sheet__label">
                                             <KindGlyph label={p.label} />{fullLabel(p.label)}
                                             {p.unit && <span className="pcu-legend__unit"> {p.unit}</span>}
                                             {p.qualifier && <span className="pcu-legend__qual"> {p.qualifier.long}</span>}
                                             {p.error && <span className="pcu-legend__status" title={p.error}> ⚠</span>}
+                                            {p.load && <span className="pcu-legend__time" data-testid="pcu-legend-sheet-time" aria-hidden="true"> {p.load}</span>}
                                         </span>
                                         <span className="pcu-legend-sheet__path"><bdi>{p.label.kind === 'calc' ? 'Calculated pen'
                                             : p.label.kind === 'bound' ? p.tip.split('\n')[0] : p.label.full}</bdi></span>
                                     </span>
                                 </label>
+                                {/* (Its name stays as a read comes and goes: whether it loads and the times it shows describe it.) */}
+                                {(p.loading || p.load) && (
+                                    <span id={`${this.uid}-load-${index}`} hidden data-testid="pcu-legend-sheet-load">
+                                        {p.loading ? (p.load ? `Loading, last ${p.load}` : 'Loading') : p.load}
+                                    </span>
+                                )}
                                 {this.props.onEdit && (
                                     <button type="button" className="pcu-legend-sheet__edit" data-testid="pcu-legend-sheet-edit" data-id={p.id}
                                         aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}

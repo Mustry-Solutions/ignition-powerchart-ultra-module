@@ -232,7 +232,7 @@
 }
 .pcu-field__label { color: var(--pcu-ink-2); font-size: 12px; }
 .pcu-span { color: var(--pcu-ink-2); font-size: 12px; white-space: nowrap; }
-.pcu-loading { color: var(--pcu-ink-2); font-size: 12px; }
+.pcu-loading { color: var(--pcu-ink-2); font-size: 12px; white-space: nowrap; }
 
 .pcu-menu { position: relative; }
 .pcu-menu__list {
@@ -1243,6 +1243,23 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; } }
 .pcu .pcu-legend__item--static { cursor: default; padding: 0 4px; }
 .pcu-legend__swatch { flex: 0 0 20px; width: 20px; height: 10px; display: block; overflow: visible; }
+// A pen whose data is on its way: a spinner in its colour where its swatch is, shown only once the read
+// takes a moment (a quick read does not flicker); the swatch's place never changes.
+.pcu-legend__swatchbox { position: relative; flex: 0 0 20px; width: 20px; height: 10px; display: block; }
+.pcu-legend__spin { position: absolute; left: 4px; top: -1px; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%;
+    border: 2px solid var(--pcu-line); border-top-color: var(--pcu-accent); opacity: 0;
+    animation: pcu-spin 0.8s linear infinite, pcu-load-show 0s linear 250ms forwards; }
+.pcu-legend__swatchbox--loading .pcu-legend__swatch { animation: pcu-load-hide 0s linear 250ms forwards; }
+@keyframes pcu-load-show { to { opacity: 1; } }
+@keyframes pcu-load-hide { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pcu-legend__spin { animation: pcu-load-show 0s linear 250ms forwards; border-style: dotted; } }
+// A pen's last read's times (View > Load times): small, readable on either theme, in figures of one width so they do not shimmer.
+.pcu-legend__time { flex: 0 0 auto; padding-left: 4px; color: var(--pcu-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+// On "+N more" it takes its room only as it shows, so a quick read does not move the words.
+.pcu-legend__more .pcu-legend__spin { position: relative; display: inline-block; left: 0; top: 1px; margin-right: 0; width: 0; height: 10px; border-width: 0;
+    border-top-color: var(--pcu-ink-2); animation: pcu-spin 0.8s linear infinite, pcu-more-show 0s linear 250ms forwards; }
+@keyframes pcu-more-show { to { opacity: 1; width: 10px; margin-right: 5px; border-width: 2px; } }
+@media (prefers-reduced-motion: reduce) { .pcu-legend__more .pcu-legend__spin { animation: pcu-more-show 0s linear 250ms forwards; } }
 .pcu-legend__kind { flex: 0 0 auto; color: var(--pcu-ink-2); font-style: italic; font-family: Georgia, serif; font-size: 13px; margin-right: -2px;
     svg { display: block; } }
 .pcu-legend__label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink);
@@ -1281,7 +1298,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // The phone's Pens sheet: every pen with its whole path, shown or hidden with a tap.
 .pcu-sheet-scrim { position: fixed; inset: 0; z-index: 30; background: var(--pcu-scrim); }
 .pcu-legend-sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80%; overflow: auto; background: var(--pcu-raised); border-radius: 12px 12px 0 0;
-    padding: 0 0 48px; font-size: 13px; }
+    padding: 0 0 48px; font-size: 13px;
+    // (A row the keyboard moves to is scrolled clear of the sticky head, never under it.)
+    scroll-padding-top: 48px; }
 .pcu-legend-sheet__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; height: 48px;
     padding: 0 4px 0 16px; background: var(--pcu-raised); border-bottom: 1px solid var(--pcu-line); font-weight: 600;
     .pcu-icon { width: 44px; height: 44px; font-size: 18px; } }
