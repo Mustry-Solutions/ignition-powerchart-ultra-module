@@ -261,13 +261,13 @@ export class Legend extends React.Component<Props, State> {
         if (was?.grid && grid && dropped) back();
         // (The phone's Pens sheet is modal: opened, the focus goes to its Close, as when a row with
         // the focus went from it, as another chart's pens do; gone with the focus in it, closed or no
-        // longer a phone's, back to the button that opened it.)
+        // longer a phone's, back to the button that opened it. Closed with nothing focused, as a click
+        // on its backdrop leaves it, back there too.)
         const close = () => this.root?.querySelector<HTMLElement>('[data-testid="pcu-legend-sheet-close"]')?.focus();
+        const sheet = !!this.root?.querySelector('.pcu-legend-sheet');
         if (this.state.sheet && !prevState.sheet) close();
-        else if (was?.sheet && dropped) {
-            if (this.root?.querySelector('.pcu-legend-sheet')) close();
-            else back();
-        }
+        else if (dropped && was?.sheet && sheet) close();
+        else if (dropped && (was?.sheet || prevState.sheet) && !sheet) back();
         this.tellHeight();
         if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {

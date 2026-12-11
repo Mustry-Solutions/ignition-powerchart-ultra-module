@@ -24,12 +24,12 @@ async function slowGateway(page: Page) {
     await page.routeWebSocket(/.*/, (ws) => {
         const server = ws.connectToServer();
         ws.onMessage((m) => server.send(m));
-        let last = 0;
+        // (Each message no earlier than its delay and never before the one before it, as a websocket
+        // keeps them: timers of different lengths could swap two once the delay drops.)
+        let chain = Promise.resolve();
         server.onMessage((m) => {
-            const at = Math.max(Date.now() + slow.ms, last);
-            last = at;
-            if (at <= Date.now()) ws.send(m);
-            else setTimeout(() => ws.send(m), at - Date.now());
+            const at = Date.now() + slow.ms;
+            chain = chain.then(() => new Promise<void>((done) => setTimeout(done, Math.max(0, at - Date.now())))).then(() => ws.send(m));
         });
     });
     return slow;
@@ -173,6 +173,12 @@ test('on a phone with one pen, Load times gives the legend a way to its Pens she
     await expect(more).toBeFocused();
     await page.keyboard.press('Enter');
     await close.press('Enter');
+    await expect(more).toBeFocused();
+    // Closed by a click on its backdrop, which takes the focus away first: back on its opener too.
+    await page.keyboard.press('Enter');
+    await expect(close).toBeFocused();
+    await page.locator('.pcu-sheet-scrim').click({ position: { x: 10, y: 10 } });
+    await expect(page.getByTestId('pcu-legend-sheet')).toHaveCount(0);
     await expect(more).toBeFocused();
     // Wider than a phone with the sheet open: the sheet goes, the focus stays in the legend.
     await page.keyboard.press('Enter');

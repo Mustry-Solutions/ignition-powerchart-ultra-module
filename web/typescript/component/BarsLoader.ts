@@ -412,22 +412,24 @@ export class BarsLoader {
                     failed = e;
                 }
                 const total = monoNow() - at;
+                // (A refresh of the periods still open, whatever came of it, keeps the times of the read of
+                // the whole: its bars stay on screen.)
+                const done = (loads: PenLoads) => (from !== null ? ids.reduce((l, id) => refreshed(l, id, by), loads) : ended(loads, ids, by));
                 // (A read given up meanwhile stops its spinners, and says no times: its bars are not shown.)
                 if (!mine()) {
-                    if (this.host.mounted()) this.host.update((s) => ({ loads: ended(s.loads ?? {}, ids, by) }));
+                    if (this.host.mounted()) this.host.update((s) => ({ loads: done(s.loads ?? {}) }));
                     return;
                 }
                 const owed = owedOf(asked, res, failed);
                 this.host.update((s) => {
                     let loads = s.loads ?? {};
-                    if (!failed) {
+                    if (!failed && from === null) {
                         for (const id of ids) {
                             const raw = res?.pens?.[id];
-                            // (A refresh of the periods still open keeps the times of the read of the whole.)
-                            if (readSeries(raw).data) loads = from !== null ? refreshed(loads, id, by) : arrived(loads, id, by, total, queryMsOf(raw));
+                            if (readSeries(raw).data) loads = arrived(loads, id, by, total, queryMsOf(raw));
                         }
                     }
-                    return { loads: ended(loads, ids, by) };
+                    return { loads: done(loads) };
                 });
                 this.host.update((s) => {
                     // (A read again of some pens leaves the others' bars as they are.)

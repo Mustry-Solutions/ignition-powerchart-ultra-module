@@ -612,6 +612,16 @@ describe('bars per period', () => {
             r.resolve({ pens: { p1: { ...read(T0, T0 + H, [5]), queryMs: 30 } } });
             await settle();
             expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 8000, queryMs: 7900, path: '[default]Line1/Flow' });
+            // (One that fails, busy, leaves the bars and their times as they are.)
+            const busy = move(10 * MIN);
+            busy.resolve({ pens: { p1: { error: 'busy', message: 'Busy.' } } });
+            await settle();
+            expect(h.state.barData.p1.data!.v).toEqual([1, 2, 3, 5]);
+            expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 8000, queryMs: 7900, path: '[default]Line1/Flow' });
+            const failed = move(10 * MIN);
+            failed.reject(Object.assign(new Error('Timed out.'), { code: 'timeout' }));
+            await settle();
+            expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 8000, queryMs: 7900, path: '[default]Line1/Flow' });
         });
 
         test('a comparison reads only its earlier period\'s open bars again, kept with its shift', async () => {

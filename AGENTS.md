@@ -738,8 +738,8 @@ Perspective session.
   - `loadTimes.ts`: each pen's load: whether it is being read and by which read (`asking`, `arrived`,
     `ended`, a read replaced never ending a newer one's; a loader's reads given up stop spinning at
     once, `abandon`), its last read's whole wait on the monotonic clock (`monoNow`) and the
-    historian's `queryMs`, kept until the pen's next read comes in or ends without its data (a refresh of bars still open
-    keeps them, `refreshed`), a pen's only while it shows the
+    historian's `queryMs`, kept until the pen's next read comes in or ends without its data (a refresh of bars still open,
+    whatever came of it, keeps them, `refreshed`), a pen's only while it shows the
     tag they were read for (`loadOf`), and their words (`loadText`, `loadTip`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
     points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`
