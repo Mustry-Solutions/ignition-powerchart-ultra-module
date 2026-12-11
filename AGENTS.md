@@ -486,7 +486,7 @@ Perspective session.
       be, `OverlayRequests.MAY_BE_DONE`); each pen's series and bars say how long its historian
       reads took (`queryMs`, `HistoryService.queryMs`: from each platform read's start until the
       historian has ended it, its last row and its end both, not its place on the query threads, the
-      tag reads or the work on the rows).
+      tag reads or the work on the rows after them).
     - `ReadQueue`: each session's share of the query threads (`READS_RUNNING`, 6 of 8) with its
       bounded wait, and of the work threads for saved charts, browse, search and tag info
       (`RUNNING`, 3), each place given back once at

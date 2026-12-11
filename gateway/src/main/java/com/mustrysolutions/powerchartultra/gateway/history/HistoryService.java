@@ -1222,7 +1222,8 @@ public final class HistoryService {
         private final long from;
         /**
          * The start of the read: a value before it is a bounding value, which takes its place within
-         * the limit as it did when the range was read alone, so the same ranges are read raw.
+         * the limit as it did when the range was read alone, so the same ranges are read raw (each
+         * of them, as a tag stored under two paths has one for each).
          */
         private final long readFrom;
         /**
@@ -1231,6 +1232,7 @@ public final class HistoryService {
          * as its bounding value. (Else only one before {@link #readFrom} shows that it gives them.)
          */
         private final boolean bounds;
+        /** The bounding values read before the range, each taking a place within the limit. */
         private int bounding;
         /** A value came before {@link #readFrom}: the historian gives bounding values. */
         boolean bounded;
@@ -1254,8 +1256,8 @@ public final class HistoryService {
         void point(long t, Object v, int q) {
             if (t < from) {
                 bounded |= t < readFrom;
-                if ((t < readFrom || bounds) && bounding == 0) {
-                    bounding = 1;
+                if (t < readFrom || bounds) {
+                    bounding++;
                     // (Its room taken after the range's points, as a historian may give it last.)
                     if (out.size() + bounding > limit) {
                         limited = true;

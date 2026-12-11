@@ -300,6 +300,20 @@ class PenReadsTest {
     }
 
     @Test
+    void everyBoundingValueBeforeTheRangeTakesItsRoom() throws Exception {
+        // (101 values in the range, its end's among them, none after it: with one bounding value
+        // before it the read holds the two more a raw read takes, with two of them three more.)
+        for (HistorianType type : new HistorianType[] {HistorianType.UNKNOWN, HistorianType.TIMESCALEDB}) {
+            Series one = new HistoryService(new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H + 100 * M + 1, M, 4, GOOD)
+                .boundingValues().manager()).read(TAG, DAY + H, DAY + H + 100 * M, 100, 24, false, 0, type, false).series();
+            Series two = new HistoryService(new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H + 100 * M + 1, M, 4, GOOD)
+                .boundingValuesTwice().manager()).read(TAG, DAY + H, DAY + H + 100 * M, 100, 24, false, 0, type, false).series();
+            assertEquals(Series.Mode.RAW, one.mode(), type.toString());
+            assertNotEquals(Series.Mode.RAW, two.mode(), type.toString());
+        }
+    }
+
+    @Test
     void anAggregatedLineWhoseValueBeforeFailsThisTimeIsBucketed() throws Exception {
         // (The TimescaleDB historian gives no row for the empty slices at the start, so the value
         // before the range is looked up; that read fails once, as the old read fell back.)

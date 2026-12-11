@@ -62,6 +62,7 @@ On the right, things that move through time:
 | What you see | Meaning |
 |---|---|
 | A spinner in place of a legend swatch | That pen's history is being read. |
+| "Loading" in the toolbar (on a phone) | A read is on its way while a pinned trace or a range brush takes the legend's place. |
 | No data in this range | Nothing was stored for the pens in the range. |
 | A red band | Bad quality was stored for that time. |
 | A break in the line | Nothing was stored for longer than the tag stores at least. See [Historians, gaps and quality](/admin/historians/). |

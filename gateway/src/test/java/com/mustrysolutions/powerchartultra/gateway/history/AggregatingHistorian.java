@@ -73,6 +73,7 @@ final class AggregatingHistorian {
     private boolean bounds;
     private boolean boundsLast;
     private boolean boundsOnEdges;
+    private boolean boundsTwice;
     private long rawFailsBy = Long.MIN_VALUE;
     private int rawFailsLeft;
     private boolean countsFail;
@@ -154,6 +155,13 @@ final class AggregatingHistorian {
         return this;
     }
 
+    /** As {@link #boundingValues}, the one before the read given twice (as for a tag stored under two paths). */
+    AggregatingHistorian boundingValuesTwice() {
+        bounds = true;
+        boundsTwice = true;
+        return this;
+    }
+
     /** As {@link #boundingValues}, stamped on the read's own edges (as a historian that interpolates may). */
     AggregatingHistorian boundingValuesOnEdges() {
         bounds = true;
@@ -228,7 +236,7 @@ final class AggregatingHistorian {
                             after = s;
                         }
                     }
-                    if (bounded && before != null && !boundsLast) {
+                    for (int i = bounded && before != null && !boundsLast ? (boundsTwice ? 2 : 1) : 0; i > 0; i--) {
                         rawRows.incrementAndGet();
                         w.write(new Object[] {"Line1/Flow", before.v(), before.q(), new Date(boundsOnEdges ? from : before.t())}, q);
                     }

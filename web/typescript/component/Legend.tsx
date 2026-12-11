@@ -254,10 +254,10 @@ export class Legend extends React.Component<Props, State> {
         const back = () => (grid?.querySelector<HTMLElement>('.pcu-legend__more')
             ?? grid?.querySelectorAll<HTMLElement>('[data-legend-key]')[this.tabStop])?.focus();
         if (was?.grid && grid && dropped) back();
-        // (The phone's Pens sheet is modal: opened, the focus goes to its Close; closed with the
-        // focus in it, back to the button that opened it.)
+        // (The phone's Pens sheet is modal: opened, the focus goes to its Close; gone with the
+        // focus in it, closed or no longer a phone's, back to the button that opened it.)
         if (this.state.sheet && !prevState.sheet) this.root?.querySelector<HTMLElement>('[data-testid="pcu-legend-sheet-close"]')?.focus();
-        if (!this.state.sheet && prevState.sheet && was?.sheet && dropped) back();
+        if (was?.sheet && !this.root?.querySelector('.pcu-legend-sheet') && dropped) back();
         this.tellHeight();
         if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {
@@ -414,7 +414,10 @@ export class Legend extends React.Component<Props, State> {
         const unit = p.unit && <span className="pcu-legend__unit">{p.unit}</span>;
         const qual = qualifier && <span className="pcu-legend__qual">{qualifier}</span>;
         // (Its tooltip says the same in words, for a screen reader too.)
-        const time = this.timesBeside(p) && <span className="pcu-legend__time" data-testid="pcu-legend-time" aria-hidden="true">{p.load}</span>;
+        // (Always the room kept for it, empty or not, its padding with it, so the label beside it
+        // never moves.)
+        const time = this.timesBeside(p) && <span className="pcu-legend__time" data-testid="pcu-legend-time" aria-hidden="true"
+            style={{ flexBasis: 4 + this.measure()(LOAD_TEXT_ROOM) }}>{p.load}</span>;
         const content = (
             <>
                 <LoadSwatch pen={p} />

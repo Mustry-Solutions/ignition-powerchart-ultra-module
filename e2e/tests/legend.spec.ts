@@ -80,6 +80,9 @@ test('each pen spins while its data is on its way, and says its load times: in i
     const times = page.getByTestId('pcu-legend-time');
     await expect(times).toHaveCount(2);
     await expect(times.first()).toHaveText(/^\d+\.\d\d s · query \d+\.\d\d s$/);
+    // (Each in the room kept for the widest, whatever it says: no label beside it moves.)
+    const widths = await times.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    expect(new Set(widths).size).toBe(1);
     // A slow read: each pen spins in its swatch's place, the toolbar says it to a screen reader, and the legend does not move.
     const box = (await page.getByTestId('pcu-legend').boundingBox())!;
     slow.ms = 1500;
@@ -171,6 +174,14 @@ test('on a phone with one pen, Load times gives the legend a way to its Pens she
     await page.keyboard.press('Enter');
     await close.press('Enter');
     await expect(more).toBeFocused();
+    // Wider than a phone with the sheet open: the sheet goes, the focus stays in the legend.
+    await page.keyboard.press('Enter');
+    await expect(close).toBeFocused();
+    await page.setViewportSize({ width: 1100, height: 844 });
+    await expect(page.getByTestId('pcu-legend-sheet')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-legend').locator(':focus')).toHaveCount(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(more).toHaveText('Load times');
     await more.click();
     await expect(page.getByTestId('pcu-legend-sheet-time')).toHaveText(/\d+\.\d\d s · query \d+\.\d\d s/);
     await context.close();

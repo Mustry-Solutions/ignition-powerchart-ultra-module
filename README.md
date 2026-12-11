@@ -955,7 +955,8 @@ the gateway to the pen's data in the browser, and of it the historian's query on
 after each pen's unit (`0.42 s · query 0.35 s`), in room kept for them so the legend never
 moves; on a phone in the Pens sheet (opened by its **Load times** button in a free cell, else by "+N more" in the last pen's place). The times stay until the pen's next read comes in. Bound
 and calculated pens and comparisons have none, and a dashboard tile shows none. A phone's
-pinned trace or range brush takes the legend's place, spinners too, until it is removed.
+pinned trace or range brush takes the legend's place, spinners too, until it is removed: the
+toolbar then shows "Loading" while a read is on its way.
 
 **Head.** The shared folders on the left; comparisons ("1 day earlier", "From 20 Nov
 08:00"), the alarm count and a notes error on the right. Comparisons that do not fit
