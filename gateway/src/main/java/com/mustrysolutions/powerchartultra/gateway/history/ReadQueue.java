@@ -15,9 +15,9 @@ import java.util.function.LongSupplier;
 
 /**
  * The history reads of one Perspective session: at most {@link #READS_RUNNING} of them on the
- * module's shared query threads at once (so a chart's pens are read side by side), the rest waiting here in order. One session (a
- * dashboard of many charts, a chart with many pens and comparisons) so never takes every query
- * thread, and other sessions' reads keep going.
+ * module's shared query threads at once (so a chart's pens are read side by side), the rest
+ * waiting here in order. One session (a dashboard of many charts, a chart with many pens and
+ * comparisons) so never takes every query thread, and other sessions' reads keep going.
  *
  * <p>The same gate, over threads of their own, takes a session's other work that can block (saved
  * charts on the chart database, browsing and searching tags), so that work never waits behind
@@ -322,11 +322,6 @@ public final class ReadQueue {
         private final LongSupplier clock;
         private final Map<String, ReadQueue> queues = new ConcurrentHashMap<>();
         private final AtomicInteger waitingAll = new AtomicInteger();
-
-        /** History reads: {@link #READS_RUNNING} of a session at once. */
-        public Sessions(Executor pool) {
-            this(pool, READS_RUNNING);
-        }
 
         /** Queues that each run at most {@code running} at once on {@code pool}. */
         public Sessions(Executor pool, int running) {

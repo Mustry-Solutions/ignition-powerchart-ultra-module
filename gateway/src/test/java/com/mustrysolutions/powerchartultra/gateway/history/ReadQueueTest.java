@@ -67,7 +67,7 @@ class ReadQueueTest {
     @Test
     void aSessionsHistoryReadsRunSixAtOnceSoAFivePenChartIsReadSideBySide() {
         ManualPool pool = new ManualPool();
-        ReadQueue q = new ReadQueue.Sessions(pool).acquire("s1");
+        ReadQueue q = new ReadQueue.Sessions(pool, ReadQueue.READS_RUNNING).acquire("s1");
         for (int i = 0; i < 8; i++) {
             q.submit(() -> {}, () -> {});
         }
@@ -78,7 +78,7 @@ class ReadQueueTest {
 
     @Test
     void aSessionsChartsShareOneQueueGoneWithTheLast() {
-        ReadQueue.Sessions s = new ReadQueue.Sessions(new ManualPool());
+        ReadQueue.Sessions s = new ReadQueue.Sessions(new ManualPool(), ReadQueue.READS_RUNNING);
         ReadQueue a = s.acquire("s1");
         assertSame(a, s.acquire("s1"));
         s.acquire("s2");
@@ -244,7 +244,7 @@ class ReadQueueTest {
         // (Saved charts, browse and search: a pool of their own, never the query threads.)
         ManualPool queries = new ManualPool();
         ManualPool work = new ManualPool();
-        ReadQueue.Sessions reads = new ReadQueue.Sessions(queries);
+        ReadQueue.Sessions reads = new ReadQueue.Sessions(queries, ReadQueue.READS_RUNNING);
         ReadQueue.Sessions others = new ReadQueue.Sessions(work, 2);
         ReadQueue q = others.acquire("s1");
         for (int i = 0; i < 5; i++) {

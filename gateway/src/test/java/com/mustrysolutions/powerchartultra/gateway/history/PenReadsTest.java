@@ -94,12 +94,37 @@ class PenReadsTest {
     @Test
     void aPenGuessedTooLargeThatIsNotIsReadRawAfterAllWithNoCountFirst() throws Exception {
         // (Its last read was aggregated, over a range with more values than this one has.)
-        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, M, 4, GOOD);
+        for (Kind kind : Kind.values()) {
+            AggregatingHistorian h = new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD);
+            HistoryService.Read r = read(h, DAY + H, DAY + 2 * H, 1000, 0, true);
+            assertEquals(Series.Mode.RAW, r.series().mode(), kind.name());
+            assertEquals(61, r.series().size());
+            assertEquals(0, h.countReads.size(), kind.name() + ": every slice counted at most rawLimit");
+            assertEquals(1, h.aggregateReads.size());
+        }
+    }
+
+    @Test
+    void aGuessWhoseSliceCountsAreNotAllUsableIsCounted() throws Exception {
+        // (Ignition 2027's Core historian marks the Count of a slice of only bad values Bad_Failure.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).ignition2027().every(DAY, DAY + 3 * H, M, 4, GOOD)
+            .add(DAY + H + 30 * M + 1_000, 9, AggregatingHistorian.BAD);
+        // (A slice of 2.5 minutes holding that bad value alone.)
+        h.samples.removeIf(x -> x.t() >= DAY + H + 30 * M && x.t() < DAY + H + 33 * M && x.q() != AggregatingHistorian.BAD);
         HistoryService.Read r = read(h, DAY + H, DAY + 2 * H, 1000, 0, true);
         assertEquals(Series.Mode.RAW, r.series().mode());
+        assertEquals(1, h.countReads.size(), "counted, as without the guess");
+    }
+
+    @Test
+    void aDiscretePenIsNeverGuessedAndAValueAtTheStartNeedsNoValueBeforeIt() throws Exception {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, M, 4, GOOD);
+        HistoryService.Read r = new HistoryService(h.manager()).read(TAG, DAY + H, DAY + 2 * H, 1000, 24, true, 0, h.type(), true);
+        assertEquals(1, h.countReads.size());
+        assertTrue(h.aggregateReads.isEmpty());
+        assertEquals(DAY + H, r.series().time(0), "the value at the start, kept as the range's");
         assertEquals(61, r.series().size());
-        assertEquals(0, h.countReads.size(), "every slice counted at most rawLimit");
-        assertEquals(1, h.aggregateReads.size());
+        assertEquals(1, h.rawReads.size());
     }
 
     @Test
