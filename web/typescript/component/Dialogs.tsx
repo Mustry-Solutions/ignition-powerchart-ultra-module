@@ -9,7 +9,7 @@ import { EditorSheet } from './Sheet';
 import { openerNow, traps } from './focusTrap';
 import { focusBack } from '../chart/focusStack';
 import { MonthCalendar } from './TimePicker';
-import { addTags, startTags } from '../chart/tagInput';
+import { addTags, noTagsToPick, startTags } from '../chart/tagInput';
 import { unavailable } from '../chart/favourites';
 import { notOpenedSince } from '../chart/chartList';
 import { TagsInput } from './TagsInput';
@@ -84,13 +84,13 @@ export class Modal extends React.Component<ModalProps> {
         }, 0);
     }
 
-    /** What Tab stops at: one radio per group (the checked one), nothing disabled or hidden. */
+    /** What Tab stops at: one radio per group (the checked one), nothing disabled, hidden or out of the tab order. */
     private tabStops(): HTMLElement[] {
         if (!this.box) return [];
         return Array.from(this.box.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href], [tabindex="0"]'))
             .filter((x) => {
                 const input = x as HTMLInputElement;
-                if (input.disabled || x.offsetParent === null) return false;
+                if (input.disabled || x.offsetParent === null || x.getAttribute('tabindex') === '-1') return false;
                 if (input.type === 'radio' && !input.checked) {
                     const group = this.box!.querySelectorAll<HTMLInputElement>(`input[type=radio][name="${input.name}"]`);
                     return !Array.from(group).some((r) => r.checked);
@@ -214,9 +214,13 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         return { ...this.props.tagRules, carried: this.props.mode === 'rename' ? this.props.initial.tags : [] };
     }
 
-    /** The chosen tags plus those still being typed, or why one of those typed may not be added. */
+    /**
+     * The chosen tags plus those still being typed, or why one of those typed may not be added. Without an input
+     * (no tags to pick, as a configuration changed meanwhile may leave it) a text typed before is not the chart's.
+     */
     private allTags(): { tags: string[]; refused?: string } {
-        return this.state.tagDraft.trim() ? addTags(this.state.tags, this.state.tagDraft, this.tagRules()) : { tags: this.state.tags };
+        const rules = this.tagRules();
+        return this.state.tagDraft.trim() && !noTagsToPick(rules) ? addTags(this.state.tags, this.state.tagDraft, rules) : { tags: this.state.tags };
     }
 
     private submit = () => {

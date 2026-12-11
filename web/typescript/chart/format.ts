@@ -365,6 +365,18 @@ export function formatBoxTime(t: number, tz: string, ref = t, seconds = false): 
     return `${DAYS[w.weekday]} ${w.day} ${MONTHS[w.month - 1]}${year} ${pad(w.hour)}:${pad(w.minute)}${seconds && w.second ? `:${pad(w.second)}` : ''}`;
 }
 
+/**
+ * The same short form to the second, with the offset when the time happens twice that night: "Sun 25 Oct
+ * 02:30:07 +01:00" (the year when it is not the year of `ref`), so two times a second or more apart never
+ * read alike.
+ */
+export function formatBoxSecond(t: number, tz: string, ref = t): string {
+    const w = wallTime(t, tz);
+    const year = wallTime(ref, tz).year !== w.year ? ` ${w.year}` : '';
+    return `${DAYS[w.weekday]} ${w.day} ${MONTHS[w.month - 1]}${year} ${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
+        + (isAmbiguous(t, tz) ? ` ${offsetText(offsetAt(t, tz))}` : '');
+}
+
 /** A date in the same form: "Fri 27 Nov" (the year when it is not the year of `ref`). */
 export function formatBoxDate(t: number, tz: string, ref = t): string {
     const w = wallTime(t, tz);

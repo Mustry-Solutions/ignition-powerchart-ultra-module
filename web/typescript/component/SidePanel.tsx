@@ -24,6 +24,9 @@ import { RESTORE_DAYS } from './SavedCharts';
 import { TagTree, TREE_ICONS, treeKey } from './TagTree';
 import { TagListing, TagNode, TagTreeLoader } from './TagTreeLoader';
 
+/** How long the focus waits after a failed restore for the list read after it (`SidePanel.focusAfterRestore`). */
+export const RESTORE_FOCUS_WAIT_MS = 5_000;
+
 export type { TagNodeInfo };
 
 export interface BoundRow {
@@ -300,9 +303,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     /**
      * A restore pressed while its Restore had the focus: the rows as they were then, whether it was seen on its way
      * (so a state before the restore started is not taken for its end), and once it failed, the list it failed
-     * with (`failedWith`), until the list read after it comes.
+     * with (`failedWith`) and when (`failedAt`, on the monotonic clock), until the list read after it comes: dropped
+     * when that read fails or takes longer than `RESTORE_FOCUS_WAIT_MS`, so the focus never moves long after.
      */
-    private restoreFocus: { id: string; rows: string[]; started: boolean; failedWith?: unknown } | null = null;
+    private restoreFocus: { id: string; rows: string[]; started: boolean; failedWith?: unknown; failedAt?: number } | null = null;
     private deletedSection = React.createRef<HTMLDivElement>();
 
     /**
@@ -315,7 +319,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     private focusAfterRestore(): void {
         const r = this.restoreFocus;
         const d = this.props.deleted;
-        if (!r || !d?.items) return;
+        if (!r) return;
+        // (Failed, and the list read after it failed too or is late: nothing more is moved.)
+        if (r.failedAt !== undefined && (!d?.items || d.error || performance.now() - r.failedAt > RESTORE_FOCUS_WAIT_MS)) {
+            this.restoreFocus = null;
+            return;
+        }
+        if (!d?.items) return;
         if (d.restoring.includes(r.id)) {
             r.started = true;
             return;
@@ -336,7 +346,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const to = restoreFocusTarget(on, r.rows, r.id, now);
         // (Its row still there after the failure: watched once more, for the list read after it.)
         const watch = r.failedWith === undefined && d.items.some((c) => c.id === r.id) && to !== undefined;
-        this.restoreFocus = watch ? { ...r, failedWith: d.items } : null;
+        this.restoreFocus = watch ? { ...r, failedWith: d.items, failedAt: performance.now() } : null;
         if (to === undefined) return;
         const target = to === null ? section.querySelector<HTMLButtonElement>('[data-testid="pcu-deleted-toggle"]')
             : buttons.find((b) => b.dataset.id === to);

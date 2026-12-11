@@ -127,7 +127,9 @@ name to the admin role, and "an admin" to anyone else ("you or an admin" for you
 before who deleted it was kept). **Restore** brings a chart back as it was saved, with its tags, sharing and
 stars, under its old link, if it was not deleted again or changed since the list was read. A restore
 counts as a save, so the chart stays off the clean-up list for 90 days. Owners restore while they
-may save charts; the admin role restores any. After 30 days a deleted chart is no longer offered.
+may save charts; the admin role restores any. **Restore** is offered for 30 days. After that the
+deleted chart's row stays in the chart database (it is not removed), but it can no longer be restored
+from the Charts tab.
 
 Click a chart to open it. The address bar then holds its link (such as `/trends/<chart id>`).
 

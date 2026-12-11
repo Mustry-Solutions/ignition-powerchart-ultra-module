@@ -128,9 +128,24 @@ export function offerStep(index: number, count: number, key: string): number | n
     return null;
 }
 
-/** Whether there is no tag to give a chart: users may not make tags and the configuration offers none. */
+/**
+ * Whether there is no tag to give a chart: users may not make tags, the configuration offers none and the chart
+ * carries none it may keep (`carried`, Rename's: one taken off can be put back).
+ */
 export function noTagsToPick(rules: TagRules): boolean {
-    return !rules.usersCreate && rules.offered.length === 0;
+    return !rules.usersCreate && rules.offered.length === 0 && (rules.carried ?? []).length === 0;
+}
+
+/**
+ * The name of the tags to pick (`tagOffers`' `shown`): "Suggested tags" when users make their own; else whose they
+ * are, the configuration's, the chart's own it carries (`carried`), or both.
+ */
+export function offersLabel(shown: string[], rules: TagRules): string {
+    if (rules.usersCreate) return 'Suggested tags';
+    const offered = new Set(rules.offered.map(key));
+    const own = shown.filter((t) => !offered.has(key(t))).length;
+    if (own === 0) return "This configuration's tags";
+    return own === shown.length ? "This chart's tags" : "This configuration's tags and this chart's";
 }
 
 /**

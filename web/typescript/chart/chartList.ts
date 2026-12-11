@@ -7,7 +7,7 @@
  * them. Pure.
  */
 
-import { formatBoxDate, formatBoxTime } from './format';
+import { formatBoxDate, formatBoxSecond, formatBoxTime } from './format';
 import { squeeze } from './tagInput';
 
 /** A chart as the list knows it (the gateway's summary). */
@@ -450,13 +450,14 @@ export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, n
 
 /**
  * The accessible name of a deleted chart's Restore: its title with its owner, tags and when it was deleted (in the
- * chart's zone, as its row says it), so rows of one title, owner and tags are told apart by a screen reader
- * (`Restore Shift report (alice; Line 1, Quality; deleted Fri 11 Dec 07:24)`).
+ * chart's zone, to the second, with the offset where that time happens twice, `formatBoxSecond`), so rows of one
+ * title, owner and tags are told apart by a screen reader, also two deleted within a minute
+ * (`Restore Shift report (alice; Line 1, Quality; deleted Fri 11 Dec 07:24:05)`).
  */
 export function restoreLabel(c: Pick<DeletedChart, 'title' | 'owner' | 'tags' | 'deletedAt'>, tz: string, now: number): string {
     const tags = Array.isArray(c.tags) ? c.tags.filter((t) => typeof t === 'string' && t !== '') : [];
     const when = typeof c.deletedAt === 'number' && Number.isFinite(c.deletedAt) && c.deletedAt > 0
-        ? `deleted ${formatBoxTime(c.deletedAt, tz, now)}` : '';
+        ? `deleted ${formatBoxSecond(c.deletedAt, tz, now)}` : '';
     const about = [c.owner, ...(tags.length > 0 ? [tags.join(', ')] : []), when].filter((x) => !!x).join('; ');
     return about ? `Restore ${c.title} (${about})` : `Restore ${c.title}`;
 }

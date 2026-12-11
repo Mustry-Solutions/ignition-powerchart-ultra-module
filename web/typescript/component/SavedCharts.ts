@@ -663,7 +663,9 @@ export class SavedCharts {
             chart = r?.chart && !r.chart.hidden && r.chart.id === c.id && typeof r.chart.revision === 'number' ? r.chart : null;
         } catch (e) {
             if (!this.host.mounted()) return null;
-            this.host.toast(`"${c.title}" was not restored: ${errorText(e)}`);
+            // (A timeout says only that it may still have been made: the lists read again show where it is.)
+            this.host.toast(codeOf(e) === 'timeout' ? `Restoring "${c.title}": ${errorText(e)}`
+                : `"${c.title}" was not restored: ${errorText(e)}`);
             if (generation === this.generation) {
                 restoring(false);
                 void this.load();

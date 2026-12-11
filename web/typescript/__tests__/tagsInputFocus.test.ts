@@ -1,5 +1,7 @@
 import { TagRules } from '../chart/tagInput';
 import { TagsInput, TagsInputProps } from '../component/TagsInput';
+import { SaveDialog } from '../component/Dialogs';
+import { RESTORE_FOCUS_WAIT_MS, SidePanel } from '../component/SidePanel';
 
 const rules: TagRules = { offered: ['Energy', 'Quality'], usersCreate: true };
 
@@ -60,13 +62,31 @@ describe('the tags input lists the tags to pick', () => {
 });
 
 describe('the tags input keeps the focus in the dialog', () => {
-    test('a suggestion picked from the keyboard puts the focus back on the input, the suggestion gone', () => {
+    test('a suggestion picked from the keyboard keeps the focus in the list, on the next one, then on the input', () => {
         const { input, props, focus } = live();
+        const offers = [{ focus: jest.fn() }, { focus: jest.fn() }];
+        input.offers = offers;
+        const before = { ...props };
         const [first] = byTestId(input.render(), 'pcu-tag-suggestion');
-        // (Enter or Space on a focused button clicks it: the button goes once the tag is chosen.)
-        first.props.onClick();
+        // (Enter or Space on a focused button clicks it, with no press: the button goes once the tag is chosen.)
+        first.props.onClick({ detail: 0 });
         expect(props.tags).toEqual(['Energy']);
         expect(byTestId(input.render(), 'pcu-tag-suggestion').map((b: any) => b.key)).toEqual(['Quality']);
+        input.componentDidUpdate(before);
+        expect(offers[0].focus).toHaveBeenCalledTimes(1);
+        expect(focus).not.toHaveBeenCalled();
+        // (The last one picked: none left, the input takes the focus.)
+        const again = { ...props };
+        byTestId(input.render(), 'pcu-tag-suggestion')[0].props.onClick({ detail: 0 });
+        expect(byTestId(input.render(), 'pcu-tag-suggestion')).toEqual([]);
+        input.componentDidUpdate(again);
+        expect(focus).toHaveBeenCalledTimes(1);
+    });
+
+    test('a suggestion clicked with a mouse leaves the focus on the input', () => {
+        const { input, props, focus } = live();
+        byTestId(input.render(), 'pcu-tag-suggestion')[1].props.onClick({ detail: 1 });
+        expect(props.tags).toEqual(['Quality']);
         expect(focus).toHaveBeenCalledTimes(1);
     });
 
@@ -113,11 +133,29 @@ describe('the tags to pick are one tab stop', () => {
         expect(press('a').preventDefault).not.toHaveBeenCalled();
     });
 
-    test('picked from the keyboard: the tag is the chart\'s and the focus goes back to the input', () => {
+    test('picked from the keyboard: the tag is the chart\'s and the focus and tab stop go to the next one', () => {
         const { input, props, focus } = live({ rules: { offered: many, usersCreate: false } });
-        byTestId(input.render(), 'pcu-tag-suggestion')[2].props.onClick();
+        const offers = many.map(() => ({ focus: jest.fn() }));
+        input.offers = offers;
+        const before = { ...props };
+        byTestId(input.render(), 'pcu-tag-suggestion')[2].props.onClick({ detail: 0 });
         expect(props.tags).toEqual(['Area 3']);
-        expect(focus).toHaveBeenCalled();
+        input.render();
+        input.componentDidUpdate(before);
+        expect(offers[2].focus).toHaveBeenCalled();
+        expect(byTestId(input.render(), 'pcu-tag-suggestion').map((b: any) => b.props.tabIndex).indexOf(0)).toBe(2);
+        expect(focus).not.toHaveBeenCalled();
+    });
+
+    test('another text typed puts the tab stop back on the first', () => {
+        const { input, props } = live({ rules: { offered: many, usersCreate: false } });
+        input.offers = many.map(() => ({ focus: jest.fn() }));
+        byTestId(input.render(), 'pcu-tag-suggestion')[0].props.onKeyDown({ key: 'End', preventDefault: jest.fn() });
+        expect(input.state.active).toBe(29);
+        const before = { ...props };
+        props.draft = 'Area';
+        input.componentDidUpdate(before);
+        expect(input.state.active).toBe(0);
     });
 
     test('nothing to pick and none to make: no input, a line that says so', () => {
@@ -130,5 +168,66 @@ describe('the tags to pick are one tab stop', () => {
         // (A chart's tags from before are still shown, and can be taken off.)
         const kept = live({ rules: { offered: [], usersCreate: false }, tags: ['Old'] });
         expect(byTestId(kept.input.render(), 'pcu-tag-chosen')).toHaveLength(1);
+    });
+
+    test('none offered, the chart\'s own taken off in Rename: put back from "This chart\'s tags", no "none to pick"', () => {
+        const { input, props } = live({ rules: { offered: [], usersCreate: false, carried: ['Old'] } });
+        const tree = input.render();
+        expect(byTestId(tree, 'pcu-tags-none')).toEqual([]);
+        expect(byTestId(tree, 'pcu-dialog-tags')).toHaveLength(1);
+        expect(byTestId(tree, 'pcu-tag-suggestions')[0].props['aria-label']).toBe("This chart's tags");
+        expect(byTestId(tree, 'pcu-tags-only-offered')[0].props.children).toBe('This configuration offers no tags: this chart can keep only its own.');
+        byTestId(tree, 'pcu-tag-suggestion')[0].props.onClick({ detail: 1 });
+        expect(props.tags).toEqual(['Old']);
+    });
+});
+
+describe('the Save dialog\'s tags', () => {
+    const dialog = (tagRules: TagRules) => {
+        const saved: any[] = [];
+        const d: any = new SaveDialog({ mode: 'save', initial: { title: 'Kiln', tags: [], visibility: 'private', roles: [] },
+            canShare: true, tagRules, usedTags: [], roleSuggestions: [], busy: false, error: null,
+            onSubmit: (v) => saved.push(v), onClose: () => undefined });
+        d.setState = (u: any) => { d.state = { ...d.state, ...u }; };
+        return { d, saved };
+    };
+
+    test('a text typed is saved as a tag while there is an input for it', () => {
+        const { d, saved } = dialog({ offered: [], usersCreate: true });
+        d.state = { ...d.state, tagDraft: 'Line 1' };
+        d.submit();
+        expect(saved[0].tags).toEqual(['Line 1']);
+    });
+
+    test('without an input (no tags to pick, as a configuration changed meanwhile), a text typed before stops nothing', () => {
+        const { d, saved } = dialog({ offered: [], usersCreate: false });
+        d.state = { ...d.state, tagDraft: 'Line 1' };
+        d.submit();
+        expect(d.state.tagRefused).toBeNull();
+        expect(saved).toHaveLength(1);
+        expect(saved[0].tags).toEqual([]);
+    });
+});
+
+describe('the focus after a failed Restore', () => {
+    const panel = (deleted: unknown, failedAt: number) => {
+        const p: any = Object.create(SidePanel.prototype);
+        p.props = { deleted };
+        p.restoreFocus = { id: 'a', rows: ['a', 'b'], started: true, failedWith: [], failedAt };
+        return p;
+    };
+
+    test('is moved no more once the list read after it failed', () => {
+        const p = panel({ items: null, more: false, restoreDays: 30, error: 'The gateway did not answer in time.', restoring: [] },
+            performance.now());
+        p.focusAfterRestore();
+        expect(p.restoreFocus).toBeNull();
+    });
+
+    test('is moved no more once that read is later than RESTORE_FOCUS_WAIT_MS', () => {
+        const p = panel({ items: [], more: false, restoreDays: 30, error: null, restoring: [] },
+            performance.now() - RESTORE_FOCUS_WAIT_MS - 1);
+        p.focusAfterRestore();
+        expect(p.restoreFocus).toBeNull();
     });
 });

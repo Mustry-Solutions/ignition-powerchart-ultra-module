@@ -1,4 +1,4 @@
-import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, tagOffers, usedTags, noTagsToPick, offerStep } from '../chart/tagInput';
+import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, tagOffers, usedTags, noTagsToPick, offersLabel, offerStep } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -161,5 +161,16 @@ describe('offerStep: the one tab stop of the tags to pick', () => {
         expect(noTagsToPick({ offered: [], usersCreate: false })).toBe(true);
         expect(noTagsToPick({ offered: ['Energy'], usersCreate: false })).toBe(false);
         expect(noTagsToPick({ offered: [], usersCreate: true })).toBe(false);
+        // (A tag the chart carries, taken off in Rename, can be put back.)
+        expect(noTagsToPick({ offered: [], usersCreate: false, carried: ['Old'] })).toBe(false);
+        expect(noTagsToPick({ offered: [], usersCreate: false, carried: [] })).toBe(true);
+    });
+
+    test('the tags to pick are named by whose they are', () => {
+        expect(offersLabel(['Energy'], { offered: ['Energy'], usersCreate: true })).toBe('Suggested tags');
+        expect(offersLabel(['Energy'], { offered: ['energy'], usersCreate: false, carried: ['Old'] })).toBe("This configuration's tags");
+        expect(offersLabel(['Old'], { offered: [], usersCreate: false, carried: ['Old'] })).toBe("This chart's tags");
+        expect(offersLabel(['Energy', 'Old'], { offered: ['Energy'], usersCreate: false, carried: ['Old'] }))
+            .toBe("This configuration's tags and this chart's");
     });
 });

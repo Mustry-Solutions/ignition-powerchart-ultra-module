@@ -364,10 +364,21 @@ describe('a deleted chart\'s Restore', () => {
         const now = Date.UTC(2026, 11, 11, 12, 0);
         const at = Date.UTC(2026, 11, 11, 7, 24);
         const first = restoreLabel({ title: 'Shift report', owner: 'alice', tags: ['Line 1', 'Quality'], deletedAt: at }, tz, now);
-        expect(first).toMatch(/^Restore Shift report \(alice; Line 1, Quality; deleted .*07:24\)$/);
-        // (Two deleted copies of one title, owner and tags: their times tell them apart.)
+        expect(first).toMatch(/^Restore Shift report \(alice; Line 1, Quality; deleted .*07:24:00\)$/);
+        // (Two deleted copies of one title, owner and tags: their times tell them apart, also within one minute.)
         expect(restoreLabel({ title: 'Shift report', owner: 'alice', tags: ['Line 1', 'Quality'], deletedAt: at + 3_600_000 },
             tz, now)).not.toBe(first);
+        const second = restoreLabel({ title: 'Shift report', owner: 'alice', tags: ['Line 1', 'Quality'], deletedAt: at + 5_000 }, tz, now);
+        expect(second).toMatch(/deleted .*07:24:05\)$/);
+        expect(second).not.toBe(first);
+        // (The hour clocks go back: the same wall time twice, told apart by its offset.)
+        const fold = Date.UTC(2026, 9, 25, 0, 30);
+        const a = restoreLabel({ title: 'Kiln', owner: 'bob', tags: [], deletedAt: fold }, 'Europe/Brussels', fold);
+        const b = restoreLabel({ title: 'Kiln', owner: 'bob', tags: [], deletedAt: fold + 3_600_000 }, 'Europe/Brussels', fold);
+        expect(a).toBe('Restore Kiln (bob; deleted Sun 25 Oct 02:30:00 +02:00)');
+        expect(b).toBe('Restore Kiln (bob; deleted Sun 25 Oct 02:30:00 +01:00)');
+        expect(restoreLabel({ title: 'Kiln', owner: 'bob', tags: [], deletedAt: fold + 7_200_000 }, 'Europe/Brussels', fold))
+            .toBe('Restore Kiln (bob; deleted Sun 25 Oct 03:30:00)');
         expect(restoreLabel({ title: 'Shift report', owner: 'bob', tags: [], deletedAt: 0 }, tz, now)).toBe('Restore Shift report (bob)');
         expect(restoreLabel({ title: 'Shift report', owner: '', tags: [], deletedAt: 0 }, tz, now)).toBe('Restore Shift report');
     });

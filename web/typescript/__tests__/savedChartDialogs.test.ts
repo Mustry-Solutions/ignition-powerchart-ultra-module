@@ -2,6 +2,7 @@ import { ChartState, defaultState, MAX_NOTES } from '../chart/state';
 import { emptyHistory } from '../chart/timeModel';
 import { DialogState, hiddenWrite, SavedChartDialogs, SavedDialog, USAGE_BUSY_AGAIN, USAGE_BUSY_LATER } from '../component/SavedChartDialogs';
 import { COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, DAILY_EVERY_MS, SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
+import { timeoutText } from '../component/errors';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -869,6 +870,20 @@ describe('recently deleted', () => {
         expect(await p).toBeNull();
         expect(h.said.toasts[h.said.toasts.length - 1]).toContain('was not restored: This chart was deleted more than 30 days ago');
         expect(h.state.deleted!.restoring).toEqual([]);
+        expect(h.ops('charts.list')).toHaveLength(1);
+    });
+
+    test('a restore that timed out says only that it may still have been made and reads the lists again', async () => {
+        const h = harness();
+        void h.savedCharts.loadDeleted();
+        h.ops('charts.deleted')[0].resolve({ items: [deleted('a')] });
+        await settle();
+        const p = h.savedCharts.restore({ id: 'a', title: 'Kiln', deletedAt: T0 - 1000, revision: 2 });
+        h.ops('charts.restore')[0].reject(Object.assign(new Error(timeoutText('charts.restore')), { code: 'timeout' }));
+        expect(await p).toBeNull();
+        const said = h.said.toasts[h.said.toasts.length - 1];
+        expect(said).toBe(`Restoring "Kiln": ${timeoutText('charts.restore')}`);
+        expect(said).not.toContain('not restored');
         expect(h.ops('charts.list')).toHaveLength(1);
     });
 

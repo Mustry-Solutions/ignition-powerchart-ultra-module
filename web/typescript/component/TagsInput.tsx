@@ -3,13 +3,14 @@
  * off), an input where typing then Enter or a comma adds a tag and Backspace in an empty input takes
  * the last off, and suggestions under it (the configuration's tags first, then those used in the
  * list). When users may not make tags it adds only the configuration's, lists every one and says so
- * (none offered: no input, and a line saying there are none to pick). The tags to pick are one tab
- * stop: the arrow keys, Home and End move between them, Enter or Space picks. The rules are
+ * (none offered and none the chart carries: no input, and a line saying there are none to pick). The tags
+ * to pick are one tab stop, the first again once the text typed changes: the arrow keys, Home and End move
+ * between them, Enter or Space picks and keeps the focus on the next one. The rules are
  * `chart/tagInput.ts`'.
  */
 import * as React from 'react';
 import {
-    addTag, addTags, composing, endsTags, enterPick, noTagsToPick, offerStep, removeLast, removeTag, tagOffers, TagRules
+    addTag, addTags, composing, endsTags, enterPick, noTagsToPick, offersLabel, offerStep, removeLast, removeTag, tagOffers, TagRules
 } from '../chart/tagInput';
 
 export interface TagsInputProps {
@@ -36,6 +37,28 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
     /** The whole input, which takes the focus back when there is no text input (no tags to pick). */
     private root: HTMLDivElement | null = null;
     private offers: (HTMLButtonElement | null)[] = [];
+    /** How many tags to pick the last render showed. */
+    private shown = 0;
+    /** The place of a tag picked from the keyboard, whose focus goes to the one there once drawn (`componentDidUpdate`). */
+    private pickedAt: number | null = null;
+
+    componentDidUpdate(prev: TagsInputProps) {
+        if (this.pickedAt !== null) {
+            const at = this.pickedAt;
+            this.pickedAt = null;
+            // (The next one takes the place of the one picked: the focus stays in the list, on the input once it is empty.)
+            if (this.shown > 0) {
+                const to = Math.min(at, this.shown - 1);
+                this.setState({ active: to });
+                this.offers[to]?.focus();
+            } else {
+                this.refocus();
+            }
+        } else if (prev.draft !== this.props.draft && this.state.active !== 0) {
+            // (Another text typed: the tab stop back on the first tag to pick, as the list is another.)
+            this.setState({ active: 0 });
+        }
+    }
 
     /** A key on the tag to pick at {@code i} of {@code count}: the tab stop and the focus moved to the next one. */
     private step(e: React.KeyboardEvent, i: number, count: number) {
@@ -74,6 +97,7 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
         const all = !p.rules.usersCreate;
         const none = noTagsToPick(p.rules);
         const active = Math.min(this.state.active, Math.max(0, offered.length - 1));
+        this.shown = offered.length;
         return (
             <div className="pcu-tagsin" data-testid="pcu-tags-input" ref={(el) => { this.root = el; }}
                 tabIndex={none ? -1 : undefined}>
@@ -115,7 +139,7 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                 </div>}
                 {offered.length > 0 && (
                     <div className={`pcu-chips${all ? ' pcu-chips--all' : ''}`} role="group"
-                        aria-label={all ? "This configuration's tags" : 'Suggested tags'} data-testid="pcu-tag-suggestions">
+                        aria-label={offersLabel(offered, p.rules)} data-testid="pcu-tag-suggestions">
                         {offered.map((t, i) => (
                             // (A mouse press keeps the input's focus: the suggestion is added, the input stays. One tab
                             // stop for them all; the arrow keys, Home and End move it, Enter or Space picks.)
@@ -123,7 +147,14 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                                 data-testid="pcu-tag-suggestion" tabIndex={i === active ? 0 : -1}
                                 onKeyDown={(e) => this.step(e, i, offered.length)}
                                 onFocus={() => { if (i !== this.state.active) this.setState({ active: i }); }}
-                                onMouseDown={(e) => e.preventDefault()} onClick={() => { this.pick(t); this.refocus(); }}>+ {t}</button>
+                                onMouseDown={(e) => e.preventDefault()} onClick={(e) => {
+                                    // (From the keyboard, a click of no press, `detail` 0: the focus kept in the list.
+                                    // From a mouse, whose press kept the focus on the input: there.)
+                                    const keyboard = e.detail === 0;
+                                    this.pick(t);
+                                    if (keyboard) this.pickedAt = i;
+                                    else this.refocus();
+                                }}>+ {t}</button>
                         ))}
                     </div>
                 )}
@@ -134,7 +165,8 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                 {none ? <p className="pcu-muted pcu-small" data-testid="pcu-tags-none">
                     This configuration offers no tags to pick.</p>
                     : !p.rules.usersCreate && <p className="pcu-muted pcu-small" data-testid="pcu-tags-only-offered">
-                        This configuration keeps charts to its own tags: pick from those.</p>}
+                        {p.rules.offered.length > 0 ? 'This configuration keeps charts to its own tags: pick from those.'
+                            : 'This configuration offers no tags: this chart can keep only its own.'}</p>}
             </div>
         );
     }

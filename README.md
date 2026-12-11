@@ -766,8 +766,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   refused). A restore counts as a save: the chart is saved then by the one who restored it, which
   keeps it off the clean-up list for 90 days. The owner restores while they may save charts; the
   admin role restores any. A chart deleted longer ago is no longer offered, and a restore that
-  reaches the gateway past its 30 days is refused. Deleting keeps the chart's row, so nothing is lost
-  before then. Restored from the keyboard, the focus moves to the next row's **Restore**, else the
+  reaches the gateway past its 30 days is refused. Deleting only marks the chart's row deleted:
+  **Restore** is offered for 30 days, and after that the row stays in the database (the module never
+  removes it). Restored from the keyboard, the focus moves to the next row's **Restore**, else the
   one before, else the heading.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
   holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not
