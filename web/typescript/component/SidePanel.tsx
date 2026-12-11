@@ -14,8 +14,10 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, readsOnOpen, nextRestoreEnd, restoreLabel, restoreWhy, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, moreRows, moreRowsText, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
-    sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
+    type CleanUpTimes, countingTooYoung, type DeletedChart, deletedFacts, readsOnOpen, nextRestoreEnd, restoreLabel, restoreWhy, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, moreRows, moreRowsText, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
+    sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts,
+    chipCharts, collapseGroup, fitTags, groupCount, groupTotals, hiddenPeopleText, hidePerson, MINE, NO_PEOPLE, opensWords, type PeoplePrefs,
+    prunePeople, readPeople, splitPeople, writePeople
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
 import { textMeasurer } from './measure';
@@ -88,6 +90,16 @@ export interface SidePanelProps {
     isAdmin?: boolean;
     /** Delete a chart of the list (its owner or an admin), after a confirmation; `unused`: from the clean-up list. */
     onDeleteChart?(c: ChartSummary, unused: boolean): void;
+    /** A Charts row's Rename and Share (its owner's, any chart for an admin): about that row's chart and revision. */
+    onRenameChart?(c: ChartSummary): void;
+    onShareChart?(c: ChartSummary): void;
+    /** A Charts row's Copy link to chart: a link opening that saved chart as saved. */
+    onCopyChartLink?(c: ChartSummary): void;
+    /**
+     * Where this browser keeps the people the list hides and the groups it shows closed (`chartList.peopleStorageKey`:
+     * the configuration and the signed-in user); null: nothing kept (no chart database).
+     */
+    peopleKey?: string | null;
     /** How often a chart of the list was opened, per week. */
     onUsage?(c: ChartSummary): void;
     /** The gateway listed fewer charts than there are. */
@@ -177,6 +189,15 @@ interface State {
     rowMenu?: string | null;
     /** Recently deleted is open under its heading (its count shows while it is closed). */
     deletedOpen?: boolean;
+    /** The people hidden and the groups closed, as kept under `peopleOf` (the `peopleKey` they were read for). */
+    people: PeoplePrefs;
+    peopleOf: string | null;
+    /** Hidden people is open at the end of the people (closed at first). */
+    hiddenOpen: boolean;
+    /** The hidden people's groups opened in place, by section key (never kept: they start closed). */
+    hiddenShown: Record<string, boolean>;
+    /** The person just hidden, said with Undo (`role="status"`), until another is or the list changes. */
+    hidNotice: { person: string; name: string; key: string } | null;
     /** Counts the times a deleted row's restore days ended while shown (`watchRestoreEnds`), so it is drawn again. */
     restoreClock?: number;
 }
@@ -200,7 +221,37 @@ const VIS_ICON: Record<string, React.ReactElement> = {
 export class SidePanel extends React.Component<SidePanelProps, State> {
     state: State = { tagTree: 0, chartFilter: '', filterApplied: '', groupsShown: GROUPS_SHOWN, groupRows: {},
         pickedTags: [], chipsLimit: CHIPS_SHOWN,
-        listW: 0, addOpen: false, ...SidePanel.keptPrefs() };
+        listW: 0, addOpen: false, ...SidePanel.keptPrefs(), ...SidePanel.keptPeople(this.props.peopleKey ?? null),
+        hiddenOpen: false, hiddenShown: {}, hidNotice: null };
+
+    /** The people hidden and groups closed this browser keeps under `key` (none for no key or no storage). */
+    private static keptPeople(key: string | null): { people: PeoplePrefs; peopleOf: string | null } {
+        if (!key) return { people: NO_PEOPLE, peopleOf: null };
+        let raw: string | null = null;
+        try {
+            raw = window.localStorage.getItem(key);
+        } catch {
+            // (No storage: none hidden or closed.)
+        }
+        return { people: readPeople(raw), peopleOf: key };
+    }
+
+    /** Keeps `people` under the panel's key and shows them (held while the panel is open without storage). */
+    private setPeople(people: PeoplePrefs, then?: () => void) {
+        if (people === this.state.people) {
+            then?.();
+            return;
+        }
+        this.setState({ people }, then);
+        const key = this.state.peopleOf;
+        if (!key) return;
+        try {
+            if (people.hidden.length || people.collapsed.length) window.localStorage.setItem(key, writePeople(people));
+            else window.localStorage.removeItem(key);
+        } catch {
+            // (No storage: the choice holds while the panel is open.)
+        }
+    }
 
     /** How this browser last grouped and sorted the list. */
     private static keptPrefs(): { chartGroup: ChartGroup; chartSort: ListSort } {
@@ -219,6 +270,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         changed: () => { if (this.mounted) this.setState((s) => ({ tagTree: s.tagTree + 1 })); }
     });
     private measureTitle = textMeasurer('13px "Noto Sans", "Segoe UI", system-ui, sans-serif');
+    /** A row's meta line (owner, opens) and its tag chips, as drawn: 11 px. */
+    private measureMeta = textMeasurer('11px "Noto Sans", "Segoe UI", system-ui, sans-serif');
+    private measureTag = this.measureMeta;
 
     private readWidth() {
         const w = this.aside.current?.clientWidth ?? 0;
@@ -305,6 +359,14 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 this.setState({ pickedTags: [], chipsLimit: CHIPS_SHOWN, rowMenu: null });
             }
         } else if (prev.hideTagsWithoutHistory !== this.props.hideTagsWithoutHistory) this.tags.restart(true);
+        // (Another configuration or user: their own people hidden and groups closed.)
+        if ((this.props.peopleKey ?? null) !== this.state.peopleOf) {
+            this.setState({ ...SidePanel.keptPeople(this.props.peopleKey ?? null), hiddenShown: {}, hidNotice: null, hiddenOpen: false });
+        } else if (prev.charts !== this.props.charts && this.props.charts && !this.props.chartsTruncated && this.state.peopleOf) {
+            // (People no chart of the whole list is of any more are not kept: never from a list the gateway cut.)
+            const favs = (this.props.favourites ?? []).map((f) => f.chart).filter((c): c is ChartSummary => !!c);
+            this.setPeople(prunePeople(this.state.people, [...this.props.charts, ...favs]));
+        }
         // (The clean-up held while its chip cannot be pressed, no longer an admin's or without counted opens:
         // put away, so it is not read on with every list nor shown again once the chip comes back.)
         const p = this.props;
@@ -388,7 +450,35 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     /** The filter text typed waits for typing to pause before the list applies it. */
     private filterTimer: number | null = null;
     /** The list, its groups and chips as last worked out, and what they were worked out from. */
-    private listMemo: { inputs: unknown[]; list: ChartSummary[]; sections: Section<ChartSummary>[]; chips: TagChip[] } | null = null;
+    private listMemo: { inputs: unknown[]; list: ChartSummary[]; sections: Section<ChartSummary>[]; chips: TagChip[];
+        people: { shown: Section<ChartSummary>[]; hidden: Section<ChartSummary>[]; hiddenMatches: number }; totals: Map<string, number>;
+        hiddenPeople: number } | null = null;
+    /** Tells this panel's group lists apart from another chart's on the page (`aria-controls`). */
+    private uid = Math.random().toString(36).slice(2, 8);
+
+    /**
+     * Hides a person (their ⋯, Person grouping): kept, said with Undo in the people's status line, and the focus on
+     * the next person's heading (else the one before, else Hidden people), as the heading it was on goes.
+     */
+    private hidePerson(person: string, name: string, key: string, shown: Section<ChartSummary>[]) {
+        const keys = shown.map((x) => x.key);
+        const at = keys.indexOf(key);
+        const next = keys[at + 1] ?? keys[at - 1] ?? null;
+        this.setState({ rowMenu: null, hidNotice: { person, name, key } });
+        this.setPeople(hidePerson(this.state.people, person, true), () => {
+            const root = this.aside.current;
+            const to = next ? root?.querySelector<HTMLElement>(`[data-testid=pcu-person-toggle][data-key="${CSS.escape(next)}"]`) : null;
+            (to ?? root?.querySelector<HTMLElement>('[data-testid=pcu-hidden-toggle]'))?.focus();
+        });
+    }
+
+    /** Shows a hidden person again (their ⋯ under Hidden people, or Undo): the focus on their heading in the list. */
+    private showPerson(person: string, key: string) {
+        this.setState({ rowMenu: null, hidNotice: null });
+        this.setPeople(hidePerson(this.state.people, person, false), () => {
+            this.aside.current?.querySelector<HTMLElement>(`[data-testid=pcu-person-toggle][data-key="${CSS.escape(key)}"]`)?.focus();
+        });
+    }
 
     private typeFilter(text: string) {
         this.setState({ chartFilter: text });
@@ -786,17 +876,21 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const unusedItems = unusedOnly ? p.unused?.items ?? null : null;
         const matches = (c: ChartSummary) => matchesText(c, f) && hasTags(c, picked);
         // (Worked out again only when what they come from changed: not on every keystroke, star or hover.)
-        const inputs = [all, unusedItems, unusedOnly, f, picked, group, sort, offered, p.favourites];
+        // (People are hidden in the Person grouping only, never in the admins' clean-up.)
+        const hiding = group === 'person' && !unusedOnly;
+        const people = this.state.people;
+        const inputs = [all, unusedItems, unusedOnly, f, picked, group, sort, offered, p.favourites, hiding ? people.hidden : null];
         let memo = this.listMemo;
         if (!memo || memo.inputs.length !== inputs.length || memo.inputs.some((x, i) => x !== inputs[i])) {
             const list = (unusedOnly ? unusedItems ?? [] : all).filter(matches);
-            const listed = new Set(all.map((c) => c.id));
-            // (Each chip counts the charts the other filters leave: those it would show picked, a favourite the
-            // list does not hold too, as it is shown under Favourites.)
-            const favOnly = unusedOnly ? [] : (p.favourites ?? []).map((x) => x.chart)
-                .filter((c): c is ChartSummary => !!c && !listed.has(c.id) && matches(c));
-            memo = this.listMemo = { inputs, list, sections: unusedOnly ? [] : groupCharts(list, group, sort, offered),
-                chips: tagChips([...list, ...favOnly], offered, picked) };
+            const hidden = new Set(hiding ? people.hidden : []);
+            // (Each chip counts the charts the other filters leave as the list would show them: those it would show
+            // picked, not a hidden person's; a favourite the list does not show too, as it is shown under Favourites.)
+            const favs = unusedOnly ? [] : (p.favourites ?? []).map((x) => x.chart).filter((c): c is ChartSummary => !!c && matches(c));
+            const sections = unusedOnly ? [] : groupCharts(list, group, sort, offered);
+            memo = this.listMemo = { inputs, list, sections, chips: tagChips(chipCharts(list, favs, hidden), offered, picked),
+                people: splitPeople(sections.filter((x) => x.kind === 'owner'), hidden), totals: groupTotals(all),
+                hiddenPeople: new Set(all.filter((c) => !c.mine && c.personKey && hidden.has(c.personKey)).map((c) => c.personKey!)).size };
         }
         const list = memo.list;
         const filtering = !!f.trim() || picked.length > 0 || unusedOnly;
@@ -820,98 +914,101 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </button>
             );
         };
-        // A long title on two lines of the list, cut in the middle so titles that differ at their end stay apart
-        // (its whole text in the tooltip). The room: the row less its icon, padding and the buttons it has (opens,
-        // star, delete), on two lines.
+        // A long title on up to two lines of the list, cut in the middle so titles that differ at their end stay
+        // apart (its whole text in the tooltip). The room: the row less its icon, padding, star and ⋯, on two lines.
         const nestedPad = 10;
-        const titleRoom = (opens: boolean, del: boolean) => this.state.listW
-            ? Math.max(120, (this.state.listW - 16 - 20 - 6 - (opens ? 46 : 0) - 40 - (del ? 28 : 0) - nestedPad) * 2 * 0.88) : 0;
-        const shownTitle = (t: string, room: number) => room ? cutMiddle(t, room, this.measureTitle) : t;
-        // (`where`: the section the row is in, so the menu of a chart listed twice, as under two tags, opens once.)
+        const titleRoom = this.state.listW ? Math.max(120, (this.state.listW - 16 - 20 - 6 - 40 - 32 - nestedPad) * 2 * 0.88) : 0;
+        const shownTitle = (t: string) => titleRoom ? cutMiddle(t, titleRoom, this.measureTitle) : t;
+        // (A row's tags on one line of its meta, the rest as "+n": the room less the indent, owner and opens.)
+        const metaRoom = (taken: string) => this.state.listW
+            ? this.state.listW - 16 - 26 - nestedPad - (taken ? this.measureMeta(taken) + 14 : 0) : 0;
+        const canWrite = (c: ChartSummary) => !!(c.canEdit && !p.readOnly);
+        // (`where`: the section the row is in, so the menu of a chart listed twice, as under two tags, opens once.
+        // `owner`: who on the meta line, first, in the groupings that do not group by person.)
         const item = (c: ChartSummary, where: string, owner?: boolean) => {
             // (In the clean-up list: whose it is, when last opened and last saved, in place of the opens.)
             const facts = unusedOnly ? unusedFacts(c, p.unused?.countingSince ?? p.countingSince, p.tz, now) : null;
             const opens = facts ? null : opensText(c, p.tz, now, p.countingSince);
-            // (Its counts not known, the list's read of them busy or failed, or read again while it had none shown:
-            // its eye stays, without a number, since the usage dialog reads them on its own and again while busy.)
-            const unknown = !facts && countsUnknown(c) && !!p.onUsage;
-            // (A read-only view deletes nothing.)
-            const del = !!(c.canEdit && p.onDeleteChart && !p.readOnly);
-            const room = titleRoom(opens !== null || unknown, del);
+            const opensShort = opens !== null ? opensWords(c) : null;
+            const who = owner && !c.mine && !facts ? c.owner : '';
+            const fit = this.state.listW && c.tags.length
+                ? fitTags(c.tags, metaRoom([who, opensShort].filter(Boolean).join(' · ')), (t) => this.measureTag(t), (n) => this.measureTag(`+${n}`))
+                : c.tags.length;
             const menuKey = `${where}\u0000${c.id}`;
             const menuOpen = this.state.rowMenu === menuKey;
+            const write = canWrite(c);
+            const share = write && !!p.onShareChart && c.canShare !== false;
+            const item_ = (testId: string, label: string, run: () => void, danger?: boolean) => (
+                <button type="button" role="menuitem" className={danger ? 'pcu-menu__danger' : undefined} data-testid={testId}
+                    onClick={() => {
+                        // (The focus on the row's ⋯ first: a dialog gives it back there, the item going with the menu.)
+                        this.moreButtons.get(menuKey)?.focus();
+                        this.setState({ rowMenu: null });
+                        run();
+                    }}>{label}</button>
+            );
+            const parts: React.ReactNode[] = [];
+            if (who) parts.push(<span key="o" className="pcu-chartmeta__owner" data-testid="pcu-chart-owner">{who}</span>);
+            if (facts) parts.push(<span key="f" className="pcu-chartmeta__facts" data-testid="pcu-unused-facts">{facts.join(' · ')}</span>);
+            if (c.tags.length) {
+                parts.push(<span key="t" className="pcu-chart__tags pcu-chartmeta__tags" data-testid="pcu-chart-tags" title={`Tags: ${c.tags.join(', ')}`}>
+                    {c.tags.slice(0, fit).map((t) => {
+                        const on = isPicked(picked, t);
+                        return <button key={t} type="button" className={`pcu-tagchip pcu-tagchip--row${on ? ' pcu-tagchip--on' : ''}`}
+                            data-testid="pcu-chart-tag" data-tag={t} aria-pressed={on}
+                            title={on ? `Showing the charts tagged ${t}: click to show them all again` : `Show the charts tagged ${t}`}
+                            onClick={() => this.togglePicked(t)}>{t}</button>;
+                    })}
+                    {fit < c.tags.length && <span className="pcu-chartmeta__more" data-testid="pcu-chart-tags-more"
+                        aria-label={`and ${c.tags.length - fit} more: ${c.tags.slice(fit).join(', ')}`}>+{c.tags.length - fit}</span>}
+                </span>);
+            }
+            if (opensShort) {
+                parts.push(<button key="u" type="button" className="pcu-link pcu-chartmeta__opens" data-testid="pcu-chart-usage" data-id={c.id}
+                    title={`${opens}\nClick for its opens per week`} aria-label={`Usage of ${c.title}: ${opens}`} onClick={() => p.onUsage?.(c)}>
+                    <span data-testid="pcu-chart-opens">{(c.opens30 ?? 0).toLocaleString('en')}</span>{c.opens30 === 1 ? ' open' : ' opens'}</button>);
+            }
             return (
-                <li key={c.id} className={`pcu-chartrow${c.tags.length ? ' pcu-chartrow--tagged' : ''}`} data-testid="pcu-chart-row" data-id={c.id} data-section={where}>
-                    <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
-                        data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
-                        title={[c.title, c.visibility === 'roles' ? (c.roles?.length ? `Shared with ${c.roles.join(', ')}` : 'Shared with roles')
-                            : c.visibility === 'everyone' ? 'Shared with everyone' : 'Private', c.mine ? '' : `By ${c.owner}`,
-                        c.tags.length ? `Tags: ${c.tags.join(', ')}` : ''].filter(Boolean).join('\n')}>
-                        <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
-                        <span className="pcu-chart__text">
-                            <span className="pcu-chart__title" data-testid="pcu-chart-title">{shownTitle(c.title, room)}</span>
-                            {/* (Who on a line of its own: a long title then leaves the owner whole.) */}
-                            {owner && !c.mine && !facts && <span className="pcu-chart__owner" data-testid="pcu-chart-owner">{c.owner}</span>}
-                            {facts && <span className="pcu-chart__owner pcu-chart__facts" data-testid="pcu-unused-facts">{facts.join(' · ')}</span>}
-                        </span>
-                    </button>
-                    {opens !== null && (
-                        <button type="button" className="pcu-opens" data-testid="pcu-chart-usage" data-id={c.id}
-                            title={`${opens}\nClick for its opens per week`} aria-label={`Usage of ${c.title}: ${opens}`}
-                            onClick={() => p.onUsage?.(c)}>
-                            {EYE_ICON}<span className="pcu-opens__count" data-testid="pcu-chart-opens">{(c.opens30 ?? 0).toLocaleString('en')}</span>
+                <li key={c.id} className="pcu-chartrow" data-testid="pcu-chart-row" data-id={c.id} data-section={where}>
+                    <div className="pcu-chartrow__line">
+                        <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
+                            data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
+                            aria-current={c.id === p.currentChartId ? 'true' : undefined}
+                            title={[c.title, c.visibility === 'roles' ? (c.roles?.length ? `Shared with ${c.roles.join(', ')}` : 'Shared with roles')
+                                : c.visibility === 'everyone' ? 'Shared with everyone' : 'Private', c.mine ? '' : `By ${c.owner}`,
+                            c.tags.length ? `Tags: ${c.tags.join(', ')}` : ''].filter(Boolean).join('\n')}>
+                            <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
+                            <span className="pcu-chart__text">
+                                <span className="pcu-chart__title" data-testid="pcu-chart-title">{shownTitle(c.title)}</span>
+                            </span>
                         </button>
-                    )}
-                    {unknown && (
-                        <button type="button" className="pcu-opens" data-testid="pcu-chart-usage" data-id={c.id}
-                            title={`Open counts not shown: ${p.usageProblem ?? 'they are being read again'}\nClick for its opens per week`}
-                            aria-label={`Usage of ${c.title}: open counts not shown`} onClick={() => p.onUsage?.(c)}>
-                            {EYE_ICON}
-                        </button>
-                    )}
-                    {star(c.id, c.title, !!c.starred, c.stars)}
-                    {del && (
-                        <button type="button" className="pcu-icon pcu-chart__delete" data-testid="pcu-chart-delete" data-id={c.id}
-                            aria-label={`Delete ${c.title}`} title={c.mine ? 'Delete this chart' : `Delete ${c.owner}'s chart (admin)`}
-                            onClick={() => p.onDeleteChart!(c, unusedOnly)}>{TRASH_ICON}</button>
-                    )}
-                    {/* (Where a pointer cannot hover, a finger: Delete in a small menu, away from the star and the row.) */}
-                    {del && (
-                        <span className="pcu-menu pcu-chart__more"
-                            onKeyDown={(e) => this.rowMenuKey(menuKey, e)}>
+                        {star(c.id, c.title, !!c.starred, c.stars)}
+                        <span className="pcu-menu pcu-chart__more" onKeyDown={(e) => this.rowMenuKey(menuKey, e)}>
                             <button type="button" className="pcu-icon" data-testid="pcu-chart-more" data-id={c.id} aria-haspopup="menu"
-                                aria-expanded={menuOpen} aria-label={`More for ${c.title}`}
+                                aria-expanded={menuOpen} aria-label={`More for ${c.title}`} title="More"
                                 ref={(b) => { if (b) this.moreButtons.set(menuKey, b); else this.moreButtons.delete(menuKey); }}
                                 onClick={(e) => this.toggleRowMenu(menuKey, e)}>⋯</button>
                             {menuOpen && (
-                                <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu">
+                                <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu" aria-label={`More for ${c.title}`}>
                                     {/* (On a phone the menu is a sheet: the chart it is for, and a close button.) */}
                                     <span className="pcu-menu__sheethead">
                                         <span className="pcu-menu__sheettitle">{c.title}</span>
                                         <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-chart-menu-close"
                                             onClick={() => this.closeRowMenu(menuKey)}>×</button>
                                     </span>
-                                    <button type="button" role="menuitem" className="pcu-menu__danger" data-testid="pcu-chart-menu-delete"
-                                        onClick={() => {
-                                            // (The focus on the row's ⋯ first: the dialog gives it back there, the item going with the menu.)
-                                            this.moreButtons.get(menuKey)?.focus();
-                                            this.setState({ rowMenu: null });
-                                            p.onDeleteChart!(c, unusedOnly);
-                                        }}>
-                                        {c.mine ? 'Delete' : `Delete ${c.owner}'s chart`}</button>
+                                    {p.onCopyChartLink && item_('pcu-chart-menu-link', 'Copy link to chart', () => p.onCopyChartLink!(c))}
+                                    {p.onUsage && item_('pcu-chart-menu-usage', 'Usage…', () => p.onUsage!(c))}
+                                    {write && p.onRenameChart && item_('pcu-chart-menu-rename', 'Rename…', () => p.onRenameChart!(c))}
+                                    {share && item_('pcu-chart-menu-share', 'Share…', () => p.onShareChart!(c))}
+                                    {write && p.onDeleteChart && item_('pcu-chart-menu-delete', c.mine ? 'Delete' : `Delete ${c.owner}'s chart`,
+                                        () => p.onDeleteChart!(c, unusedOnly), true)}
                                 </span>
                             )}
                         </span>
-                    )}
-                    {/* (A row's tags under its title, each a click away from showing the charts that carry it.) */}
-                    {c.tags.length > 0 && <span className="pcu-chart__tags pcu-chartrow__tags" data-testid="pcu-chart-tags">
-                        {c.tags.map((t) => {
-                            const on = isPicked(picked, t);
-                            return <button key={t} type="button" className={`pcu-tagchip pcu-tagchip--row${on ? ' pcu-tagchip--on' : ''}`}
-                                data-testid="pcu-chart-tag" data-tag={t} aria-pressed={on}
-                                title={on ? `Showing the charts tagged ${t}: click to show them all again` : `Show the charts tagged ${t}`}
-                                onClick={() => this.togglePicked(t)}>{t}</button>;
-                        })}</span>}
+                    </div>
+                    {parts.length > 0 && <div className="pcu-chartrow__meta" data-testid="pcu-chart-meta">
+                        {parts.map((x, i) => <React.Fragment key={i}>{i > 0 && <span className="pcu-chartmeta__dot" aria-hidden="true">·</span>}{x}</React.Fragment>)}
+                    </div>}
                 </li>
             );
         };
@@ -933,15 +1030,18 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const sections = memo.sections;
         // (A group draws its first rows, and the groups drawn are bounded, so thousands of charts with many tags
         // each stay quick to draw: "Show more" draws a group's next rows, "Show more groups" more groups.)
+        const rowsShown = (key: string, s: Section<ChartSummary>, rows: ChartSummary[], hidden: number, owner: boolean, id?: string) => <>
+            <ul className="pcu-charts pcu-charts--nested" data-key={key} id={id}>{rows.map((c) => item(c, s.key, owner))}</ul>
+            {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more"
+                onClick={() => this.showMore(s.key, rows.length)}>
+                {moreRowsText(hidden)}</button>}
+        </>;
         const group_ = ({ section: s, rows, hidden }: ShownSection<ChartSummary>, icon: React.ReactNode) => (
             <div key={s.key} className="pcu-folder" data-testid="pcu-chart-group" data-kind={s.kind}>
                 <div className="pcu-folder__name pcu-folder__name--owner" data-testid={s.kind === 'owner' ? 'pcu-chart-owner-head' : 'pcu-chart-tag-head'}>
                     {icon}<span>{s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
                 </div>
-                <ul className="pcu-charts pcu-charts--nested" data-key={s.key}>{rows.map((c) => item(c, s.key, s.kind !== 'owner'))}</ul>
-                {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more"
-                    onClick={() => this.showMore(s.key, rows.length)}>
-                    {moreRowsText(hidden)}</button>}
+                {rowsShown(s.key, s, rows, hidden, s.kind !== 'owner')}
             </div>
         );
         const groupList = (of: Section<ChartSummary>[], icon: React.ReactNode) => {
@@ -952,6 +1052,58 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     onClick={() => this.setState({ groupsShown: this.state.groupsShown + GROUPS_SHOWN })}>
                     Show more groups ({shown.hiddenGroups.toLocaleString('en')} more)</button>}
             </>;
+        };
+        // A person's group in the Person grouping: a heading row (a disclosure with the name and count, and a ⋯ with
+        // Hide or Show), its charts under it while open. `hiddenOne`: listed under Hidden people (dimmed, closed
+        // at first, opened in place and never kept); My charts (`MINE`) has no ⋯.
+        const person = ({ section: s, rows, hidden }: ShownSection<ChartSummary>, hiddenOne: boolean) => {
+            const ckey = s.kind === 'mine' ? MINE : s.person ?? s.key;
+            const open = hiddenOne ? !!this.state.hiddenShown[s.key] : !people.collapsed.includes(ckey);
+            const listId = `pcu-group-${this.uid}-${hiddenOne ? 'h' : 'v'}-${s.key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+            const menuKey = `person\u0000${hiddenOne ? 'h' : 'v'}\u0000${s.key}`;
+            const menuOpen = this.state.rowMenu === menuKey;
+            const count = groupCount(s.charts.length, filtering ? memo!.totals.get(s.key) : undefined);
+            const mine = s.kind === 'mine';
+            const toggle = () => {
+                if (hiddenOne) this.setState({ hiddenShown: { ...this.state.hiddenShown, [s.key]: !open } });
+                else this.setPeople(collapseGroup(people, ckey, open));
+            };
+            return (
+                <div key={s.key} className={`pcu-person${hiddenOne ? ' pcu-person--hidden' : ''}`} data-testid={mine ? 'pcu-mine-group' : 'pcu-chart-group'}
+                    data-kind={s.kind} data-person={s.person}>
+                    <div className="pcu-person__row" data-testid={mine ? 'pcu-mine-head' : 'pcu-chart-owner-head'}>
+                        <h5 className="pcu-person__h">
+                            <button type="button" className="pcu-disclosure pcu-person__toggle" aria-expanded={open} aria-controls={listId}
+                                data-testid="pcu-person-toggle" data-key={s.key}
+                                onClick={toggle}>
+                                <span className="pcu-disclosure__mark" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                                {!mine && ICONS.person}<span className="pcu-person__name">{s.title}</span>
+                                <span className="pcu-folder__sub" data-testid="pcu-person-count">{count}</span>
+                            </button>
+                        </h5>
+                        {!mine && s.person && (
+                            <span className="pcu-menu pcu-chart__more pcu-person__more" onKeyDown={(e) => this.rowMenuKey(menuKey, e)}>
+                                <button type="button" className="pcu-icon" data-testid="pcu-person-more" aria-haspopup="menu" aria-expanded={menuOpen}
+                                    aria-label={`More for ${s.title}`} title="More"
+                                    ref={(b) => { if (b) this.moreButtons.set(menuKey, b); else this.moreButtons.delete(menuKey); }}
+                                    onClick={(e) => this.toggleRowMenu(menuKey, e)}>⋯</button>
+                                {menuOpen && (
+                                    <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu" aria-label={`More for ${s.title}`}>
+                                        <span className="pcu-menu__sheethead">
+                                            <span className="pcu-menu__sheettitle">{s.title}</span>
+                                            <button type="button" className="pcu-icon" aria-label="Close" onClick={() => this.closeRowMenu(menuKey)}>×</button>
+                                        </span>
+                                        <button type="button" role="menuitem" data-testid={hiddenOne ? 'pcu-person-show' : 'pcu-person-hide'}
+                                            onClick={() => (hiddenOne ? this.showPerson(s.person!, s.key) : this.hidePerson(s.person!, s.title, s.key, memo!.people.shown))}>
+                                            {hiddenOne ? `Show ${s.title}` : `Hide ${s.title}`}</button>
+                                    </span>
+                                )}
+                            </span>
+                        )}
+                    </div>
+                    {open ? rowsShown(s.key, s, rows, hidden, false, listId) : <ul hidden id={listId} />}
+                </div>
+            );
         };
         // (A list of its own, My charts, All charts or the clean-up, the same: its first rows, the rest on asking.)
         const rowsOf = (s: Section<ChartSummary>, where: string, tags?: boolean) =>
@@ -967,15 +1119,55 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             </div>;
         } else if (group === 'person') {
             const mine = sections.find((s) => s.kind === 'mine')!;
-            const others = sections.filter((s) => s.kind === 'owner');
+            const split = memo.people;
+            // (Hidden people's groups are not counted in the groups drawn: they are drawn under Hidden people.)
+            const shown = shownSections(split.shown, this.state.groupsShown, this.state.groupRows);
+            const hiddenShown = shownSections(split.hidden, split.hidden.length, this.state.groupRows);
+            const openHidden = () => this.setState({ hiddenOpen: true }, () =>
+                this.aside.current?.querySelector<HTMLElement>('[data-testid=pcu-hidden-toggle]')?.focus());
+            const notice = this.state.hidNotice;
+            const mineOpen = !people.collapsed.includes(MINE);
             body = <>
+                {/* (My charts: its heading the group's disclosure; closed and kept so, never hidden, no ⋯.) */}
                 <div className="pcu-section" data-testid="pcu-charts-mine">
-                    <h4 className="pcu-h">My charts</h4>
-                    {mine.charts.length ? rowsOf(mine, 'mine') : none}
+                    <h4 className="pcu-h">
+                        <button type="button" className="pcu-disclosure" aria-expanded={mineOpen} aria-controls={`pcu-mine-${this.uid}`}
+                            data-testid="pcu-person-toggle" data-key="mine" onClick={() => this.setPeople(collapseGroup(people, MINE, mineOpen))}>
+                            <span className="pcu-disclosure__mark" aria-hidden="true">{mineOpen ? '▾' : '▸'}</span>My charts
+                            {(mine.charts.length > 0 || filtering) && <span className="pcu-folder__sub pcu-h__count" data-testid="pcu-person-count">
+                                {groupCount(mine.charts.length, filtering ? memo.totals.get('mine') : undefined)}</span>}
+                        </button>
+                    </h4>
+                    <div id={`pcu-mine-${this.uid}`} hidden={!mineOpen}>
+                        {mineOpen && (mine.charts.length ? rowsOf(mine, 'mine') : none)}
+                    </div>
                 </div>
                 <div className="pcu-section" data-testid="pcu-charts-shared">
                     <h4 className="pcu-h">{p.isAdmin ? 'Other people\'s charts' : 'Shared with me'}</h4>
-                    {others.length ? groupList(others, ICONS.person) : none}
+                    <p className="pcu-small pcu-people__status" role="status" data-testid="pcu-person-status">
+                        {notice && people.hidden.includes(notice.person) && <>{notice.name} hidden.{' '}
+                            <button type="button" className="pcu-link" data-testid="pcu-person-undo"
+                                onClick={() => this.showPerson(notice.person, notice.key)}>Undo</button></>}
+                    </p>
+                    {shown.sections.map((x) => person(x, false))}
+                    {shown.hiddenGroups > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-groups-more"
+                        onClick={() => this.setState({ groupsShown: this.state.groupsShown + GROUPS_SHOWN })}>
+                        Show more groups ({shown.hiddenGroups.toLocaleString('en')} more)</button>}
+                    {split.shown.length === 0 && (filtering && split.hiddenMatches > 0
+                        ? <p className="pcu-muted" data-testid="pcu-hidden-match">None match.{' '}
+                            <button type="button" className="pcu-link" onClick={openHidden}>
+                                {split.hiddenMatches.toLocaleString('en')} in hidden people</button></p>
+                        : memo.hiddenPeople > 0 && !filtering ? <p className="pcu-muted">None shown: everyone here is hidden.</p> : none)}
+                    {memo.hiddenPeople > 0 && <div className="pcu-hiddenpeople" data-testid="pcu-hidden-people">
+                        <button type="button" className="pcu-disclosure pcu-small" aria-expanded={this.state.hiddenOpen} data-testid="pcu-hidden-toggle"
+                            aria-controls={`pcu-hidden-${this.uid}`} onClick={() => this.setState({ hiddenOpen: !this.state.hiddenOpen })}>
+                            <span className="pcu-disclosure__mark" aria-hidden="true">{this.state.hiddenOpen ? '▾' : '▸'}</span>
+                            {hiddenPeopleText(memo.hiddenPeople, split.hiddenMatches, filtering)}</button>
+                        <div id={`pcu-hidden-${this.uid}`} hidden={!this.state.hiddenOpen}>
+                            {this.state.hiddenOpen && hiddenShown.sections.map((x) => person(x, true))}
+                            {this.state.hiddenOpen && filtering && split.hidden.length === 0 && <p className="pcu-muted pcu-small">None match.</p>}
+                        </div>
+                    </div>}
                 </div>
             </>;
         } else if (group === 'tag') {
@@ -1262,9 +1454,7 @@ export function toHex(c: string): string {
 const ICON_PROPS = { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true } as const;
 
 /** Opens of a chart. */
-const EYE_ICON = <svg {...VIS_SVG}><path d="M1.2 8C2.7 5.2 5.1 3.6 8 3.6s5.3 1.6 6.8 4.4C13.3 10.8 10.9 12.4 8 12.4S2.7 10.8 1.2 8z" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="8" cy="8" r="2.1" fill="currentColor" /></svg>;
 /** Delete a chart. */
-const TRASH_ICON = <svg {...VIS_SVG}><path d="M3 4.5h10M6.2 4.5V3h3.6v1.5M4.4 4.5l.6 8.6c0 .5.4.9.9.9h4.2c.5 0 .9-.4.9-.9l.6-8.6M6.8 7v4.5M9.2 7v4.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
 /** A favourite whose chart cannot be opened. */
 const GONE_ICON = <svg {...VIS_SVG}><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M3.8 12.2l8.4-8.4" stroke="currentColor" strokeWidth="1.3" /></svg>;

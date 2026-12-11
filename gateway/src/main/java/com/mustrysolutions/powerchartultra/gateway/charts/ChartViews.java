@@ -678,6 +678,19 @@ public final class ChartViews {
     }
 
     /**
+     * Who owns a chart as {@code viewer} may keep it in the browser (the people it hides in its list): a keyed
+     * code of the viewer and the owner (identity provider, an empty one and none alike, and username) under this
+     * gateway's viewer key, so it stays the same over gateway restarts, unlike the list's {@code ownerKey}; another
+     * viewer gets another code for the same owner, so one kept in a browser tells nothing another's does. Like the
+     * viewer codes it is one gateway's own: a redundant pair's backup gives other codes.
+     */
+    public String personKey(ChartUser viewer, ChartRecord chart) {
+        boolean known = viewer != null && viewer.authenticated();
+        return viewers.of("person", known ? (viewer.source() == null ? "" : viewer.source()) : "", known ? viewer.userName() : "",
+            chart.ownerSource() == null ? "" : chart.ownerSource(), chart.ownerUser()).substring(0, 24);
+    }
+
+    /**
      * Stops the threads: the counts still waiting are given {@link #DRAIN_MS} to be made, the rest are
      * dropped (a restart forgets the opens lost that no marker holds yet); no upkeep is made then.
      */

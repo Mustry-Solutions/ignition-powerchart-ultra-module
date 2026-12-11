@@ -395,6 +395,67 @@ describe('a chart with more notes than a chart saves (Sol, round 30)', () => {
     });
 });
 
+describe('Rename and Share from the Charts list', () => {
+    const row = { id: 'b', title: 'Kiln', revision: 4, tags: ['Energy'], visibility: 'everyone', roles: [] as string[] };
+
+    test('renames the row\'s chart at the revision the list showed, then reads the list again', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSaveListed('rename', row);
+        expect(h.state.dialog).toEqual({ kind: 'saveListed', mode: 'rename', target: { id: 'b', title: 'Kiln', revision: 4 },
+            initial: { title: 'Kiln', tags: ['Energy'], visibility: 'everyone', roles: [] }, scope: { gen: 0, config: 0 } });
+        const p = h.dialogs.submitSaveListed({ title: 'Kiln 2', tags: ['Energy', 'Quality'], visibility: 'everyone', roles: [] });
+        expect(h.ops('charts.update')[0].payload).toEqual({ id: 'b', revision: 4, patch: { title: 'Kiln 2', tags: ['Energy', 'Quality'] } });
+        h.ops('charts.update')[0].resolve({ chart: { id: 'b', title: 'Kiln 2', tags: ['Energy', 'Quality'], visibility: 'everyone', roles: [],
+            owner: 'carol', mine: false, canEdit: true, canShare: true, revision: 5, state: {} } });
+        await p;
+        await settle();
+        expect(h.state.dialog).toBeNull();
+        expect(h.said.toasts).toContain('Renamed.');
+        // (The chart on screen is another: left as it was.)
+        expect(h.state.saved?.id).toBe('a');
+        expect(h.ops('charts.list')).toHaveLength(1);
+    });
+
+    test('shares it: only its sharing is sent', async () => {
+        const h = harness();
+        h.dialogs.openSaveListed('share', row);
+        const p = h.dialogs.submitSaveListed({ title: 'ignored', tags: [], visibility: 'roles', roles: ['Operator'] });
+        expect(h.ops('charts.update')[0].payload).toEqual({ id: 'b', revision: 4, patch: { visibility: 'roles', roles: ['Operator'] } });
+        h.ops('charts.update')[0].resolve({ chart: { id: 'b', hidden: true } });
+        await p;
+        await settle();
+        expect(h.said.toasts.some((t) => t.startsWith('Sharing updated. You can no longer open that chart'))).toBe(true);
+    });
+
+    test.each(['another chart', 'another configuration'] as const)('%s on screen closes it, and its submit changes nothing', async (what) => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSaveListed('rename', row);
+        const d = h.state.dialog;
+        if (what === 'another chart') h.show(h.savedOf('c'));
+        else h.switchConfig();
+        expect(h.state.dialog).toBeNull();
+        h.state.dialog = d;
+        await h.dialogs.submitSaveListed({ title: 'Kiln 2', tags: [], visibility: 'everyone', roles: [] });
+        expect(h.ops('charts.update')).toHaveLength(0);
+        expect(h.state.dialog).toBeNull();
+    });
+
+    test('a conflict stays in the dialog with why; the chart on screen at the row\'s revision takes the toolbar\'s dialog', async () => {
+        const h = harness();
+        h.dialogs.openSaveListed('rename', row);
+        const p = h.dialogs.submitSaveListed({ title: 'Kiln 2', tags: [], visibility: 'everyone', roles: [] });
+        h.ops('charts.update')[0].reject(Object.assign(new Error('It was saved again since.'), { code: 'conflict' }));
+        await p;
+        expect(h.state.dialog).toMatchObject({ kind: 'saveListed' });
+        expect(h.state.dialogError).toContain('saved again');
+        h.state.saved = { ...h.savedOf('b', 4), title: 'Kiln' };
+        h.dialogs.openSaveListed('rename', row);
+        expect(h.state.dialog).toMatchObject({ kind: 'save', mode: 'rename', asked: { chart: { id: 'b', revision: 4 } } });
+    });
+});
+
 describe('Delete from the Charts list', () => {
     test('deletes the row\'s chart at the revision the list showed, then reads the list again', async () => {
         const h = harness();

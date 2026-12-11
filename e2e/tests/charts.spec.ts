@@ -27,19 +27,16 @@ async function newChart(page: Page): Promise<void> {
 
 const rowOf = (page: Page, id: string) => page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]`);
 
-/** A row's bin, shown as the pointer is on its row. */
 /**
- * Clicks a row's delete. The bin takes the pointer only while its row is hovered, and the list may draw
- * again under the mouse (a filter applied once typing pauses, a list read again), so it hovers and
- * clicks again until a click lands.
+ * Clicks Delete in a row's ⋯ menu. The list may draw again under the mouse (a filter applied once typing
+ * pauses, a list read again), so it opens the menu and clicks again until a click lands.
  */
 async function clickBin(page: Page, id: string) {
     // (The row in the list, not its copy under Favourites.)
     const row = page.locator(`[data-testid=pcu-chart-row][data-id="${id}"]:not([data-section=favourites])`).first();
-    const bin = row.getByTestId('pcu-chart-delete');
     await expect(async () => {
-        await row.hover();
-        await bin.click({ timeout: 2000 });
+        if (!(await row.getByTestId('pcu-chart-menu-delete').isVisible())) await row.getByTestId('pcu-chart-more').click({ timeout: 2000 });
+        await row.getByTestId('pcu-chart-menu-delete').click({ timeout: 2000 });
     }).toPass({ timeout: 30_000 });
 }
 
@@ -102,9 +99,9 @@ test('grouped by person, each owner has one heading; two tags picked show the ch
     await expect(groups.filter({ has: rowOf(carol.page, onlyEnergy) }).getByTestId('pcu-chart-row')).toHaveCount(1);
     // (The owner is the heading, not repeated in each row.)
     await expect(aliceGroup.getByTestId('pcu-chart-owner')).toHaveCount(0);
-    // Each row shows its tags.
-    await expect(rowOf(carol.page, both).getByTestId('pcu-chart-tags')).toContainText(kiln);
-    await expect(rowOf(carol.page, both).getByTestId('pcu-chart-tags')).toContainText(energy);
+    // Each row shows its tags (on one line, those that do not fit as "+n", all of them in its tooltip).
+    await expect(rowOf(carol.page, both).getByTestId('pcu-chart-tags')).toHaveAttribute('title', new RegExp(`${kiln}.*${energy}|${energy}.*${kiln}`));
+    await expect(rowOf(carol.page, both).getByTestId('pcu-chart-tag').first()).toBeVisible();
 
     // Two tags picked: only the chart that carries both.
     const chip = (tag: string) => carol.page.locator(`[data-testid=pcu-tag-filter-chip][data-tag="${tag}"]`);
@@ -326,17 +323,103 @@ test('a chart opened after the clean-up list was read is not deleted from it, an
     for (const s of [carol, bob, admin]) await s.context.close();
 });
 
-test('a read-only chart lists the charts without a bin or row menu', async ({ browser }) => {
+test('a read-only chart\'s rows offer Copy link and Usage only', async ({ browser }) => {
     const title = unique('E2E read-only list');
     const alice = await sessionAs(browser, 'alice');
     const id = await saveAs(alice.page, title, []);
     await listed(alice.page, title, id);
-    await expect(rowOf(alice.page, id).getByTestId('pcu-chart-delete')).toHaveCount(1);
+    await rowOf(alice.page, id).getByTestId('pcu-chart-more').click();
+    await expect(rowOf(alice.page, id).getByRole('menuitem')).toHaveText(['Copy link to chart', 'Usage…', 'Rename…', 'Share…', 'Delete']);
+    await alice.page.keyboard.press('Escape');
     await openChart(alice.page, '/overview');
     await listed(alice.page, title, id);
-    await expect(rowOf(alice.page, id).getByTestId('pcu-chart-delete')).toHaveCount(0);
-    await expect(rowOf(alice.page, id).getByTestId('pcu-chart-more')).toHaveCount(0);
+    await rowOf(alice.page, id).getByTestId('pcu-chart-more').click();
+    await expect(rowOf(alice.page, id).getByRole('menuitem')).toHaveText(['Copy link to chart', 'Usage…']);
     await alice.context.close();
+});
+
+test('a row\'s ⋯ with a pointer: Copy link to chart, Usage, Rename and Share of that chart, Delete last', async ({ browser }) => {
+    const title = unique('E2E row menu');
+    const alice = await sessionAs(browser, 'alice');
+    const id = await saveAs(alice.page, title, ['Energy']);
+    // (Another chart on screen: the row's menu is about its own chart.)
+    await newChart(alice.page);
+    await listed(alice.page, title, id);
+    const row = rowOf(alice.page, id).first();
+    // (Line one: the star and the ⋯, without hovering; no bin.)
+    await expect(row.getByTestId('pcu-chart-more')).toBeVisible();
+    await expect(row.getByTestId('pcu-chart-delete')).toHaveCount(0);
+    await row.getByTestId('pcu-chart-more').click();
+    await expect(row.getByRole('menuitem').last()).toHaveText('Delete');
+    await expect(row.getByTestId('pcu-chart-menu-delete')).toHaveClass(/pcu-menu__danger/);
+    await row.getByTestId('pcu-chart-menu-rename').click();
+    await expect(alice.page.getByTestId('pcu-dialog-title')).toHaveValue(title);
+    await alice.page.getByTestId('pcu-dialog-title').fill(`${title} renamed`);
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page.getByTestId('pcu-toast')).toContainText('Renamed.');
+    // (The chart on screen stays the unsaved one.)
+    await expect(alice.page).not.toHaveURL(new RegExp(id));
+    await listed(alice.page, `${title} renamed`, id);
+    await expect(rowOf(alice.page, id).first().getByTestId('pcu-chart-title')).toHaveText(`${title} renamed`);
+    // Share from the row: its sharing as stored.
+    await rowOf(alice.page, id).first().getByTestId('pcu-chart-more').click();
+    await rowOf(alice.page, id).first().getByTestId('pcu-chart-menu-share').click();
+    await expect(alice.page.getByTestId('pcu-vis-everyone')).toBeChecked();
+    await alice.page.keyboard.press('Escape');
+    await alice.context.close();
+});
+
+test('a person is hidden from their ⋯ and shown again from Hidden people; a group closes and stays closed', async ({ browser }) => {
+    const run = unique('E2E people');
+    const bob = await sessionAs(browser, 'bob');
+    const id = await saveAs(bob.page, `${run} bob`, ['Energy'], 'everyone');
+    const carol = await sessionAs(browser, 'carol');
+    await listed(carol.page, run, id);
+    const shared = carol.page.getByTestId('pcu-charts-shared');
+    // (By the person it is for: a closed group holds no rows.)
+    const person = await shared.getByTestId('pcu-chart-group').filter({ has: rowOf(carol.page, id) }).getAttribute('data-person');
+    expect(person).toBeTruthy();
+    const bobGroup = shared.locator(`[data-testid=pcu-chart-group][data-person="${person}"]`);
+    const toggle = bobGroup.getByTestId('pcu-person-toggle');
+    // Collapse: the heading says how many, the rows go, and it stays closed over a reload.
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rowOf(carol.page, id)).toHaveCount(0);
+    await expect(bobGroup.getByTestId('pcu-person-count')).toHaveText(/^1( of \d+)?$/);
+    await carol.page.reload();
+    // (The panel as it was, once the chart has started again.)
+    await expect(carol.page.getByTestId('pcu-tab-charts')).toBeVisible({ timeout: 30_000 });
+    await carol.page.getByTestId('pcu-tab-charts').click();
+    await carol.page.getByLabel('Filter saved charts').fill(run);
+    const bobToggle = bobGroup.getByTestId('pcu-person-toggle');
+    await expect(bobToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rowOf(carol.page, id)).toHaveCount(0);
+    await bobToggle.click();
+    await expect(rowOf(carol.page, id)).toBeVisible();
+    // Hide: said with Undo, the group goes to Hidden people, and the filter says what matches there.
+    await bobGroup.getByTestId('pcu-person-more').click();
+    await expect(bobGroup.getByRole('menuitem')).toHaveText(/^Hide Bob/);
+    await bobGroup.getByTestId('pcu-person-hide').click();
+    await expect(carol.page.getByTestId('pcu-person-status')).toContainText('hidden.');
+    await expect(rowOf(carol.page, id)).toHaveCount(0);
+    await expect(carol.page.getByTestId('pcu-hidden-toggle')).toHaveText(/Hidden people \(1\) · 1 match/);
+    await expect(carol.page.getByTestId('pcu-hidden-match')).toBeVisible();
+    // (My charts has no ⋯.)
+    await expect(carol.page.getByTestId('pcu-charts-mine').getByTestId('pcu-person-more')).toHaveCount(0);
+    // Hidden people, closed at first: Bob's group there, closed and dimmed; Show brings him back.
+    await carol.page.getByTestId('pcu-hidden-toggle').click();
+    const hidden = carol.page.getByTestId('pcu-hidden-people').getByTestId('pcu-chart-group');
+    await expect(hidden).toHaveCount(1);
+    await expect(hidden.getByTestId('pcu-person-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await hidden.getByTestId('pcu-person-toggle').click();
+    await expect(rowOf(carol.page, id)).toBeVisible();
+    await hidden.getByTestId('pcu-person-more').click();
+    await hidden.getByTestId('pcu-person-show').click();
+    await expect(carol.page.getByTestId('pcu-hidden-people')).toHaveCount(0);
+    await expect(bobGroup).toHaveCount(1);
+    await expect(rowOf(carol.page, id)).toBeVisible();
+    for (const s of [bob, carol]) await s.context.close();
 });
 
 test('on a phone, a starred chart\'s row menu opens in the section it was asked from and gives the focus back there', async ({ browser }) => {
@@ -362,10 +445,12 @@ test('on a phone, a starred chart\'s row menu opens in the section it was asked 
     await expect(more).toBeFocused();
     // From the keyboard: Enter opens it on its first item, the arrows stay in it, Escape gives the focus back.
     await page.keyboard.press('Enter');
+    await expect(starred.getByTestId('pcu-chart-menu-link')).toBeFocused();
+    await page.keyboard.press('End');
     const item = starred.getByTestId('pcu-chart-menu-delete');
     await expect(item).toBeFocused();
     await page.keyboard.press('ArrowDown');
-    await expect(item).toBeFocused();
+    await expect(starred.getByTestId('pcu-chart-menu-link')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('.pcu-chart__menu')).toHaveCount(0);
     await expect(more).toBeFocused();

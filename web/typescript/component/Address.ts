@@ -563,6 +563,17 @@ export class Address {
         return loc.origin + path + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
     }
 
+    /**
+     * A link to the saved chart `id` as saved (a Charts row's Copy link to chart): its own page where this chart
+     * owns the path (or keeps out of the URL), else the page's path with an entry naming that chart alone.
+     */
+    savedLink(id: string): string {
+        const loc = this.host.location();
+        const own = this.ownsPath() || !this.urlOn() ? this.chartPath(id) : null;
+        const encoded = !own && this.urlOn() ? encodeEntry(null, id) : null;
+        return loc.origin + (own ?? loc.pathname) + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
+    }
+
     // ----- the address changed -----
 
     /** The chart has started: a Back or Forward that came meanwhile is taken up now. */

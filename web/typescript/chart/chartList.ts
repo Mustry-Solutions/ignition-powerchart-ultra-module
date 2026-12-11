@@ -18,6 +18,11 @@ export interface Listed {
     owner: string;
     /** Who owns it, as the gateway's opaque key (charts of one owner share it); absent: by the name. */
     ownerKey?: string;
+    /**
+     * Who owns it as this user may keep it in the browser (`personKey`: the same over gateway restarts, unlike
+     * `ownerKey`): the people the list hides and the groups it shows closed are kept by it. Absent: not kept.
+     */
+    personKey?: string;
     mine: boolean;
     /** How many people starred it: a shared chart only. */
     stars?: number | null;
@@ -279,6 +284,8 @@ export interface Section<T extends Listed> {
     /** `mine`: the user's own; `owner`: one person's; `tag`: one tag's; `untagged`; `all`. */
     kind: 'mine' | 'owner' | 'tag' | 'untagged' | 'all';
     charts: T[];
+    /** An owner's: who it is as the browser keeps people (`Listed.personKey`), when the gateway says. */
+    person?: string;
 }
 
 /**
@@ -305,7 +312,10 @@ export function groupCharts<T extends Listed>(items: T[], group: ChartGroup, sor
         return [
             { key: 'mine', title: 'My charts', kind: 'mine', charts: sortCharts(items.filter((c) => c.mine), sort) },
             ...[...owners.entries()].sort(([ka, a], [kb, b]) => BY_NAME(a.name, b.name) || BY_TEXT(ka, kb))
-                .map(([k, o]) => ({ key: `owner:${k}`, title: o.name, kind: 'owner' as const, charts: sortCharts(o.charts, sort) }))
+                .map(([k, o]) => {
+                    const person = o.charts.find((c) => c.personKey)?.personKey;
+                    return { key: `owner:${k}`, title: o.name, kind: 'owner' as const, charts: sortCharts(o.charts, sort), ...(person ? { person } : {}) };
+                })
         ];
     }
     const byTag = new Map<string, { title: string; offered: boolean; charts: T[] }>();
@@ -585,4 +595,145 @@ export function readPrefs(raw: string | null | undefined): ListPrefs {
     } catch {
         return DEFAULT_PREFS;
     }
+}
+
+// ----- people: hidden and collapsed, as this browser keeps them -----
+
+/**
+ * The people the list hides and the groups it shows closed (Person grouping), by `Listed.personKey` (never a name;
+ * `MINE` for the user's own charts, which can be closed but never hidden).
+ */
+export interface PeoplePrefs {
+    hidden: string[];
+    collapsed: string[];
+}
+
+/** The user's own group in `PeoplePrefs.collapsed`. */
+export const MINE = 'mine';
+/** At most this many keys of each kind are kept: a bound on storage, never reached by hand. */
+export const MAX_PEOPLE_KEPT = 2000;
+export const NO_PEOPLE: PeoplePrefs = { hidden: [], collapsed: [] };
+
+/**
+ * Where this browser keeps `PeoplePrefs`: one place per configuration (its name ignoring case, as the gateway
+ * finds it) and per signed-in user (identity provider and username); every anonymous session of the browser one.
+ */
+export function peopleStorageKey(config: string, user: { authenticated: boolean; source?: string; userName?: string } | null): string {
+    const who = user?.authenticated && user.userName
+        ? `u:${encodeURIComponent(user.source ?? '')}/${encodeURIComponent(user.userName)}` : 'anonymous';
+    return `pcu.people.v1:${encodeURIComponent(config.toLowerCase())}:${who}`;
+}
+
+/** What `peopleStorageKey` holds, read leniently: anything else is none hidden or closed. */
+export function readPeople(raw: string | null | undefined): PeoplePrefs {
+    if (!raw) return NO_PEOPLE;
+    let v: unknown;
+    try {
+        v = JSON.parse(raw);
+    } catch {
+        return NO_PEOPLE;
+    }
+    const keys = (x: unknown) => Array.isArray(x)
+        ? [...new Set(x.filter((k): k is string => typeof k === 'string' && k.length > 0 && k.length <= 64))].slice(0, MAX_PEOPLE_KEPT) : [];
+    const o = (v && typeof v === 'object' ? v : {}) as { hidden?: unknown; collapsed?: unknown };
+    return { hidden: keys(o.hidden).filter((k) => k !== MINE), collapsed: keys(o.collapsed) };
+}
+
+/** `PeoplePrefs` as `readPeople` reads them back. */
+export function writePeople(p: PeoplePrefs): string {
+    return JSON.stringify({ hidden: p.hidden, collapsed: p.collapsed });
+}
+
+/** The prefs with `person` hidden (`on`) or shown again; the same object when nothing changes. */
+export function hidePerson(p: PeoplePrefs, person: string, on: boolean): PeoplePrefs {
+    if (person === MINE || p.hidden.includes(person) === on) return p;
+    return { ...p, hidden: on ? [...p.hidden, person] : p.hidden.filter((k) => k !== person) };
+}
+
+/** The prefs with the group `key` (`MINE` or a person) closed (`on`) or open; the same object when nothing changes. */
+export function collapseGroup(p: PeoplePrefs, key: string, on: boolean): PeoplePrefs {
+    if (p.collapsed.includes(key) === on) return p;
+    return { ...p, collapsed: on ? [...p.collapsed, key] : p.collapsed.filter((k) => k !== key) };
+}
+
+/**
+ * The prefs without the people no chart of the whole list (`all`, unfiltered) is of any more; the same object
+ * when none goes. Only from a list the gateway sent whole: a cut one (`truncated`) may leave a person out.
+ */
+export function prunePeople(p: PeoplePrefs, all: readonly Listed[]): PeoplePrefs {
+    const present = new Set<string>();
+    all.forEach((c) => { if (c.personKey) present.add(c.personKey); });
+    const hidden = p.hidden.filter((k) => present.has(k));
+    const collapsed = p.collapsed.filter((k) => k === MINE || present.has(k));
+    return hidden.length === p.hidden.length && collapsed.length === p.collapsed.length ? p : { hidden, collapsed };
+}
+
+/** Whether the chart is of a person the list hides (never the user's own). */
+export function isHiddenChart(c: Listed, hidden: ReadonlySet<string>): boolean {
+    return !c.mine && !!c.personKey && hidden.has(c.personKey);
+}
+
+/**
+ * The charts the tag chips count: those the list shows (a hidden person's left out), and the favourites the list
+ * does not show, as Favourites always shows them (a hidden person's starred chart too), each once.
+ */
+export function chipCharts<T extends Listed>(list: readonly T[], favourites: readonly T[], hidden: ReadonlySet<string>): T[] {
+    const shown = list.filter((c) => !isHiddenChart(c, hidden));
+    const ids = new Set(shown.map((c) => c.id));
+    return [...shown, ...favourites.filter((c) => !ids.has(c.id))];
+}
+
+/**
+ * The Person grouping's sections split by whether their person is hidden: `shown` (the user's own always) and
+ * `hidden`; with how many charts of the hidden people match (`hiddenMatches`, the charts in `hidden`).
+ */
+export function splitPeople<T extends Listed>(sections: Section<T>[], hidden: ReadonlySet<string>): { shown: Section<T>[]; hidden: Section<T>[]; hiddenMatches: number } {
+    const shown: Section<T>[] = [];
+    const out: Section<T>[] = [];
+    sections.forEach((s) => (s.kind === 'owner' && s.person && hidden.has(s.person) ? out : shown).push(s));
+    return { shown, hidden: out, hiddenMatches: out.reduce((n, s) => n + s.charts.length, 0) };
+}
+
+/**
+ * How many charts each group of the Person grouping holds unfiltered, by its section key (`mine`, `owner:<key>`),
+ * so a filtered heading can say "1 of 2" (`groupCount`).
+ */
+export function groupTotals(all: readonly Listed[]): Map<string, number> {
+    const totals = new Map<string, number>();
+    all.forEach((c) => {
+        const k = c.mine ? 'mine' : `owner:${c.ownerKey ?? `name:${lower(c.owner ?? '')}`}`;
+        totals.set(k, (totals.get(k) ?? 0) + 1);
+    });
+    return totals;
+}
+
+/** What a group's heading counts: its charts, "1 of 2" while a filter leaves some out. */
+export function groupCount(shown: number, total: number | undefined): string {
+    return typeof total === 'number' && total > shown ? `${shown.toLocaleString('en')} of ${total.toLocaleString('en')}` : shown.toLocaleString('en');
+}
+
+/** The Hidden people disclosure's words: "Hidden people (2)", and while filtering " · 3 match". */
+export function hiddenPeopleText(people: number, matches: number, filtering: boolean): string {
+    return `Hidden people (${people.toLocaleString('en')})${filtering ? ` · ${matches.toLocaleString('en')} match` : ''}`;
+}
+
+/**
+ * How many of a row's tags fit on its one line in `room` pixels (`width`: a tag's text), the rest said as "+n"
+ * (`more`: its width for n): all when they fit, else as many as leave room for the "+n", at least one.
+ */
+export function fitTags(tags: readonly string[], room: number, width: (t: string) => number, more: (n: number) => number): number {
+    const CHIP = 16;
+    const GAP = 3;
+    const w = tags.map((t) => width(t) + CHIP + GAP);
+    if (w.reduce((a, b) => a + b, 0) <= room) return tags.length;
+    let used = 0;
+    let n = 0;
+    while (n < tags.length && used + w[n] + more(tags.length - n - 1) + GAP <= room) used += w[n++];
+    return Math.max(1, n);
+}
+
+/** A row's opens on its meta line: "6 opens", "1 open"; none at 0 or when not counted. */
+export function opensWords(c: Pick<Listed, 'opens30'>): string | null {
+    const n = c.opens30;
+    return typeof n === 'number' && n > 0 ? `${n.toLocaleString('en')} ${n === 1 ? 'open' : 'opens'}` : null;
 }

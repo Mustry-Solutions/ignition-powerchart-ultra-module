@@ -29,6 +29,8 @@ export interface ChartSummary {
     owner: string;
     /** Who owns it, as an opaque key the list groups by (the same for each chart of one owner). */
     ownerKey?: string;
+    /** Who owns it as the browser may keep it (the people the list hides), the same over gateway restarts. */
+    personKey?: string;
     mine: boolean;
     canEdit: boolean;
     /** The user may share it with others (else only make it private). */
@@ -924,6 +926,20 @@ export class SavedCharts {
                     ? { id, status: 'removed' as const, starredAt: f.starredAt, removedAt, clearable: false } : f) } : {}),
             }));
         }
+        return r;
+    }
+
+    /**
+     * Renames or shares a chart from the list (not the one on screen) at the revision the list showed: the gateway
+     * refuses it as a conflict when the chart was saved since. The list is read again once it is made.
+     */
+    async updateListed(target: SavedTarget, patch: Record<string, unknown>): Promise<Outcome<Written>> {
+        const generation = this.generation;
+        const r = await this.about(target.id, async () => {
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.update', { id: target.id, revision: target.revision, patch });
+            return this.written(r, (c) => this.toSaved(c, Date.now()));
+        });
+        if (r.ok && generation === this.generation) void this.load();
         return r;
     }
 

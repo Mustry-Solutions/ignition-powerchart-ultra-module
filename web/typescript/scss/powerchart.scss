@@ -419,6 +419,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     gap: 6px;
     width: 100%;
     min-height: 28px;
+    padding: 0 6px;
     border: 0;
     background: transparent;
     text-align: left;
@@ -441,8 +442,32 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 
 // Favourites: a star at the end of each chart row and beside the open chart's title. Amber,
 // drawn darker at its edge so it reads on the light surface; the count is plain ink.
-.pcu-chartrow { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.pcu-chartrow > .pcu-chart { flex: 1 1 auto; min-width: 0; }
+// A chart's row: line one its visibility, title, star and ⋯ (the controls at the same x on every row, kept on
+// line one by a long title); line two, the meta, starting under the title: owner, tags on one line, opens.
+.pcu-chartrow { display: block; min-width: 0; }
+.pcu-chartrow > .pcu-chart, .pcu-chartrow__line { display: flex; align-items: flex-start; gap: 2px; min-width: 0; }
+.pcu-chartrow__line > .pcu-chart { flex: 1 1 auto; width: auto; min-width: 0; align-items: flex-start;
+    .pcu-chart__vis { padding-top: 7px; } .pcu-chart__text { padding: 5px 0; } }
+.pcu-chartrow__meta { display: flex; align-items: center; gap: 5px; min-width: 0; margin: -3px 0 4px; padding-left: 25px;
+    font-size: 11px; color: var(--pcu-ink-3); white-space: nowrap; overflow: hidden; }
+.pcu-charts--nested .pcu-chartrow__meta { padding-left: 25px; }
+.pcu-chartmeta__owner { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
+.pcu-chartmeta__facts { white-space: normal; color: var(--pcu-ink-2); }
+.pcu-chartmeta__dot { flex: 0 0 auto; color: var(--pcu-ink-3); }
+.pcu-chartmeta__more { flex: 0 0 auto; color: var(--pcu-ink-2); cursor: default; }
+.pcu .pcu-chartmeta__opens { flex: 0 0 auto; font-size: 11px; color: var(--pcu-ink-2); padding: 0; }
+// A person's heading in the Person grouping: a disclosure with the name and count, and a ⋯ (Hide or Show).
+.pcu-person__row { display: flex; align-items: center; gap: 2px; min-width: 0; margin-top: 4px; }
+.pcu-person__h { flex: 1 1 auto; min-width: 0; margin: 0; font: inherit; }
+.pcu-disclosure.pcu-person__toggle { width: 100%; min-height: 28px; padding: 0 4px; border-radius: 5px; font-size: 13px; font-weight: 600;
+    color: var(--pcu-ink); text-align: left; &:hover { background: var(--pcu-surface-2); }
+    .pcu-tree__icon { color: var(--pcu-ink-3); } .pcu-folder__sub { font-weight: 400; font-size: 12px; } }
+.pcu-person__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-person > .pcu-charts--nested { padding-left: 14px; }
+.pcu-person--hidden { opacity: 0.7; }
+.pcu-h__count { margin-left: 4px; font-weight: 400; }
+.pcu-people__status { margin: 0; &:not(:empty) { margin: 2px 0 4px; } }
+.pcu-hiddenpeople { margin-top: 8px; > .pcu-disclosure { color: var(--pcu-ink-2); } }
 .pcu-chart--gone { cursor: default; align-items: flex-start; padding: 4px 0;
     &:hover { background: transparent; }
     .pcu-chart__vis { color: var(--pcu-ink-3); padding-top: 1px; }
@@ -517,19 +542,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:hover { background: var(--pcu-surface-2); color: var(--pcu-ink-2); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -1px; } }
 .pcu-opens__count { font-size: 11px; color: var(--pcu-ink-2); font-variant-numeric: tabular-nums; }
-.pcu-chart__delete { flex: 0 0 auto; color: var(--pcu-ink-3); &:hover { color: var(--pcu-critical-ink); } }
-@media (hover: hover) {
-    // (Hidden, it takes no tap either: a hybrid device's finger on the row reaches no bin it cannot see.)
-    .pcu-chartrow .pcu-chart__delete:not(:focus-visible) { opacity: 0; pointer-events: none; }
-    .pcu-chartrow:hover .pcu-chart__delete { opacity: 1; pointer-events: auto; }
-    // (A pointer that hovers has the bin beside the title.)
-    .pcu-chart__more { display: none; }
-}
-// (A finger: Delete in the row's menu, away from the star a tap is meant for.)
-@media (hover: none) {
-    .pcu-chart__delete { display: none; }
-}
-.pcu-chart__more { flex: 0 0 auto; }
+.pcu-chart__more { flex: 0 0 auto; > .pcu-icon { min-width: 28px; height: 28px; color: var(--pcu-ink-3);
+    &:hover, &[aria-expanded="true"] { color: var(--pcu-ink); } } }
 .pcu-chart__facts { white-space: normal; }
 .pcu-warning { margin: 4px 0; padding: 6px 8px; border: 1px solid var(--pcu-warning-line); border-radius: 5px;
     background: var(--pcu-warning-soft); color: var(--pcu-warning-ink); }
@@ -547,7 +561,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     dt { color: var(--pcu-ink-2); } dd { margin: 0; font-variant-numeric: tabular-nums; } }
 @media (pointer: coarse) {
     // (A finger's target: 44 px, the row as tall.)
-    .pcu-star, .pcu-opens, .pcu-chart__delete, .pcu-chart__more > .pcu-icon { min-width: 44px; height: 44px; }
+    .pcu-star, .pcu-opens, .pcu-chart__more > .pcu-icon { min-width: 44px; height: 44px; }
 }
 
 .pcu-plot-area { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
@@ -1673,9 +1687,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:hover { background: var(--pcu-accent-faint); background: color-mix(in srgb, var(--pcu-accent-ink) 14%, transparent); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 0; } }
 
-// A row's tags under its title, each a filter (beside the row's buttons, not inside its open button).
-.pcu-chartrow--tagged { flex-wrap: wrap; }
-.pcu-chartrow__tags { flex: 1 0 100%; margin: -3px 0 3px; padding-left: 25px; }
+// A row's tags on its meta line, each a filter (beside the row's buttons, not inside its open button).
+.pcu-chartmeta__tags { display: inline-flex; flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; margin: 0; overflow: hidden;
+    .pcu-tagchip { flex: 0 1 auto; min-width: 0; } }
 .pcu-tagchip--row { cursor: pointer; font: inherit; font-size: 11px; line-height: 17px;
     &:hover { border-color: var(--pcu-accent-line); }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 1px; } }

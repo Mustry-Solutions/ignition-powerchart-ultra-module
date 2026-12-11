@@ -62,6 +62,19 @@ export interface ListedDelete {
 }
 
 /**
+ * Rename or Share of a chart in the Charts list that is not the one on screen (its owner's, or any chart for an
+ * admin): about that row's chart, title, tags, sharing and revision as the list showed them, the same rule as
+ * Delete from a row (`ListedDelete`): the write names that revision, refused when the chart was saved since.
+ */
+export interface ListedSave {
+    kind: 'saveListed';
+    mode: 'rename' | 'share';
+    target: SavedTarget;
+    initial: SaveValues;
+    scope: ListScope;
+}
+
+/**
  * Where a delete from the Charts list comes from: the admins' clean-up list as it was read (the time it was
  * read for, which a delete names, and since when it said opens were lost), or (null) the list.
  */
@@ -89,7 +102,7 @@ export const USAGE_BUSY_AGAIN = 'Open counts are being read already; trying agai
 export const USAGE_BUSY_LATER = 'Open counts are being read already; try again later.';
 
 /** The dialogs opened from the Charts list, each with the list it was opened from (`ListScope`). */
-type ListDialog = ListedDelete | UsageView;
+type ListDialog = ListedDelete | ListedSave | UsageView;
 
 /** Whether a dialog is a delete confirmation (the toolbar's, or one from the Charts list). */
 function isDelete(d: { kind: string } | null): boolean {
@@ -97,7 +110,7 @@ function isDelete(d: { kind: string } | null): boolean {
 }
 
 function isListDialog(d: { kind: string } | null): d is ListDialog {
-    return !!d && (d.kind === 'deleteListed' || d.kind === 'usage');
+    return !!d && (d.kind === 'deleteListed' || d.kind === 'saveListed' || d.kind === 'usage');
 }
 
 const KINDS = new Set(['save', 'delete', 'revert']);
@@ -112,7 +125,7 @@ export interface DialogState {
     user: { canShare: boolean };
     chart: ChartState;
     saved: SavedChart | null;
-    dialog: { kind: string } | ListedDelete | UsageView | null;
+    dialog: { kind: string } | ListedDelete | ListedSave | UsageView | null;
     dialogBusy: boolean;
     dialogError: string | null;
     notice: { kind: 'error' | 'info'; text: string } | null;
@@ -234,6 +247,57 @@ export class SavedChartDialogs {
         void this.host.savedCharts.shareRoles().then((shareRoles) => {
             if (this.host.mounted() && ask === this.rolesAsked && this.host.state().dialog === d) this.host.update({ shareRoles });
         });
+    }
+
+    /**
+     * Rename or Share from a Charts row: for the saved chart on screen at the revision the row showed, the toolbar's
+     * (`openSave`); for any other, a dialog about the row's own chart as the list showed it (`ListedSave`), which a
+     * submit names at that revision. Share asks for the roles to share with, as `openSave` does.
+     */
+    openSaveListed(mode: 'rename' | 'share', c: SavedTarget & { tags: string[]; visibility: string; roles: string[] }): void {
+        const s = this.host.state();
+        if (s.saved?.id === c.id && s.saved.revision === c.revision) {
+            this.openSave(mode);
+            return;
+        }
+        const visibility = (c.visibility === 'everyone' || c.visibility === 'roles' ? c.visibility : 'private') as SaveValues['visibility'];
+        const d: ListedSave = { kind: 'saveListed', mode, target: { id: c.id, title: c.title, revision: c.revision },
+            initial: { title: c.title, tags: c.tags, visibility, roles: c.roles }, scope: this.listScope() };
+        this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
+        if (mode === 'rename' || !s.user.canShare) return;
+        const ask = ++this.rolesAsked;
+        void this.host.savedCharts.shareRoles().then((shareRoles) => {
+            if (this.host.mounted() && ask === this.rolesAsked && this.host.state().dialog === d) this.host.update({ shareRoles });
+        });
+    }
+
+    /**
+     * The Rename or Share dialog of a Charts row submitted: the title and tags, or the sharing, of the chart it
+     * was opened on, at the revision it showed. Refused, and the dialog closed, once another chart or configuration
+     * is on screen; the list is read again once it is made.
+     */
+    async submitSaveListed(v: SaveValues): Promise<void> {
+        const d = this.host.state().dialog;
+        if (!d || d.kind !== 'saveListed') return;
+        const listed = d as ListedSave;
+        if (!this.inScope(listed.scope) || this.host.readOnly()) {
+            this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
+            return;
+        }
+        this.host.update({ dialogBusy: true, dialogError: null });
+        const r = await this.host.savedCharts.updateListed(listed.target, listed.mode === 'rename'
+            ? { title: v.title, tags: v.tags } : { visibility: v.visibility, roles: v.roles });
+        if (!this.host.mounted()) return;
+        const open = this.host.state().dialog === d;
+        const done = listed.mode === 'rename' ? 'Renamed.' : v.visibility === 'private' ? 'The chart is private.' : 'Sharing updated.';
+        if (r.ok) {
+            if (open) this.host.update({ dialog: null, dialogBusy: false });
+            this.host.toast(isHidden(r.value) ? `${done} You can no longer open that chart (your roles or the configuration changed).` : done);
+        } else if (open) {
+            this.host.update({ dialogBusy: false, dialogError: errorText(r.error) });
+        } else {
+            this.host.toast(`Not done: ${errorText(r.error)}`);
+        }
     }
 
     /** Saves the chart on screen onto its saved chart (Save, no dialog). */

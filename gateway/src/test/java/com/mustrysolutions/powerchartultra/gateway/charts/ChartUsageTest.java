@@ -712,6 +712,33 @@ class ChartUsageTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void eachChartTellsItsOwnerAsAKeyTheViewerMayKeep(TestDb db) throws Exception {
+        ChartService s = service(db);
+        Charts.create(s, BOB, "One", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.create(s, BOB, "Two", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.create(s, ALICE, "Three", "", Visibility.EVERYONE, List.of(), "{}");
+        java.util.function.Function<SavedChartRequests, java.util.Map<String, String>> keys = (r) -> {
+            java.util.Map<String, String> byTitle = new java.util.HashMap<>();
+            try {
+                r.handle("charts.list", new JsonObject()).getAsJsonArray("items").forEach(e -> byTitle.put(
+                    e.getAsJsonObject().get("title").getAsString(), e.getAsJsonObject().get("personKey").getAsString()));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            return byTitle;
+        };
+        java.util.Map<String, String> alice = keys.apply(as(s, ALICE));
+        assertEquals(alice.get("One"), alice.get("Two"));
+        assertNotEquals(alice.get("One"), alice.get("Three"));
+        assertEquals(24, alice.get("One").length());
+        // (The same after a gateway restart, unlike the ownerKey: the viewer key is kept in a file.)
+        assertEquals(alice.get("One"), keys.apply(as(s, ALICE, new ChartViews(Runnable::run, KEY))).get("One"));
+        // (Another viewer keeps another code for the same owner.)
+        assertNotEquals(alice.get("One"), keys.apply(as(s, ADMIN)).get("One"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void anOpenThatCouldNotBeCountedTakesNoMinuteAndTheCleanUpSaysOpensWereLost(TestDb db) throws Exception {
         clock.set(NOW - 200 * DAY);
         ChartService s = service(db);

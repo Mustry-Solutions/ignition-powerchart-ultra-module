@@ -373,7 +373,8 @@ Perspective session.
       keyed code, all anonymous sessions one (`viewerOf`, `ANONYMOUS`); an open not counted remembered as
       lost (`Count.drop`, `OpenLedger`); a table's upkeep (indexes, check again, daily prune) a turn of its
       own (`Upkeep`). Its key is this gateway's own: a redundant pair's backup counts a person as another
-      viewer after a failover.
+      viewer after a failover. A listed chart's owner as a code under the same key, of the viewer and the
+      owner (`personKey`): the same over restarts, another for each viewer, never a name.
     - `KeyedHash`: an HMAC-SHA-256: the viewers' key made once at random in
       `data/config/local/<module id>/viewer-key`, readable by its owner only (`fromFile`,
       `createOwnerOnly`, `tighten`), never in a chart database; the owner keys' made each run (`random`).
@@ -383,7 +384,7 @@ Perspective session.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
       the roles a chart is shared with only to who may change it, `summary`;
       a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more,
-      with tags, owner key and opens; `unused`, `usage`, `deleted`, `restore`; an open with `shown`
+      with tags, owner key, `personKey` (the list's and the favourites' charts, `person`) and opens; `unused`, `usage`, `deleted`, `restore`; an open with `shown`
       counted once its answer went, `Read.shown`, answered as any open whether it counted or not;
       reads and writes apart: a read's answer put together right before it is sent, `Read.send`; a
       write's acknowledgement recorded the moment its statement commits, before the reads that
@@ -785,7 +786,15 @@ Perspective session.
     workstation's clock (`restoreEndsAt`, `withRestoreEnds`, `restoreWhy`), the panel drawn again then, `nextRestoreEnd`, and the list
     read again as it opens a while after it was read, unless a read or a page of it is on its way, `readsOnOpen`; the gateway decides), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
     `CleanUpTimes`, never this clock), a chart's opens in words (`opensText`), the groups drawn bounded
-    (`shownSections`, a group's next `GROUP_STEP` rows each "Show more", `moreRows`) and the choices the browser keeps (`readPrefs`).
+    (`shownSections`, a group's next `GROUP_STEP` rows each "Show more", `moreRows`) and the choices the browser keeps (`readPrefs`);
+    people hidden and groups closed (`PeoplePrefs`, kept by owner `personKey`, never a name, under a key per
+    configuration and signed-in user, an anonymous session its own, `peopleStorageKey`, read leniently,
+    `readPeople`, `writePeople`, `hidePerson`, `collapseGroup`, My charts `MINE` never hidden, keys of people no
+    longer listed dropped, `prunePeople`), applied in the Person grouping only: the groups shown and hidden and the
+    hidden ones' matches (`splitPeople`, `hiddenPeopleText`), the tag chips counting only what the list shows,
+    favourites always (`chipCharts`, `isHiddenChart`), a closed group's count with a filter (`groupTotals`,
+    `groupCount`: "1 of 2"); a row's tags fitted to one line with "+n" (`fitTags`) and its opens as words
+    (`opensWords`, none at 0).
   - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`squeeze`, `addTags` split at
     commas, full-width and ideographic ones too, `addTag`, `enterPick`, `startTags`,
     `savable`, every offered tag when users may not make their own, `tagOffers`, the chart's own it no longer
@@ -803,7 +812,8 @@ Perspective session.
   - `Address.ts`: a plain class for the chart's place in the address bar (its claims on the
     path and its URL key, the state in the fragment, navigation, the link to copy, browser
     Back and a pasted link; a copied link holds only this chart's entry, and a chart that does
-    not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`,
+    not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`; a Charts
+    row's link to its saved chart, `savedLink`,
     always in its link (also the chart its own `chartId` asks for: the recipient's may ask for
     another) and in its address with a state (`idInEntry`);
     for such a chart, an entry it applied or wrote that browser Back takes away brings back its
@@ -893,6 +903,7 @@ Perspective session.
     the newest asked of either winning, for that chart as its generation shows it, `accessKey`,
     a denial that the chart is there (`noAccess`, `removed`, `notFound`) as much as a confirmation;
     a write's answer the gateway says is hidden from the user read as its id only, `HiddenWrite`);
+    a rename or share of a listed chart at the revision listed (`updateListed`);
     a delete's rows gone at once from every list (`remove`, `removeListed`; after `busy` no list read
     again, so the retry gets the turn); the clean-up list (`loadUnused`, `refresh`, `cleanUpOf`,
     `CleanUpOrigin`); Recently deleted in pages and restore (`loadDeleted`, `loadMoreDeleted`,
@@ -909,6 +920,8 @@ Perspective session.
     answered hidden attaches no saved chart, the one on screen detached (`detach`, `hiddenWrite`);
     a delete from a Charts row or the clean-up list (`openDeleteListed`, `submitDeleteListed`, its
     `listedAt` and a warning when opens were lost), a busy refusal leaving the dialog open for a retry;
+    Rename and Share from a Charts row (`ListedSave`, `openSaveListed`, `submitSaveListed`: the chart on
+    screen at that id and revision takes the usual dialog, any other its own, asked by id and revision);
     a delete's toast **Undo**, which only restores and attaches the deleted chart's unsaved copy still on
     screen to it, edits kept (`undo`), the toast saying the chart is also in Recently deleted (`deletedToast`); the usage dialog (`openUsage`, busy counts read again,
     `USAGE_BUSY_AGAIN`, then `USAGE_BUSY_LATER`, a failure its error alone); the list's dialogs belong to
@@ -969,7 +982,11 @@ Perspective session.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
     **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
     one is on, its capsules to pick) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
-    tag chips, rows with tags, opens and delete (a ⋯ menu where a pointer cannot hover); a list the gateway
+    tag chips, rows in two lines (visibility, title, star and ⋯; then owner, tags fitted with "+n" and opens),
+    the row's ⋯ on every device (Copy link to chart, Usage, and for who may change it Rename, Share and Delete
+    last); grouped by person each heading a disclosure with a ⋯ to hide or show that person, **Hidden people**
+    at the end of the people (`hidePerson`, `showPerson`, the "hidden" status line with Undo, `hidNotice`, the
+    focus on the next heading), kept in the browser's storage under the `peopleKey` prop (`setPeople`); a list the gateway
     cut says so, `ChartsNotAll`; worked out again only when its inputs change, `listMemo`, and drawn
     bounded, `groupsShown`, `groupRows`; the admins' clean-up list, `onUnused`, `cleanUpSection`, its chip's why under
     the chips, `pcu-unused-why`; **Recently deleted** at the bottom, `renderDeleted`, each row's tags as
@@ -1197,7 +1214,8 @@ Protocol:
   the identity under a key kept outside the chart database (`KeyedHash`), kept 400 days. A marker row
   says when the table started counting and holds the table's random id, by which opens that could not be
   counted are remembered (in memory, and in two marker rows with the next count) for 91 days; the key and
-  that memory are one gateway's own. Each listed chart carries `tags`, `createdAt`, `ownerKey`,
+  that memory are one gateway's own. Each listed chart (and favourite) carries `tags`, `createdAt`, `ownerKey`
+  (random per gateway run), `personKey` (its owner's code for this viewer, the same over restarts),
   `opens30`, `viewers30` and `lastOpened`; the list `countingSince` and, by the gateway's clock,
   `unusedSince`, `unusedFrom` and `cleanUpReady`, or `usageProblem` with why (past the 5 s budget, the
   start not known, `START_UNKNOWN`; `usageBusy: true` when another read held the database's turn: the

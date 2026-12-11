@@ -1,6 +1,8 @@
 import {
     CHIPS_MORE, CHIPS_SHOWN, deletedFacts, DELETED_FRESH_MS, deletedStale, nextRestoreEnd, readsOnOpen, restorableUntil, restoreLabel, restoreWhy, withRestoreEnds, GROUP_ROWS, GROUP_STEP, groupCharts, moreRows, moreRowsText, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
-    unusedChip, unusedFacts, UNUSED_DAYS, cleanUpOf, countingTooYoung, countsUnknown, type CleanUpTimes
+    unusedChip, unusedFacts, UNUSED_DAYS, cleanUpOf, countingTooYoung, countsUnknown, type CleanUpTimes,
+    chipCharts, collapseGroup, fitTags, groupCount, groupTotals, hiddenPeopleText, hidePerson, isHiddenChart, MINE, NO_PEOPLE, opensWords,
+    peopleStorageKey, prunePeople, readPeople, splitPeople, writePeople
 } from '../chart/chartList';
 
 const DAY = 86_400_000;
@@ -489,5 +491,105 @@ describe('a deleted chart\'s Restore', () => {
         expect(deletedStale(now - DELETED_FRESH_MS, now)).toBe(true);
         expect(deletedStale(now - 12 * 3_600_000, now)).toBe(true);
         expect(deletedStale(undefined, now)).toBe(true);
+    });
+
+    describe('people hidden and groups closed', () => {
+        const bob = (id: string, over: Partial<Listed> = {}) => chart(id, { owner: 'Bob Janssens', ownerKey: 'kb', personKey: 'pb', ...over });
+        const carol = (id: string, over: Partial<Listed> = {}) => chart(id, { owner: 'Carol', ownerKey: 'kc', personKey: 'pc', ...over });
+        const mine = (id: string, over: Partial<Listed> = {}) => chart(id, { owner: 'Alice', ownerKey: 'ka', personKey: 'pa', mine: true, ...over });
+
+        it('keeps them per configuration (ignoring case) and per signed-in user; every anonymous session one place', () => {
+            const alice = { authenticated: true, source: 'default', userName: 'alice' };
+            expect(peopleStorageKey('Plant', alice)).toBe(peopleStorageKey('plant', alice));
+            expect(peopleStorageKey('Plant', alice)).not.toBe(peopleStorageKey('Other', alice));
+            expect(peopleStorageKey('Plant', alice)).not.toBe(peopleStorageKey('Plant', { ...alice, userName: 'bob' }));
+            expect(peopleStorageKey('Plant', alice)).not.toBe(peopleStorageKey('Plant', { ...alice, source: 'other' }));
+            expect(peopleStorageKey('Plant', { authenticated: false, userName: '' })).toBe(peopleStorageKey('Plant', null));
+            expect(peopleStorageKey('Plant', null)).not.toBe(peopleStorageKey('Plant', alice));
+            // (A name with the separators in it cannot pass for another user.)
+            expect(peopleStorageKey('a:b', alice)).not.toBe(peopleStorageKey('a', { ...alice, source: 'b:default' }));
+        });
+
+        it('reads back what it wrote, keys only, and anything else as none', () => {
+            const p = collapseGroup(hidePerson(NO_PEOPLE, 'pb', true), MINE, true);
+            expect(readPeople(writePeople(p))).toEqual({ hidden: ['pb'], collapsed: [MINE] });
+            expect(JSON.parse(writePeople(p))).toEqual({ hidden: ['pb'], collapsed: ['mine'] });
+            for (const raw of [null, '', 'nonsense', '[]', '{"hidden":"pb"}', '{"hidden":[1,null]}']) expect(readPeople(raw)).toEqual(NO_PEOPLE);
+            // (The user's own group is never hidden; a key past 64 characters is no key.)
+            expect(readPeople(JSON.stringify({ hidden: ['mine', 'x'.repeat(65), 'pb', 'pb'], collapsed: [] }))).toEqual({ hidden: ['pb'], collapsed: [] });
+        });
+
+        it('hides, shows, closes and opens, the same prefs when nothing changes', () => {
+            const p = hidePerson(NO_PEOPLE, 'pb', true);
+            expect(hidePerson(p, 'pb', true)).toBe(p);
+            expect(hidePerson(p, 'pb', false)).toEqual(NO_PEOPLE);
+            expect(hidePerson(NO_PEOPLE, MINE, true)).toBe(NO_PEOPLE);
+            const c = collapseGroup(p, 'pc', true);
+            expect(c.collapsed).toEqual(['pc']);
+            expect(collapseGroup(c, 'pc', true)).toBe(c);
+            expect(collapseGroup(c, 'pc', false).collapsed).toEqual([]);
+        });
+
+        it('drops the people no chart of the whole list is of any more, keeping its own group closed', () => {
+            const p = { hidden: ['pb', 'gone'], collapsed: ['pc', MINE, 'gone too'] };
+            expect(prunePeople(p, [bob('1'), carol('2')])).toEqual({ hidden: ['pb'], collapsed: ['pc', MINE] });
+            const kept = { hidden: ['pb'], collapsed: [MINE] };
+            expect(prunePeople(kept, [bob('1')])).toBe(kept);
+        });
+
+        it('splits the Person grouping: a hidden person\'s group apart, with how many of its charts match', () => {
+            const sections = groupCharts([mine('m'), bob('b1'), bob('b2'), carol('c1')], 'person', 'name');
+            expect(sections.find((x) => x.title === 'Bob Janssens')?.person).toBe('pb');
+            const split = splitPeople(sections, new Set(['pb']));
+            expect(split.shown.map((x) => x.title)).toEqual(['My charts', 'Carol']);
+            expect(split.hidden.map((x) => x.title)).toEqual(['Bob Janssens']);
+            expect(split.hiddenMatches).toBe(2);
+            expect(isHiddenChart(bob('b1'), new Set(['pb']))).toBe(true);
+            // (Never the user's own, whatever is kept.)
+            expect(isHiddenChart(mine('m', { personKey: 'pb' }), new Set(['pb']))).toBe(false);
+        });
+
+        it('counts tag chips over what the visible list shows: not a hidden person\'s, but their starred chart in Favourites once', () => {
+            const list = [mine('m', { tags: ['Energy'] }), bob('b1', { tags: ['Energy'] }), bob('b2', { tags: ['Energy', 'Quality'] }),
+                carol('c1', { tags: ['Quality'] })];
+            const hidden = new Set(['pb']);
+            const count = (favs: Listed[]) => Object.fromEntries(tagChips(chipCharts(list, favs, hidden), []).map((c) => [c.tag, c.count]));
+            expect(count([])).toEqual({ Energy: 1, Quality: 1 });
+            // (Bob's starred chart shows under Favourites: counted once, as shown there.)
+            expect(count([list[2]])).toEqual({ Energy: 2, Quality: 2 });
+            // (A visible chart starred too: once.)
+            expect(count([list[3]])).toEqual({ Energy: 1, Quality: 1 });
+            // (Nothing hidden: every chart.)
+            expect(Object.fromEntries(tagChips(chipCharts(list, [], new Set()), []).map((c) => [c.tag, c.count]))).toEqual({ Energy: 3, Quality: 2 });
+        });
+
+        it('says a filtered group as "1 of 2", and Hidden people with what matches while filtering', () => {
+            const totals = groupTotals([mine('m1'), mine('m2'), bob('b1'), bob('b2'), carol('c1')]);
+            expect(totals.get('mine')).toBe(2);
+            expect(totals.get('owner:kb')).toBe(2);
+            expect(groupCount(1, totals.get('owner:kb'))).toBe('1 of 2');
+            expect(groupCount(2, totals.get('owner:kb'))).toBe('2');
+            expect(groupCount(3, undefined)).toBe('3');
+            expect(hiddenPeopleText(2, 3, true)).toBe('Hidden people (2) · 3 match');
+            expect(hiddenPeopleText(2, 3, false)).toBe('Hidden people (2)');
+        });
+
+        it('fits a row\'s tags on one line, the rest as "+n", at least one', () => {
+            const w = (t: string) => t.length * 6;
+            const m = (n: number) => w(`+${n}`);
+            // (Each chip: its text, 16 px of padding and border, a 3 px gap.)
+            expect(fitTags(['ab', 'cd'], 100, w, m)).toBe(2);
+            expect(fitTags(['abcdef', 'abcdef', 'abcdef'], 80, w, m)).toBe(1);
+            expect(fitTags(['abcdefghijklmnop', 'x'], 20, w, m)).toBe(1);
+            expect(fitTags([], 20, w, m)).toBe(0);
+        });
+
+        it('says a row\'s opens briefly, none at 0 or when not counted', () => {
+            expect(opensWords({ opens30: 6 })).toBe('6 opens');
+            expect(opensWords({ opens30: 1 })).toBe('1 open');
+            expect(opensWords({ opens30: 1200 })).toBe('1,200 opens');
+            expect(opensWords({ opens30: 0 })).toBeNull();
+            expect(opensWords({})).toBeNull();
+        });
     });
 });

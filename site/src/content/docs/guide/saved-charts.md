@@ -46,11 +46,37 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
   used**. Your browser remembers the group and sort you picked. While the open counts cannot be read,
   **Most viewed** and **Least used** are disabled, a line under the filters says why, and the list is
   sorted by name. When they are only busy for a moment (another list is reading them), the list keeps
-  the counts and sort it showed while it reads them again; a chart saved or shared meanwhile shows its
-  eye without a number and comes last in both orders, by name.
+  the counts and sort it showed while it reads them again; a chart saved or shared meanwhile shows no
+  count and comes last in both orders, by name.
 - Grouped by person or tag, a group shows its first 20 charts with **Show more** for 200 more at a time (the
   focus moves to the first of them), and
   **Show more groups** shows 30 more groups at a time.
+- Each row has two lines: first whether it is private (a lock), shared with roles (people) or with
+  everyone (a globe), the title, then its star and ⋯; under the title the owner (when grouped by tag
+  or not at all), the tags that fit on one line ("+2" for the rest, all of them in the tooltip) and
+  how often it was opened ("6 opens", left out when nobody opened it).
+- A row's ⋯ has **Copy link to chart** and **Usage…** for everyone; the owner and the admin role also
+  get **Rename…**, **Share…** and **Delete**. Rename and Share from a row change that chart, also
+  while another chart is on screen.
+
+## Hide people and close groups
+
+Grouped by **Person**, click a heading (the chevron and the name) to close or open that person's
+charts; **My charts** closes too. The heading says how many charts it holds, "1 of 2" while a filter
+leaves some out: a filter never opens a closed group.
+
+A person's ⋯ has **Hide <name>**. Their charts leave the list, and a line says "<name> hidden" with
+**Undo**. Hidden people are under **Hidden people (n)**, at the end of the people and above Recently
+deleted, closed until you open it. There each person is a closed, dimmed group you can open in place,
+and ⋯ > **Show <name>** brings them back. **My charts** cannot be hidden.
+
+- With a filter, the heading says how many of the hidden people's charts match ("Hidden people (2) ·
+  3 match"), and "None match." says so when only they match, with a link that opens the section.
+- A tag above the list counts only the charts the list shows.
+- Favourites always show, also a hidden person's starred chart, and the chart on screen stays marked
+  inside Hidden people.
+- Hiding applies only when grouped by person; the admins' clean-up list ignores it.
+- Your browser remembers who you hid and which groups you closed, for each configuration and user.
 - Click tags above the list, or a tag in a chart's row, to keep only the charts that carry **all**
   of them. A picked tag stays until you click it again, also when no chart listed carries it. Many
   tags: the first ones show (the tags of charts listed before those no chart carries), the rest
@@ -61,10 +87,10 @@ On a shared screen, whoever signs in next in that tab within those 10 minutes ge
 
 ## How often a chart is opened
 
-Each row shows an eye with how often the chart was opened in the last 30 days (today and the 29 days
+Each row shows how often the chart was opened in the last 30 days (today and the 29 days
 before, UTC dates); its tooltip says by
-how many people and when it was last opened. While the list could not read the counts, the eye stays
-without a number, and still opens the chart's opens per week. Click it (or ⋯ > **Usage…** for the chart on screen)
+how many people and when it was last opened (nothing shows while nobody opened it, or while the list
+could not read the counts). Click it, or **Usage…** in the row's ⋯ (or the chart menu for the chart on screen),
 for its opens per week over the last 26 weeks (tap a week, or focus the weeks and use the arrow
 keys, for its counts), the number of
 people, when it was last opened, made and by whom. Opens are counted per day. A person is kept as a
@@ -87,8 +113,8 @@ show no counts and say why.
 ## Clean up as an admin
 
 The configuration's admin role sees everyone's charts in the list, private ones too (the newest
-5,000; the list says when there are more), and deletes any of them with the bin at the end of its
-row (on a touch screen from the row's ⋯ menu), after a confirmation that names the chart; once deleted, its rows are gone at once and the focus moves
+5,000; the list says when there are more), and deletes any of them with **Delete** in its row's ⋯
+menu, after a confirmation that names the chart; once deleted, its rows are gone at once and the focus moves
 to the next row (or the filter box); the chart
 on screen is deleted as ⋯ > **Delete** does, and what is on screen stays as an unsaved chart.
 **Not opened in 90 days** asks the gateway for the charts nobody opened or saved since a cut-off
@@ -148,11 +174,12 @@ Click a chart to open it. The address bar then holds its link (such as `/trends/
 |---|---|
 | Save the changes | **Save** (the title shows **Changed** while there are changes) |
 | Keep the original and save as new | ⋯ > **Save a copy…** (anyone who can open a chart may copy it) |
-| Rename or change its tags | ⋯ > **Rename…** |
-| Share or make private | **Share** in the title bar |
+| Rename or change its tags | ⋯ > **Rename…**, or **Rename…** in its row's ⋯ in the Charts tab |
+| Share or make private | **Share** in the title bar, or **Share…** in its row's ⋯ |
 | Throw away the changes | ⋯ > **Revert to saved** |
 | Start an empty chart | ⋯ > **New chart** |
-| Delete | ⋯ > **Delete…**, or the bin in its row of the Charts tab, with confirmation |
+| Delete | ⋯ > **Delete…**, or **Delete** in its row's ⋯ in the Charts tab, with confirmation |
+| Copy its link | ⋯ > **Copy link** (what is on screen), or **Copy link to chart** in its row's ⋯ (the chart as saved) |
 
 Owners change and delete their own charts; the configuration's admin role manages every chart.
 Someone else's chart you can open, you can copy.

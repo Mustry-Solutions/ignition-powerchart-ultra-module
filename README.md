@@ -558,7 +558,7 @@ time, and the Charts tab and a chart's opens dialog read them again after about 
 (each with up to a second more at random, so lists that met one busy read do not ask together). While
 those reads again are still to come, the Charts tab keeps the counts, the counting start and the sort it
 already showed, and says the counts are being read already only once the last of them is busy too (a
-first list without counts says it at once and lists by name meanwhile); each row keeps its eye, which
+first list without counts says it at once and lists by name meanwhile); each row's ⋯ > **Usage…** still
 opens the chart's opens per week, read on their own. A list's own read of its counts takes up to its
 budget, about 5 seconds, and a clean-up list's up to 30 seconds: a slow chart database holds one of
 these threads at most, and the other databases' counts are left alone. The clean-up list and a delete
@@ -687,11 +687,26 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
   last opened). The browser keeps both choices. While the open counts cannot be read (the list says
   why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
-  A chart whose counts are not known while they are read again (saved or shared meanwhile) shows its
-  eye without a number and comes last in both, by name.
+  A chart whose counts are not known while they are read again (saved or shared meanwhile) shows no
+  count and comes last in both, by name.
   A group shows its first 20 charts (**Show more** for 200 more at a time, the focus moving to the first of them), **My charts**, the ungrouped list and
   the admins' clean-up list (in the gateway's order) too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
   stay quick; the list follows the text filter once typing pauses.
+- Grouped by **Person**, each heading opens and closes its charts (the chevron and name; **My charts**
+  too) and says how many charts it holds, "1 of 2" while a filter leaves some out (a filter never
+  opens a closed group). A person's ⋯ has **Hide <name>**: their charts leave the list and their
+  heading moves to **Hidden people (n)** at the end of the people, above Recently deleted, closed
+  until you open it; there each hidden person is a closed, dimmed group that opens in place, and ⋯ >
+  **Show <name>** brings them back. A line says "<name> hidden" with **Undo**, and the focus moves to
+  the next heading. **My charts** cannot be hidden. With a filter, the heading says how many hidden
+  charts match ("Hidden people (2) · 3 match"), "None match." says when only hidden charts do (its
+  link opens the section), and a tag above the list counts only the charts the list shows. Hiding
+  applies in the Person grouping only: grouped by tag or not at all, everyone shows. Favourites always
+  show, a hidden person's starred chart too; the chart on screen stays marked as current inside Hidden
+  people; the admins' clean-up list ignores hiding; hidden people do not count towards the 30 groups
+  shown. The browser keeps who is hidden and which groups are closed per configuration and signed-in
+  user (an anonymous session its own), as a code per person the gateway gives each viewer
+  (`personKey`, never a name), and forgets people no longer listed.
 - Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
   them; each tag counts the charts it would show picked (favourites the list does not hold too),
   within the text typed and the tags picked already. A picked tag stays (with 0) while no chart
@@ -701,10 +716,13 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   filters** takes off the tags, the text and the admins' clean-up. The refresh button beside it
   reads the list again. A tag typed with a no-break space or another kind of white space is the
   same tag as one typed with a space.
-- Each row shows its tags and, beside an eye, how often the chart was opened in the last 30 days
-  (today and the 29 days before, UTC dates; its tooltip says by how many people and when it was last opened, read for each chart from its
-  newest day of opens). Click it, or **Usage…** in
-  the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
+- Each row has two lines. The first: whether the chart is private (a lock), shared with roles
+  (people) or with everyone (a globe), its title (a long one cut in the middle), then its star and ⋯ at
+  the same place on every row. The second, under the title: the owner when the list is grouped by tag
+  or not at all, the chart's tags on one line (those that do not fit as "+n", all of them in its
+  tooltip), and how often it was opened in the last 30 days ("6 opens", left out at 0; today and the 29 days before, UTC dates; its tooltip says by how many people and when it was last opened, read for each chart from its
+  newest day of opens). Click the count, or **Usage…** in
+  the row's ⋯ or the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
   was last opened, made and by whom. Tap a week's bar for its counts, or focus the weeks (one tab
   stop) and move between them with the arrow keys, Home and End. Opens are counted per day. A person is kept as a keyed code,
   so the count of people is known but not who they are. An open is each time a saved chart is put
@@ -730,19 +748,23 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   together count as one person, but each session's minute is its own: two anonymous sessions
   opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
   queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
-  counted from this version on: a chart's opens dialog (its eye) says since when, and a row of a chart
-  not opened says "not opened since" that day, or the first of the 400 days kept when later. When the
+  counted from this version on: a chart's opens dialog (⋯ > **Usage…**) says since when, and for a chart
+  not opened it says "not opened since" that day, or the first of the 400 days kept when later. When the
   gateway cannot read or write when the table started counting (its marker row, for example for a
   database user without the right to insert), the list and the dialog show no counts and say why,
   never a day guessed, and the clean-up is not offered.
+- A row's ⋯, on every device, has **Copy link to chart** (the saved chart, for whoever may open it)
+  and **Usage…** for everyone, and for the chart's owner and the admin role **Rename…**, **Share…** and
+  **Delete** (last; for the admin role "Delete <owner>'s chart"). Rename and Share from a row change
+  that chart as the list showed it (a chart saved since is a conflict), also when another chart is on
+  screen. From the keyboard, Enter or Space opens it on its first item, the arrow keys, Home and End
+  move, Escape closes it and gives the focus back to ⋯; on a phone it opens as a sheet naming the chart.
 - The owner of a chart and the admin role delete it from its row, after a confirmation naming
   that row's chart (at the revision the list showed: a chart saved since is not deleted); the
   chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
   on screen stays as an unsaved chart. The dialog closes once another chart or configuration is on
-  screen, or once the view turns read-only. Where a finger cannot hover, Delete is in the row's ⋯
-  menu instead of a bin (from the keyboard, Enter or Space opens it on its first item, the arrow keys,
-  Home and End move, Escape closes it and gives the focus back to ⋯). When the confirmation closes,
-  cancelled, the focus goes back to that row's ⋯ (or bin); done, the chart's rows are gone at once (from
+  screen, or once the view turns read-only. When the confirmation closes,
+  cancelled, the focus goes back to that row's ⋯; done, the chart's rows are gone at once (from
   the list, the clean-up list and Favourites) and the focus goes to the next row, or to the filter box
   when there is none, never to a control about to go or to the toolbar. The toast that says a chart was deleted has **Undo**
   (and says the chart is also in Recently deleted for 30 days, as the toast lasts 8 seconds), also when another

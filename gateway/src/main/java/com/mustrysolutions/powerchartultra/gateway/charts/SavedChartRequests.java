@@ -381,8 +381,8 @@ public final class SavedChartRequests {
         boolean truncated = l.more() || readable.size() > maxListed;
         boolean used = l.usageProblem() == null;
         for (ChartRecord r : ChartService.newest(readable, maxListed)) {
-            JsonObject o = stars(summary(r, ChartService.access(n.permissions(), n.user(), r)), r, starred.contains(r.id()),
-                counted ? l.counts().getOrDefault(r.id(), 0) : null);
+            JsonObject o = stars(person(summary(r, ChartService.access(n.permissions(), n.user(), r)), n.user(), r), r,
+                starred.contains(r.id()), counted ? l.counts().getOrDefault(r.id(), 0) : null);
             items.add(used ? opens(o, l.opens().getOrDefault(r.id(), ChartUsage.Counts.NONE)) : o);
         }
         // A star whose chart the user can no longer open says why, by its id and status only.
@@ -400,8 +400,8 @@ public final class SavedChartRequests {
                 o.addProperty("clearable", n.charts().clearable(f));
             }
             if (f.chart() != null) {
-                JsonObject c = stars(summary(f.chart(), ChartService.access(n.permissions(), n.user(), f.chart())),
-                    f.chart(), true, l.counts().getOrDefault(f.chartId(), 0));
+                JsonObject c = stars(person(summary(f.chart(), ChartService.access(n.permissions(), n.user(), f.chart())),
+                    n.user(), f.chart()), f.chart(), true, l.counts().getOrDefault(f.chartId(), 0));
                 o.add("chart", used ? opens(c, l.opens().getOrDefault(f.chartId(), ChartUsage.Counts.NONE)) : c);
             }
             favourites.add(o);
@@ -924,6 +924,17 @@ public final class SavedChartRequests {
         o.addProperty("createdAt", r.createdAt());
         o.addProperty("updatedAt", r.updatedAt());
         o.addProperty("revision", r.revision());
+        return o;
+    }
+
+    /**
+     * A listed chart with its owner as the user may keep it in the browser ({@code personKey},
+     * {@link ChartViews#personKey}), the people the user hides in the list; none without the opens over the gateway.
+     */
+    private JsonObject person(JsonObject o, ChartUser user, ChartRecord r) {
+        if (views != null) {
+            o.addProperty("personKey", views.personKey(user, r));
+        }
         return o;
     }
 

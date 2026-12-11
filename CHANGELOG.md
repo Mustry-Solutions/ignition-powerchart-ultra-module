@@ -93,9 +93,22 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
     gateway's clock, and answered as any open.
   - Typing a tag with an input method (Japanese, Chinese, Korean): Enter or a comma that picks a
     candidate no longer adds the tag; a comma, full-width or ideographic too, ends it once committed.
-- **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
-  tab (on a touch screen from the row's ⋯ menu, which works from the keyboard as the toolbar's menus
-  do); the chart on screen is deleted as the chart menu's Delete does. For the admin role the list's second section is headed **Other people's
+- **Rows in two lines, with a menu.** Each row of the Charts tab has the visibility icon, the title,
+  the star and ⋯ on its first line, at the same place on every row, and under the title the owner (when
+  not grouped by person), its tags on one line ("+n" for the rest, all in the tooltip) and its opens
+  ("6 opens", a link to its opens per week; left out at 0). The row's ⋯, on every device, has **Copy
+  link to chart** and **Usage…**, and for its owner and the admin role **Rename…**, **Share…** and
+  **Delete** (last). Rename and Share from a row change that chart as listed, also while another is on
+  screen.
+- **Hide people, close groups.** Grouped by person, each heading opens and closes its charts and a
+  person's ⋯ hides or shows them; hidden people move to **Hidden people (n)** at the end of the people,
+  closed by default, and a filter says how many of their charts match. Favourites, the chart on screen
+  and the admins' clean-up list are not affected. The browser keeps both per configuration and user.
+  For integrators: each listed chart and favourite carries `personKey`, a code of its owner that stays
+  the same over gateway restarts and differs per viewer.
+- **Delete from the list.** Owners and the admin role delete a chart from its row's ⋯ menu in the Charts
+  tab (which works from the keyboard as the toolbar's menus do); the chart on screen is deleted as the
+  chart menu's Delete does. For the admin role the list's second section is headed **Other people's
   charts**.
 - **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one

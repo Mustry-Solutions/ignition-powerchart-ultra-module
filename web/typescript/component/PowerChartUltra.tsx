@@ -33,7 +33,7 @@ import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
 import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, RESTORE_DAYS, ShareRoles, UnusedCharts, DeletedCharts } from './SavedCharts';
-import { DialogState, ListedDelete, SavedChartDialogs, SavedDialog, UsageView } from './SavedChartDialogs';
+import { DialogState, ListedDelete, ListedSave, SavedChartDialogs, SavedDialog, UsageView } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
@@ -56,7 +56,7 @@ import { alarmPen, compareErrors, headComparisons, LegendPen, legendPens, readou
 import { headShows, LegendHead } from './LegendHead';
 import { CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog, UsageDialog } from './Dialogs';
 import { usedTags } from '../chart/tagInput';
-import type { CleanUpTimes } from '../chart/chartList';
+import { type CleanUpTimes, peopleStorageKey } from '../chart/chartList';
 import { DerivedDraft, DerivedEditor, DraftCheck } from './DerivedEditor';
 import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
 import { ChartOutput } from './ChartOutput';
@@ -122,6 +122,7 @@ type Dialog =
     | SavedDialog
     // (Delete from the Charts list: a chart that is not the one on screen.)
     | ListedDelete
+    | ListedSave
     // (How often a saved chart was opened: its answer once it came, or why it did not.)
     | UsageView
     // (The note dialog, with the chart it was opened on.)
@@ -1385,6 +1386,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.toast(`Link copied. ${what}`);
         } catch {
             // No clipboard (an insecure page): show it to copy by hand.
+            window.prompt('Copy this link', link);
+        }
+    };
+
+    /** A Charts row's Copy link to chart: a link that opens that saved chart as saved, for whoever may open it. */
+    private copyChartLink = async (c: { id: string; title: string }) => {
+        const link = this.address.savedLink(c.id);
+        try {
+            await navigator.clipboard.writeText(link);
+            this.toast(`Link copied. It opens "${c.title}" for whoever may open it.`);
+        } catch {
             window.prompt('Copy this link', link);
         }
     };
@@ -2795,6 +2807,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 s.unused && (unused || s.unused.items?.some((x) => x.id === c.id))
                                     ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}
                             onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
+                            onRenameChart={(c) => this.savedDialogs.openSaveListed('rename', { ...c, revision: c.revision ?? 0 })}
+                            onShareChart={(c) => this.savedDialogs.openSaveListed('share', { ...c, revision: c.revision ?? 0 })}
+                            onCopyChartLink={this.copyChartLink}
+                            peopleKey={s.config?.savesCharts ? peopleStorageKey(s.config.name ?? '', s.user) : null}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
                             onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false, 'clear'))}
@@ -3054,6 +3070,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = s.dialog;
         if (!d || isEditor(d)) return null;
         const close = () => this.setState({ dialog: null, dialogBusy: false, dialogError: null });
+        if (d.kind === 'saveListed') {
+            // (A Charts row's Rename or Share: about that chart, not the one on screen, so no link to copy here.)
+            return <SaveDialog mode={d.mode} initial={d.initial} canShare={s.user.canShare}
+                tagRules={{ offered: s.config?.chartTags ?? NO_TAGS, usersCreate: s.config?.usersCreateTags !== false }} usedTags={this.usedTagsOf(s.charts)}
+                roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError}
+                onSubmit={(v) => void this.savedDialogs.submitSaveListed(v)} onClose={close} />;
+        }
         if (d.kind === 'save') {
             return <SaveDialog mode={d.mode} initial={d.initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare}
                 tagRules={{ offered: s.config?.chartTags ?? NO_TAGS, usersCreate: s.config?.usersCreateTags !== false }} usedTags={this.usedTagsOf(s.charts)}
