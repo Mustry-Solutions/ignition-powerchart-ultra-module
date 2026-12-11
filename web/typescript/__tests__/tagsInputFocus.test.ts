@@ -175,10 +175,52 @@ describe('the tags to pick are one tab stop', () => {
         const tree = input.render();
         expect(byTestId(tree, 'pcu-tags-none')).toEqual([]);
         expect(byTestId(tree, 'pcu-dialog-tags')).toHaveLength(1);
-        expect(byTestId(tree, 'pcu-tag-suggestions')[0].props['aria-label']).toBe("This chart's tags");
+        expect(byTestId(tree, 'pcu-tag-suggestions')).toEqual([]);
+        expect(byTestId(tree, 'pcu-tag-own')[0].props['aria-label']).toBe("This chart's tags");
         expect(byTestId(tree, 'pcu-tags-only-offered')[0].props.children).toBe('This configuration offers no tags: this chart can keep only its own.');
         byTestId(tree, 'pcu-tag-suggestion')[0].props.onClick({ detail: 1 });
         expect(props.tags).toEqual(['Old']);
+    });
+});
+
+describe('the chart\'s own tags in Rename', () => {
+    test('where users make their own: a folder\'s tag with a comma, taken off, is offered under "This chart\'s tags" and put back whole', () => {
+        const { input, props } = live({ rules: { offered: ['Energy'], usersCreate: true, carried: ['Plant, east'] }, used: ['Shift'] });
+        const tree = input.render();
+        expect(byTestId(tree, 'pcu-tag-suggestions')[0].props['aria-label']).toBe('Suggested tags');
+        const own = byTestId(tree, 'pcu-tag-own');
+        expect(own[0].props['aria-label']).toBe("This chart's tags");
+        // (One tab stop over both groups.)
+        const buttons = byTestId(tree, 'pcu-tag-suggestion');
+        expect(buttons.map((b: any) => b.key)).toEqual(['Energy', 'Shift', 'Plant, east']);
+        expect(buttons.filter((b: any) => b.props.tabIndex === 0)).toHaveLength(1);
+        buttons[2].props.onClick({ detail: 1 });
+        expect(props.tags).toEqual(['Plant, east']);
+        expect(byTestId(input.render(), 'pcu-tag-own')).toEqual([]);
+    });
+});
+
+describe('a keyboard pick that took a text typed away', () => {
+    test('puts the focus on the input, the list being another', () => {
+        const { input, props, focus } = live({ draft: 'qual' });
+        const offers = [{ focus: jest.fn() }, { focus: jest.fn() }];
+        input.offers = offers;
+        const before = { ...props };
+        const [quality] = byTestId(input.render(), 'pcu-tag-suggestion');
+        expect(quality.key).toBe('Quality');
+        quality.props.onClick({ detail: 0 });
+        expect(props.tags).toEqual(['Quality']);
+        expect(props.draft).toBe('');
+        input.componentDidUpdate(before);
+        expect(focus).toHaveBeenCalledTimes(1);
+        expect(offers[0].focus).not.toHaveBeenCalled();
+    });
+});
+
+describe('without an input', () => {
+    test('a refusal of a text typed before is not said', () => {
+        const { input } = live({ rules: { offered: [], usersCreate: false }, refused: 'Not saved: "x" is not one of this configuration\'s tags.' });
+        expect(byTestId(input.render(), 'pcu-tag-refused')).toEqual([]);
     });
 });
 

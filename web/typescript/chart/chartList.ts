@@ -441,23 +441,32 @@ export function deletedByText(c: DeletedChart): string {
 
 /**
  * What a row of the recently deleted list says beside its title: whose it is (not the user's own),
- * when it was deleted and by whom, and until when it can be restored.
+ * when it was deleted (to the second, as its Restore's name says it, so two deleted within a minute
+ * differ) and by whom, and until when it can be restored (`restorableUntil`).
  */
 export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, now: number): string[] {
-    return [...(c.mine ? [] : [c.owner]), `Deleted ${formatBoxTime(c.deletedAt, tz, now)} by ${deletedByText(c)}`,
-        `Restorable until ${formatBoxDate(c.deletedAt + restoreDays * 86_400_000, tz, now)}`];
+    return [...(c.mine ? [] : [c.owner]), `Deleted ${formatBoxSecond(c.deletedAt, tz, now)} by ${deletedByText(c)}`,
+        `Restorable until ${restorableUntil(c.deletedAt, restoreDays, tz, now)}`];
+}
+
+/** Until when a chart deleted at `deletedAt` can be restored, with its time: "Sun 10 Jan 09:00". */
+export function restorableUntil(deletedAt: number, restoreDays: number, tz: string, now: number): string {
+    return formatBoxTime(deletedAt + restoreDays * 86_400_000, tz, now);
 }
 
 /**
  * The accessible name of a deleted chart's Restore: its title with its owner, tags and when it was deleted (in the
  * chart's zone, to the second, with the offset where that time happens twice, `formatBoxSecond`), so rows of one
- * title, owner and tags are told apart by a screen reader, also two deleted within a minute
- * (`Restore Shift report (alice; Line 1, Quality; deleted Fri 11 Dec 07:24:05)`).
+ * title, owner and tags are told apart by a screen reader, also two deleted within a minute, and with
+ * `restoreDays` until when it can be restored, as its row says it
+ * (`Restore Shift report (alice; Line 1, Quality; deleted Fri 11 Dec 07:24:05, restorable until Sun 10 Jan 07:24)`).
  */
-export function restoreLabel(c: Pick<DeletedChart, 'title' | 'owner' | 'tags' | 'deletedAt'>, tz: string, now: number): string {
+export function restoreLabel(c: Pick<DeletedChart, 'title' | 'owner' | 'tags' | 'deletedAt'>, tz: string, now: number,
+    restoreDays?: number): string {
     const tags = Array.isArray(c.tags) ? c.tags.filter((t) => typeof t === 'string' && t !== '') : [];
     const when = typeof c.deletedAt === 'number' && Number.isFinite(c.deletedAt) && c.deletedAt > 0
-        ? `deleted ${formatBoxSecond(c.deletedAt, tz, now)}` : '';
+        ? `deleted ${formatBoxSecond(c.deletedAt, tz, now)}${restoreDays !== undefined
+            ? `, restorable until ${restorableUntil(c.deletedAt, restoreDays, tz, now)}` : ''}` : '';
     const about = [c.owner, ...(tags.length > 0 ? [tags.join(', ')] : []), when].filter((x) => !!x).join('; ');
     return about ? `Restore ${c.title} (${about})` : `Restore ${c.title}`;
 }

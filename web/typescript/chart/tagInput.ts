@@ -103,17 +103,6 @@ export function removeTag(current: string[], tag: string): string[] {
 }
 
 /**
- * What to offer under the input: the configuration's tags first, then the tags already used in the
- * list (by how often), none the chart carries, those holding the typed text (ignoring case; those
- * starting with it first), at most `MAX_SUGGESTIONS`; a used tag only when a save would take it as a new
- * one (`savable`). When users may not make tags, the configuration's tags only (and the chart's own),
- * every one that matches (at most the configuration's own maximum, `ChartTags.MAX_OFFERED`).
- */
-export function suggestions(current: string[], typed: string, rules: TagRules, used: string[]): string[] {
-    return tagOffers(current, typed, rules, used).shown;
-}
-
-/**
  * The tag a key moves to in the list of tags to pick, one tab stop (a roving tabindex, as the usage
  * dialog's weeks): Right and Down the next, Left and Up the one before, Home and End the first and last,
  * stopping at either end; null for any other key or an empty list.
@@ -137,21 +126,22 @@ export function noTagsToPick(rules: TagRules): boolean {
 }
 
 /**
- * The name of the tags to pick (`tagOffers`' `shown`): "Suggested tags" when users make their own; else whose they
- * are, the configuration's, the chart's own it carries (`carried`), or both.
+ * Whether `tag` is offered as one of the chart's own (`carried`, Rename's) rather than the configuration's (a tag
+ * of both is the configuration's): those `tagOffers` lists last, under "This chart's tags".
  */
-export function offersLabel(shown: string[], rules: TagRules): string {
-    if (rules.usersCreate) return 'Suggested tags';
-    const offered = new Set(rules.offered.map(key));
-    const own = shown.filter((t) => !offered.has(key(t))).length;
-    if (own === 0) return "This configuration's tags";
-    return own === shown.length ? "This chart's tags" : "This configuration's tags and this chart's";
+export function chartsOwn(tag: string, rules: TagRules): boolean {
+    return (rules.carried ?? []).some((c) => key(c) === key(tag)) && !rules.offered.some((o) => key(o) === key(tag));
 }
 
 /**
- * The suggestions shown (`suggestions`) and how many more match than are shown: when users make their own
- * tags, those past `MAX_SUGGESTIONS`, which typing finds ("22 more: type to find them"); else none, as every
- * one of the configuration's tags that matches is shown, in a list that scrolls.
+ * What to offer under the input and how many more match than are shown. First the configuration's tags, then,
+ * when users make their own, the tags used in the list (by how often, a used tag only when a save would take it
+ * as a new one, `savable`); last the chart's own tags (`carried`, Rename's, `chartsOwn`), in both modes, so a tag
+ * the chart carried (a folder's from before, with a comma too) can be put back once its chip was removed. None
+ * the chart has now; those holding the typed text (ignoring case; those starting with it first). Where users make
+ * their own, at most `MAX_SUGGESTIONS` besides the chart's own, the others past it counted in `more`, which typing
+ * finds ("22 more: type to find them"); else every one that matches, in a list that scrolls (at most the
+ * configuration's own maximum, `ChartTags.MAX_OFFERED`, and the chart's tags).
  */
 export function tagOffers(current: string[], typed: string, rules: TagRules, used: string[]): { shown: string[]; more: number } {
     const t = key(squeeze(typed));
@@ -159,17 +149,19 @@ export function tagOffers(current: string[], typed: string, rules: TagRules, use
     const out: string[] = [];
     // (A tag of another chart only as a save would take it: one from before the rules, too long or with a
     // comma, stays on its chart but is not offered for this one.)
-    const pool = rules.usersCreate ? [...rules.offered, ...used.filter(savable)] : [...rules.offered, ...(rules.carried ?? [])];
+    const pool = [...rules.offered, ...(rules.usersCreate ? used.filter(savable) : []), ...(rules.carried ?? [])];
     for (const s of pool) {
         if (seen.has(key(s)) || (t && !key(s).includes(t))) continue;
         seen.add(key(s));
         out.push(s);
     }
     // (Ranked, then cut: those starting with what was typed first, a stable sort keeping the order above
-    // within each half.)
+    // within each half; the chart's own after the others, never cut.)
     const ranked = t ? out.sort((a, b) => Number(!key(a).startsWith(t)) - Number(!key(b).startsWith(t))) : out;
-    if (!rules.usersCreate) return { shown: ranked, more: 0 };
-    return { shown: ranked.slice(0, MAX_SUGGESTIONS), more: Math.max(0, ranked.length - MAX_SUGGESTIONS) };
+    const own = ranked.filter((x) => chartsOwn(x, rules));
+    const others = ranked.filter((x) => !chartsOwn(x, rules));
+    if (!rules.usersCreate) return { shown: [...others, ...own], more: 0 };
+    return { shown: [...others.slice(0, MAX_SUGGESTIONS), ...own], more: Math.max(0, others.length - MAX_SUGGESTIONS) };
 }
 
 /** Whether a save takes `tag` as a tag a user makes (the gateway's `ChartTags.clean`): not empty, not too long, no comma. */

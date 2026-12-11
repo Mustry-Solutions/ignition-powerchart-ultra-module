@@ -673,7 +673,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   on its chart but is not suggested); Backspace takes the last one off. When the configuration does not let users
   create tags (**Users May Create Tags** off), only its own can be picked, and the dialog says so;
   Enter then picks the suggestion that is the tag typed (ignoring case and white space), else the
-  first.
+  first. Either way a chart keeps its own tags when it is saved again, also those that are not the
+  configuration's (a folder's from before, one with a comma), and **Rename** lists a tag of the chart
+  taken off under **This chart's tags**, so it can be put back as it was. The tags to pick are one stop
+  of the Tab key: the arrow keys, Home and End move in them, and Enter or Space picks one and moves the
+  focus to the next (to the input when the pick took a typed text away).
   A typed tag the rules refuse stops the save, and the dialog says why. **Save a copy** starts
   with the chart's tags and says which it left out (those the configuration no longer allows).
 - **Group** the list by **Person** (the default: Favourites, then **My charts**, then under

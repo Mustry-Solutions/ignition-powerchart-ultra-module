@@ -1081,7 +1081,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 </div>
                                 <button type="button" className="pcu-btn pcu-deleted__restore" data-testid="pcu-deleted-restore" data-id={c.id}
                                     disabled={busy || !!why} aria-busy={busy || undefined} title={why || `Restore "${c.title}" as it was saved`}
-                                    aria-label={restoreLabel(c, p.tz, now)} onClick={(e) => {
+                                    aria-label={restoreLabel(c, p.tz, now, days)} onClick={(e) => {
                                         // (From the focus, as the keyboard presses it: once restored, the focus moves on.)
                                         this.restoreFocus = document.activeElement === e.currentTarget
                                             ? { id: c.id, rows: (d.items ?? []).map((x) => x.id), started: false } : null;

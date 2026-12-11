@@ -2,15 +2,17 @@
  * The tags input of the Save, Save a copy and Rename dialogs: the chart's tags as chips (× takes one
  * off), an input where typing then Enter or a comma adds a tag and Backspace in an empty input takes
  * the last off, and suggestions under it (the configuration's tags first, then those used in the
- * list). When users may not make tags it adds only the configuration's, lists every one and says so
- * (none offered and none the chart carries: no input, and a line saying there are none to pick). The tags
- * to pick are one tab stop, the first again once the text typed changes: the arrow keys, Home and End move
- * between them, Enter or Space picks and keeps the focus on the next one. The rules are
+ * list), and in Rename the chart's own tags not on it now under "This chart's tags", so one taken off can
+ * be put back whatever it holds. When users may not make tags it adds only the configuration's (and the
+ * chart's own), lists every one and says so (none offered and none the chart carries: no input, and a line
+ * saying there are none to pick). The tags to pick are one tab stop over both groups, the first again once
+ * the text typed changes: the arrow keys, Home and End move between them, Enter or Space picks and keeps the
+ * focus on the next one, or on the input when the pick took a text typed away. The rules are
  * `chart/tagInput.ts`'.
  */
 import * as React from 'react';
 import {
-    addTag, addTags, composing, endsTags, enterPick, noTagsToPick, offersLabel, offerStep, removeLast, removeTag, tagOffers, TagRules
+    addTag, addTags, chartsOwn, composing, endsTags, enterPick, noTagsToPick, offerStep, removeLast, removeTag, tagOffers, TagRules
 } from '../chart/tagInput';
 
 export interface TagsInputProps {
@@ -137,30 +139,39 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                             }
                         }} />}
                 </div>}
-                {offered.length > 0 && (
-                    <div className={`pcu-chips${all ? ' pcu-chips--all' : ''}`} role="group"
-                        aria-label={offersLabel(offered, p.rules)} data-testid="pcu-tag-suggestions">
-                        {offered.map((t, i) => (
-                            // (A mouse press keeps the input's focus: the suggestion is added, the input stays. One tab
-                            // stop for them all; the arrow keys, Home and End move it, Enter or Space picks.)
-                            <button key={t} ref={(el) => { this.offers[i] = el; }} type="button" className="pcu-chip"
-                                data-testid="pcu-tag-suggestion" tabIndex={i === active ? 0 : -1}
-                                onKeyDown={(e) => this.step(e, i, offered.length)}
-                                onFocus={() => { if (i !== this.state.active) this.setState({ active: i }); }}
-                                onMouseDown={(e) => e.preventDefault()} onClick={(e) => {
-                                    // (From the keyboard, a click of no press, `detail` 0: the focus kept in the list.
-                                    // From a mouse, whose press kept the focus on the input: there.)
-                                    const keyboard = e.detail === 0;
-                                    this.pick(t);
-                                    if (keyboard) this.pickedAt = i;
-                                    else this.refocus();
-                                }}>+ {t}</button>
-                        ))}
-                    </div>
-                )}
+                {[false, true].map((own) => {
+                    // (Two groups, the chart's own tags last, under one tab stop: `i` counts over both.)
+                    const items = offered.map((t, i) => ({ t, i })).filter((x) => chartsOwn(x.t, p.rules) === own);
+                    if (items.length === 0) return null;
+                    return (
+                        <div key={own ? 'own' : 'offered'} className={`pcu-chips${all && !own ? ' pcu-chips--all' : ''}`} role="group"
+                            aria-label={own ? "This chart's tags" : all ? "This configuration's tags" : 'Suggested tags'}
+                            data-testid={own ? 'pcu-tag-own' : 'pcu-tag-suggestions'}>
+                            {items.map(({ t, i }) => (
+                                // (A mouse press keeps the input's focus: the suggestion is added, the input stays. One tab
+                                // stop for them all; the arrow keys, Home and End move it, Enter or Space picks.)
+                                <button key={t} ref={(el) => { this.offers[i] = el; }} type="button" className="pcu-chip"
+                                    data-testid="pcu-tag-suggestion" tabIndex={i === active ? 0 : -1}
+                                    onKeyDown={(e) => this.step(e, i, offered.length)}
+                                    onFocus={() => { if (i !== this.state.active) this.setState({ active: i }); }}
+                                    onMouseDown={(e) => e.preventDefault()} onClick={(e) => {
+                                        // (From the keyboard, a click of no press, `detail` 0: the focus kept in the list
+                                        // on the next one, unless the pick took a text typed away, which made the list
+                                        // another: then on the input. From a mouse, whose press kept the focus on the
+                                        // input: there.)
+                                        const inList = e.detail === 0 && !p.draft;
+                                        this.pick(t);
+                                        if (inList) this.pickedAt = i;
+                                        else this.refocus();
+                                    }}>+ {t}</button>
+                            ))}
+                        </div>
+                    );
+                })}
                 {more > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tag-more">
                     {more.toLocaleString('en')} more: type to find them</p>}
-                {(this.state.refused ?? p.refused) && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">
+                {/* (Without an input, no refusal of a text typed in it.) */}
+                {!none && (this.state.refused ?? p.refused) && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">
                     {this.state.refused ?? p.refused}</p>}
                 {none ? <p className="pcu-muted pcu-small" data-testid="pcu-tags-none">
                     This configuration offers no tags to pick.</p>

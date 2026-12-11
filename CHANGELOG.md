@@ -41,10 +41,12 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to
   those (**Users May Create Tags**, on by default): then the dialog lists all of them, narrowed as
   you type, one tab stop moved with the arrow keys, Home and End (Enter or Space picks and moves the
-  focus to the next one; typing puts the stop back on the first), Rename the chart's own tags too
-  (named "This chart's tags" when the configuration offers none), and says when there are none to
-  pick; else it suggests 8 and says how many more typing finds. A text typed while there was an
-  input for it does not stop a save once a configuration change took the input away. A chart saved before shows its folder as its
+  focus to the next one, or to the input when the pick took a typed text away; typing puts the stop
+  back on the first), and says when there are none to pick; else it suggests 8 and says how many more
+  typing finds. In both modes **Rename** lists the chart's own tags it no longer has under "This
+  chart's tags" (a folder's from before with a comma too, which typing would split), so they can be
+  put back. A text typed while there was an input for it does not stop a save once a configuration
+  change took the input away, nor is its refusal said then. A chart saved before shows its folder as its
   one tag. A tag the configuration refuses stops a save with why; a copy says which tags it left
   out.
 - **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
@@ -131,9 +133,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   else the one before, else the heading; a restore that failed puts it back on its own **Restore**, or
   on the next row's when the list read after it no longer has the row, and never takes it from another
   control, nor once the list read after the failure failed too or came 5 s later. Each **Restore** is
-  named for a screen reader by the chart's title, owner, tags and the time it was deleted, to the
-  second (with the UTC offset when that time happens twice as the clocks go back), and a row's tags are
-  a list. A restore or an Undo that timed out says only that it may still have been made; the lists
+  named for a screen reader by the chart's title, owner, tags, the time it was deleted, to the
+  second (with the UTC offset when that time happens twice as the clocks go back), and until when it
+  can be restored; the row says the same, the deletion to the second and the end with its time
+  ("Restorable until Sun 10 Jan 09:00"), and its tags are a list. A restore or an Undo that timed out says only that it may still have been made; the lists
   read again show where the chart is. **Restore** is offered for 30 days; the deleted chart's row
   stays in the database after that (it is not removed). The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
   made by the store's check of its tables in the first use after the upgrade, but not on SQLite,

@@ -286,8 +286,10 @@ describe('chartList', () => {
         const row = { id: 'a', title: 'A', tags: [], owner: 'Bob', mine: false, revision: 3, deletedAt: NOW - 2 * DAY, deletedBy: 'root',
             canRestore: true };
         // (An admin is told who; the owner is told "you" for their own delete and "an admin" for anyone else's.)
-        expect(deletedFacts(row, 30, 'UTC', NOW)).toEqual(['Bob', expect.stringMatching(/^Deleted .* by root$/),
-            expect.stringMatching(/^Restorable until /)]);
+        // (When to the second, until when with its time.)
+        expect(deletedFacts(row, 30, 'UTC', NOW)).toEqual(['Bob', 'Deleted Tue 8 Dec 12:00:00 by root',
+            'Restorable until Thu 7 Jan 2027 12:00']);
+        expect(deletedFacts({ ...row, deletedAt: NOW - 2 * DAY + 5_000 }, 30, 'UTC', NOW)[1]).toBe('Deleted Tue 8 Dec 12:00:05 by root');
         expect(deletedFacts({ ...row, mine: true, deletedBy: null, deletedByYou: true }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted .* by you$/);
         expect(deletedFacts({ ...row, mine: true, deletedBy: undefined }, 30, 'UTC', NOW)[0]).toMatch(/^Deleted .* by an admin$/);
         // (Deleted before who deleted it was kept: the owner is not told an admin did.)
@@ -380,6 +382,9 @@ describe('a deleted chart\'s Restore', () => {
         expect(restoreLabel({ title: 'Kiln', owner: 'bob', tags: [], deletedAt: fold + 7_200_000 }, 'Europe/Brussels', fold))
             .toBe('Restore Kiln (bob; deleted Sun 25 Oct 03:30:00)');
         expect(restoreLabel({ title: 'Shift report', owner: 'bob', tags: [], deletedAt: 0 }, tz, now)).toBe('Restore Shift report (bob)');
+        // (With the days a deleted chart can be restored: until when, as its row says it.)
+        expect(restoreLabel({ title: 'Shift report', owner: 'alice', tags: [], deletedAt: at }, tz, now, 30))
+            .toBe('Restore Shift report (alice; deleted Fri 11 Dec 07:24:00, restorable until Sun 10 Jan 2027 07:24)');
         expect(restoreLabel({ title: 'Shift report', owner: '', tags: [], deletedAt: 0 }, tz, now)).toBe('Restore Shift report');
     });
 });

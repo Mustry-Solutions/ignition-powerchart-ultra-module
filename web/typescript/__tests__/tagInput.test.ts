@@ -1,4 +1,4 @@
-import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, tagOffers, usedTags, noTagsToPick, offersLabel, offerStep } from '../chart/tagInput';
+import { addTag, composing, endsTags, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, tagOffers, usedTags, noTagsToPick, chartsOwn, offerStep } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -48,23 +48,23 @@ describe('tagInput', () => {
 
     it('suggests a tag of another chart only when a save would take it', () => {
         const legacy = ['Line 1, Line 2', 'x'.repeat(MAX_TAG + 1), '  ', 'Kiln area'];
-        expect(suggestions([], '', { offered: [], usersCreate: true }, legacy)).toEqual(['Kiln area']);
-        expect(suggestions([], 'line', { offered: [], usersCreate: true }, legacy)).toEqual([]);
+        expect(tagOffers([], '', { offered: [], usersCreate: true }, legacy).shown).toEqual(['Kiln area']);
+        expect(tagOffers([], 'line', { offered: [], usersCreate: true }, legacy).shown).toEqual([]);
         // (The configuration's own and the chart's carried tags are offered as they are.)
-        expect(suggestions([], '', { offered: ['Kiln'], usersCreate: false, carried: ['Old, folder'] }, legacy))
+        expect(tagOffers([], '', { offered: ['Kiln'], usersCreate: false, carried: ['Old, folder'] }, legacy).shown)
             .toEqual(['Kiln', 'Old, folder']);
     });
 
     it('suggests the configuration\'s tags first, then those used, matching what is typed', () => {
-        expect(suggestions([], '', OPEN, ['Shift', 'kiln'])).toEqual(['Kiln', 'Energy', 'Shift']);
-        expect(suggestions(['Kiln'], 'i', OPEN, ['Shift', 'Pilot'])).toEqual(['Shift', 'Pilot']);
+        expect(tagOffers([], '', OPEN, ['Shift', 'kiln']).shown).toEqual(['Kiln', 'Energy', 'Shift']);
+        expect(tagOffers(['Kiln'], 'i', OPEN, ['Shift', 'Pilot']).shown).toEqual(['Shift', 'Pilot']);
         // (Those starting with what is typed first.)
-        expect(suggestions([], 'li', { offered: ['Quality', 'Line 1'], usersCreate: true }, ['Utilities', 'Line 2']))
+        expect(tagOffers([], 'li', { offered: ['Quality', 'Line 1'], usersCreate: true }, ['Utilities', 'Line 2']).shown)
             .toEqual(['Line 1', 'Line 2', 'Quality', 'Utilities']);
-        expect(suggestions([], '', ONLY, ['Shift'])).toEqual(['Kiln', 'Energy']);
+        expect(tagOffers([], '', ONLY, ['Shift']).shown).toEqual(['Kiln', 'Energy']);
         // (Ranked before they are cut: a tag starting with what is typed is never cut for those that only hold it.)
         const holding = Array.from({ length: MAX_SUGGESTIONS + 3 }, (_, i) => `Area ${i} kiln`);
-        const ranked = suggestions([], 'kil', { offered: [], usersCreate: true }, [...holding, 'Kiln 9']);
+        const ranked = tagOffers([], 'kil', { offered: [], usersCreate: true }, [...holding, 'Kiln 9']).shown;
         expect(ranked).toHaveLength(MAX_SUGGESTIONS);
         expect(ranked[0]).toBe('Kiln 9');
     });
@@ -85,8 +85,26 @@ describe('tagInput', () => {
         expect(tagOffers([], 'area 30', open, used)).toEqual({ shown: ['Area 30'], more: 0 });
     });
 
+    it('offers the chart\'s own tags not on it, last and never cut, also where users make their own', () => {
+        // (A folder's tag from before, with a comma, taken off in Rename: typing it would split it, so it is offered.)
+        const used = Array.from({ length: 30 }, (_, i) => `Area ${i + 1}`);
+        const rules = { offered: ['Energy'], usersCreate: true, carried: ['Plant, east', 'Energy'] };
+        const all = tagOffers([], '', rules, used);
+        expect(all.shown).toHaveLength(MAX_SUGGESTIONS + 1);
+        expect(all.shown[0]).toBe('Energy');
+        expect(all.shown[MAX_SUGGESTIONS]).toBe('Plant, east');
+        expect(all.more).toBe(1 + 30 - MAX_SUGGESTIONS);
+        expect(tagOffers([], 'plant', rules, used)).toEqual({ shown: ['Plant, east'], more: 0 });
+        // (On the chart now: not offered.)
+        expect(tagOffers(['plant, EAST'], '', rules, []).shown).toEqual(['Energy']);
+        // (Kept to the configuration's tags: the same, after them.)
+        expect(tagOffers([], '', { ...rules, usersCreate: false }, used).shown).toEqual(['Energy', 'Plant, east']);
+        // (Picked whole, as it is.)
+        expect(addTag([], 'Plant, east', rules)).toEqual({ tags: ['Plant, east'] });
+    });
+
     it('takes on Enter the suggestion that is what was typed, else the first', () => {
-        const offered = suggestions([], 'line 1', { offered: ['Line 10', 'Line 1', 'Line 11'], usersCreate: false }, []);
+        const offered = tagOffers([], 'line 1', { offered: ['Line 10', 'Line 1', 'Line 11'], usersCreate: false }, []).shown;
         expect(offered[0]).toBe('Line 10');
         expect(enterPick('line\u00a01 ', offered)).toBe('Line 1');
         expect(enterPick('line', offered)).toBe('Line 10');
@@ -166,11 +184,10 @@ describe('offerStep: the one tab stop of the tags to pick', () => {
         expect(noTagsToPick({ offered: [], usersCreate: false, carried: [] })).toBe(true);
     });
 
-    test('the tags to pick are named by whose they are', () => {
-        expect(offersLabel(['Energy'], { offered: ['Energy'], usersCreate: true })).toBe('Suggested tags');
-        expect(offersLabel(['Energy'], { offered: ['energy'], usersCreate: false, carried: ['Old'] })).toBe("This configuration's tags");
-        expect(offersLabel(['Old'], { offered: [], usersCreate: false, carried: ['Old'] })).toBe("This chart's tags");
-        expect(offersLabel(['Energy', 'Old'], { offered: ['Energy'], usersCreate: false, carried: ['Old'] }))
-            .toBe("This configuration's tags and this chart's");
+    test('the chart\'s own tags are those it carries that the configuration does not offer', () => {
+        const rules = { offered: ['Energy'], usersCreate: true, carried: ['energy', 'Plant, east'] };
+        expect(chartsOwn('Plant, east', rules)).toBe(true);
+        expect(chartsOwn('ENERGY', rules)).toBe(false);
+        expect(chartsOwn('Kiln', rules)).toBe(false);
     });
 });

@@ -309,7 +309,8 @@ Perspective session.
       on tables not known to be ready it is refused `busy`, `CHECKING`, and starts their check on the usage
       threads in its database's turn, as its one read there (`UsageThreads.whenFree`), once, under the store's lock,
       with the usual timeouts, `readyFor`, `checkSoon`; meanwhile the lists' counts and a chart's weeks of that store
-      are refused at once as busy, `notBeingChecked`, never waiting for its lock); each write's `made`
+      are refused at once as busy while its tables are not known to be ready, `notBeingChecked`, never waiting
+      for its lock); each write's `made`
       run the moment its statement succeeded, a failure closing it then logged, never thrown (`Writing`).
     - `ChartOpens` (package-private, through `ChartService` and `ChartViews`): the opens table, SQL only:
       a count per chart, UTC day and viewer (`countOpen`; a daily one writes nothing when the viewer's row
@@ -319,7 +320,8 @@ Perspective session.
       counted and lost (`tableOn`, read in `TABLE_ON_TIMEOUT_S` on the chart's own connection, `Moved`);
       the opens lost in two marker rows (`Lost`, `keepLost`); the list's counts (`openCounts`), a chart's
       weeks (`weeklyOpens`), the clean-up's reads (`unused`, `openedSince`); its indexes (`made`,
-      `ensureIndex`) and daily prune (`pruneOldestDay`); its database lane (`countingLane`).
+      `ensureIndex`) and daily prune (`pruneOldestDay`); its database lane (`countingLane`: before its database
+      was reached, the gateway connection's name, so the stores of one connection share a turn).
     - `OpenLedger` (package-private, `ChartViews`' own): in memory, by table id: the opens lost (91 days,
       `MAX_TABLES`) and the counts still waiting (`listedAt`, `waitingCharts`, `waiting`), which the
       clean-up list and delete read. A restart forgets those not yet in the markers.
@@ -776,14 +778,15 @@ Perspective session.
     whose counts are not known last, `countsUnknown`, and the sorts by counts disabled with why while the
     list cannot read them, `sortUnavailable`), filters (`matchesText`, `hasTags`, `togglePicked`), the tag
     chips (`tagChips`, bounded, `shownChips`), recently deleted rows' words (`deletedFacts`,
-    `deletedByText`, a Restore's accessible name with the deletion time to the second, its offset in a fold,
-    `restoreLabel`, `format.formatBoxSecond`), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
+    `deletedByText`, the deletion to the second, its offset in a fold, `format.formatBoxSecond`, until when
+    with its time, `restorableUntil`, both in a Restore's accessible name too, `restoreLabel`), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
     `CleanUpTimes`, never this clock), a chart's opens in words (`opensText`), the groups drawn bounded
     (`shownSections`) and the choices the browser keeps (`readPrefs`).
   - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`squeeze`, `addTags` split at
-    commas, full-width and ideographic ones too, `addTag`, `enterPick`, `startTags`, `suggestions`,
-    `savable`, every offered tag when users may not make their own, `tagOffers`, one tab stop over them,
-    `offerStep`, none to pick, also none the chart carries, `noTagsToPick`, and whose they are, `offersLabel`);
+    commas, full-width and ideographic ones too, `addTag`, `enterPick`, `startTags`,
+    `savable`, every offered tag when users may not make their own, `tagOffers`, the chart's own it no longer
+    has last and never cut in both modes, `chartsOwn`, one tab stop over them, `offerStep`, none to pick, also
+    none the chart carries, `noTagsToPick`);
     an input method's Enter, comma or Backspace left to it
     (`composing`, `endsTags`).
   - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
@@ -989,10 +992,11 @@ Perspective session.
     unsaved one by its view and place in it, the height going with it when it is first saved).
   - `Dialogs.tsx`: the modal dialogs (save with its tags, confirm with an optional warning, note,
     comparison, a chart's opens per week, `UsageDialog`, `USAGE_NOTE`).
-  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions as one tab stop (`step`), the first again
-    once the text typed changes; a suggestion picked from the keyboard moves the focus to the next one
-    (`pickedAt`), one clicked or a tag removed puts it back on the input (`refocus`), so Escape still reaches the
-    dialog; with no tags to pick, no input and a line saying so (`Dialogs.tsx` then saves no text typed before).
+  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions and "This chart's tags" as one tab stop
+    (`step`), the first again once the text typed changes; a suggestion picked from the keyboard moves the focus to
+    the next one (`pickedAt`), unless the pick took a typed text away; then, as one clicked or a tag removed, it
+    goes back to the input (`refocus`), so Escape still reaches the dialog; with no tags to pick, no input, no
+    refusal of a text typed and a line saying so (`Dialogs.tsx` then saves no text typed before).
   - `DerivedEditor.tsx`: the editor sheet of a calculated pen or a condition (its inputs with
     their reference names, dragged or clicked into the expression and renamed there, a pen that
     would make a cycle refused; Start from, the Functions reference, the result over the chart's
