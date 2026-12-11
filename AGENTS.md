@@ -423,7 +423,7 @@ Perspective session.
       value before it, and what the historian
       holds up to its end within a year, the latest whatever the rows' order (on a historian of no
       known type read by `lastBefore` before the data, as before, its edges' rows not known to be stored), as `lastBefore` finds it
-      (`readRaw`, `NEAR_MS`; the bounding value the range read alone had takes its place within the
+      (`readRaw`, `NEAR_MS`, the range read alone, as before, when that time would not read; the bounding value the range read alone had takes its place within the
       limit and in the series, each one, also when it comes after the range's rows, `TallWriter`,
       `withBounds`: a value before the read; a historian that gives them,
       `HistorianType.givesBoundingValues`, reads the range alone); the last value
@@ -1095,7 +1095,7 @@ Perspective session.
   - `Legend.tsx`: the legend with the phone readout, which glides to its cues with its own
     animation so a new trace's reset to the top stops it; a loading pen's spinner in its swatch's
     place after 250 ms (`LoadSwatch`, also in the phone's Pens sheet, and on "+N more" for a pen it
-    folds away) and on a desktop its load times after the unit, room kept for them in every fit so
+    folds away, which its description says) and on a desktop its load times after the unit, room kept for them in every fit so
     the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet, opened
     while they are on and a pen has times to say by a **Load times** button in a free cell, else by
     "+N more" in its last pen's place (`timesSheet`; the grid's tab stop and the focus kept on what

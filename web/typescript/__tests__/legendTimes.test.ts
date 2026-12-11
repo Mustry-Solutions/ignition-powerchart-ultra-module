@@ -70,3 +70,16 @@ describe("a phone's Pens sheet", () => {
         expect(label(reading)).toBe(label(none));
     });
 });
+
+describe('"+N more" while a pen it folds away loads', () => {
+    test('keeps its name, and a screen reader is told by its description', () => {
+        const seven = (loadingLast: boolean) => [0, 1, 2, 3, 4, 5, 6].map((i) => ({ ...pen(undefined, `p${i}`), ...(loadingLast && i === 6 ? { loading: true } : {}) }));
+        const html = legend(seven(true));
+        const button = /<button[^>]*data-testid="pcu-legend-more"[^>]*>/.exec(html)![0];
+        const id = /aria-describedby="([^"]+)"/.exec(button)?.[1];
+        expect(id).toBeDefined();
+        expect(html).toContain(`<span id="${id}" hidden="">A pen it shows is loading</span>`);
+        expect(html).toContain('+2 more');
+        expect(/<button[^>]*data-testid="pcu-legend-more"[^>]*>/.exec(legend(seven(false)))![0]).not.toContain('aria-describedby');
+    });
+});

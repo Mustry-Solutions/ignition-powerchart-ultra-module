@@ -498,6 +498,7 @@ export class Legend extends React.Component<Props, State> {
         const foldedLoading = !expanded && pens.slice(shown.length).some((p) => p.loading);
         const more = (overflow || timesSheet) && (
             <button type="button" className="pcu-legend__more" data-testid="pcu-legend-more"
+                aria-describedby={foldedLoading ? `${this.uid}-more-loading` : undefined}
                 aria-expanded={mode === 'full' ? expanded : mode === 'clean' ? s.pop : s.sheet}
                 onClick={() => {
                     // (The items move under the pointer: none may stay emphasised by a leave that never comes.)
@@ -508,6 +509,8 @@ export class Legend extends React.Component<Props, State> {
                 }}>
                 {foldedLoading && <span className="pcu-legend__spin" data-testid="pcu-legend-more-loading" aria-hidden="true" />}
                 {expanded ? 'Show fewer' : overflow ? `+${pens.length - shown.length} more` : 'Load times'}
+                {/* (Its spinner said to a screen reader, its name the same.) */}
+                {foldedLoading && <span id={`${this.uid}-more-loading`} hidden>A pen it shows is loading</span>}
             </button>
         );
         return (

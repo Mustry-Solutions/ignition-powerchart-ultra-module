@@ -352,6 +352,18 @@ class PenReadsTest {
     }
 
     @Test
+    void aRangeWhoseMinuteBeforeWillNotReadIsReadAlone() throws Exception {
+        // (A value on the range's start: the range alone needs nothing before it, as before.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, M, 4, GOOD)
+            .failingRawReadsBefore(DAY + H);
+        Series s = read(h, DAY + H, DAY + 2 * H, 1000, 0, false).series();
+        assertEquals(Series.Mode.RAW, s.mode());
+        assertEquals(DAY + H, s.time(0));
+        assertEquals(61, s.size());
+        assertTrue(h.rawReads.stream().anyMatch(x -> x[0] == DAY + H && x[1] == DAY + 2 * H), "the range alone");
+    }
+
+    @Test
     void everyBoundingValueBeforeTheRangeIsKept() throws Exception {
         // (As the range read alone kept them: a calculation over the points before it, a moving
         // average, sees each of them.)

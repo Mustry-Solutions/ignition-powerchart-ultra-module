@@ -81,6 +81,7 @@ final class AggregatingHistorian {
     private boolean boundsLast;
     private boolean boundsOnEdges;
     private boolean boundsTwice;
+    private long rawFailsBefore = Long.MIN_VALUE;
     private long rawFailsBy = Long.MIN_VALUE;
     private int rawFailsLeft;
     private boolean countsFail;
@@ -191,6 +192,12 @@ final class AggregatingHistorian {
         return this;
     }
 
+    /** Its raw reads starting before {@code t} fail with an error of the historian. */
+    AggregatingHistorian failingRawReadsBefore(long t) {
+        rawFailsBefore = t;
+        return this;
+    }
+
     /** Its first {@code n} raw reads ending at or before {@code t} fail with an error of the historian. */
     AggregatingHistorian failingRawReadsBy(long t, int n) {
         rawFailsBy = t;
@@ -261,7 +268,7 @@ final class AggregatingHistorian {
                     counts(Math.max(1, p.getReturnSize()), from, to, w);
                 } else {
                     rawReads.add(new long[] {from, to});
-                    if (rawFails || (to <= rawFailsBy && rawFailsLeft > 0 && rawFailsLeft-- > 0)) {
+                    if (rawFails || from < rawFailsBefore || (to <= rawFailsBy && rawFailsLeft > 0 && rawFailsLeft-- > 0)) {
                         w.finishWithError(new IllegalStateException("The historian did not answer."));
                         return null;
                     }

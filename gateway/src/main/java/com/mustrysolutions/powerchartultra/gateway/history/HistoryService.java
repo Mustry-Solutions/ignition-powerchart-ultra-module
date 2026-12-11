@@ -366,7 +366,21 @@ public final class HistoryService {
         // is not cut off. (More than that, values stored since the count or a historian that
         // cannot count: read and left out, never stopped for.)
         TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - near);
-        run(tag, rawParams(tag, start - near, end, true), w);
+        try {
+            run(tag, rawParams(tag, start - near, end, true), w);
+        } catch (Stop e) {
+            throw e;
+        } catch (Exception e) {
+            if (near == 0) {
+                throw e;
+            }
+            // (The time before the range would not read: the range alone, as before, the value
+            // before it searched for on its own.)
+            raw = new Series(Series.Mode.RAW);
+            near = 0;
+            w = new TallWriter(raw, rawLimit + 2, start, start);
+            run(tag, rawParams(tag, start, end, true), w);
+        }
         if (w.limited) {
             return null;
         }
