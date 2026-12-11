@@ -499,32 +499,15 @@ an open counted (an open from before a read wrote it moves it back), so a chart 
 for days nobody counted. Its start is the one of the database the connection reads now: a connection
 of the same name set to another database counts from that database's start, and the clean-up reads it
 from there each time, as the table holds it then: a table wiped or made again counts its 30 days
-again. Opens that could not be counted are remembered too: in two more rows without
-a chart, written together by the next open counted (both or neither; one found without the other, as an
-earlier version could leave it, is taken as opens lost from its time on, or up to it), and in
-`data/config/local/com.mustrysolutions.powerchartultra/opens-lost` when the table cannot be written or
-its counting queue is full (readable by the gateway's own user only, as the viewer key, also a file
-kept from before; on a thread of the module's own, never the one answering the chart: at
-once, then at most once a second; an open lost is remembered at once, never waiting for that write)
-and at shutdown (which first gives the opens waiting to be counted
-2 s, takes one still being written then as lost unless it goes in before the file is written, then
-waits for the file 2 s at most: a write that hangs is logged and left), so the clean-up list
-says so after a restart; what the gateway remembers of them is forgotten 91
-days after the last one, and past 1,000 tables only once the table's rows hold them; a start takes
-back every line the file holds. That is the limit of what a restart keeps: opens lost while the file
-could not be written (a full disk, a folder the gateway's user may not write) and not yet in their
-table's rows are forgotten by a restart then. Such a failure is logged at warn once, until the file is
-written again, and said in the status of every configuration that saves charts, beside any other
-fault it has; meanwhile every
-clean-up delete on that gateway asks to be confirmed, whichever table lost them and whatever time its
-list was read for, and every clean-up list says opens were lost. The same holds in the moment before
-an open lost is in the file (it is written within a second) unless its table's rows hold it. A file
-there at the start that cannot be read whole (a line not in the form the gateway writes, or a file
-that cannot be read at all: any failure but its absence, one the gateway's user may not read or in a
-folder it may not enter too) is logged at warn with its path and why, said in the status of every
-configuration that saves charts (beside any other fault it has), and, since when opens were lost is then unknown, every clean-up
-delete asks to be confirmed until the file is written again (the next open lost writes it) or 91 days
-after the start. Opens are counted on four threads of the module's own, one count of a
+again. Opens that could not be counted (the table could not be written, its counting queue was
+full, or they were still waiting 2 s into a shutdown) are remembered in two more rows without a chart,
+written together by the next open counted (both or neither; one found without the other, as an earlier
+version could leave it, is taken as opens lost from its time on, or up to it), and meanwhile in the
+gateway's memory, forgotten 91 days after the last one and, past 1,000 tables, once the table's rows hold
+them. That is best effort: a restart forgets the opens lost that no open counted since wrote to the
+table's rows, and the clean-up list then cannot warn of them. A clean-up list warns of the opens lost it
+knows of, and Restore, for 30 days, is the way back from a delete that should not have been made.
+Opens are counted on four threads of the module's own, one count of a
 database at a time (a database as its connection's URL, brought to one form (the scheme, the hosts in
 lower case with their ports, the database; never a user, password or other option), catalog and schema
 name it, learned when the store checks its tables, and kept only as a SHA-256 hash: for fairness only, a
@@ -535,25 +518,24 @@ opens beyond its rows (the opens lost, the counts waiting, its last removal) is 
 id: a random id the table holds in the row that records when it started counting, written with it and
 never changed. A connection renamed, made again, set to another
 address of the same database or with its options changed reaches the same table and so the same id,
-and a configuration that takes the table over keeps the warning and the confirmation; another
+and a configuration that takes the table over keeps the warning; another
 database, or another table of the same name, has another id. A table wiped or made again gets a new
-one. An open waiting to be counted keeps the id of the table it was for: when the connection it is
-written with reaches another table by then (the id read on that connection itself) (set to another database meanwhile), it is written nowhere and
-remembered as lost for the table it was for. Nothing derived from a connection's URL is kept for it, so no password reaches the file or the
-log. Until the gateway has read the id (on the table's first open counted or list read), it keeps them
-by the connection's name and table, and once it has, under both: that errs on the side of a warning.
-Opens lost under a connection's name that was never carried to a table's id count for the clean-up
-of the table a running configuration reaches by that name and table, and only for it. Under a name
-no running configuration has (a connection renamed before its table was reached again, so no table
-answers to that name any more), they count for every table's clean-up: each warns and asks to be
-confirmed until the name is reached again or the loss is forgotten.
-The minute an open is counted once in is kept by the connection's name and table. The viewer key and that file are
+one, and so does a table emptied in place: the next count finds its row gone, writes a new one and
+counts from then, and the opens still waiting for the table as it was are remembered as lost for it,
+never counted into the table there now. An open waiting to be counted keeps the id of the table it was
+for: when the connection it is written with reaches another table by then (the id read on that
+connection itself) (set to another database meanwhile), it is written nowhere and remembered as lost
+for the table it was for. Nothing derived from a connection's URL is kept for it, so no password
+reaches the log. Until the gateway has read the id (on the table's first open counted or list read), it
+keeps them by the connection's name and table, and once it has, asks under both.
+The minute an open is counted once in is kept by the connection's name and table. The viewer key is
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
 counted as another viewer, and it knows only the opens it lost itself and those the table's rows
 hold. Each list reads its open counts on two threads of the module's own, at most one read of a
-database at a time (the database as the counting names it): another list of any chart table there
-waits its turn within the list's 5 s for counts, so a slow chart database holds one of these threads
-at most, leaves the other databases' counts alone, and two lists of one database both get theirs. The
+database at a time (the database as the counting names it): a list of any chart table there while
+another list's counts of that database are being read shows no counts this time and says so, so a slow
+chart database holds one of these threads at most, no request waits for it, and the other databases'
+counts are left alone. The
 table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
 `<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
 with plain SQL in the same setup as the table, while it is new and empty. A table that exists
@@ -711,7 +693,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   together count as one person, but each session's minute is its own: two anonymous sessions
   opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
   queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
-  counted from this version on, and the Charts tab says since when.
+  counted from this version on: a chart's opens dialog (its eye) says since when, and a row of a chart
+  not opened says "not opened since" that day, or the first of the 400 days kept when later.
 - The owner of a chart and the admin role delete it from its row, after a confirmation naming
   that row's chart (at the revision the list showed: a chart saved since is not deleted); the
   chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
@@ -719,8 +702,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   screen, or once the view turns read-only. Where a finger cannot hover, Delete is in the row's ⋯
   menu instead of a bin (from the keyboard, Enter or Space opens it on its first item, the arrow keys,
   Home and End move, Escape closes it and gives the focus back to ⋯). When the confirmation closes,
-  cancelled or done, the focus goes back to that row's ⋯ (or bin), or to the row when that is gone, or
-  to the list when the row is gone too, never to the toolbar. The toast that says a chart was deleted has **Undo**, also when another
+  cancelled, the focus goes back to that row's ⋯ (or bin); done, the chart's rows are gone at once (from
+  the list, the clean-up list and Favourites) and the focus goes to the next row, or to the filter box
+  when there is none, never to a control about to go or to the toolbar. The toast that says a chart was deleted has **Undo**, also when another
   chart was opened before the delete was answered. Undo restores that deletion and nothing more: it
   asks for no chart and replaces nothing on screen. When the deleted chart was on screen (deleted
   with the chart menu's Delete or from its row, at whatever revision the row showed) and the unsaved
@@ -754,9 +738,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   nobody opened or saved since, the least recently opened first, then the oldest made (at most
   5,000; it says when there are more). It is one list in that order, without favourites or groups,
   each row with its owner, when it was last opened (or "Never opened since" the day counting
-  started) and when it was last saved; a chart whose open still waits to be counted is left out (it
+  started or the first of the 400 days of opens kept, whichever is later) and when it was last saved; a chart whose open still waits to be counted is left out (it
   was opened). It is read again with the list (also when the list fails, and its own answer is shown
-  whatever the list or the favourites came to), on its own at once by the refresh button, and after
+  whatever the list or the favourites came to), by the refresh button once the list answered, and after
   each delete.
   It is offered once opens have been counted for 30 days: before that it is unavailable and a line
   under the filters says from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
@@ -767,31 +751,24 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   role is gone, whatever a list says of its counts; a change of the configuration taken in place, or
   the side panel closed, puts it away too. A chart deleted from it, from whichever list, or with the
   chart menu's **Delete** while the clean-up list shown lists it,
-  carries the time the clean-up list was read for, its cut-off, since when it said opens were lost and
-  its confirmation. When the gateway
-  lost opens since that day (see above; also before a restart), a warning above the list says since
-  when, and a delete from it asks to be confirmed once more: a chart listed may have been opened.
-  Opening a chart, also as the admin, takes it off the list when the list is read again. The checks
-  at a delete from the list are best effort, with **Recently deleted** as the way back: a delete is
-  refused when someone else opened the chart after the list was read (counted, or waiting to be
-  counted: "This chart was opened since the list was read"; the admin's own opens, to look at it
-  first, do not count), and while the gateway knows of opens lost since the list's cut-off that the
-  list did not warn of (lost before the time its warning named, or with no warning shown: a loss another
-  gateway wrote to the table after the list was read too), whenever they were lost, it reads the
-  clean-up list again and asks to be confirmed about what that list says now (when that list names no
-  loss, the warning says the time the gateway refused for; when it cannot be read, the dialog says why
-  and stays as it was); a chart no longer in it is not deleted. The list and a delete from it each decide
-  on what they read of the table themselves, never on what another request read meanwhile. While the
-  gateway cannot tell when opens were lost (lost opens it could not yet keep in its file nor in the
-  table, or a file it could not read whole at its start), the warning starts at the list's cut-off. That confirmation guards the clean-up only, not who may delete: a delete from the
-  list without the clean-up shown carries none, and the admin role alone decides. It is refused too when the opens the list was built from are gone ("Opens are counted
-  afresh since the list was read": the opens table was wiped or made again since, so it counts from
-  later than the list allowed); the list is then read again. The gateway refuses the list too while opens have been
+  carries the time the clean-up list was read for. When the gateway knows of opens lost since its
+  cut-off (see above: a restart may forget them), a warning above the list, and in the dialog of a delete
+  from it, says "Some opens since <date> could not be counted; this chart may have been opened": a
+  warning only, the delete asks no more than any other. Opening a chart, also as the admin, takes it off
+  the list when the list is read again. The checks at a delete from the list are best effort, with
+  **Recently deleted** as the way back: a delete is refused when someone else opened the chart after the
+  list was read (counted, or waiting to be counted: "This chart was opened since the list was read"; the
+  admin's own opens, to look at it first, do not count), or when that cannot be read. It is refused too
+  when the opens the list was built from are gone ("Opens are counted afresh since the list was read":
+  the opens table was wiped or made again since, so it counts from later than the list allowed); the
+  list is then read again. The list and a delete from it each decide on what they read of the table
+  themselves, never on what another request read meanwhile. A delete from the list without the clean-up
+  shown is decided by the admin role alone. The gateway refuses the list too while opens have been
   counted for less than 30 days, and says from when it can be read. The clean-up list, and a delete
   from it as it reads when counting started and whether the chart was opened since, are read on the
-  threads of the lists' counts, one read of a chart database at a time, within 30 s; past it the chart
-  says the chart database did not answer in time and nothing is deleted. The box that confirms a delete
-  despite opens lost is unticked again whenever the warning it confirms changes.
+  threads of the lists' counts, one read of a chart database at a time, within 30 s; past it, or while
+  that database's counts are being read, the chart says the chart database is busy or did not answer in
+  time and nothing is deleted.
 
 ### Favourites
 

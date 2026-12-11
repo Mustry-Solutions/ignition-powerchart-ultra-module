@@ -82,19 +82,12 @@ warn), never in the chart database: without the file, the codes in the table can
 names. The key is one gateway's own, so a redundant pair's backup counts a person as another viewer
 after a failover. The lists and a chart's opens per week show counts only, never who.
 
-The opens that could not be counted are kept beside the key, in `opens-lost`, also readable by the
-gateway's own user only (made so the same way). Their chart table is named there by a random id the
-table itself holds (in the opens table's row of when it started counting, written once), or, until that is read, by the
-connection's name and the table: never anything taken from a connection's URL, so a user or password
-in it never reaches the file or the log. When the file cannot be written, the gateway log (once, at
-warn) and the status of each configuration that saves charts say so, and every clean-up delete asks to
-be confirmed until it is written again: a restart meanwhile forgets the opens lost that their table does
-not hold yet. A file there at the start that cannot be read whole (any failure but its absence, a file
-or folder the gateway's user may not read or enter too) is said the same way, with its path and why,
-beside any other fault of the configuration, and every clean-up delete asks to be confirmed until it is
-written again or 91 days after the start. That confirmation guards the clean-up list against deleting
-a chart in use; it is no security boundary: who may delete a chart is decided by the admin role and
-its owner, and a delete from anywhere else carries none of it. A chart opened in the Designer is not
+The opens that could not be counted are kept in the opens table's own rows and in the gateway's
+memory, by a random id the table itself holds (in the opens table's row of when it started counting,
+written once), or, until that is read, by the connection's name and the table: never anything taken
+from a connection's URL, so a user or password in it never reaches the log. The clean-up list warns of
+them; that warning helps an admin avoid deleting a chart in use and is no security boundary: who may
+delete a chart is decided by the admin role and its owner. A chart opened in the Designer is not
 counted.
 
 ## Chart tables

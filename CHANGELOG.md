@@ -16,9 +16,8 @@ is granted (or the columns are added by hand) and Test Connection is used. Witho
 table, or `DELETE` for the daily removal of old opens, charts keep working and the gateway page or the
 Charts tab says what is missing. Without `CREATE INDEX` they keep working too, and a missing index
 shows only in the gateway log (once, naming the index), and it is tried again later. The gateway writes
-two files under `data/config/local/com.mustrysolutions.powerchartultra/`, readable by its own user
-only: `viewer-key` (the key of the keyed codes people are counted as) and `opens-lost`; keep them with
-the gateway's data. Opens are counted from the first open counted after the upgrade (or the first
+`data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, readable by its own user only (the
+key of the keyed codes people are counted as); keep it with the gateway's data. Opens are counted from the first open counted after the upgrade (or the first
 list that reads the counts and writes the start, whichever comes first), not from when the table was
 made, and the clean-up list is offered 30 days after that. Charts deleted under the version before
 in the last 30 days show under **Recently deleted** and can be restored, with the stars they still
@@ -51,9 +50,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
     data, never in the chart database.
   - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
-    after opens are counted; when that fails, the configuration's status on the gateway page says why,
-    as it does when the gateway cannot write down the opens it could not count (until then every
-    clean-up delete asks to be confirmed).
+    after opens are counted; when that fails, the configuration's status on the gateway page says why.
   - Counting never slows a chart down: a chart database that is slow or down loses only its own opens,
     and the clean-up list warns when opens may be missing.
   - **My charts**, the ungrouped list and the clean-up list show their first 20 charts with **Show all**,
@@ -69,15 +66,15 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
   list with each chart's owner, last open and last save; a chart whose open still waits to be counted
   is left out. It shows its own answer whatever the list or the favourites came to, is read again
-  when the list fails, and the refresh button reads it on its own at once. It is offered once opens have been
+  when the list fails, and the refresh button reads it again after the list. It is offered once opens have been
   counted for 30 days, on the gateway too, read from the database the connection reads now (before
   that a line under the filters says from when); while it is on, its chip says the cut-off its answer
   was read for (`unusedSince`). When opens could not be
-  counted since then, also before a gateway restart, the answer says since when
-  (`opensLostSince`), the list warns, and a delete from it is confirmed once more (`confirmed`). A
-  delete from it names the time the list was read (`listedAt`) and is refused, best effort, when
-  someone else opened the chart since (the admin's own opens do not count), or as `unconfirmed`
-  when opens since were lost and it was not confirmed (its `detail` says from when, `opensLostSince`); as `stale` when the opens it was built from are
+  counted since then, as far as the gateway knows (best effort: kept in the opens table with the next
+  open counted, so a restart before that forgets them), the answer says since when (`opensLostSince`)
+  and the list and the delete's dialog warn that such a chart may have been opened; Restore is the way
+  back. A delete from it names the time the list was read (`listedAt`) and is refused, best effort,
+  when someone else opened the chart since (the admin's own opens do not count); as `stale` when the opens it was built from are
   gone (the table counts afresh since it was read, wiped or made again); the list is then read again.
   The chart menu's **Delete** of a chart that the clean-up list on screen shows is checked the same
   way. Once on, it

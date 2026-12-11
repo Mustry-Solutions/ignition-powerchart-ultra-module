@@ -45,13 +45,11 @@ use or its Test Connection, so grant the database account its rights before the 
   counted after the upgrade, or the first chart list that reads the counts and writes that start,
   whichever comes first (not when the table is made), and the clean-up list of charts nobody opens is
   offered 30 days after that.
-- **Two files** under `data/config/local/com.mustrysolutions.powerchartultra/` on the gateway,
-  readable by the gateway's own user only (permissions 600, or an access list of that user alone):
-  `viewer-key`, the key that turns a person into a keyed code in the opens table, and `opens-lost`,
-  the opens that could not be counted, by the id their table holds (never a database URL or
-  password). Neither is in the chart database. Back them up with the gateway's data folder; without
-  `viewer-key` the people are counted afresh, the opens stay. On a redundant pair each gateway has its
-  own.
+- **A file** `data/config/local/com.mustrysolutions.powerchartultra/viewer-key` on the gateway,
+  readable by the gateway's own user only (permissions 600, or an access list of that user alone): the
+  key that turns a person into a keyed code in the opens table, never in the chart database. Back it up
+  with the gateway's data folder; without it the people are counted afresh, the opens stay. On a
+  redundant pair each gateway has its own.
 
 Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
 Charts deleted under the version before in the last 30 days show under **Recently deleted** and can

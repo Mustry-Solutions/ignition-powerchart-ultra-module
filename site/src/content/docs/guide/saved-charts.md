@@ -64,8 +64,9 @@ of that day's first hour (UTC); all anonymous displays together count such an op
 chart opened in the Designer is never counted. Opening a
 chart again within a minute of the same day (UTC) counts once, and the first open of a new day always
 counts; all anonymous sessions together count as one person, though each session's
-minute is its own. Opens are counted since the version that brought them, and the
-dialog says since when.
+minute is its own. Opens are counted since the version that brought them: the
+dialog says since when, and the tooltip of a chart not opened says "not opened since" that day (or
+the first of the 400 days of opens kept, when later).
 
 ![A chart's opens per week](../../../assets/chart-usage.png)
 
@@ -73,7 +74,8 @@ dialog says since when.
 
 The configuration's admin role sees everyone's charts in the list, private ones too (the newest
 5,000; the list says when there are more), and deletes any of them with the bin at the end of its
-row (on a touch screen from the row's ⋯ menu), after a confirmation that names the chart; the chart
+row (on a touch screen from the row's ⋯ menu), after a confirmation that names the chart; once deleted, its rows are gone at once and the focus moves
+to the next row (or the filter box); the chart
 on screen is deleted as ⋯ > **Delete** does, and what is on screen stays as an unsaved chart.
 **Not opened in 90 days** asks the gateway for the charts nobody opened or saved since a cut-off
 day and made before it, the least recently opened first, then the oldest, as one list with each
@@ -81,18 +83,15 @@ chart's owner, when it was last opened and when it was last saved. The cut-off i
 the day counting started when that is later: the list is offered once opens have been counted for
 30 days (before that a line under the filters says from when), and from 30 to 90 days it says **Not opened since** that
 day and lists the charts made before it; while the list is on, the chip says the cut-off it was read
-for. If the gateway could not count some opens since then
-(also before a restart), a warning says since when, and a delete from the list asks to be
-confirmed once more. Opening a chart, your own opens too, takes it off the list when the list is
+for. If the gateway could not count some opens since then, a warning above the list and in the
+delete's dialog says since when: such a chart may have been opened (the gateway remembers opens lost
+until they are written to the opens table, so a restart before that forgets them). Opening a chart, your own opens too, takes it off the list when the list is
 read again. A delete from the list is checked as far as the gateway can tell, with **Recently
 deleted** as the way back: when someone else opened the chart after the list was read, it is not
 deleted ("This chart was opened since the list was read") and the list is read again; your own opens
 to look at it first do not count. When the opens the list was built from are gone (the opens table
 was wiped or made again since), a delete says "Opens are counted afresh since the list was read":
-read the list again. When the gateway learned of opens lost that the list did not warn of (lost
-earlier than its warning says, or with no warning shown), the delete is not made: the list is read
-again and the delete asks to be confirmed about what it says now. ⋯ > **Delete** of a chart the list
-shows is checked the same way. **Recently
+read the list again. ⋯ > **Delete** of a chart the list shows is checked the same way. **Recently
 deleted** stays under the list. Once on, the list
 stays on until you turn it off with its chip or **Clear filters**, also when the Charts tab could not
 read the opens this time; it goes when counting is too young or you lose the admin role, and when the
