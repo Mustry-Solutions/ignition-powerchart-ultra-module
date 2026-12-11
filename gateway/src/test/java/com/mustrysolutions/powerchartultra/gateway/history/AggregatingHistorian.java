@@ -70,6 +70,7 @@ final class AggregatingHistorian {
     private boolean rawFails;
     private int aggregatesFail;
     private boolean bounds;
+    private boolean countsFail;
     /** Rows written by raw reads. */
     final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
 
@@ -116,6 +117,12 @@ final class AggregatingHistorian {
     /** Its reads of several aggregates fail with an error of the historian. */
     AggregatingHistorian failingAggregateReads() {
         return failingAggregateReads(Integer.MAX_VALUE);
+    }
+
+    /** Its reads of a Count alone fail with an error of the historian. */
+    AggregatingHistorian failingCountReads() {
+        countsFail = true;
+        return this;
     }
 
     /** Its first {@code n} reads of several aggregates fail with an error of the historian. */
@@ -168,6 +175,10 @@ final class AggregatingHistorian {
                     aggregates(p.getAliases(), p.getReturnSize(), from, to, w);
                 } else if (p.getReturnFormat() == ReturnFormat.Wide) {
                     countReads.add(new long[] {from, to});
+                    if (countsFail) {
+                        w.finishWithError(new IllegalStateException("The historian did not count."));
+                        return null;
+                    }
                     counts(Math.max(1, p.getReturnSize()), from, to, w);
                 } else {
                     rawReads.add(new long[] {from, to});

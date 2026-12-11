@@ -96,9 +96,13 @@ class PenReadsTest {
         // (Its last read was aggregated, over a range with more values than this one has.)
         for (Kind kind : Kind.values()) {
             AggregatingHistorian h = new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD);
+            if (kind == Kind.TIMESCALEDB) {
+                h.boundingValues();
+            }
             HistoryService.Read r = read(h, DAY + H, DAY + 2 * H, 1000, 0, true);
             assertEquals(Series.Mode.RAW, r.series().mode(), kind.name());
-            assertEquals(61, r.series().size());
+            // (With the TimescaleDB historian's bounding values on either side, as read alone.)
+            assertEquals(kind == Kind.TIMESCALEDB ? 63 : 61, r.series().size(), kind.name());
             assertEquals(0, h.countReads.size(), kind.name() + ": every slice counted at most rawLimit");
             assertEquals(1, h.aggregateReads.size());
         }
@@ -295,5 +299,53 @@ class PenReadsTest {
         };
         assertEquals(Series.Mode.AGGREGATED, read(data.apply(2), DAY + H, DAY + H + 20 * M, 10, 0, false).series().mode());
         assertEquals(Series.Mode.RAW, read(data.apply(1), DAY + H, DAY + H + 20 * M, 10, 0, false).series().mode());
+    }
+
+    @Test
+    void aGuessDrawsWhatTheCountDrawsWhenTheCountFails() throws Exception {
+        // (102 values, all in slices of 4 minutes wholly inside the range: a raw read takes up to
+        // two more than rawLimit when it cannot count.)
+        for (int rawLimit = 97; rawLimit <= 104; rawLimit++) {
+            assertSameWithTheGuess(() -> new AggregatingHistorian(Kind.CORE).every(DAY + H + M, DAY + H + 103 * M, M, 4, GOOD)
+                .failingCountReads(), DAY + H, DAY + H + 104 * M, rawLimit, 26, false, "rawLimit " + rawLimit);
+        }
+    }
+
+    @Test
+    void aValueAtTheStartKeepsTheBoundingValueBeforeItWhereTheHistorianGivesThem() throws Exception {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).boundingValues()
+            .add(DAY + H - 30_000, 0, AggregatingHistorian.BAD).every(DAY + H, DAY + H + 10 * M, M, 4, GOOD);
+        Series s = read(h, DAY + H, DAY + H + 20 * M, 100, 0, false).series();
+        assertEquals(Series.Mode.RAW, s.mode());
+        assertEquals(DAY + H - 30_000, s.time(0), "as the range read alone gave it");
+        assertEquals(Series.BAD, s.quality(0));
+        assertEquals(DAY + H, s.time(1));
+        // (On the Core historian, which gives none, the value at the start needs none before it.)
+        AggregatingHistorian core = new AggregatingHistorian(Kind.CORE)
+            .add(DAY + H - 30_000, 0, AggregatingHistorian.BAD).every(DAY + H, DAY + H + 10 * M, M, 4, GOOD);
+        assertEquals(DAY + H, read(core, DAY + H, DAY + H + 20 * M, 100, 0, false).series().time(0));
+    }
+
+    @Test
+    void whatIsStoredUpToTheEndIsSearchedForAYearBackFromTheEndOnly() throws Exception {
+        long d = 86_400_000L;
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).add(DAY - 10 * d, 3, GOOD);
+        HistoryService.Read r = read(h, DAY, DAY + 360 * d, 100, 0, false);
+        assertEquals(DAY - 10 * d, r.series().time(0), "held into the range");
+        assertEquals(0L, r.storedAt(), "more than a year before the end");
+        AggregatingHistorian near = new AggregatingHistorian(Kind.CORE).add(DAY - 10 * d, 3, GOOD);
+        assertEquals(DAY - 10 * d, read(near, DAY, DAY + 300 * d, 100, 0, false).storedAt());
+    }
+
+    @Test
+    void aShortRangeReadsAsLongBeforeItAsItIs() throws Exception {
+        // (A value every 10 ms: a 5 s range reads the 5 s before it, not the minute.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY + H - 2 * M, DAY + H + 10_000, 10, 4, GOOD);
+        HistoryService.Read r = read(h, DAY + H, DAY + H + 5_000, 1000, 0, false);
+        assertEquals(DAY + H - 5_000, h.rawReads.get(0)[0]);
+        assertEquals(1, h.rawReads.size());
+        assertEquals(DAY + H, r.series().time(0));
+        assertEquals(501, r.series().size());
+        assertTrue(h.rawRows.get() < 1_100, "" + h.rawRows.get());
     }
 }

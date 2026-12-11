@@ -257,11 +257,12 @@ public final class HistoryService {
             // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
             // more than rawLimit in the slices inside the range keeps the aggregates, at most
             // rawLimit over every slice is read raw after all, and only in between is it counted.
-            // Each with a margin of one: a value stored at the end itself is in no slice when the
-            // end is on their grid, where the Core historian's count has it, and is in a slice
-            // inside the range when the last ends right after it, where the TimescaleDB
-            // historian's count leaves it out. (What only an aggregated line reads, its unsure
-            // slices told, after that.)
+            // A value stored at the end itself is in no slice when the end is on their grid, where
+            // the Core historian's count has it, and is in a slice inside the range when the last
+            // ends right after it, where the TimescaleDB historian's count leaves it out: so fewer
+            // than rawLimit over every slice, and more than rawLimit + 2 inside, which a raw read
+            // never takes (it takes up to two more than rawLimit when the count fails). (What only
+            // an aggregated line reads, its unsure slices told, after that.)
             lastStored = lastBefore(tag, end + 1, type);
             stored = true;
             WideWriter.Counts counts = new WideWriter.Counts(start, end);
@@ -274,7 +275,7 @@ public final class HistoryService {
             }
             // (Read: else the aggregates are read again once counted, as when not guessed.)
             aggRead = wide != null;
-            count = wide != null && counts.inside > rawLimit + 1L ? counts.inside
+            count = wide != null && counts.inside > rawLimit + 2L ? counts.inside
                 : wide != null && counts.known && counts.all < rawLimit ? counts.all : countPoints(tag, start, end, type);
         } else {
             // Ask for the number of stored points first, so a pen with too many is not read raw
@@ -339,26 +340,31 @@ public final class HistoryService {
     }
 
     /**
-     * The range read raw, with the minute before it in the same read for the value before the range
-     * (held into it, see {@link #withPrior}); null when it holds more than {@code rawLimit} points.
-     * What the historian holds up to the end is what this read found: its last value up to the end,
-     * else the value before the range.
+     * The range read raw, with the time before it ({@link #nearBefore}) in the same read for the
+     * value before the range (held into it, see {@link #withPrior}); null when it holds more than
+     * {@code rawLimit} points. What the historian holds up to the end is what this read found, as
+     * {@link #lastBefore} finds it from the end: its last value up to the end within the longest of
+     * {@link #PRIOR_WINDOWS}.
      */
     private Read readRaw(TagRef tag, long start, long end, int rawLimit, HistorianType type) throws Exception {
         Series raw = new Series(Series.Mode.RAW);
+        long near = nearBefore(start, end);
         // Room for the bounding value on each side, so a pen of exactly rawLimit points
         // is not cut off. (More than that, values stored since the count or a historian that
         // cannot count: read and left out, never stopped for.)
-        TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - NEAR_MS, type.givesBoundingValues());
-        run(tag, rawParams(tag, start - NEAR_MS, end, true), w);
+        TallWriter w = new TallWriter(raw, rawLimit + 2, start, start - near, type.givesBoundingValues());
+        run(tag, rawParams(tag, start - near, end, true), w);
         if (w.limited) {
             return null;
         }
-        Series data = withPrior(tag, start, raw, type, w.before, NEAR_MS);
+        // (A historian that gives bounding values gave the value before the range as one, also
+        // beside a value at the start, as when the range was read alone: a point as read.)
+        Series data = type.givesBoundingValues() && w.before != null ? withPoint(w.before, raw, false)
+            : withPrior(tag, start, raw, type, w.before, near);
         long storedAt = 0L;
         for (int i = data.size() - 1; i >= 0; i--) {
             if (data.time(i) <= end) {
-                storedAt = data.time(i);
+                storedAt = data.time(i) > end - PRIOR_WINDOWS[PRIOR_WINDOWS.length - 1] ? data.time(i) : 0L;
                 break;
             }
         }
@@ -462,6 +468,15 @@ public final class HistoryService {
     static final long NEAR_MS = PRIOR_WINDOWS[0];
 
     /**
+     * The time before [start, end] a raw read of it reads with it: {@link #NEAR_MS}, or as long as
+     * the range when shorter (at least a second), so a tag that stores often streams about as many
+     * values before the range as in it.
+     */
+    static long nearBefore(long start, long end) {
+        return Math.min(NEAR_MS, Math.max(1_000L, end - start));
+    }
+
+    /**
      * The series with the last stored value before {@code start} in front, when it has no
      * point at or before the start: values are held until they change, so a pen that did
      * not change in the range still draws, and step lanes start at the left edge. Not every
@@ -482,13 +497,15 @@ public final class HistoryService {
             return data;
         }
         Point p = near != null ? near : lastBefore(tag, start, type, searched);
-        if (p == null) {
-            return data;
-        }
+        return p == null ? data : withPoint(p, data, true);
+    }
+
+    /** The series with {@code p} before its points, with a band of its value when {@code band}. */
+    static Series withPoint(Point p, Series data, boolean band) {
         Series out = new Series(data.mode(), data.texts());
         double d = Buckets.toDouble(p.v());
-        Double band = Double.isNaN(d) ? null : d;
-        out.add(p.t(), p.v(), band, band, p.q());
+        Double b = !band || Double.isNaN(d) ? null : d;
+        out.add(p.t(), p.v(), b, b, p.q());
         for (int i = 0; i < data.size(); i++) {
             out.add(data.time(i), data.value(i), data.min(i), data.max(i), data.quality(i));
         }

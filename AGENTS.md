@@ -411,15 +411,17 @@ Perspective session.
       budget (`settle`); a line's reads (`read`): a pen likely to have more points than it may draw
       raw (a guess by its store rate, or the browser's `wasAggregated`, `likelyMore`, which changes
       the reads made, never what is drawn) read aggregated with no count first, its slices' counts
-      deciding (`WideWriter.Counts`: more than the raw points allowed inside the range keeps it,
-      fewer over every slice reads it raw, each by a margin of one for a value stored at the end
-      itself; in between, or with a slice whose Count is unusable or has no row, `planned`, or a
-      read that failed, it is counted and read as any other; what only an aggregated line reads,
-      its unsure slices told, only once it is kept: `readWide`, `refined`), any other counted
-      first; a raw read takes the minute before its range with it for the value before it and what
-      the historian holds up to its end (`readRaw`, `NEAR_MS`; the bounding value the range read
-      alone had takes its place within the limit, `TallWriter`: one before the read, or on a
-      historian that gives them, `HistorianType.givesBoundingValues`, any before the range); the last value
+      deciding (`WideWriter.Counts`: more than two over the raw points allowed inside the range
+      keeps it, as a raw read takes up to two more when the count fails; fewer than allowed over
+      every slice, each with a usable count and a row (`planned`), reads it raw; a value stored at
+      the end itself is in one and not the other; else, or when the read failed, it is counted and
+      read as any other; what only an aggregated line reads, its unsure slices told, only once it
+      is kept: `readWide`, `refined`), any other counted first; a raw read takes the minute before
+      its range with it (or as long as the range when shorter, `nearBefore`) for the value before
+      it, and what the historian holds up to its end within a year, as `lastBefore` finds it
+      (`readRaw`, `NEAR_MS`; the bounding value the range read alone had takes its place within the
+      limit and in the series, `TallWriter`, `withPoint`: one before the read, or on a historian
+      that gives them, `HistorianType.givesBoundingValues`, the last before the range); the last value
       before a range by the historian's type (`lastBefore`: the nearest minute read raw at once, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
       holds nothing, read no further; each window counted through its last millisecond, `lastIn`);
