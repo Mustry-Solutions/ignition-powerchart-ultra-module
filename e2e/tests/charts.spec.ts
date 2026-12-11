@@ -277,6 +277,8 @@ test('a row\'s tag filters the list; a deleted chart comes back by Undo and whol
     const row = alice.page.locator(`[data-testid=pcu-deleted-row][data-id="${id}"]`);
     await expect(row).toContainText(title, { timeout: 30_000 });
     await expect(row.getByTestId('pcu-deleted-facts')).toContainText(/Deleted .* by you/);
+    // (Its tags as chips, so two deleted charts of one title are told apart.)
+    await expect(row.getByTestId('pcu-deleted-tag')).toContainText([tag]);
     // Restored from the keyboard: the focus moves on to another row's Restore, else the heading.
     await row.getByTestId('pcu-deleted-restore').focus();
     await alice.page.keyboard.press('Enter');

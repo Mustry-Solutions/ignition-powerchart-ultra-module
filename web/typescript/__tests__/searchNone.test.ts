@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BoundedRows, ChartsNotAll, cleanUpSection } from '../component/SidePanel';
+import { BoundedRows, ChartsNotAll, cleanUpSection, DeletedTags } from '../component/SidePanel';
 import { GROUP_ROWS } from '../chart/chartList';
 import { SearchNone } from '../component/TagTree';
 
@@ -48,5 +48,18 @@ describe('the clean-up list', () => {
         expect(rows.map((r) => r.replace(/<\/?li>/g, ''))).toEqual(charts.slice(0, GROUP_ROWS).map((c: { id: string }) => c.id));
         expect(first.replace(/<[^>]+>/g, '')).toContain('Show all 5,000');
         expect(draw(['unused']).match(/<li>/g)).toHaveLength(5000);
+    });
+});
+
+describe('a recently deleted row', () => {
+    test('shows the chart\'s tags as chips, so two of one title are told apart', () => {
+        const html = renderToStaticMarkup(React.createElement(DeletedTags, { tags: ['Line 1', 'Daily'] }));
+        expect(html.match(/data-testid="pcu-deleted-tag"/g)).toHaveLength(2);
+        expect(html.replace(/<[^>]+>/g, '|').split('|').filter(Boolean)).toEqual(['Line 1', 'Daily']);
+        expect(html).not.toContain('<button');
+    });
+
+    test('shows nothing for a chart without tags', () => {
+        expect(renderToStaticMarkup(React.createElement(DeletedTags, { tags: [] }))).toBe('');
     });
 });

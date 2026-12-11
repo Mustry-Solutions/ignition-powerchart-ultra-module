@@ -330,8 +330,12 @@ Perspective session.
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
       by its owner by `Names`; `Owned`; `exists` and `columnsOf`, a table and its columns by its exact
-      name (escaped, each row compared) in the connection's own catalog and schema, `placeOf`, `sameName`: ignoring case on SQLite and SQL Server, whatever SQL Server's
-      driver says; `standing`, what the owner row as stored says of a configuration: its key, its exact
+      name (escaped, each row compared), `placeOf`: in the connection's own schema where it names one
+      (one the database does not list looked past to its catalog), else in its catalog, never outside a
+      catalog it names (MySQL's database), the whole database only where it names neither (SQLite);
+      `eachColumn`, the column rows of exactly that place (its schema escaped, each row's catalog,
+      schema and table compared), which `ChartStore.widths` reads too; `sameName`: ignoring case on
+      SQLite and SQL Server, whatever SQL Server's driver says; `standing`, what the owner row as stored says of a configuration: its key, its exact
       name, its name in other letters, or not its own); `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol); one rule of
       the restore days for restore and stars (`restorable`); the clean-up's reads on the usage threads in
@@ -947,8 +951,8 @@ Perspective session.
     tag chips, rows with tags, opens and delete (a ⋯ menu where a pointer cannot hover); a list the gateway
     cut says so, `ChartsNotAll`; worked out again only when its inputs change, `listMemo`, and drawn
     bounded, `groupsShown`; the admins' clean-up list, `onUnused`, `cleanUpSection`, its chip's why under
-    the chips, `pcu-unused-why`; **Recently deleted** at the bottom, `renderDeleted`, a disabled Restore's
-    why in its row, `pcu-deleted-why`); it keeps the tag tree and search while it
+    the chips, `pcu-unused-why`; **Recently deleted** at the bottom, `renderDeleted`, each row's tags as
+    chips, `DeletedTags`, a disabled Restore's why in its row, `pcu-deleted-why`); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
   - `TagTree.tsx`: the Tags tab's search box and tag tree, or the search's results, as drawn
@@ -1325,8 +1329,9 @@ Protocol:
   2027.2.0-beta3): there every existing table looks missing and `verifyAndUpdate` fails on
   `CREATE TABLE` (measured on both drivers against the dev database, 2026-12-06).
   `SchemaSetup` no longer lets it look (`TableClaims.columnsOf` reads the connection's own schema,
-  `getSchema()`, escaped for LIKE), so a table of that name in another schema (such as
-  `archive.pcu_chart`) is not taken for the module's.
+  `getSchema()`, escaped for LIKE, or its own catalog where it names no schema), so a table of that
+  name in another schema (such as `archive.pcu_chart`) or another MySQL database is not taken for the
+  module's.
 - `DBTableSchema.verifyAndUpdate` adds every missing column in one statement
   (`DefaultDBTranslator.getAlterCommand`: `ALTER TABLE t ADD COLUMN a ..., ADD COLUMN b ...`),
   which SQLite refuses (8.3.6, read in the bytecode and reproduced in `SchemaUpgradeTest`). The
@@ -1338,7 +1343,8 @@ Protocol:
 - `DBTableSchema.refreshTableState` passes the table name to `getTables` and `getColumns` as a pattern,
   its `_` a wildcard, and takes every row: the check of `pcu_chart` took the columns of `pcu1chart`
   (8.3.6, reproduced in `SchemaUpgradeTest`). `SchemaSetup` reads them itself
-  (`TableClaims.columnsOf`: escaped, each row's table compared exactly, the connection's own schema).
+  (`TableClaims.columnsOf`: escaped, each row's table compared exactly, the connection's own schema, or
+  its own catalog where it names no schema, never outside it).
 - A tall raw history read on 2027.2.0-beta3 fills the `quality` column from another column of
   its query: a value stored bad came back with a good column, its own cell quality (the
   value's entry in the writer's qualities) bad. `HistoryService.rowQuality` takes the worse of

@@ -15,7 +15,10 @@ too (`<prefix>chart_key`, `<prefix>owner_key`, `<prefix>fav_key`, `<prefix>view_
 stored once; a star stored twice before is kept once first, and an index that cannot be made (a chart or
 claim stored twice) is said once in the log. Where the translator makes text columns with a limit
 (`VARCHAR(255)` by Ignition's GENERIC, `CLOB(65536)` by DB2's, `TEXT` on MySQL), a save whose tags, state
-or roles would not fit is refused with why. That check may
+or roles would not fit is refused with why, by the widths of exactly the configuration's own table. The
+check looks for the tables only where the connection makes them: its own schema, else its own database
+(MySQL and MariaDB), so a new database of its own is never taken for another one on the server that has
+them. That check may
 run as the gateway starts, for every enabled configuration (its status and its charts check its
 tables), not only at its first use or its Test Connection: grant the rights before the upgrade. The database account needs `ALTER TABLE` for the columns: without it the configuration
 stops with the database's reason on the gateway page and its saved charts do not load until the right
@@ -110,7 +113,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   every one for the admin role), also under the clean-up list, its count on its heading, 500 at a
   time with **Show more** (`charts.deleted {after}`, `more`; a list read again keeps as many as it
   shows when answered, a page Show more added meanwhile included, and Show more asked while the list
-  is read again waits for it and reads on after the row it then ends with). Each row says who deleted it ("you" by identity provider and user name, kept in the new
+  is read again waits for it and reads on after the row it then ends with). Each row shows the chart's tags and says who deleted it ("you" by identity provider and user name, kept in the new
   column `deleted_by_key`; the user name to an admin, else "an admin", to the owner of a chart
   deleted before that column "you or an admin") and has **Restore**, which
   brings back the deletion it shows whole, stars included, as a new revision saved by the one who

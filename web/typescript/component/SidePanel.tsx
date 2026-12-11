@@ -1051,6 +1051,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                     <span className="pcu-chart__vis" aria-hidden="true">{GONE_ICON}</span>
                                     <span className="pcu-chart__text">
                                         <span className="pcu-chart__title" data-testid="pcu-deleted-title">{c.title}</span>
+                                        <DeletedTags tags={c.tags} />
                                         <span className="pcu-chart__why" data-testid="pcu-deleted-facts">{deletedFacts(c, days, p.tz, now).join(' · ')}</span>
                                         {/* (Why Restore is disabled, said in the row: a tooltip alone is not seen by touch.) */}
                                         {why && <span className="pcu-chart__why" data-testid="pcu-deleted-why">{why}</span>}
@@ -1095,6 +1096,23 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             </aside>
         );
     }
+}
+
+/**
+ * A deleted chart's tags as small chips under its title, as the list shows them, so two deleted charts of one title
+ * are told apart; no filter here, so they are not buttons.
+ */
+export function DeletedTags(props: { tags: readonly string[] | null | undefined }): React.ReactElement | null {
+    // (As the gateway sent them: a page is taken as it comes.)
+    const tags = Array.isArray(props.tags) ? props.tags.filter((t): t is string => typeof t === 'string') : [];
+    if (tags.length === 0) {
+        return null;
+    }
+    return (
+        <span className="pcu-chart__tags" data-testid="pcu-deleted-tags" aria-label={`Tags: ${tags.join(', ')}`}>
+            {tags.map((t) => <span key={t} className="pcu-tagchip" data-testid="pcu-deleted-tag" title={t}>{t}</span>)}
+        </span>
+    );
 }
 
 /** The clean-up list as one section, in the gateway's order (least recently opened first), never sorted here. */
