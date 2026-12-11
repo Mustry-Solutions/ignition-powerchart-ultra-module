@@ -421,7 +421,8 @@ Perspective session.
       its range with it (or as long as the range when shorter, `nearBefore`; a historian of no
       known type, or one that gives bounding values, reads the range alone, as before) for the
       value before it, and what the historian
-      holds up to its end within a year, the latest whatever the rows' order, as `lastBefore` finds it
+      holds up to its end within a year, the latest whatever the rows' order (on a historian of no
+      known type read by `lastBefore`, as before, its edges' rows not known to be stored), as `lastBefore` finds it
       (`readRaw`, `NEAR_MS`; the bounding value the range read alone had takes its place within the
       limit and in the series, also when it comes after the range's rows, `TallWriter`, `withPoint`:
       one before the read, or on a historian that gives them, `HistorianType.givesBoundingValues`,

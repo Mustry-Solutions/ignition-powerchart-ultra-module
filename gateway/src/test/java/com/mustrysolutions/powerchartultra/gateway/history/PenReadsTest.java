@@ -459,6 +459,18 @@ class PenReadsTest {
     }
 
     @Test
+    void whatAHistorianOfNoKnownTypeHoldsIsReadAsBeforeWhateverItGivesAtTheEdges() throws Exception {
+        // (Its value after the range stamped on the range's end, as a historian that interpolates
+        // may give it: nothing was stored there.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + H + 30 * M, 10 * M, 4, GOOD)
+            .add(DAY + 3 * H, 5, GOOD).boundingValuesOnEdges();
+        HistoryService.Read r = new HistoryService(h.manager()).read(TAG, DAY + H, DAY + 2 * H, 1000, 24, false, 0,
+            HistorianType.UNKNOWN, false);
+        assertEquals(Series.Mode.RAW, r.series().mode());
+        assertEquals(DAY + H + 20 * M, r.storedAt());
+    }
+
+    @Test
     void whatWasStoredBefore1970IsStoredAtItsOwnTime() throws Exception {
         // (A chart of February 1970 whose one value was stored on the last day of 1969.)
         long feb = 32 * 24 * H;

@@ -72,6 +72,7 @@ final class AggregatingHistorian {
     private int aggregatesFail;
     private boolean bounds;
     private boolean boundsLast;
+    private boolean boundsOnEdges;
     private long rawFailsBy = Long.MIN_VALUE;
     private int rawFailsLeft;
     private boolean countsFail;
@@ -153,6 +154,13 @@ final class AggregatingHistorian {
         return this;
     }
 
+    /** As {@link #boundingValues}, stamped on the read's own edges (as a historian that interpolates may). */
+    AggregatingHistorian boundingValuesOnEdges() {
+        bounds = true;
+        boundsOnEdges = true;
+        return this;
+    }
+
     /** Its first {@code n} raw reads ending at or before {@code t} fail with an error of the historian. */
     AggregatingHistorian failingRawReadsBy(long t, int n) {
         rawFailsBy = t;
@@ -222,7 +230,7 @@ final class AggregatingHistorian {
                     }
                     if (bounded && before != null && !boundsLast) {
                         rawRows.incrementAndGet();
-                        w.write(new Object[] {"Line1/Flow", before.v(), before.q(), new Date(before.t())}, q);
+                        w.write(new Object[] {"Line1/Flow", before.v(), before.q(), new Date(boundsOnEdges ? from : before.t())}, q);
                     }
                     for (Sample s : samples) {
                         if (s.t() >= from && s.t() <= to) {
@@ -232,7 +240,7 @@ final class AggregatingHistorian {
                     }
                     if (bounded && after != null) {
                         rawRows.incrementAndGet();
-                        w.write(new Object[] {"Line1/Flow", after.v(), after.q(), new Date(after.t())}, q);
+                        w.write(new Object[] {"Line1/Flow", after.v(), after.q(), new Date(boundsOnEdges ? to : after.t())}, q);
                     }
                     if (bounded && before != null && boundsLast) {
                         rawRows.incrementAndGet();

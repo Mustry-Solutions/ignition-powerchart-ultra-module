@@ -377,6 +377,12 @@ public final class HistoryService {
         }
         // (None: 0, as lastBefore's null gave. A time before 1970 is a time.)
         storedAt = storedAt == Long.MIN_VALUE ? 0L : storedAt;
+        if (type == HistorianType.UNKNOWN) {
+            // (What a historian of no known type gives at the range's edges, a bounding or seed
+            // value, is not known to be stored there: what it holds is read as it always was.)
+            Point last = lastBefore(tag, end + 1, type);
+            storedAt = last == null ? 0L : last.t();
+        }
         data.storedUntil(storedAt);
         return new Read(data, false, storedAt);
     }
