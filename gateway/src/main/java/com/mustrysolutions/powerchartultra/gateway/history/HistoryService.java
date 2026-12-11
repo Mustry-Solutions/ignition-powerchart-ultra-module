@@ -213,7 +213,17 @@ public final class HistoryService {
      */
     public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
             HistorianType type) throws Exception {
-        Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter, type);
+        return query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type, false);
+    }
+
+    /**
+     * As {@link #query(TagRef, long, long, int, int, boolean, long, HistorianType)}; {@code wasAggregated}:
+     * the chart's last read of this pen was aggregated over a range no longer than this one with no
+     * fewer raw points allowed, so this one likely is too (see {@link #likelyMore}).
+     */
+    public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
+            HistorianType type, boolean wasAggregated) throws Exception {
+        Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter, type, wasAggregated);
         long width = r.bucketed() ? Math.max(1, (end - start) / Math.max(1, buckets))
             : type.lineSlices(start, end, buckets).slice();
         // (A slice's point stands for values anywhere in its slice; the fallback's lies at its middle.)
@@ -228,37 +238,67 @@ public final class HistoryService {
 
     Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
             HistorianType type) throws Exception {
-        // Ask for the number of stored points first, so a pen with too many is not read raw
-        // at all (stopping a raw read early makes the platform log an error).
-        // What the historian holds up to the end, taken before the data is read: a value
-        // committed later (store and forward catching up) then counts as not held, so the
-        // browser keeps its live copy rather than losing it.
-        Point lastStored = lastBefore(tag, end + 1, type);
-        long storedAt = lastStored == null ? 0L : lastStored.t();
-        long count = countPoints(tag, start, end, type);
-        if (count < 0 || count <= rawLimit) {
-            Series raw = new Series(Series.Mode.RAW);
-            // Room for the bounding value on each side, so a pen of exactly rawLimit points
-            // is not cut off. (More than that, values stored since the count or a historian that
-            // cannot count: read and left out, never stopped for.)
-            if (readRaw(tag, start, end, rawLimit + 2, raw)) {
-                raw.storedUntil(storedAt);
-                return new Read(withPrior(tag, start, raw, type), false, storedAt);
-            }
-        }
-        if (!discrete) {
+        return read(tag, start, end, rawLimit, buckets, discrete, gapAfter, type, false);
+    }
+
+    Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
+            HistorianType type, boolean wasAggregated) throws Exception {
+        // What the historian holds up to the end (taken before any data is read: a value
+        // committed later, store and forward catching up, then counts as not held, so the browser
+        // keeps its live copy rather than losing it). A raw read finds it itself.
+        Point lastStored = null;
+        boolean stored = false;
+        Series agg = null;
+        boolean aggRead = false;
+        long count;
+        if (!discrete && likelyMore(start, end, rawLimit, gapAfter, wasAggregated)) {
+            // Surely more points than it may draw raw: read aggregated at once, with no count
+            // first, the slices' own counts deciding as that count would have (see WideWriter.Counts):
+            // more than rawLimit in the slices inside the range keeps the aggregates, at most
+            // rawLimit over every slice is read raw after all, and only in between is it counted.
+            lastStored = lastBefore(tag, end + 1, type);
+            stored = true;
+            WideWriter.Counts counts = new WideWriter.Counts(start, end);
             try {
-                Series agg = readAggregated(tag, start, end, buckets, type);
-                if (agg.size() > 0) {
-                    // The last value the historian holds: its slices cover up to there only.
-                    endOnBad(start, agg, lastStored);
-                    agg.storedUntil(storedAt);
-                    return new Read(withPrior(tag, start, agg, type), false, storedAt);
-                }
+                agg = readAggregated(tag, start, end, buckets, type, counts);
             } catch (Stop e) {
                 throw e;
             } catch (Exception e) {
-                // Not every historian aggregates: fall back to bucketing the raw data here.
+                // (Not every historian aggregates: counted and read as any other pen.)
+            }
+            aggRead = true;
+            count = counts.inside > rawLimit ? counts.inside
+                : counts.known && agg != null ? counts.all : countPoints(tag, start, end, type);
+        } else {
+            // Ask for the number of stored points first, so a pen with too many is not read raw
+            // at all (stopping a raw read early makes the platform log an error).
+            count = countPoints(tag, start, end, type);
+        }
+        if (count < 0 || count <= rawLimit) {
+            Read raw = readRaw(tag, start, end, rawLimit, type);
+            if (raw != null) {
+                return raw;
+            }
+        }
+        if (!stored) {
+            lastStored = lastBefore(tag, end + 1, type);
+        }
+        long storedAt = lastStored == null ? 0L : lastStored.t();
+        if (!discrete) {
+            if (!aggRead) {
+                try {
+                    agg = readAggregated(tag, start, end, buckets, type);
+                } catch (Stop e) {
+                    throw e;
+                } catch (Exception e) {
+                    // Not every historian aggregates: fall back to bucketing the raw data here.
+                }
+            }
+            if (agg != null && agg.size() > 0) {
+                // The last value the historian holds: its slices cover up to there only.
+                endOnBad(start, agg, lastStored);
+                agg.storedUntil(storedAt);
+                return new Read(withPrior(tag, start, agg, type), false, storedAt);
             }
         }
         // Stream every stored point of the range into the slices; nothing is held in memory.
@@ -272,6 +312,49 @@ public final class HistoryService {
         Series out = slices.result();
         out.storedUntil(storedAt);
         return new Read(out, true, storedAt);
+    }
+
+    /**
+     * Whether a pen surely has more than {@code rawLimit} points in the range, so that counting
+     * them first would only confirm it: the chart's last read of it was aggregated over a range
+     * no longer than this one, or its tag stores at least so often (from {@code gapAfter}, at
+     * least twice its longest time between two stored values, see {@code StoreRate.gapAfter})
+     * that the range holds at least twice rawLimit while it stored. A guess only: the read's own
+     * slice counts decide (see {@link #read}).
+     */
+    static boolean likelyMore(long start, long end, int rawLimit, long gapAfter, boolean wasAggregated) {
+        if (wasAggregated) {
+            return true;
+        }
+        return gapAfter > 0 && (end - start) / gapAfter >= rawLimit;
+    }
+
+    /**
+     * The range read raw, with the minute before it in the same read for the value before the range
+     * (held into it, see {@link #withPrior}); null when it holds more than {@code rawLimit} points.
+     * What the historian holds up to the end is what this read found: its last value up to the end,
+     * else the value before the range.
+     */
+    private Read readRaw(TagRef tag, long start, long end, int rawLimit, HistorianType type) throws Exception {
+        Series raw = new Series(Series.Mode.RAW);
+        // Room for the bounding value on each side, so a pen of exactly rawLimit points
+        // is not cut off. (More than that, values stored since the count or a historian that
+        // cannot count: read and left out, never stopped for.)
+        TallWriter w = new TallWriter(raw, rawLimit + 2, start);
+        run(tag, rawParams(tag, start - NEAR_MS, end, true), w);
+        if (w.limited) {
+            return null;
+        }
+        Series data = withPrior(tag, start, raw, type, w.before, NEAR_MS);
+        long storedAt = 0L;
+        for (int i = data.size() - 1; i >= 0; i--) {
+            if (data.time(i) <= end) {
+                storedAt = data.time(i);
+                break;
+            }
+        }
+        data.storedUntil(storedAt);
+        return new Read(data, false, storedAt);
     }
 
     /**
@@ -363,16 +446,33 @@ public final class HistoryService {
         366 * 86_400_000L};
 
     /**
+     * The nearest window, read raw without counting it first (a tag would have to store more than
+     * 300 values a second to put {@link #LAST_READ} in it), and the time before a range that a raw
+     * read of the range reads with it for the value before it.
+     */
+    static final long NEAR_MS = PRIOR_WINDOWS[0];
+
+    /**
      * The series with the last stored value before {@code start} in front, when it has no
      * point at or before the start: values are held until they change, so a pen that did
      * not change in the range still draws, and step lanes start at the left edge. Not every
      * historian returns this bounding value itself.
      */
     Series withPrior(TagRef tag, long start, Series data, HistorianType type) throws Exception {
+        return withPrior(tag, start, data, type, null, 0);
+    }
+
+    /**
+     * As {@link #withPrior(TagRef, long, Series, HistorianType)}, where the data's read also read the
+     * {@code searched} milliseconds before the start and found {@code near} there, its last value
+     * (null: none): the search for one goes on from there back.
+     */
+    Series withPrior(TagRef tag, long start, Series data, HistorianType type, Point near, long searched)
+            throws Exception {
         if (data.size() > 0 && data.time(0) <= start) {
             return data;
         }
-        Point p = lastBefore(tag, start, type);
+        Point p = near != null ? near : lastBefore(tag, start, type, searched);
         if (p == null) {
             return data;
         }
@@ -398,8 +498,15 @@ public final class HistoryService {
      * this {@code type} (see {@link #lastIn}); null when none.
      */
     public Point lastBefore(TagRef tag, long before, HistorianType type) throws Exception {
-        long searched = 0;
+        return lastBefore(tag, before, type, 0);
+    }
+
+    /** As {@link #lastBefore(TagRef, long, HistorianType)}, the {@code searched} milliseconds before it read already. */
+    Point lastBefore(TagRef tag, long before, HistorianType type, long searched) throws Exception {
         for (long window : PRIOR_WINDOWS) {
+            if (window <= searched) {
+                continue;
+            }
             Point p = lastIn(tag, before - window, before - 1 - searched, 0, type);
             if (p != null) {
                 return p;
@@ -425,6 +532,12 @@ public final class HistoryService {
         // A count of 0 is not taken as empty: some historians count only good samples, and
         // a window of bad samples alone is exactly the value that must come before a range. (No
         // Count row at all is empty, on a historian that leaves empty slices out.)
+        if (depth == 0 && to - from < NEAR_MS) {
+            // (The nearest window is read at once: a count first would cost as much as the read.)
+            LastWriter near = new LastWriter();
+            run(tag, rawParams(tag, from, to, false), near);
+            return near.last;
+        }
         // (Counted through to + 1: a Count leaves a value stored at its end out, as the TimescaleDB
         // historian's does, and one stored on the window's last millisecond is not nothing stored.)
         long count = counted(tag, from, to + 1, type);
@@ -528,18 +641,27 @@ public final class HistoryService {
 
     /** As {@link #readAggregated}, its share of good read on the historian's own scale (see {@link HistorianType}). */
     public Series readAggregated(TagRef tag, long start, long end, int buckets, HistorianType type) throws Exception {
+        return readAggregated(tag, start, end, buckets, type, null);
+    }
+
+    /** As {@link #readAggregated(TagRef, long, long, int, HistorianType)}, its slices' counts summed in {@code counts}. */
+    Series readAggregated(TagRef tag, long start, long end, int buckets, HistorianType type, WideWriter.Counts counts)
+            throws Exception {
         try {
-            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage, type);
+            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage, type, counts);
         } catch (Stop e) {
             throw e;
         } catch (Exception e) {
             // A historian without the simple mean: its own (time-weighted) average.
-            return readAggregated(tag, start, end, buckets, AggregationMode.Average, type);
+            if (counts != null) {
+                counts.clear();
+            }
+            return readAggregated(tag, start, end, buckets, AggregationMode.Average, type, counts);
         }
     }
 
-    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean, HistorianType type)
-            throws Exception {
+    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean, HistorianType type,
+            WideWriter.Counts counts) throws Exception {
         QualifiedPath p = qualified(tag);
         // The count tells an empty slice (nothing stored: the value did not change) from
         // one whose samples were bad.
@@ -574,6 +696,7 @@ public final class HistoryService {
         WideWriter w = new WideWriter(out, open ? Math.min(plan.to(), now) - width - width / 2 : Long.MAX_VALUE, type,
             width, plan.to());
         w.sharesMayBeMissing = apart;
+        w.counts = counts;
         runAggregates(tag, params, w);
         // (One budget of stored values for both, see SETTLE_LIMIT.)
         RowBudget budget = new RowBudget(SETTLE_LIMIT);
@@ -1034,15 +1157,30 @@ public final class HistoryService {
     static final class TallWriter extends TallRows {
         private final Series out;
         private final int limit;
+        /** Values stored before it are not the range's: only the last of them is kept, as {@link #before}. */
+        private final long from;
         boolean limited;
+        /** The last value read before {@link #from} (null: none). */
+        Point before;
 
         TallWriter(Series out, int limit) {
+            this(out, limit, Long.MIN_VALUE);
+        }
+
+        TallWriter(Series out, int limit, long from) {
             this.out = out;
             this.limit = limit;
+            this.from = from;
         }
 
         @Override
         void point(long t, Object v, int q) {
+            if (t < from) {
+                if (before == null || t >= before.t()) {
+                    before = new Point(t, v, q);
+                }
+                return;
+            }
             if (out.size() >= limit) {
                 limited = true;
                 return;

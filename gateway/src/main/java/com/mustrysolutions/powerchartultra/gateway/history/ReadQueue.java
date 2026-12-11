@@ -14,8 +14,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /**
- * The history reads of one Perspective session: at most {@link #RUNNING} of them on the
- * module's shared query threads at once, the rest waiting here in order. One session (a
+ * The history reads of one Perspective session: at most {@link #READS_RUNNING} of them on the
+ * module's shared query threads at once (so a chart's pens are read side by side), the rest waiting here in order. One session (a
  * dashboard of many charts, a chart with many pens and comparisons) so never takes every query
  * thread, and other sessions' reads keep going.
  *
@@ -39,8 +39,13 @@ import java.util.function.LongSupplier;
  */
 public final class ReadQueue {
 
-    /** Most reads of one session running at once. */
+    /** Most work of one session running at once (saved charts, browse, search, tag info). */
     public static final int RUNNING = 3;
+    /**
+     * Most history reads of one session running at once: 6 of the 8 query threads, so the pens of
+     * a chart are read side by side and two threads stay for the other sessions.
+     */
+    public static final int READS_RUNNING = 6;
     /** Most reads of one session waiting. */
     public static final int WAITING = 1000;
     /** Most reads waiting on the whole gateway, over every session. */
@@ -318,8 +323,9 @@ public final class ReadQueue {
         private final Map<String, ReadQueue> queues = new ConcurrentHashMap<>();
         private final AtomicInteger waitingAll = new AtomicInteger();
 
+        /** History reads: {@link #READS_RUNNING} of a session at once. */
         public Sessions(Executor pool) {
-            this(pool, RUNNING);
+            this(pool, READS_RUNNING);
         }
 
         /** Queues that each run at most {@code running} at once on {@code pool}. */

@@ -1,5 +1,5 @@
 import { Comparison } from '../chart/compare';
-import { HistoryLoader, LIVE_HELD_CHART, LIVE_HELD_PEN, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
+import { HistoryLoader, LIVE_HELD_CHART, QUERY_DEBOUNCE_MS, noteAggregated, wasAggregatedFor, LIVE_HELD_PEN, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
 import { LIVE_LATE_MS } from '../component/LiveSubscription';
 
 const MIN = 60_000;
@@ -80,6 +80,53 @@ beforeEach(() => {
 
 afterEach(() => {
     jest.useRealTimers();
+});
+
+describe('a pen whose last read came aggregated', () => {
+    test('tells the gateway it likely is again over a range no shorter with no more raw points, so it is not counted first', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        expect(first.payload.pens.some((p: { wasAggregated?: boolean }) => p.wasAggregated)).toBe(false);
+        h.loader.onSeries(first.payload.seq, 'p1', { mode: 'agg', t: [T0 - 2 * MIN], v: [1], min: [1], max: [1] });
+        h.loader.onSeries(first.payload.seq, 'p2', raw([T0 - MIN], [2]));
+        first.resolve({});
+        await settle();
+        // A longer range: p1 likely aggregated again, p2 not known.
+        h.state.chart = { start: T0 - 30 * MIN, end: T0, live: true };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const second = h.ops('history')[1];
+        expect(second.payload.pens).toEqual([
+            { key: 'p1', path: '[default]A', discrete: false, wasAggregated: true },
+            { key: 'p2', path: '[default]B', discrete: false }]);
+        h.loader.onSeries(second.payload.seq, 'p1', { mode: 'agg', t: [T0 - 2 * MIN], v: [1], min: [1], max: [1] });
+        h.loader.onSeries(second.payload.seq, 'p2', raw([T0 - MIN], [2]));
+        second.resolve({});
+        await settle();
+        // Zoomed in: counted again, as it may be raw now.
+        h.state.chart = { start: T0 - 5 * MIN, end: T0, live: true };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')[2].payload.pens[0].wasAggregated).toBeUndefined();
+        h.loader.dispose();
+    });
+
+    test('is kept by tag path, a raw read forgetting it, more raw points allowed not guessed', () => {
+        const reads = new Map<string, { span: number; rawLimit: number }>();
+        noteAggregated(reads, '[default]A', true, 60 * MIN, 1000);
+        expect(wasAggregatedFor(reads, '[default]A', 60 * MIN, 1000)).toBe(true);
+        expect(wasAggregatedFor(reads, '[default]A', 120 * MIN, 500)).toBe(true);
+        expect(wasAggregatedFor(reads, '[default]A', 30 * MIN, 1000)).toBe(false);
+        expect(wasAggregatedFor(reads, '[default]A', 60 * MIN, 2000)).toBe(false);
+        expect(wasAggregatedFor(reads, '[default]B', 60 * MIN, 1000)).toBe(false);
+        noteAggregated(reads, '[default]A', false, 60 * MIN, 1000);
+        expect(wasAggregatedFor(reads, '[default]A', 60 * MIN, 1000)).toBe(false);
+        for (let i = 0; i < 600; i++) noteAggregated(reads, `[default]T${i}`, true, MIN, 1000);
+        expect(reads.size).toBe(500);
+        expect(reads.has('[default]T0')).toBe(false);
+    });
 });
 
 describe('each pen\'s load: its spinner and times', () => {
@@ -356,10 +403,11 @@ describe('history reads', () => {
         expect(h.said.covered).toBe(1);
         h.state.chart = { start: T0 - 30 * MIN, end: T0, live: true };
         h.loader.schedule(false);
-        jest.advanceTimersByTime(100);
+        jest.advanceTimersByTime(QUERY_DEBOUNCE_MS - 1);
         expect(h.ops('history')).toHaveLength(1);
-        jest.advanceTimersByTime(200);
+        jest.advanceTimersByTime(1);
         expect(h.ops('history')).toHaveLength(2);
+        expect(QUERY_DEBOUNCE_MS).toBe(100);
     });
 
     test('requests are numbered per load of the component, whatever the clock says', () => {

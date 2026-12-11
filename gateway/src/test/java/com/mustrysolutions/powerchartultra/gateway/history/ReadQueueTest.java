@@ -65,6 +65,18 @@ class ReadQueueTest {
     }
 
     @Test
+    void aSessionsHistoryReadsRunSixAtOnceSoAFivePenChartIsReadSideBySide() {
+        ManualPool pool = new ManualPool();
+        ReadQueue q = new ReadQueue.Sessions(pool).acquire("s1");
+        for (int i = 0; i < 8; i++) {
+            q.submit(() -> {}, () -> {});
+        }
+        assertEquals(ReadQueue.READS_RUNNING, pool.given.size());
+        assertEquals(6, ReadQueue.READS_RUNNING);
+        assertEquals(2, q.load()[1], "the rest wait for the session's places");
+    }
+
+    @Test
     void aSessionsChartsShareOneQueueGoneWithTheLast() {
         ReadQueue.Sessions s = new ReadQueue.Sessions(new ManualPool());
         ReadQueue a = s.acquire("s1");

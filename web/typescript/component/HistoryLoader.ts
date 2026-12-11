@@ -194,6 +194,14 @@ export class HistoryLoader {
     private skippedAsked = false;
     /** The start of the current history read. */
     private queryStart = 0;
+    /** The raw points the current history read allowed each pen. */
+    private queryRawLimit = 0;
+    /**
+     * Each tag whose last read came aggregated, with that read's span and raw points allowed: a read
+     * of it over a range no shorter with no more allowed tells the gateway it likely is again
+     * (`wasAggregated`), which spares it the count before the read (`wasAggregatedFor`).
+     */
+    private aggregatedReads = new Map<string, { span: number; rawLimit: number }>();
 
     /**
      * The comparisons changed without the chart (a view's capsules, known once its condition's
@@ -306,7 +314,7 @@ export class HistoryLoader {
         this.queryTimer = setTimeout(() => {
             this.queryTimer = undefined;
             void this.query(key);
-        }, force || keyChanged ? 0 : 200);
+        }, force || keyChanged ? 0 : QUERY_DEBOUNCE_MS);
     }
 
     /**
@@ -405,6 +413,7 @@ export class HistoryLoader {
         this.queryLive = chart.live;
         this.queryStart = start;
         this.queryEnd = end;
+        this.queryRawLimit = plan.rawLimit;
         // (The read asked for skipped live values, or any read after it: the gaps known now are its to bring back.)
         if (this.skippedAsked && !only) {
             this.skippedAsked = false;
@@ -417,7 +426,8 @@ export class HistoryLoader {
         try {
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
+                pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
+                    ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}) }))
             });
             // (The comparisons are read beside it, each on its own range: one this read leaves
             // without history, a failure or a refusal, still shows.)
@@ -549,6 +559,10 @@ export class HistoryLoader {
         if (r.data) this.drawn.add(key);
         // A reduced discrete lane is re-read when zoomed in, like aggregated data.
         if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
+        const path = this.dataPath[key];
+        if (r.data && path !== undefined) {
+            noteAggregated(this.aggregatedReads, path, r.data.mode === 'agg', this.queryEnd - this.queryStart, this.queryRawLimit);
+        }
         const buffered = this.liveBuffer[key]?.batches;
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
@@ -845,4 +859,26 @@ export class HistoryLoader {
             return { data };
         });
     }
+}
+
+/** How long a read waits for the chart to settle (a wheel zoom, a drag) before it is made. */
+export const QUERY_DEBOUNCE_MS = 100;
+
+/** Tags kept in `aggregatedReads` at most. */
+const AGGREGATED_KEPT = 500;
+
+/** Notes a tag's read as aggregated or not, with its span and raw points allowed. */
+export function noteAggregated(reads: Map<string, { span: number; rawLimit: number }>, path: string, aggregated: boolean,
+    span: number, rawLimit: number): void {
+    reads.delete(path);
+    if (!aggregated) return;
+    reads.set(path, { span, rawLimit });
+    if (reads.size > AGGREGATED_KEPT) reads.delete(reads.keys().next().value as string);
+}
+
+/** Whether a read of a tag over `span` allowing `rawLimit` raw points likely comes aggregated, as its last did. */
+export function wasAggregatedFor(reads: Map<string, { span: number; rawLimit: number }>, path: string, span: number,
+    rawLimit: number): boolean {
+    const r = reads.get(path);
+    return !!r && span >= r.span && rawLimit <= r.rawLimit;
 }

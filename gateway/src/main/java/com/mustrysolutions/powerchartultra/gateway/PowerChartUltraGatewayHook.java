@@ -106,7 +106,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(1, daemon("powerchart-ultra-live"));
         timers.setRemoveOnCancelPolicy(true);
         scheduler = timers;
-        ReadQueue.Sessions reads = new ReadQueue.Sessions(queries);
+        ReadQueue.Sessions reads = new ReadQueue.Sessions(queries, ReadQueue.READS_RUNNING);
         ReadQueue.Sessions workQueues = new ReadQueue.Sessions(work, ReadQueue.RUNNING);
         scheduler.scheduleWithFixedDelay(() -> {
             try {

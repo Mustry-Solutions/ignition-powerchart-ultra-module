@@ -408,7 +408,13 @@ Perspective session.
   - `history/`:
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
       (`Writer`), the time its platform reads took summed (`queryMs`); a line's slices its aggregates leave unsure told by their stored values within a
-      budget (`settle`); the last value before a range by the historian's type (`lastBefore`: a
+      budget (`settle`); a line's reads (`read`): a pen that surely has more points than it may draw
+      raw (its store rate, or the browser's `wasAggregated`, `likelyMore`) read aggregated with no
+      count first, its slices' counts deciding (`WideWriter.Counts`: more than the raw points allowed
+      inside the range keeps it, at most that over every slice reads it raw, only in between is it
+      counted), any other counted first; a raw read takes the minute before its range with it for the
+      value before it and what the historian holds up to its end (`readRaw`, `NEAR_MS`); the last value
+      before a range by the historian's type (`lastBefore`: the nearest minute read raw at once, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
       holds nothing, read no further; each window counted through its last millisecond, `lastIn`);
       a wide read of several aggregates, for lines and bars alike, made as one read, or on a gateway
@@ -465,8 +471,9 @@ Perspective session.
       be, `OverlayRequests.MAY_BE_DONE`); each pen's series and bars say how long its historian
       reads took (`queryMs`, `HistoryService.queryMs`: from each platform read's start to its last
       row, not its place on the query threads, the tag reads or the work on the rows).
-    - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
-      work threads for saved charts, browse, search and tag info, each place given back once at
+    - `ReadQueue`: each session's share of the query threads (`READS_RUNNING`, 6 of 8) with its
+      bounded wait, and of the work threads for saved charts, browse, search and tag info
+      (`RUNNING`, 3), each place given back once at
       its read's end or deadline (a chart that shuts down purges
       what it left waiting, `Sessions.release`; the queue stays the session's while any of its
       places is taken, so a new chart of the session shares that allowance).
@@ -851,7 +858,10 @@ Perspective session.
     Reset, moves on in the zone it was kept with, `restored`).
   - `HistoryLoader.ts`: a plain class (no React) that reads history and keeps live values
     merged with it (a range wholly after now empty until it starts, nothing read; each pen's load,
-    `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event), with the
+    `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
+    `QUERY_DEBOUNCE_MS` (100 ms) after the chart settles; a tag whose last read came aggregated
+    sent `wasAggregated` while the range is no shorter and no more raw points are allowed,
+    `wasAggregatedFor`), with the
     request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
@@ -1085,7 +1095,9 @@ Protocol:
   gateway answers with `response` `{rid, ok, data|error}`, streams history per pen as
   `series` events (`{loadId, seq, key, series}`, the series with `queryMs`, its historian reads'
   time on the gateway, as each pen of a bars answer has: a history request carries `loadId`, a
-  random text per component load, and `seq`, a counter within it; a newer `seq`, or another
+  random text per component load, and `seq`, a counter within it, and each pen's `key`, `path`,
+  `discrete` and optional `wasAggregated` (a guess that spares a count, never trusted for what is
+  drawn); a newer `seq`, or another
   `loadId`, replaces what came before, so no clock decides; a `bars` request carries
   `stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the
   history streams of the same name, and answers with its `loadId` and `seq`, at most
@@ -1326,7 +1338,8 @@ Protocol:
   (`web/typescript/component/gateway.ts`). These are response deadlines, not the provider's
   runtime: the platform's history API has no timeout or cancel (8.3.6), so a read a
   historian never ends keeps its query thread after its request has answered. Such a read
-  gives its session's place back at its deadline (a session's 3 places are its allowance,
+  gives its session's place back at its deadline (a session's 6 places, `ReadQueue.READS_RUNNING` of
+  the 8 query threads, are its allowance, so a chart's pens are read side by side,
   not the threads), is made up for with a spare query thread (at most 8 over the gateway),
   and a historian holding 2 of them has its new reads refused as `busy` with why, until one
   ends (`QueryThreads`, logged once). Notes reads and writes take their place there by their

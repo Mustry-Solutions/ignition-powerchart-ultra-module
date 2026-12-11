@@ -97,7 +97,16 @@ public final class HistoryRequests {
         HistoryService reader(BooleanSupplier cancelled, long deadline);
     }
 
-    public record Pen(String key, String path, boolean discrete) {}
+    /**
+     * A history pen; {@code wasAggregated}: the browser's last read of it was aggregated over a range no
+     * longer than this one with no more raw points allowed (a guess that spares a count, see
+     * {@link HistoryService#likelyMore}).
+     */
+    public record Pen(String key, String path, boolean discrete, boolean wasAggregated) {
+        public Pen(String key, String path, boolean discrete) {
+            this(key, path, discrete, false);
+        }
+    }
 
     public record BarPen(String key, String path, int every, String unit, String value) {}
 
@@ -286,7 +295,8 @@ public final class HistoryRequests {
             boolean discrete = pen.discrete() || access.discrete(tag, deadline);
             long gapAfter = access.gapAfter(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
-            JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type).toJson();
+            JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type,
+                pen.wasAggregated()).toJson();
             series.addProperty("queryMs", history.queryMs());
             return new Result(series, afterRead(access, start, end, before, deadline), null);
         } catch (Exception e) {
