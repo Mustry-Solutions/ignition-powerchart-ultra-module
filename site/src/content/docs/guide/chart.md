@@ -53,8 +53,9 @@ On the right, things that move through time:
 - The legend under the time axis names every pen. Point at a pen to bring it forward, click to hide
   or show it, Alt-click to show only that pen. The pencil opens its settings. See the
   [legend reference](/reference/legend/) for the details.
-- **View > Load times** puts each pen's last read after its unit: the whole wait and, of it, the
-  historian's query on the gateway (`0.42 s · query 0.35 s`). Use it to see which pens are slow.
+- Point at a pen to see how long its last read took: the whole wait and, of it, the historian's
+  query on the gateway. **View > Load times** writes them after each pen's unit
+  (`0.42 s · query 0.35 s`). Use it to see which pens are slow.
 
 ## States you may see
 

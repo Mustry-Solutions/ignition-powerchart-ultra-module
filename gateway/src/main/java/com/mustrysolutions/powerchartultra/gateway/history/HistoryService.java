@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -63,6 +64,8 @@ public final class HistoryService {
     /** No platform read starts after this time (ms); a running one gives up its rows. */
     private final long deadline;
     private final Threads threads;
+    /** The time its platform reads took, from the historian's start to their last row (see {@link #queryMs}). */
+    private final AtomicLong queriedNanos = new AtomicLong();
     /** Each aggregate of a read of several read on its own (see {@link #runAggregates}). */
     private boolean apart;
 
@@ -876,6 +879,15 @@ public final class HistoryService {
     }
 
     /**
+     * How long this reader's platform reads took so far, in ms: from each read's start on the
+     * historian to its last row, summed; neither its place on the query threads (which may read the
+     * tag's historian) nor the work on the rows after them. The pen's {@code queryMs}.
+     */
+    public long queryMs() {
+        return TimeUnit.NANOSECONDS.toMillis(queriedNanos.get());
+    }
+
+    /**
      * One platform read, not started when the read was given up already; the writer drains it and
      * drops the rows once it is given up, so it ends quietly with {@link Superseded}.
      */
@@ -894,12 +906,17 @@ public final class HistoryService {
             if (pastDeadline()) {
                 throw new TimedOut();
             }
-            history.queryHistory(params, w);
-            long wait = TimeUnit.SECONDS.toMillis(TIMEOUT_S);
-            if (deadline != Long.MAX_VALUE) {
-                wait = Math.max(1, Math.min(wait, deadline - System.currentTimeMillis()));
+            long began = System.nanoTime();
+            try {
+                history.queryHistory(params, w);
+                long wait = TimeUnit.SECONDS.toMillis(TIMEOUT_S);
+                if (deadline != Long.MAX_VALUE) {
+                    wait = Math.max(1, Math.min(wait, deadline - System.currentTimeMillis()));
+                }
+                finished = w.done.await(wait, TimeUnit.MILLISECONDS);
+            } finally {
+                queriedNanos.addAndGet(System.nanoTime() - began);
             }
-            finished = w.done.await(wait, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             // (The read goes on: what it still writes is dropped.)
             w.abandoned = true;

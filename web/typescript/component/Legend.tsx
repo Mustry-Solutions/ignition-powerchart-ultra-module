@@ -81,10 +81,10 @@ function paint(kind: 'fill' | 'stroke', color: string): { fill?: string; stroke?
     return color.startsWith('var(') || color.startsWith('color-mix(') ? { style: { [kind]: color } } : { [kind]: color };
 }
 
-/** A pen's swatch, 20 x 10: its line in its dash, an area, bars, a dot, or a lane's state colours. */
 /**
  * A pen's swatch, or while its data is on its way a spinner in its colour in the same place (shown
- * only once the read takes a moment, so a quick read does not flicker): the legend's columns never move.
+ * only once the read takes a moment, so a quick read does not flicker): the legend's columns never
+ * move. Said to a screen reader by the toolbar's status, not in the item's name, which stays the same.
  */
 export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData' | 'loading'> }) {
     const { pen } = props;
@@ -93,11 +93,11 @@ export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'sty
             data-testid={pen.loading ? 'pcu-legend-loading' : undefined}>
             <Swatch pen={pen} />
             {pen.loading && <span className="pcu-legend__spin" style={{ borderTopColor: themedCss(pen.color) }} aria-hidden="true" />}
-            {pen.loading && <span className="pcu-sr">Loading</span>}
         </span>
     );
 }
 
+/** A pen's swatch, 20 x 10: its line in its dash, an area, bars, a dot, or a lane's state colours. */
 export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData'>; compareDash?: number[] }) {
     const { pen, compareDash } = props;
     const c = themedCss(pen.color);
@@ -254,15 +254,26 @@ export class Legend extends React.Component<Props, State> {
     /** What an item takes besides its label: padding, swatch, glyph, unit, qualifier, status. */
     private chrome(p: LegendPen, qualifier: string | undefined, pad: number): number {
         const m = this.measure();
-        return this.chromeBase(p, pad) + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0)
-            // (Room for the widest load times kept whatever they say, so a new read never moves the columns.)
-            + (p.load !== undefined ? 6 + m(LOAD_TEXT_ROOM) : 0);
+        return this.chromeBase(p, pad) + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0);
     }
 
-    /** The chrome without the unit and qualifier: what a label over more lines leaves (they flow after it then). */
+    /**
+     * The chrome without the unit and qualifier: what a label over more lines leaves (they flow after
+     * it then). The load times stay beside the label either way, in room kept for the widest they
+     * say, so a new read never moves the columns or wraps a label again.
+     */
     private chromeBase(p: LegendPen, pad: number): number {
         const glyph = p.label.kind === 'calc' || p.label.kind === 'bound';
-        return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.error ? 6 + 14 : 0) + 4 + (this.editAlways() ? EDIT_W[this.props.mode] : 0);
+        return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.error ? 6 + 14 : 0) + 4 + (this.editAlways() ? EDIT_W[this.props.mode] : 0)
+            + (this.timesBeside(p) ? 6 + this.measure()(LOAD_TEXT_ROOM) : 0);
+    }
+
+    /**
+     * Whether an item says its load times after its unit: on a desktop while View > Load times is on.
+     * A phone keeps its two columns for the labels and says them in its Pens sheet; a tooltip always.
+     */
+    private timesBeside(p: LegendPen): boolean {
+        return p.load !== undefined && this.props.mode === 'full';
     }
 
     /**
@@ -358,7 +369,8 @@ export class Legend extends React.Component<Props, State> {
         const wrap = (fit.lines ?? 1) > 1;
         const unit = p.unit && <span className="pcu-legend__unit">{p.unit}</span>;
         const qual = qualifier && <span className="pcu-legend__qual">{qualifier}</span>;
-        const time = p.load !== undefined && <span className="pcu-legend__time" data-testid="pcu-legend-time">{p.load}</span>;
+        // (Its tooltip says the same in words, for a screen reader too.)
+        const time = this.timesBeside(p) && <span className="pcu-legend__time" data-testid="pcu-legend-time" aria-hidden="true">{p.load}</span>;
         const content = (
             <>
                 <LoadSwatch pen={p} />
@@ -420,6 +432,8 @@ export class Legend extends React.Component<Props, State> {
         const folded = rows * rowH + (rows - 1) * gap;
         const prefixShown = mode !== 'clean' && !!prefix;
         const hasHead = prefixShown || !!head || !!error;
+        // (A pen folded away that is loading: a spinner on the button that shows it.)
+        const foldedLoading = !expanded && pens.slice(shown.length).some((p) => p.loading);
         const more = overflow && (
             <button type="button" className="pcu-legend__more" data-testid="pcu-legend-more"
                 aria-expanded={mode === 'full' ? expanded : mode === 'clean' ? s.pop : s.sheet}
@@ -430,6 +444,7 @@ export class Legend extends React.Component<Props, State> {
                     else if (mode === 'clean') this.setState({ pop: !s.pop });
                     else this.setState({ sheet: true });
                 }}>
+                {foldedLoading && <span className="pcu-legend__spin" data-testid="pcu-legend-more-loading" aria-hidden="true" />}
                 {expanded ? 'Show fewer' : `+${pens.length - shown.length} more`}
             </button>
         );
@@ -512,13 +527,14 @@ export class Legend extends React.Component<Props, State> {
                                 <div className="pcu-legend-sheet__line">
                                 <label className={`pcu-legend-sheet__row${p.visible ? '' : ' pcu-legend__item--off'}`} data-testid="pcu-legend-sheet-row" data-id={p.id}>
                                     <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)} />
-                                    <Swatch pen={p} />
+                                    <LoadSwatch pen={p} />
                                     <span className="pcu-legend-sheet__text">
                                         <span className="pcu-legend-sheet__label">
                                             <KindGlyph label={p.label} />{fullLabel(p.label)}
                                             {p.unit && <span className="pcu-legend__unit"> {p.unit}</span>}
                                             {p.qualifier && <span className="pcu-legend__qual"> {p.qualifier.long}</span>}
                                             {p.error && <span className="pcu-legend__status" title={p.error}> ⚠</span>}
+                                            {p.load && <span className="pcu-legend__time" data-testid="pcu-legend-sheet-time"> {p.load}</span>}
                                         </span>
                                         <span className="pcu-legend-sheet__path"><bdi>{p.label.kind === 'calc' ? 'Calculated pen'
                                             : p.label.kind === 'bound' ? p.tip.split('\n')[0] : p.label.full}</bdi></span>

@@ -48,6 +48,56 @@ test('the legend names pens by their tag paths, under the chart, without values'
     expect(text).not.toMatch(/\d+\.\d+ (m³\/h|bar)|Latest|At \d/);
 });
 
+test('each pen spins while its data is on its way, and says its load times: in its tooltip, and beside it with View > Load times', async ({ page }) => {
+    // (Every message from the gateway reaches the page `slow` ms later, in order: a read then takes a moment.)
+    let slow = 0;
+    await page.routeWebSocket(/.*/, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((m) => server.send(m));
+        let last = 0;
+        server.onMessage((m) => {
+            const at = Math.max(Date.now() + slow, last);
+            last = at;
+            if (at <= Date.now()) ws.send(m);
+            else setTimeout(() => ws.send(m), at - Date.now());
+        });
+    });
+    await openChart(page, `/trends#pcu=${stateOf([TAGS[0], TAGS[2]])}`);
+    const items = page.getByTestId('pcu-legend-item');
+    await expect(items).toHaveCount(2);
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(0);
+    // Its tooltip says both times, whether or not the legend does; the legend does not by default.
+    await expect(items.first()).toHaveAttribute('title', /\nTotal wait \d+\.\d\d s: from asking the gateway to this pen's data in the browser\.\nQuery \d+\.\d\d s: the historian's read on the gateway\./);
+    await expect(page.getByTestId('pcu-legend-time')).toHaveCount(0);
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-load-times').click();
+    await page.keyboard.press('Escape');
+    const times = page.getByTestId('pcu-legend-time');
+    await expect(times).toHaveCount(2);
+    await expect(times.first()).toHaveText(/^\d+\.\d\d s · query \d+\.\d\d s$/);
+    // A slow read: each pen spins in its swatch's place, the toolbar says it to a screen reader, and the legend does not move.
+    const box = (await page.getByTestId('pcu-legend').boundingBox())!;
+    slow = 1500;
+    await page.getByTestId('pcu-zoom-out').first().click();
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(2);
+    await expect(page.getByTestId('pcu-loading')).toHaveText('Loading');
+    expect((await page.getByTestId('pcu-legend').boundingBox())!.height).toBe(box.height);
+    slow = 0;
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId('pcu-loading')).toHaveText('');
+    // Its whole wait holds the slow link; the historian's query does not.
+    const [total, query] = ((await times.first().textContent()) ?? '').match(/[\d.]+/g)!.map(Number);
+    expect(total).toBeGreaterThanOrEqual(1.4);
+    expect(query).toBeLessThan(total);
+    // Kept in the browser: still on after a reload, and off again from the menu.
+    await page.reload();
+    await expect(page.getByTestId('pcu-legend-time')).toHaveCount(2);
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-load-times').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pcu-legend-time')).toHaveCount(0);
+});
+
 test('more pens than fit: "+N more" opens the legend in place, and folds it again', async ({ page }) => {
     await page.setViewportSize({ width: 760, height: 620 });
     await openChart(page, `/trends#pcu=${stateOf(MANY)}`);

@@ -286,22 +286,12 @@ public final class HistoryRequests {
             boolean discrete = pen.discrete() || access.discrete(tag, deadline);
             long gapAfter = access.gapAfter(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
-            long began = System.nanoTime();
             JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type).toJson();
-            timed(series, began);
+            series.addProperty("queryMs", history.queryMs());
             return new Result(series, afterRead(access, start, end, before, deadline), null);
         } catch (Exception e) {
             return Result.of(errorOf(e));
         }
-    }
-
-    /**
-     * The pen's query time ({@code queryMs}): how long its historian reads took on the query thread,
-     * from the first read to its data, the tag reads and permission checks around them left out. The
-     * browser shows it beside the whole wait it measures itself, from asking to the data's arrival.
-     */
-    static void timed(JsonObject series, long beganNanos) {
-        series.addProperty("queryMs", Math.max(0, (System.nanoTime() - beganNanos) / 1_000_000));
     }
 
     // ----- bars -----
@@ -444,9 +434,10 @@ public final class HistoryRequests {
             // (Above the budget its aggregates, in slices its rollups fit.)
             String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
-            long began = System.nanoTime();
-            JsonObject series = new BarReader(historians.reader(superseded, deadline), type).bars(tag, edges, value);
-            timed(series, began);
+            HistoryService history = historians.reader(superseded, deadline);
+            JsonObject series = new BarReader(history, type).bars(tag, edges, value);
+            // (The historian's reads alone, as a line's: the browser shows it beside the whole wait.)
+            series.addProperty("queryMs", history.queryMs());
             Allowed after = afterRead(access, start, end, before, deadline);
             checkBarRead(access.rules(), edges);
             return new Result(series, after, edges);

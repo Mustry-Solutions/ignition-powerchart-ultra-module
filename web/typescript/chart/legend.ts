@@ -5,7 +5,7 @@
  * its facts (labels, tag info, the layout drawn, text widths); React only draws the result and
  * keeps the events. Pure.
  */
-import { loadText, loadTip, PenLoads, penLoading } from './loadTimes';
+import { loadOf, loadText, loadTip, PenLoads, penLoading } from './loadTimes';
 import { AxisLayout } from './axes';
 import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, barQualifier, barValueChoice, periodWords } from './bars';
 import { Comparison, foldComparisons } from './compare';
@@ -44,7 +44,10 @@ export interface LegendPen {
     tip: string;
     /** Its data is on its way (its own read, or one of the pens it is worked out from): a spinner in its swatch's place. */
     loading?: boolean;
-    /** Its last read's times ("0.42 s · query 0.35 s"), while the legend says them ('' before its first read came). */
+    /**
+     * Its last read's times ("0.42 s · query 0.35 s"), while View > Load times is on ('' before its
+     * first read came): after its unit on a desktop, in the phone's Pens sheet. Its tooltip says them always.
+     */
     load?: string;
     /** The Pens tab's group ("Plot 1", "Step lanes"), for the phone's Pens sheet, and its place there. */
     group?: string;
@@ -80,7 +83,7 @@ export interface LegendInput {
     barsShown(pen: PenState): boolean;
     /** Where a named calculated pen comes from ("Calculated: ..."), for its tooltip. */
     source(pen: PenState): string;
-    /** Each pen's load (chart/loadTimes.ts): its spinner, and its times while `showTimes`. */
+    /** Each pen's load (chart/loadTimes.ts): its spinner, its times in its tooltip, and beside it while `showTimes`. */
     loads?: PenLoads;
     showTimes?: boolean;
     /** The pens a calculated pen or a condition is worked out from: it loads while any of them does. */
@@ -103,6 +106,8 @@ export function legendPens(input: LegendInput): LegendPen[] {
         const label = input.label(pen.id);
         const friendly = input.friendlyName(st);
         const error = r?.error?.message ?? input.infoError(st);
+        // (Its load, read for the tag it shows now: a pen id given to another pen does not take it over.)
+        const own = st.kind === 'tag' ? loadOf(input.loads, pen.id, st.path) : undefined;
         const noData = pen.visible && !!d && !input.pending && !hasDataIn(d, chart.start, chart.end);
         const bars = st.bars && input.barsShown(st) ? st.bars : undefined;
         const laneColors = pen.discrete && d
@@ -122,10 +127,11 @@ export function legendPens(input: LegendInput): LegendPen[] {
             error ? `Error: ${error}` : '',
             noData ? 'No data in this range' : '',
             d?.truncated ? 'More data than the chart reads at once: zoom in for every point' : '',
-            input.showTimes ? loadTip(input.loads?.[pen.id]) : ''].filter(Boolean).join('\n');
-        const loading = !!input.loads && penLoading(input.loads, pen.id, input.inputsOf);
+            clean ? '' : loadTip(own)].filter(Boolean).join('\n');
+        // (A calculated pen or a condition loads while a pen it is worked out from does.)
+        const loading = st.kind === 'tag' ? !!own?.loading : !!input.loads && penLoading(input.loads, pen.id, input.inputsOf);
         // (While the legend says times, every pen has its place for them, empty until its first read comes.)
-        const load = input.showTimes ? loadText(input.loads?.[pen.id]) ?? '' : undefined;
+        const load = input.showTimes ? loadText(own) ?? '' : undefined;
         const group = grouped ? groupOf(pen) : null;
         return {
             id: pen.id, label, color: pen.color, dash: pen.dash, style: pen.condition ? 'condition' as const : pen.discrete ? 'lane' as const : pen.style ?? 'line',

@@ -98,8 +98,24 @@ describe('bars per period', () => {
         jest.advanceTimersByTime(300);
         own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 }, p2: { error: 'busy', message: 'Busy.' } } });
         await settle();
-        expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 300, queryMs: 120 });
-        expect(h.state.loads!.p2).toEqual({ loading: false });
+        expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 300, queryMs: 120, path: '[default]Line1/Flow' });
+        expect(h.state.loads!.p2).toEqual({ loading: false, path: '[default]Tank/Level' });
+    });
+
+    test('a bars read given up stops its spinners at once, and its answer says no times', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        const own = h.ops('bars')[0];
+        expect(h.state.loads!.p1.loading).toBe(true);
+        // (The pen is no longer shown as bars: nothing is read in its place.)
+        h.setBars([]);
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.state.loads!.p1.loading).toBe(false);
+        own.resolve({ pens: { p1: { ...bars([T0 - H], [5]), queryMs: 120 } } });
+        await settle();
+        expect(h.state.loads!.p1.totalMs).toBeUndefined();
     });
 
     test('bars read for an earlier setting or chart are dropped', async () => {

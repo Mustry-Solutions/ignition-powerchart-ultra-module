@@ -1,23 +1,38 @@
-import { arrived, asking, ended, loadText, loadTip, penLoading, queryMsOf, seconds } from '../chart/loadTimes';
+import { LOADING_SAID_MS, LoadingStatus } from '../component/Toolbar';
+import { abandon, arrived, asking, ended, loadOf, loadText, loadTip, penLoading, queryMsOf, seconds } from '../chart/loadTimes';
 
 describe('each pen\'s load', () => {
     test('asking keeps a pen\'s last times while it loads again, but not for another tag on the same id', () => {
-        const done = { a: { loading: false, totalMs: 400, queryMs: 300 }, b: { loading: false, totalMs: 90 } };
-        const next = asking(done, ['a', 'b'], 'h2', new Set(['b']));
-        expect(next).toEqual({ a: { loading: true, by: 'h2', totalMs: 400, queryMs: 300 }, b: { loading: true, by: 'h2' } });
+        const done = { a: { loading: false, totalMs: 400, queryMs: 300, path: 'A' }, b: { loading: false, totalMs: 90, path: 'B' } };
+        const next = asking(done, [{ id: 'a', path: 'A' }, { id: 'b', path: 'C' }], 'h2');
+        expect(next).toEqual({ a: { loading: true, by: 'h2', totalMs: 400, queryMs: 300, path: 'A' }, b: { loading: true, by: 'h2', path: 'C' } });
         expect(asking(done, [], 'h2')).toBe(done);
+        // (Only the tag a load was read for has it.)
+        expect(loadOf(next, 'b', 'B')).toBeUndefined();
+        expect(loadOf(next, 'b', 'C')).toBe(next.b);
+        expect(loadOf(next, 'b', undefined)).toBeUndefined();
     });
 
     test('only the read a pen waits for ends its wait, with data or without', () => {
-        const loads = asking({}, ['a', 'b'], 'h3');
+        const loads = asking({}, [{ id: 'a', path: 'A' }, { id: 'b', path: 'B' }], 'h3');
         // (A read it replaced changes nothing.)
         expect(arrived(loads, 'a', 'h2', 10, 1)).toBe(loads);
         expect(ended(loads, ['a', 'b'], 'h2')).toBe(loads);
         const a = arrived(loads, 'a', 'h3', 412.6, 300);
-        expect(a.a).toEqual({ loading: false, totalMs: 413, queryMs: 300 });
+        expect(a.a).toEqual({ loading: false, totalMs: 413, queryMs: 300, path: 'A' });
         // (No query time from the gateway: the total alone.)
-        expect(arrived(loads, 'b', 'h3', 5, undefined).b).toEqual({ loading: false, totalMs: 5 });
-        expect(ended(a, ['a', 'b'], 'h3')).toEqual({ a: { loading: false, totalMs: 413, queryMs: 300 }, b: { loading: false } });
+        expect(arrived(loads, 'b', 'h3', 5, undefined).b).toEqual({ loading: false, totalMs: 5, path: 'B' });
+        expect(ended(a, ['a', 'b'], 'h3')).toEqual({ a: { loading: false, totalMs: 413, queryMs: 300, path: 'A' }, b: { loading: false, path: 'B' } });
+    });
+
+    test('a loader that gives up its reads stops their spinners at once, its times kept, the other loader\'s left', () => {
+        const loads = { a: { loading: true, by: 'h4', totalMs: 50, path: 'A' }, b: { loading: true, by: 'b2', path: 'B' }, c: { loading: false, totalMs: 7 } };
+        const next = abandon(loads, 'h');
+        expect(next.a).toMatchObject({ loading: false, totalMs: 50, path: 'A' });
+        expect(next.a.by).toBeUndefined();
+        expect(next.b).toBe(loads.b);
+        expect(next.c).toBe(loads.c);
+        expect(abandon(next, 'h')).toBe(next);
     });
 
     test('a calculated pen loads while any pen it is worked out from does, at any depth', () => {
@@ -47,4 +62,40 @@ describe('each pen\'s load', () => {
         expect(loadTip(undefined)).toBe('');
     });
 
+});
+
+describe('the toolbar\'s status', () => {
+    /** The status as React holds it, its props set by hand. */
+    function status(loading: boolean) {
+        const st: any = new LoadingStatus({ loading });
+        st.setState = (u: any) => { st.state = { ...st.state, ...u }; };
+        const text = () => st.render().props.children;
+        return { st, text };
+    }
+
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    test('says Loading only once a read has run as long as the legend waits to spin, and clears when none runs', () => {
+        const { st, text } = status(true);
+        st.componentDidMount();
+        jest.advanceTimersByTime(LOADING_SAID_MS - 1);
+        expect(text()).toBe('');
+        jest.advanceTimersByTime(1);
+        expect(text()).toBe('Loading');
+        st.props = { loading: false };
+        st.componentDidUpdate({ loading: true });
+        expect(text()).toBe('');
+    });
+
+    test('a quick read (the clock\'s) is never said', () => {
+        const { st, text } = status(true);
+        st.componentDidMount();
+        jest.advanceTimersByTime(100);
+        st.props = { loading: false };
+        st.componentDidUpdate({ loading: true });
+        jest.advanceTimersByTime(1000);
+        expect(text()).toBe('');
+        st.componentWillUnmount();
+    });
 });

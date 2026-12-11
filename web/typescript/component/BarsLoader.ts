@@ -11,8 +11,7 @@
  * state through `update`. No React and no browser APIs beyond timers, so its races are tested on
  * their own.
  */
-import { arrived, asking, ended, PenLoads, queryMsOf } from '../chart/loadTimes';
-import { monoNow } from './HistoryLoader';
+import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { barsEnd, barsRefreshFrom, mergeBars } from '../chart/bars';
 import { Comparison, shiftForward } from '../chart/compare';
 import { CompareBars } from '../chart/penData';
@@ -171,6 +170,9 @@ export class BarsLoader {
             this.done = {};
             this.owed = null;
             for (const k of Object.keys(this.owedPens)) this.forgive(k);
+            // (A read on its way is given up: its bars would show for no bar pen, its pens stop spinning.)
+            this.reads = {};
+            this.giveUpLoads();
             const s = this.host.state();
             if (Object.keys(s.barData).length || Object.keys(s.compareBars).length) this.host.update(() => ({ barData: {}, compareBars: {} }));
             return;
@@ -313,6 +315,15 @@ export class BarsLoader {
         });
     }
 
+    /** The chart's own bars read on its way given up: its pens stop spinning (no update when none did). */
+    private giveUpLoads(): void {
+        this.host.update((s) => {
+            const was = s.loads ?? {};
+            const loads = abandon(was, 'b');
+            return loads === was ? null : { loads };
+        });
+    }
+
     /**
      * The bars of the visible range, and each comparison's of its earlier range. Each is one read
      * at a time: while one for the same pens and setting covering the range is on its way (a
@@ -324,7 +335,11 @@ export class BarsLoader {
     private async query(): Promise<void> {
         const { chart, bars: pens, tz } = this.host.view();
         const comparisons = this.comparisons();
-        if (!pens.length) return;
+        // (No bar pens: a read of them on its way no longer counts, nor do its spinners.)
+        if (!pens.length) {
+            this.giveUpLoads();
+            return;
+        }
         const start = chart.start;
         const now = this.host.now();
         const end = chart.live ? now : Math.min(chart.end, now);
@@ -365,6 +380,7 @@ export class BarsLoader {
             delete this.reads[stream];
             delete this.done[stream];
             this.forgive(stream);
+            if (stream === 'bars') this.giveUpLoads();
         };
 
         // The chart's own bars.
@@ -384,17 +400,24 @@ export class BarsLoader {
                 const asked = askedOf(only);
                 let res: Reply | null = null;
                 let failed: unknown = null;
-                // (Each pen's spinner is this read's until its bars come, or another read takes it over.)
+                // (Each pen's spinner is this read's until its bars come, or another read takes it
+                // over; the read it replaces is given up, so its pens no longer wait for it.)
                 const by = `b${read.seq}`;
                 const ids = asked.map((p) => p.id);
+                this.host.update((s) => ({ loads: asking(abandon(s.loads ?? {}, 'b'), asked, by) }));
                 const at = monoNow();
-                this.host.update((s) => ({ loads: asking(s.loads ?? {}, ids, by) }));
                 try {
                     res = await ask(read, from ?? start, end, asked);
                 } catch (e) {
                     failed = e;
                 }
                 const total = monoNow() - at;
+                // (A read given up meanwhile stops its spinners, and says no times: its bars are not shown.)
+                if (!mine()) {
+                    if (this.host.mounted()) this.host.update((s) => ({ loads: ended(s.loads ?? {}, ids, by) }));
+                    return;
+                }
+                const owed = owedOf(asked, res, failed);
                 this.host.update((s) => {
                     let loads = s.loads ?? {};
                     if (!failed) {
@@ -405,8 +428,6 @@ export class BarsLoader {
                     }
                     return { loads: ended(loads, ids, by) };
                 });
-                if (!mine()) return;
-                const owed = owedOf(asked, res, failed);
                 this.host.update((s) => {
                     // (A read again of some pens leaves the others' bars as they are.)
                     const barData: Record<string, PenResult & { spec: string }> = only ? { ...s.barData } : {};

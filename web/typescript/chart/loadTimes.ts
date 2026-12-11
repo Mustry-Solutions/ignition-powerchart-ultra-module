@@ -13,21 +13,41 @@ export interface PenLoad {
     totalMs?: number;
     /** Of it, the historian's read on the gateway, in ms, when the gateway said. */
     queryMs?: number;
+    /** The tag it was read for: a pen id given to another pen (another tag, a bound pen) does not take these times over. */
+    path?: string;
 }
 
 export type PenLoads = Record<string, PenLoad>;
 
+/** The monotonic clock a pen's wait is measured on. */
+export function monoNow(): number {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
 /**
- * The pens read `by` asks for: loading, each keeping the times of its last read until the new one
- * comes, but for those in `fresh` (another tag on the same pen id: those times were not its own).
+ * The pens read `by` asks for: loading, each keeping the times of its last read of the same tag
+ * until the new one comes (another tag on the same pen id: those times were not its own).
  */
-export function asking(loads: PenLoads, ids: readonly string[], by: string, fresh?: ReadonlySet<string>): PenLoads {
-    if (!ids.length) return loads;
+export function asking(loads: PenLoads, pens: ReadonlyArray<{ id: string; path: string }>, by: string): PenLoads {
+    if (!pens.length) return loads;
     const next = { ...loads };
-    for (const id of ids) {
-        const was = fresh?.has(id) ? undefined : next[id];
-        next[id] = { ...was, loading: true, by };
+    for (const { id, path } of pens) {
+        const was = next[id]?.path === path ? next[id] : undefined;
+        next[id] = { ...was, loading: true, by, path };
     }
+    return next;
+}
+
+/**
+ * A loader gave up its reads (`prefix`: its reads' names, `h` for history, `b` for the chart's own
+ * bars): a newer read asks again, or nothing is read (a range wholly after now, the pen gone). Their
+ * pens stop spinning now, not once the request they no longer wait for ends; their times stay.
+ */
+export function abandon(loads: PenLoads, prefix: string): PenLoads {
+    const gone = Object.keys(loads).filter((id) => loads[id].loading && loads[id].by?.startsWith(prefix));
+    if (!gone.length) return loads;
+    const next = { ...loads };
+    for (const id of gone) next[id] = { ...loads[id], loading: false, by: undefined };
     return next;
 }
 
@@ -35,7 +55,8 @@ export function asking(loads: PenLoads, ids: readonly string[], by: string, fres
 export function arrived(loads: PenLoads, id: string, by: string, totalMs: number, queryMs: number | undefined): PenLoads {
     if (loads[id]?.by !== by) return loads;
     const total = Math.max(0, Math.round(totalMs));
-    return { ...loads, [id]: queryMs === undefined ? { loading: false, totalMs: total } : { loading: false, totalMs: total, queryMs } };
+    const path = loads[id].path;
+    return { ...loads, [id]: { loading: false, totalMs: total, ...(queryMs === undefined ? {} : { queryMs }), ...(path === undefined ? {} : { path }) } };
 }
 
 /**
@@ -46,7 +67,7 @@ export function ended(loads: PenLoads, ids: readonly string[], by: string): PenL
     const still = ids.filter((id) => loads[id]?.loading && loads[id]?.by === by);
     if (!still.length) return loads;
     const next = { ...loads };
-    for (const id of still) next[id] = { loading: false };
+    for (const id of still) next[id] = { loading: false, path: loads[id].path };
     return next;
 }
 
@@ -76,6 +97,12 @@ export function seconds(ms: number): string {
     if (s < 10) return `${s.toFixed(2)} s`;
     if (s < 100) return `${s.toFixed(1)} s`;
     return `${Math.round(s).toLocaleString('en')} s`;
+}
+
+/** A pen's load, when it is this pen's: read for the tag it shows now (a bound or calculated pen has none). */
+export function loadOf(loads: PenLoads | undefined, id: string, path: string | undefined): PenLoad | undefined {
+    const load = loads?.[id];
+    return load && path !== undefined && load.path === path ? load : undefined;
 }
 
 /** What the legend says of a pen's last read: "0.42 s · query 0.35 s", or the total alone. */

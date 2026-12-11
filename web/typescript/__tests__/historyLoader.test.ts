@@ -91,12 +91,12 @@ describe('each pen\'s load: its spinner and times', () => {
         expect(h.state.loads).toMatchObject({ p1: { loading: true }, p2: { loading: true } });
         jest.advanceTimersByTime(400);
         h.loader.onSeries(read.payload.seq, 'p1', { ...raw([T0 - MIN], [1]), queryMs: 250 });
-        expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 400, queryMs: 250 });
+        expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 400, queryMs: 250, path: '[default]A' });
         expect(h.state.loads!.p2.loading).toBe(true);
         // A pen the gateway sent nothing for stops loading, with no times.
         read.resolve({});
         await settle();
-        expect(h.state.loads!.p2).toEqual({ loading: false });
+        expect(h.state.loads!.p2).toEqual({ loading: false, path: '[default]B' });
     });
 
     test('a read replaced by a newer one never stops the newer one\'s spinner; a pen keeps its last times while it loads again', async () => {
@@ -128,7 +128,40 @@ describe('each pen\'s load: its spinner and times', () => {
         h.loader.schedule(true);
         jest.advanceTimersByTime(0);
         h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', { error: 'busy', message: 'Busy.' });
-        expect(h.state.loads!.p1).toEqual({ loading: false });
+        expect(h.state.loads!.p1).toEqual({ loading: false, path: '[default]Tank/Level' });
+    });
+
+    test('a read given up for one that asks nothing (a range wholly after now) stops its spinners at once', async () => {
+        const h = harness();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        expect(h.state.loads!.p1.loading).toBe(true);
+        h.state.chart = { start: T0 + 60 * MIN, end: T0 + 120 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(1);
+        expect(h.state.loads!.p1.loading).toBe(false);
+        // (Its answer, coming later, changes nothing.)
+        h.loader.onSeries(first.payload.seq, 'p1', { ...raw([T0 - MIN], [1]), queryMs: 5 });
+        first.resolve({});
+        await settle();
+        expect(h.state.loads!.p1).toEqual({ loading: false, path: '[default]Tank/Level' });
+    });
+
+    test('a pen id given to another tag starts without the times of the tag it was', async () => {
+        const h = harness();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', { ...raw([T0 - MIN], [1]), queryMs: 5 });
+        first.resolve({});
+        await settle();
+        expect(h.state.loads!.p1.totalMs).toBeDefined();
+        h.setPens([{ id: 'p1', path: '[default]Other', discrete: false }]);
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.state.loads!.p1).toEqual({ loading: true, by: `h${h.ops('history')[1].payload.seq}`, path: '[default]Other' });
     });
 });
 

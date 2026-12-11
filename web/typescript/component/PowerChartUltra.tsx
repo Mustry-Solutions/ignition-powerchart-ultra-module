@@ -2778,7 +2778,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     markers={real.markers} band={real.band} alarms={real.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} dragTool={s.dragTool} noteMode={s.noteMode}
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={this.viewPlan() ? this.viewCanBack(this.viewPlan()!) : s.history.stack.length > 0}
-                    tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
+                    tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0 || Object.values(s.loads).some((l) => l.loading)} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
                     exporting={!!s.exporting} narrow={toolbarNarrow} medium={(s.rootSize.w || s.size.w) < 1000}
                     tight={(s.rootSize.w || s.size.w) < 760}

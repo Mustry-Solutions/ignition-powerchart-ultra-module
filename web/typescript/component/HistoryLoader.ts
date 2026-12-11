@@ -7,7 +7,7 @@
  * request function and what it shows (its view); the loader writes the data into the chart's state
  * through `update`. No React and no browser APIs beyond timers, so its races are tested on their own.
  */
-import { arrived, asking, ended, PenLoads, queryMsOf } from '../chart/loadTimes';
+import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
@@ -384,12 +384,14 @@ export class HistoryLoader {
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
-        // (Each pen's spinner is this read's until its data comes, or another read takes it over.)
+        // (Each pen's spinner is this read's until its data comes, or another read takes it over; a
+        // read before this one is given up, so its pens no longer wait for it.)
         const by = `h${seq}`;
         if (!pens.length || future) {
             this.inFlight = null;
             if (future) for (const p of pens) data[p.id] = { data: emptyData() };
-            this.host.update(() => ({ data, loaded: { start, end: Math.max(start, end), asOf: now, aggregated: false, width } }));
+            this.host.update((s) => ({ data, loaded: { start, end: Math.max(start, end), asOf: now, aggregated: false, width },
+                loads: abandon(s.loads ?? {}, 'h') }));
             this.host.afterRead();
             this.compare.readAll();
             return;
@@ -409,9 +411,9 @@ export class HistoryLoader {
             for (const g of Object.values(this.skipped)) if (g.seq === undefined) g.seq = seq;
         }
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
+        this.host.update((s) => ({ data, loading: s.loading + 1, loads: asking(abandon(s.loads ?? {}, 'h'), pens, by) }));
+        // (The wait counts from here, the request's dispatch: not the drawing that update may start.)
         this.askedAt = { seq, at: monoNow() };
-        const fresh = new Set(pens.filter((p) => !keep.has(p.id)).map((p) => p.id));
-        this.host.update((s) => ({ data, loading: s.loading + 1, loads: asking(s.loads ?? {}, pens.map((p) => p.id), by, fresh) }));
         try {
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
@@ -843,9 +845,4 @@ export class HistoryLoader {
             return { data };
         });
     }
-}
-
-/** The monotonic clock a pen's wait is measured on. */
-export function monoNow(): number {
-    return typeof performance !== 'undefined' ? performance.now() : Date.now();
 }

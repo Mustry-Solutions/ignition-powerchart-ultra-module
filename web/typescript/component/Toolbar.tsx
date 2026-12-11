@@ -83,6 +83,7 @@ export interface ToolbarProps extends ViewChoice {
     maxRange: number;
     /** The time picker's quick ranges; undefined: the built-in list. */
     quickRanges?: QuickRange[];
+    /** A read on its way: the chart's history or any pen's (chart/loadTimes.ts). */
     loading: boolean;
     panelOpen: boolean;
     exporting: boolean;
@@ -177,6 +178,47 @@ const ICON: Record<string, React.ReactElement> = {
  * actions. The second row holds what is on it (plots, notes, view, export) and, on the
  * right, the zoom history and the time picker with its arrows, zoom out and Live.
  */
+/** How long a read runs before it is said: as the legend's spinners, so a quick read (the 5 s clock's) is not. */
+export const LOADING_SAID_MS = 250;
+
+/**
+ * "Loading" to a screen reader, once a read has run `LOADING_SAID_MS`, and cleared when none runs
+ * (a live region always there, so each change is said).
+ */
+export class LoadingStatus extends React.Component<{ loading: boolean }, { said: boolean }> {
+    state = { said: false };
+    private timer: ReturnType<typeof setTimeout> | null = null;
+
+    componentDidMount() {
+        this.follow();
+    }
+
+    componentDidUpdate(prev: { loading: boolean }) {
+        if (prev.loading !== this.props.loading) this.follow();
+    }
+
+    componentWillUnmount() {
+        if (this.timer) clearTimeout(this.timer);
+    }
+
+    private follow() {
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = null;
+        if (!this.props.loading) {
+            if (this.state.said) this.setState({ said: false });
+            return;
+        }
+        this.timer = setTimeout(() => {
+            this.timer = null;
+            this.setState({ said: true });
+        }, LOADING_SAID_MS);
+    }
+
+    render() {
+        return <span className="pcu-sr" role="status" data-testid="pcu-loading">{this.state.said ? 'Loading' : ''}</span>;
+    }
+}
+
 export class Toolbar extends React.Component<ToolbarProps, State> {
     state: State = { menu: null };
     private root = React.createRef<HTMLDivElement>();
@@ -534,7 +576,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? `Shared with ${p.roles.join(', ')}` : VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
                     {/* (Each pen's spinner in the legend shows its load; this says it to a screen reader.) */}
-                    <span className="pcu-sr" role="status" data-testid="pcu-loading">{p.loading ? 'Loading' : ''}</span>
+                    <LoadingStatus loading={p.loading} />
                     <div className="pcu-spacer" />
                     {(p.narrow || p.medium) && tools}
                     {this.renderChartActions()}
