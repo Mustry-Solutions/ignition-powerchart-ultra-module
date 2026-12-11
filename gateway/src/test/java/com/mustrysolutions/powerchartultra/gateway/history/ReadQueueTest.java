@@ -67,7 +67,8 @@ class ReadQueueTest {
     @Test
     void aSessionsHistoryReadsRunSixAtOnceSoAFivePenChartIsReadSideBySide() {
         ManualPool pool = new ManualPool();
-        ReadQueue q = new ReadQueue.Sessions(pool, ReadQueue.READS_RUNNING).acquire("s1");
+        // (The sessions' reads as the gateway makes them.)
+        ReadQueue q = ReadQueue.Sessions.reads(pool).acquire("s1");
         for (int i = 0; i < 8; i++) {
             q.submit(() -> {}, () -> {});
         }

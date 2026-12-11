@@ -424,9 +424,9 @@ export class Legend extends React.Component<Props, State> {
         const s = this.state;
         const layout = this.layout();
         const capacity = layout.cols * rows;
-        // (A phone says load times only in its Pens sheet: with them on, the legend always has a way
-        // there, in a free cell, else in place of its last pen.)
-        const timesSheet = mode === 'phone' && pens.some((p) => p.load !== undefined);
+        // (A phone says load times only in its Pens sheet: with them on and a pen's times there to
+        // say, the legend always has a way there, in a free cell, else in place of its last pen.)
+        const timesSheet = mode === 'phone' && pens.some((p) => !!p.load);
         const overflow = pens.length > capacity || (timesSheet && pens.length >= capacity && capacity > 1);
         const expanded = mode === 'full' && s.expanded && overflow;
         const shown = overflow && !expanded ? pens.slice(0, Math.max(0, capacity - 1)) : pens;

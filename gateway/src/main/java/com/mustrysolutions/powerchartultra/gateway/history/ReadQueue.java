@@ -323,6 +323,16 @@ public final class ReadQueue {
         private final Map<String, ReadQueue> queues = new ConcurrentHashMap<>();
         private final AtomicInteger waitingAll = new AtomicInteger();
 
+        /** The sessions' history reads on the query threads: {@link #READS_RUNNING} at once each. */
+        public static Sessions reads(Executor queries) {
+            return new Sessions(queries, READS_RUNNING);
+        }
+
+        /** The sessions' work on the work threads: {@link #RUNNING} at once each. */
+        public static Sessions work(Executor work) {
+            return new Sessions(work, RUNNING);
+        }
+
         /** Queues that each run at most {@code running} at once on {@code pool}. */
         public Sessions(Executor pool, int running) {
             this(pool, running, System::currentTimeMillis);
