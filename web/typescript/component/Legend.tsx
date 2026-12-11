@@ -177,10 +177,10 @@ interface Layout {
     items: Map<string, { fit: FittedLabel; qualifier?: string }>;
 }
 
-/** Where the keyboard focus was before an update (`Legend.getSnapshotBeforeUpdate`). */
 /** Legends made, for their element ids. */
 let legends = 0;
 
+/** Where the keyboard focus was before an update (`Legend.getSnapshotBeforeUpdate`). */
 interface Focused {
     grid: boolean;
     sheet: boolean;
@@ -603,10 +603,10 @@ export class Legend extends React.Component<Props, State> {
                                             : p.label.kind === 'bound' ? p.tip.split('\n')[0] : p.label.full}</bdi></span>
                                     </span>
                                 </label>
-                                {/* (Its name stays as a read comes and goes: whether it loads and its times describe it.) */}
+                                {/* (Its name stays as a read comes and goes: whether it loads and the times it shows describe it.) */}
                                 {(p.loading || p.load) && (
                                     <span id={`${this.uid}-load-${index}`} hidden data-testid="pcu-legend-sheet-load">
-                                        {p.loading ? 'Loading' : p.load}
+                                        {p.loading ? (p.load ? `Loading, last ${p.load}` : 'Loading') : p.load}
                                     </span>
                                 )}
                                 {this.props.onEdit && (

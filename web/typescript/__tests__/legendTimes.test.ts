@@ -60,7 +60,8 @@ describe("a phone's Pens sheet", () => {
         const reading = legend([loading(pen('0.42 s · query 0.35 s'))], SheetOpen);
         const none = legend([pen()], SheetOpen);
         expect(described(times)).toBe('0.42 s · query 0.35 s');
-        expect(described(reading)).toBe('Loading');
+        expect(described(reading)).toBe('Loading, last 0.42 s · query 0.35 s');
+        expect(described(legend([loading(pen())], SheetOpen))).toBe('Loading');
         expect(described(none)).toBeNull();
         // (Shown in the row, out of its name.)
         expect(times).toMatch(/data-testid="pcu-legend-sheet-time" aria-hidden="true"> 0.42 s · query 0.35 s/);
