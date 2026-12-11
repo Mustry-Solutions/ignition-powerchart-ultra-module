@@ -329,7 +329,9 @@ Perspective session.
       when these do not cover them yet, each marker made when a read finds none and then updated, never
       told by an update's count, as MySQL's affected rows would, `mark`; whether they are in the
       markers then, its answer), the table's id as its marker holds it on a connection, read only and best
-      effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`), rows past `ChartUsage.KEEP_DAYS` removed
+      effort, for a chart opened to be shown on that same connection (`tableOn`, `ChartStore.findShown`), within
+      `TABLE_ON_TIMEOUT_S` (1 s, so a locked opens table holds an open up that long at most; not read then,
+      the table there, `NOT_READ`: the open not counted, lost), rows past `ChartUsage.KEEP_DAYS` removed
       a day at a time (`pruneOldestDay`, its oldest day before the cut-off found and removed, a 10 s
       statement timeout each, by the index on day); the marker row of when the table started counting (`COUNTING_SINCE`,
       `countingSince`: chart_id NULL, never pruned or counted, written by the first open counted or
@@ -375,7 +377,8 @@ Perspective session.
       beyond the rows, by the one id a table held as its chart was read (`ChartOpens.tableOn`), never by a
       connection's name, so nothing of one table is told of another: the opens lost per table, the first and the
       newest (`lost`, `toKeep`, `lostSince` with what the markers hold, each part from the time asked on
-      only, `Lost.within`), forgotten `KEEP_MS` (91 days) after the newest (`forgetOld`); a restart forgets
+      only, `Lost.within`), forgotten `KEEP_MS` (91 days) after the newest as another is lost (`forgetOld`),
+      at most `MAX_TABLES` (1,000) tables, the one lost from longest ago forgotten first; a restart forgets
       those not yet in the markers; the counts still waiting per table, chart and viewer, a
       table with none no longer kept (`queued`, `dequeued`), so a clean-up list answers for the
       open of the earliest of them (`listedAt`), leaves the charts with one out (`waitingCharts`), and a
@@ -439,13 +442,17 @@ Perspective session.
     - `UsageThreads`: the hook's threads for the lists' open counts and a chart's weeks
       (`ChartService.usage`), at most one read of
       one database queued or running (`ChartOpens.countingLane`, as the counting turns), a further one
-      refused at once, never waited for (`submit`: a `RejectedExecutionException`, which a list tells as
-      `ChartList.COUNTS_BUSY` and the clean-up as busy; the clean-up list's statements and a clean-up
-      delete's reads of the opens too, `ChartService.inUsageTurn`), so one slow chart database holds one of
-      these threads at most and no request thread waits for it; the databases with a read on them a
-      concurrent set, a read adding its database or refused and taking it out as it ends (`busy`).
+      refused (`submit`: a `RejectedExecutionException`, which a list tells as `ChartList.COUNTS_BUSY`, a
+      chart's usage as `ChartList.USAGE_BUSY` and the clean-up as busy), so one slow chart database holds one
+      of these threads at most and no request thread waits for it; the databases with a read on them a
+      concurrent set, a read adding its database or refused and taking it out as it ends (`busy`). Every read
+      through `inTurn`, the one way: its budget, the end of the caller's wait and the caller's check under one
+      lock (`Read`: budget, step, seconds left), the list's and a chart's usage refused at once, the clean-up
+      list's statements and a clean-up delete's reads of the opens (`ChartService.inUsageTurn`) asking again
+      `CLEAN_UP_WAITS` (2) times `TURN_WAIT_MS` (300 ms) apart while the turn is taken; `HERE` on the
+      caller's thread (tests).
     - `ChartViews`: the opens of saved charts over the gateway, counted once their answer went, on
-      the day it went, on the hook's `counting` threads, each database with a queue of its own
+      the day its answer says (`countedDay`), on the hook's `counting` threads, each database with a queue of its own
       (`ChartOpens.countingLane`; `MAX_WAITING_PER_DATABASE`, 250, `MAX_WAITING`, 1,000, over the
       gateway, refused past either) and one count at a time, the databases taking turns (`countFor`,
       `turn`; at shutdown, `draining`, a database's turn makes all it can; a job that fails other than
@@ -666,8 +673,9 @@ Perspective session.
       routes each request to the classes above; a request before its `onStartup` has made them is
       answered "not started yet". It follows both props for changes made on the gateway only, never
       a browser's write. A saved chart opened for the screen is counted only when the read publisher
-      says its answer went out (`Answers.read`, `Reply.ok`), on the day it went (`ChartViews.opened`, with
-      the browser's `daily`), never one of a component drawn in the Designer (`inDesigner`: its model's
+      says its answer went out (`Answers.read`, `Reply.ok`), on the UTC day the answer says (`countedDay`, its
+      time taken as it is put together, `Read.send(selected, at)`; `ChartViews.opened`, with the browser's
+      `daily`), never one of a component drawn in the Designer (`inDesigner`: its model's
       class, `DesignerComponentModel`, by name); `init` tells the configuration's `chartTags` and `usersCreateTags`.
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
@@ -919,7 +927,8 @@ Perspective session.
     reads it, `squeeze`, also of the configuration's tags as `init` is read, `ConfigLink.asRead`;
     `addTags` split at commas, `addTag` one picked whole, what Enter picks when users may not make
     tags, the tag typed else the first suggestion, `enterPick`, `startTags` a copy's tags and those left out, `suggestions`
-    ranked before they are cut, a tag of other charts only when a save takes it, `savable`, `usedTags`).
+    ranked before they are cut, a tag of other charts only when a save takes it, `savable`, `usedTags`;
+    Enter, a comma or Backspace while an input method composes left to it, `composing`).
   - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
     chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
@@ -1040,7 +1049,9 @@ Perspective session.
     the day's first hour (`dailyDelay`, at random within `DAILY_SPREAD_MS`), the day taken once the gateway
     answered and asked again after the shared backoff when it did not (`dailyAsked`, `dailyRetryAt`); a list
     whose counts were busy (`usageBusy`) read again after 3, 10 and 30 s (`COUNTS_BUSY_RETRY_MS`, a clean-up
-    list may hold the turn its whole 30 s), a busy answer past the last left as it says (`countsRetried`, `countsAgain`); no
+    list may hold the turn its whole 30 s), each with up to a second more at random (`busyWait`,
+    `COUNTS_BUSY_JITTER_MS`), a busy answer past the last left as it says (`countsRetried`, `countsAgain`); the
+    day a chart's open was counted on taken from the gateway's answer (`countedDay`), never this clock's; no
     open counted in the Designer (`host.countsOpens`: neither `shown` on an open nor a daily one); the stored state of a
     saved chart read without opening it (`storedState`); a delete answered with its deletion, `Deletion`; a clean-up delete naming
     the clean-up list it came from (`CleanUpOrigin`: `listedAt`, and the `opensLostSince` it warned of for
@@ -1068,7 +1079,9 @@ Perspective session.
     hidden, at the deletion's revision and one, as a restore makes it),
     else it says to open it from the Charts tab; a clean-up row's delete sends its `listedAt` from whichever list
     it is deleted (`PowerChartUltra`'s `onDeleteChart`); the
-    usage dialog and its read (`UsageView`, `openUsage`, its answer only into the dialog that asked);
+    usage dialog and its read (`UsageView`, `openUsage`, its answer only into the dialog that asked; one
+    marked `busy` read again while that dialog is open, as the list is, `busyWait`, `usageAgain`, saying
+    `USAGE_BUSY_AGAIN`, then `USAGE_BUSY_LATER`);
     it and the usage dialog belong to the chart and configuration generations they opened in
     (`ListScope`, `listScope`, `inScope`): closed by `changed` once either moved on, a submit refused.
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
@@ -1355,7 +1368,9 @@ Protocol:
   connection are closed, and a failure closing them is logged under a reference, never answered.
 - **Opens and tags.** `charts.open {id, shown: true}` (the chart opened for the screen, never a
   check of the chart on screen) is counted only when its answer went out (not one answered at its
-  deadline or refused as stale), on the UTC day it went (a saved chart still on screen sends one more
+  deadline or refused as stale), on the UTC day its answer says (`countedDay`, days since 1970, which the
+  browser keeps as the day counted, so an open answered after midnight is not counted again that day; a
+  saved chart still on screen sends one more
   each UTC day it stays there, `SavedCharts.daily`, marked `daily: true`, at a random moment of the
   day's first hour per session; all anonymous sessions' such opens count once a chart and day), once
   per person (an anonymous session: per session) and chart a minute of the clock (UTC, by when its
@@ -1380,7 +1395,9 @@ Protocol:
   `viewers30` and `lastOpened` (epoch ms, null: not in the days kept), the list `countingSince`;
   without the table, or past the counts' 5 s budget, the list says `usageProblem` and has no counts,
   its `countingSince` still told when read first on the counts' connection, never one kept (none with `usageBusy: true`, when
-  another read of the database's counts held their turn: the browser reads the list again after 3, 10 and 30 s); a
+  another read of the database's counts held their turn: the browser reads the list again after 3, 10 and 30 s,
+  each with up to a second at random; a chart's usage then says `busy: true`, which its dialog reads again
+  the same way); a
   counting start that could not be read or written (`ChartList.START_UNKNOWN`) is a `usageProblem` with
   why and no `countingSince`, in a chart's usage a `problem` without weeks.
   `charts.list {unused: true}` (an admin only, else `forbidden`) answers `{items, unused: true,

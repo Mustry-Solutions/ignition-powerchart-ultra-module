@@ -160,6 +160,8 @@ export interface ChartUsage {
     countingSince?: number;
     /** Why the counts could not be read. */
     problem?: string;
+    /** The counts were not read because another read of their database held its turn: asked again soon. */
+    busy?: boolean;
 }
 
 /** The roles a chart can be shared with (those of the user source behind the user's identity provider), or why there are none. */
@@ -200,6 +202,19 @@ export interface SavedHost {
  * it says.
  */
 export const COUNTS_BUSY_RETRY_MS: readonly number[] = [3_000, 10_000, 30_000];
+
+/** Up to how much is added at random to each of those waits, so the lists and dialogs that met one busy turn do not ask again at once together. */
+export const COUNTS_BUSY_JITTER_MS = 1_000;
+
+/** The wait before read `tries` (0, 1, 2) of counts that were busy: its step of `COUNTS_BUSY_RETRY_MS` and a random part. */
+export function busyWait(tries: number, random: () => number = Math.random): number {
+    return COUNTS_BUSY_RETRY_MS[tries] + Math.floor(random() * COUNTS_BUSY_JITTER_MS);
+}
+
+/** The UTC day (days since 1970) the gateway says it counted an open on, else null. */
+function countedDayOf(r: { countedDay?: unknown }): number | null {
+    return typeof r.countedDay === 'number' && Number.isSafeInteger(r.countedDay) ? r.countedDay : null;
+}
 
 /** How far into a UTC day a session's daily open of the chart on screen may wait: the first hour. */
 export const DAILY_SPREAD_MS = 3_600_000;
@@ -376,7 +391,7 @@ export class SavedCharts {
             // beside a clean-up list, both get them.)
             if (r.usageBusy !== true) this.countsRetried = 0;
             else if (this.countsRetried < COUNTS_BUSY_RETRY_MS.length) {
-                this.countsAgain(COUNTS_BUSY_RETRY_MS[this.countsRetried]);
+                this.countsAgain(busyWait(this.countsRetried));
                 this.countsRetried++;
             }
             // (The clean-up list, while it is shown, is read again with the list: a chart saved, opened or
@@ -399,7 +414,7 @@ export class SavedCharts {
     }
 
     /**
-     * The list read again after `wait` ms (one of `COUNTS_BUSY_RETRY_MS`), else (null) that read no longer asked;
+     * The list read again after `wait` ms (`busyWait`), else (null) that read no longer asked;
      * only under the configuration it was asked under.
      */
     private countsAgain(wait: number | null): void {
@@ -633,32 +648,35 @@ export class SavedCharts {
      * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
      * neither once a list asked after this check has said it already. One read of that chart,
      * nothing else; `shown`: counted as an open of it (daily), else not. What came of it: `answered`
-     * (the gateway answered, an `ok` counted as an open when `shown`), else `failed` (not reachable now).
+     * (the gateway answered, an `ok` counted as an open when `shown`, on the UTC day it says, `countedDay`),
+     * else `failed` (not reachable now).
      */
-    async check(shown = false): Promise<'answered' | 'failed'> {
+    async check(shown = false): Promise<{ came: 'answered'; countedDay: number | null } | { came: 'failed' }> {
         shown = shown && this.counts();
         const saved = this.host.state().saved;
-        if (!saved) return 'answered';
+        const answered = (countedDay: number | null = null) => ({ came: 'answered' as const, countedDay });
+        if (!saved) return answered();
         this.checkedAt = Date.now();
         const gen = this.host.generation();
         const accessKey = this.accessKey();
         const accessSeq = this.access.issue();
         try {
-            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open',
+            const r = await this.host.request<{ status: string; chart?: ChartSummary; countedDay?: number }>('charts.open',
                 shown ? { id: saved.id, shown: true, daily: true } : { id: saved.id });
-            if (!this.host.mounted() || gen !== this.host.generation()) return 'answered';
+            const day = countedDayOf(r);
+            if (!this.host.mounted() || gen !== this.host.generation()) return answered(day);
             const lost = LOST_STATUSES.has(r.status);
-            if (!lost && (r.status !== 'ok' || !r.chart)) return 'answered';
-            if (!this.takesAccess(accessKey, accessSeq)) return 'answered';
+            if (!lost && (r.status !== 'ok' || !r.chart)) return answered(day);
+            if (!this.takesAccess(accessKey, accessSeq)) return answered(day);
             if (lost) this.host.lost(saved.id, r.status, true);
             else if (r.chart) {
                 const c = r.chart;
                 this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
             }
-            return 'answered';
+            return answered(day);
         } catch {
             // (Not reachable now: the next request says so.)
-            return 'failed';
+            return { came: 'failed' };
         }
     }
 
@@ -666,8 +684,10 @@ export class SavedCharts {
      * The component's clock: a saved chart that stays on screen into another UTC day is counted as
      * opened on that day too (once a day; the gateway counts a person's opens of a chart once a minute
      * of a UTC day at most, so the first of a day always counts), so a display left open is never a chart
-     * nobody opens. A chart put on screen by an open was counted then; one attached otherwise (saved,
-     * restored) is counted from the next day. The day is taken as counted only once the gateway answered;
+     * nobody opens. A chart put on screen by an open was counted then, on the UTC day the gateway's answer
+     * says (`countedDay`, else the clock's when it says none), so an open sent before midnight and answered
+     * after it is not counted again as the next day's; one attached otherwise (saved, restored) is counted
+     * from the next day. The day is taken as counted only once the gateway answered, as the day it says;
      * one that did not come through is asked again after the backoff all loaders share. Each session asks
      * `dailyDelay` into the day (within its first hour), marked `daily` (the gateway counts all anonymous
      * sessions' once a chart and day); never in the Designer.
@@ -688,8 +708,8 @@ export class SavedCharts {
         void this.check(true).then((came) => {
             this.dailyAsked = false;
             if (this.shownOn?.id !== id) return;
-            if (came === 'answered') {
-                this.shownOn = { id, day };
+            if (came.came === 'answered') {
+                this.shownOn = { id, day: came.countedDay ?? day };
                 this.dailyFailures = 0;
                 this.dailyRetryAt = 0;
             } else {
@@ -745,10 +765,12 @@ export class SavedCharts {
         const now = Date.now();
         try {
             // (Opened to be shown: the gateway counts it as an open. A check that it is still there is not.)
-            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', this.counts() ? { id, shown: true } : { id });
+            const r = await this.host.request<{ status: string; chart?: any; countedDay?: number }>('charts.open',
+                this.counts() ? { id, shown: true } : { id });
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
             if (r.status !== 'ok' || !r.chart) return { status: r.status };
-            this.shownOn = { id, day: Math.floor(now / 86_400_000) };
+            // (The day the gateway counted it on, not this clock's: answered after midnight, it is the new day's.)
+            this.shownOn = { id, day: countedDayOf(r) ?? Math.floor(now / 86_400_000) };
             return { chart: this.toSaved(r.chart, now), damaged: !!r.chart.damaged };
         } catch (error) {
             if (!this.host.mounted() || gen !== this.host.generation()) return null;

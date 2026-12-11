@@ -238,7 +238,7 @@ public final class SavedChartRequests {
         /**
          * Whether {@link #shown} is the open of a saved chart that stayed on screen into another UTC day
          * ({@code daily: true}), not one the user opened: all anonymous sessions count one such open of a
-         * chart a day ({@link ChartViews#opened(ChartService, String, ChartUser, String, long, boolean)}).
+         * chart a day ({@link ChartViews#opened}).
          */
         public boolean daily() {
             return daily;
@@ -268,6 +268,23 @@ public final class SavedChartRequests {
                     "The configuration or your roles changed while this was read. Try again.");
             }
             return out;
+        }
+
+        /**
+         * As {@link #send(boolean)}, for an answer that goes out at {@code at}: an open to be shown
+         * ({@link #shown}) says the UTC day it is counted on ({@code countedDay}, days since 1970, the day of
+         * {@code at}, which {@link ChartViews#opened} is handed too), so the browser takes the day the gateway
+         * counted, never its own clock's, and an open sent before midnight and answered after it is not
+         * counted again as the next day's.
+         */
+        public JsonObject send(boolean selected, long at) throws ChartException {
+            JsonObject o = send(selected);
+            if (shown == null) {
+                return o;
+            }
+            JsonObject dated = o.deepCopy();
+            dated.addProperty("countedDay", ChartUsage.dayOf(at));
+            return dated;
         }
     }
 
@@ -542,6 +559,10 @@ public final class SavedChartRequests {
         out.addProperty("createdAt", chart.createdAt());
         if (u.report() == null) {
             out.addProperty("problem", u.problem());
+            if (ChartList.USAGE_BUSY.equals(u.problem())) {
+                // (Another read held the turn: the dialog reads it again soon.)
+                out.addProperty("busy", true);
+            }
             return new Read(g, n, out);
         }
         JsonArray weeks = new JsonArray();
@@ -901,7 +922,11 @@ public final class SavedChartRequests {
         return o;
     }
 
-    /** The key {@link #ownerKey} codes owners under: made at random for each gateway run. */
+    /**
+     * The key {@link #ownerKey} codes owners under: made at random for each gateway run, so an owner's
+     * {@code ownerKey} changes at every gateway restart. The browser only groups one list's charts by it and
+     * must never keep it (storage, a link, a saved chart) or compare it with one from another list read.
+     */
     private static final KeyedHash OWNERS = KeyedHash.random();
 
     /**

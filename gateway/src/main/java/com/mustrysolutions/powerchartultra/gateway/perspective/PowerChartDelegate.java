@@ -486,13 +486,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         // (Its own check right before it is sent, then the read publisher's.)
         SavedChartRequests.Read a = charts.read(op, req);
-        boolean sent = answers.read(out, r.selection(), a.send(selection.isCurrent(r.selection())));
+        // (The time it is counted at taken as it is put together, right before it goes: the day the answer
+        // tells, countedDay, is the day it is counted on.)
         long at = System.currentTimeMillis();
+        boolean sent = answers.read(out, r.selection(), a.send(selection.isCurrent(r.selection()), at));
         if ("charts.list".equals(op)) {
             services.configurations().markHealthy(r.selection().name(), a.charts());
         }
         // (A saved chart opened to be shown: counted only when its answer went out, not one answered at
-        // its deadline already, on the day it went; best effort, on a thread of its own.)
+        // its deadline already, on the day its answer says; best effort, on a thread of its own.)
         if (sent && a.shown() != null && services.views() != null && !designer) {
             services.views().opened(a.charts(), sessionId, a.user(), a.shown(), at, a.daily(), a.table());
         }

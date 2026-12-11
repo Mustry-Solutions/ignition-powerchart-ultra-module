@@ -6,7 +6,7 @@
  * `chart/tagInput.ts`'.
  */
 import * as React from 'react';
-import { addTag, addTags, enterPick, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
+import { addTag, addTags, composing, enterPick, removeLast, removeTag, suggestions, TagRules } from '../chart/tagInput';
 
 export interface TagsInputProps {
     tags: string[];
@@ -56,13 +56,16 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         aria-label="Add a tag" placeholder={p.tags.length ? '' : p.rules.usersCreate ? 'Optional, such as Line 1' : 'Pick a tag'}
                         onChange={(e) => {
                             const v = e.target.value;
-                            if (v.includes(',')) this.add(v);
+                            // (A comma typed while an input method composes is the composition's, not a tag's end.)
+                            if (v.includes(',') && !composing(e.nativeEvent as InputEvent)) this.add(v);
                             else {
                                 this.setState({ refused: null });
                                 p.onChange(p.tags, v);
                             }
                         }}
                         onKeyDown={(e) => {
+                            // (Enter or Backspace while an input method composes belongs to the composition.)
+                            if (composing(e.nativeEvent)) return;
                             if (e.key === 'Enter' && p.draft.trim()) {
                                 e.preventDefault();
                                 // (Without tags of their own, Enter takes the suggestion typed, else the first.)

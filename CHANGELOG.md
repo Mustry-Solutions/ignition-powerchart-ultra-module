@@ -52,9 +52,11 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
     data, never in the chart database.
   - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
     after opens are counted; when that fails, the configuration's status on the gateway page says why.
-  - Counting never slows a chart down: a chart database that is slow or down loses only its own opens,
-    and the clean-up list warns when opens may be missing. When the open counts are busy (two charts
-    loading together, or a clean-up list being read), the list reads them again after 3, 10 and 30 seconds.
+  - Counting holds a chart up by one second at most (the read of which table its open goes in, beside
+    the chart): a chart database that is slow or down loses only its own opens, and the clean-up list
+    warns when opens may be missing. When the open counts are busy (two charts loading together, or a
+    clean-up list being read), the list and the opens dialog read them again after about 3, 10 and 30
+    seconds.
   - The list, the opens dialog and the clean-up read when counting started with their counts, from the
     table the connection reaches then, and an open is counted in the table its chart was read beside: a
     connection set to another database, or a table emptied in place, shows its own counting start at once.
@@ -65,7 +67,11 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
     as a group does.
   - For integrators: the list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and
     `tags` per chart, `countingSince` and `usageBusy`; `charts.usage` reads a chart's weeks under the same checks as
-    opening it.
+    opening it (`busy` when another read held the counts); `charts.open` with `shown` says the UTC day it
+    counts the open on (`countedDay`), so a chart opened just before midnight is not counted again as the
+    next day's.
+  - Typing a tag with an input method (Japanese, Chinese, Korean): Enter or a comma that picks a
+    candidate no longer adds the tag.
 - **Delete from the list.** Owners and the admin role delete a chart from its row in the Charts
   tab (on a touch screen from the row's ⋯ menu, which works from the keyboard as the toolbar's menus
   do); the chart on screen is deleted as the chart menu's Delete does. For the admin role the list's second section is headed **Other people's

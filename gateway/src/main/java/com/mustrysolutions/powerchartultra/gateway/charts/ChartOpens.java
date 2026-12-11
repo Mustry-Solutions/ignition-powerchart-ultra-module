@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntSupplier;
+import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -810,13 +811,27 @@ final class ChartOpens {
     }
 
     /**
+     * Longest the read of the table's id beside a chart may hold that chart's open (s): an opens table
+     * locked by a write (a prune's DELETE escalated to a table lock) delays an open by this much at most.
+     */
+    static final int TABLE_ON_TIMEOUT_S = 1;
+    /**
+     * What {@link #tableOn} answers when the opens table is there but its id could not be read in
+     * {@link #TABLE_ON_TIMEOUT_S} (or the read failed): the open is not counted, it is lost
+     * ({@link ChartViews#opened}). Never an id: no table's id has this form.
+     */
+    static final String NOT_READ = "not-read";
+
+    /**
      * The table's own id ({@link #tableIdentity}'s form) as its counting start marker holds it on {@code c},
-     * read only, best effort: null when there is no marker or id yet, or it could not be read (a table not
-     * made yet too). An open counted for it goes only into that table ({@link #countOpen}).
+     * read only, within {@link #TABLE_ON_TIMEOUT_S}: null when there is no marker or id yet, or the opens
+     * table could not be made (so the count goes on and makes it, {@link ChartStore.SideTable#open});
+     * {@link #NOT_READ} when the read failed or ran out of time. An open counted for an id goes only into that
+     * table ({@link #countOpen}).
      */
     String tableOn(Connection c) {
         try (PreparedStatement ps = ChartStore.prepare(c, "SELECT viewer FROM " + viewTable + " WHERE view_id = ?",
-                ChartStore.QUERY_TIMEOUT_S)) {
+                TABLE_ON_TIMEOUT_S)) {
             ps.setString(1, COUNTING_SINCE);
             try (ResultSet rs = ps.executeQuery()) {
                 String v = rs.next() ? rs.getString(1) : null;
@@ -824,7 +839,7 @@ final class ChartOpens {
             }
         } catch (Exception e) {
             log.debugf("The opens table's id was not read with a chart: %s", e.toString());
-            return null;
+            return views.made() ? NOT_READ : null;
         }
     }
 
@@ -847,7 +862,7 @@ final class ChartOpens {
      * of one table.
      */
     Counted openCounts(Collection<String> chartIds, long firstDay, ChartStore.Check budget, ChartStore.Check step,
-            IntSupplier timeoutS, java.util.function.LongConsumer started) throws Exception {
+            IntSupplier timeoutS, LongConsumer started) throws Exception {
         List<String> all = new ArrayList<>(new LinkedHashSet<>(chartIds));
         Map<String, ChartUsage.Counts> out = new HashMap<>();
         Map<String, long[]> recent = new HashMap<>();

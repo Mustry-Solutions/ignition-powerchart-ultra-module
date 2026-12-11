@@ -33,6 +33,20 @@ class OpenLedgerTest {
     }
 
     @Test
+    void atMostSoManyTablesAreKeptTheOneLostFromLongestAgoForgottenFirst() {
+        OpenLedger ledger = new OpenLedger();
+        for (int i = 0; i < OpenLedger.MAX_TABLES; i++) {
+            ledger.lost(ChartOpens.TABLE_ID_KEY + i, NOW + i, NOW + i);
+        }
+        assertEquals(OpenLedger.MAX_TABLES, ledger.tablesLost());
+        ledger.lost(A, NOW + OpenLedger.MAX_TABLES, NOW + OpenLedger.MAX_TABLES);
+        assertEquals(OpenLedger.MAX_TABLES, ledger.tablesLost());
+        assertNull(ledger.toKeep(ChartOpens.TABLE_ID_KEY + 0), "the one lost from longest ago");
+        assertEquals(NOW + 1, ledger.toKeep(ChartOpens.TABLE_ID_KEY + 1).first());
+        assertEquals(NOW + OpenLedger.MAX_TABLES, ledger.toKeep(A).first(), "the new one kept");
+    }
+
+    @Test
     void opensLostBeforeTheDaysKeptNeverWidenWhatIsSaidSince() {
         long day = ChartUsage.DAY_MS;
         OpenLedger ledger = new OpenLedger();

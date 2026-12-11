@@ -3,10 +3,16 @@ package com.mustrysolutions.powerchartultra.gateway.charts;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * The threads the open counts of the chart lists are read on ({@link #THREADS}, a queue of {@link #QUEUE}),
@@ -20,6 +26,7 @@ import java.util.concurrent.RejectedExecutionException;
  * and one work thread waiting for it, and never takes those of every other configuration's lists; a list
  * refused so goes without counts this time. The databases with a read on them are a set ({@link #busy}): a
  * read adds its database or is refused, and takes it out when it ends, ran, failed or was never queued.
+ * Every read is made through {@link #inTurn}: its budget, its step and how long it waits for its turn.
  */
 public final class UsageThreads {
 
@@ -27,6 +34,26 @@ public final class UsageThreads {
     public static final int THREADS = 2;
     /** Reads that wait for them, over the gateway; past it a list goes without counts. */
     public static final int QUEUE = 16;
+
+    /**
+     * How long a read that may wait for its database's turn ({@link #inTurn}) waits before it asks again: the
+     * clean-up's, which has seconds to spare, so a list's short read holding the turn does not refuse it.
+     */
+    static final long TURN_WAIT_MS = 300;
+    /** How often a clean-up read or delete waits {@link #TURN_WAIT_MS} for its database's turn. */
+    static final int CLEAN_UP_WAITS = 2;
+    /** No threads: a read made on the caller's thread (tests without the hook's threads). */
+    static final UsageThreads HERE = new UsageThreads(null);
+
+    /** The checks a read is handed ({@link #inTurn}), and the seconds its budget has left. */
+    @FunctionalInterface
+    interface Read<T> {
+        /**
+         * {@code budget}: whether the budget is left and the caller still waits; {@code step}: that and the
+         * caller's own check, asked before each statement; {@code left}: whole seconds left, at least one.
+         */
+        T read(ChartStore.Check budget, ChartStore.Check step, IntSupplier left) throws Exception;
+    }
 
     private final ExecutorService executor;
     /** The databases with a read queued or running on these threads. */
@@ -61,6 +88,77 @@ public final class UsageThreads {
         } finally {
             if (!queued) {
                 busy.remove(database);
+            }
+        }
+    }
+
+    /**
+     * {@code read} in {@code database}'s turn on these threads, waited for until {@code budgetMs} from now
+     * (by {@code clock}) at most. The read is handed its checks ({@link Read}): past the budget, or once this
+     * thread stopped waiting, they throw {@code over} and the read does nothing more; its step asks
+     * {@code check} (the caller's: the request's deadline and grant, a list's statements) under the same
+     * lock as the end of the wait, so no step goes on after it. While another read of the database holds its
+     * turn, it asks again {@code waits} times, {@link #TURN_WAIT_MS} apart, within the budget; then (or with
+     * the queue full, at once) {@link RejectedExecutionException}. Past the budget or interrupted:
+     * {@code over}. A failure of the read is thrown as it is. On {@link #HERE}, made on this thread.
+     */
+    <T> T inTurn(String database, LongSupplier clock, long budgetMs, int waits, ChartStore.Check check,
+            Supplier<ChartException> over, Read<T> read) throws Exception {
+        long until = clock.getAsLong() + budgetMs;
+        Object lock = new Object();
+        boolean[] given = {false};
+        ChartStore.Check budget = () -> {
+            synchronized (lock) {
+                if (given[0] || clock.getAsLong() >= until) {
+                    throw over.get();
+                }
+            }
+        };
+        ChartStore.Check step = () -> {
+            synchronized (lock) {
+                if (given[0]) {
+                    throw over.get();
+                }
+                check.run();
+            }
+            budget.run();
+        };
+        IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
+        Callable<T> task = () -> read.read(budget, step, left);
+        try {
+            if (executor == null) {
+                return task.call();
+            }
+            Future<T> f = null;
+            for (int tried = 0; f == null; tried++) {
+                if (clock.getAsLong() >= until) {
+                    throw over.get();
+                }
+                try {
+                    f = submit(database, task);
+                } catch (RejectedExecutionException e) {
+                    if (tried >= waits) {
+                        throw e;
+                    }
+                    // (A turn taken is waited for; a full queue, or a turn freed meanwhile, asked again at once.)
+                    if (busy(database)) {
+                        Thread.sleep(TURN_WAIT_MS);
+                    }
+                }
+            }
+            try {
+                return f.get(Math.max(0, until - clock.getAsLong()), TimeUnit.MILLISECONDS);
+            } catch (ExecutionException e) {
+                throw e.getCause() instanceof Exception x ? x : e;
+            } catch (TimeoutException e) {
+                throw over.get();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw over.get();
+        } finally {
+            synchronized (lock) {
+                given[0] = true;
             }
         }
     }

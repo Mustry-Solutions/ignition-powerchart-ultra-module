@@ -249,13 +249,18 @@ class ChartUsageTest {
             long started = System.currentTimeMillis();
             ChartService.Usage busy = s.usage(ALICE, c.id(), () -> { }, usage);
             assertEquals(null, busy.report());
-            assertEquals(ChartList.COUNTS_BUSY, busy.problem());
+            assertEquals(ChartList.USAGE_BUSY, busy.problem());
             assertEquals(ReadStatus.OK, busy.opened().status(), "the chart itself is told");
             assertTrue(System.currentTimeMillis() - started < 3_000, "no wait for the turn");
             // A list then: no counts, and marked busy, so the browser reads it once more soon.
             JsonObject list = as(s, ALICE, new ChartViews(pool, usage, KEY)).handle("charts.list", new JsonObject());
             assertEquals(ChartList.COUNTS_BUSY, list.get("usageProblem").getAsString());
             assertTrue(list.get("usageBusy").getAsBoolean());
+            // The usage answer is marked busy too, so the dialog reads it again.
+            JsonObject answer = as(s, ALICE, new ChartViews(pool, usage, KEY)).handle("charts.usage",
+                ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
+            assertTrue(answer.get("busy").getAsBoolean(), answer.toString());
+            assertEquals(ChartList.USAGE_BUSY, answer.get("problem").getAsString());
             held.countDown();
         } finally {
             pool.shutdownNow();
@@ -1374,6 +1379,98 @@ class ChartUsageTest {
     private static TestDb fresh(String kind, String name) throws Exception {
         String n = name + System.nanoTime();
         return "h2".equals(kind) ? TestDb.h2(n) : TestDb.sqlite(n);
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void anOpenToBeShownSaysTheUtcDayItIsCountedOnAndNoOtherAnswerDoes(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartViews views = new ChartViews(Runnable::run, KEY);
+        // (Asked a moment before midnight, answered after it: the day it is counted on is the answer's.)
+        long midnight = ChartUsage.DAY_MS * (ChartUsage.dayOf(NOW) + 1);
+        SavedChartRequests.Read r = as(s, BOB, views).read("charts.open",
+            ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true,\"daily\":true}"));
+        JsonObject sent = r.send(true, midnight + 5);
+        assertEquals(ChartUsage.dayOf(midnight + 5), sent.get("countedDay").getAsLong());
+        assertEquals(ChartUsage.dayOf(NOW) + 1, sent.get("countedDay").getAsLong());
+        views.opened(r.charts(), "s1", r.user(), r.shown(), midnight + 5, r.daily(), r.table());
+        clock.set(midnight + 10);
+        JsonObject usage = as(s, BOB).handle("charts.usage", ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
+        assertEquals(midnight + 5, usage.get("lastOpened").getAsLong(), "counted at the time its answer says");
+        // A check of the chart on screen is no open: no day said.
+        SavedChartRequests.Read check = as(s, BOB, views).read("charts.open",
+            ChartTagsTest.json("{\"id\":\"" + c.id() + "\"}"));
+        assertFalse(check.send(true, midnight + 6).has("countedDay"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void anOpenWhoseTableIdIsNotReadInTimeIsLostNeverCountedAndTakesNoMinute(TestDb db) throws Exception {
+        // (The opens table locked, as by a prune's DELETE escalated to a table lock: the read of its id beside
+        // the chart runs out of its own short time.)
+        AtomicInteger timeout = new AtomicInteger(-1);
+        java.util.concurrent.atomic.AtomicBoolean locked = new java.util.concurrent.atomic.AtomicBoolean();
+        ChartStore store = Charts.store("pcu_", () -> {
+            java.sql.Connection real = db.open();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, m, args) -> {
+                    Object out;
+                    try {
+                        out = m.invoke(real, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                    if (!locked.get() || !m.getName().equals("prepareStatement")
+                            || !String.valueOf(args[0]).startsWith("SELECT viewer FROM")
+                            || !StackWalker.getInstance().walk(f -> f.anyMatch(x -> x.getMethodName().equals("tableOn")))) {
+                        return out;
+                    }
+                    java.sql.PreparedStatement ps = (java.sql.PreparedStatement) out;
+                    return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] {java.sql.PreparedStatement.class}, (p2, m2, a2) -> {
+                            if (m2.getName().equals("setQueryTimeout")) {
+                                timeout.set((Integer) a2[0]);
+                            }
+                            if (m2.getName().equals("executeQuery")) {
+                                throw new java.sql.SQLTimeoutException("the opens table is locked");
+                            }
+                            try {
+                                return m2.invoke(ps, a2);
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+                });
+        }, db);
+        ChartService s = serviceOn(store, "locked");
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        String table = s.opens().tableIdentity();
+        assertNotNull(table);
+        java.util.ArrayDeque<Runnable> queue = new java.util.ArrayDeque<>();
+        ChartViews views = new ChartViews(queue::add, KEY);
+        locked.set(true);
+        SavedChartRequests.Read r = as(s, BOB, views).read("charts.open",
+            ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true}"));
+        assertEquals(ChartOpens.TABLE_ON_TIMEOUT_S, timeout.get(), "its own short time, not the 30 s of a statement");
+        assertEquals(1, ChartOpens.TABLE_ON_TIMEOUT_S);
+        assertEquals(ChartOpens.NOT_READ, r.table(), "the chart opens all the same");
+        views.opened(r.charts(), "s1", r.user(), r.shown(), NOW, r.daily(), r.table());
+        assertTrue(queue.isEmpty(), "nothing queued: which table it goes in is not known");
+        assertEquals(0, opensRows(db));
+        assertEquals(NOW, views.ledger().toKeep(table).first(), "lost for the table read there last");
+        assertEquals(0, views.ledger().tablesWaiting());
+        // Unlocked, the same person's next open in that minute is counted: the lost one took no minute.
+        locked.set(false);
+        SavedChartRequests.Read again = as(s, BOB, views).read("charts.open",
+            ChartTagsTest.json("{\"id\":\"" + c.id() + "\",\"shown\":true}"));
+        assertEquals(table, again.table());
+        views.opened(again.charts(), "s1", again.user(), again.shown(), NOW + 1_000, again.daily(), again.table());
+        while (!queue.isEmpty()) {
+            queue.poll().run();
+        }
+        assertEquals(1, opensRows(db));
     }
 
     @ParameterizedTest

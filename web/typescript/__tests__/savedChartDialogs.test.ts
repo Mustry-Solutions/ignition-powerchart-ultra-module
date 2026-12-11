@@ -1,7 +1,7 @@
 import { ChartState, defaultState, MAX_NOTES } from '../chart/state';
 import { emptyHistory } from '../chart/timeModel';
-import { DialogState, hiddenWrite, SavedChartDialogs, SavedDialog } from '../component/SavedChartDialogs';
-import { SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
+import { DialogState, hiddenWrite, SavedChartDialogs, SavedDialog, USAGE_BUSY_AGAIN, USAGE_BUSY_LATER } from '../component/SavedChartDialogs';
+import { COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -673,6 +673,49 @@ describe('the usage dialog', () => {
         expect(h.state.dialog).toMatchObject({ error: expect.stringContaining('did not answer') });
     });
 
+    test('counts busy: read again while it is open, at 3, 10 and 30 s, saying so, then to try again later', async () => {
+        const h = harness();
+        const busy = { status: 'ok', owner: 'bob', problem: 'Open counts are being read already; try again later.', busy: true };
+        h.dialogs.openUsage('b', 'Kiln');
+        h.ops('charts.usage')[0].resolve(busy);
+        await settle();
+        expect(h.state.dialog).toMatchObject({ usage: { problem: USAGE_BUSY_AGAIN } });
+        for (const [i, wait] of COUNTS_BUSY_RETRY_MS.entries()) {
+            jest.advanceTimersByTime(wait - 1);
+            expect(h.ops('charts.usage')).toHaveLength(i + 1);
+            jest.advanceTimersByTime(COUNTS_BUSY_JITTER_MS);
+            expect(h.ops('charts.usage')).toHaveLength(i + 2);
+            h.ops('charts.usage')[i + 1].resolve(busy);
+            await settle();
+        }
+        expect(h.state.dialog).toMatchObject({ usage: { problem: USAGE_BUSY_LATER } });
+        jest.advanceTimersByTime(10 * 31_000);
+        expect(h.ops('charts.usage')).toHaveLength(4);
+    });
+
+    test('counts busy, then read: the weeks shown', async () => {
+        const h = harness();
+        h.dialogs.openUsage('b', 'Kiln');
+        h.ops('charts.usage')[0].resolve({ status: 'ok', owner: 'bob', problem: 'busy', busy: true });
+        await settle();
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0] + COUNTS_BUSY_JITTER_MS);
+        h.ops('charts.usage')[1].resolve(usage);
+        await settle();
+        expect(h.state.dialog).toMatchObject({ usage: { opens: 3 } });
+        expect((h.state.dialog as any).usage.problem).toBeUndefined();
+    });
+
+    test.each(['closed', 'another chart'] as const)('counts busy and the dialog %s: no read again', async (what) => {
+        const h = harness();
+        h.dialogs.openUsage('b', 'Kiln');
+        h.ops('charts.usage')[0].resolve({ status: 'ok', owner: 'bob', problem: 'busy', busy: true });
+        await settle();
+        if (what === 'closed') h.state.dialog = null;
+        else h.show(h.savedOf('c'));
+        jest.advanceTimersByTime(10 * 31_000);
+        expect(h.ops('charts.usage')).toHaveLength(1);
+    });
+
     test.each(['another chart', 'another configuration'] as const)('%s on screen closes it, and its answer is dropped', async (what) => {
         const h = harness();
         h.dialogs.openUsage('b', 'Kiln');
@@ -1035,6 +1078,28 @@ describe('a saved chart left on screen', () => {
         expect(h.ops('charts.open')).toHaveLength(1);
         h.savedCharts.daily(day1 + 1_234_000);
         expect(h.ops('charts.open')[1].payload).toEqual({ id: 'a', shown: true, daily: true });
+    });
+
+    test('takes the UTC day the gateway counted its open on, so one answered after midnight is not counted again', async () => {
+        const h = harness();
+        const DAY = 86_400_000;
+        const today = Math.floor(T0 / DAY);
+        // Opened a moment before midnight, answered after it: the gateway counted it as the next day's.
+        const p = h.savedCharts.open('a');
+        h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a'), countedDay: today + 1 });
+        await p;
+        h.state.saved = h.savedOf('a');
+        h.savedCharts.daily((today + 1) * DAY + 5_000);
+        expect(h.ops('charts.open')).toHaveLength(1);
+        // A daily open the gateway answered for a day other than this clock's: that day is kept.
+        h.savedCharts.daily((today + 2) * DAY);
+        expect(h.ops('charts.open')).toHaveLength(2);
+        h.ops('charts.open')[1].resolve({ status: 'ok', chart: record('a'), countedDay: today + 3 });
+        await settle();
+        h.savedCharts.daily((today + 3) * DAY + 1_000);
+        expect(h.ops('charts.open')).toHaveLength(2);
+        h.savedCharts.daily((today + 4) * DAY);
+        expect(h.ops('charts.open')).toHaveLength(3);
     });
 
     test('is never counted in the Designer, nor is its open', async () => {

@@ -269,6 +269,11 @@ public final class ChartStore {
          * made again): a use {@link #SIDE_TABLE_RETRY_MILLIS} later checks it again, as one that could not be
          * created, and makes it again when it is missing. Meanwhile it is used as it is.
          */
+        /** Whether the table is there as last checked: made, or found, and not since found missing. */
+        boolean made() {
+            return problem == null && !suspect;
+        }
+
         void checkAgain() {
             if (!suspect) {
                 checkedAt = clock.getAsLong();
@@ -494,8 +499,9 @@ public final class ChartStore {
 
     /**
      * As {@link #find}, for a chart opened to be shown: on the same connection, right after, the id its
-     * opens table holds ({@link ChartOpens#tableOn}; null when it holds none or it could not be read), so the
-     * open is counted in the table the chart was read beside, never one a cache knew from before.
+     * opens table holds ({@link ChartOpens#tableOn}, read within {@link ChartOpens#TABLE_ON_TIMEOUT_S}; null
+     * when it holds none, {@link ChartOpens#NOT_READ} when it could not be read in time), so the open is
+     * counted in the table the chart was read beside, never one a cache knew from before.
      */
     public Found findShown(String id) throws Exception {
         String sql = "SELECT " + SUMMARY_COLUMNS + ", chart_state FROM " + table + " WHERE chart_id = ?";

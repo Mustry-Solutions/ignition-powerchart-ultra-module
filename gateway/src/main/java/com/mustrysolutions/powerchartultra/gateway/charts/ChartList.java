@@ -10,13 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
@@ -55,6 +50,11 @@ final class ChartList {
      * queue ({@link UsageThreads#QUEUE}).
      */
     static final String COUNTS_BUSY = "Open counts are being read already, so the list shows none this time.";
+    /**
+     * What a chart's usage says when its database's turn is held by another read ({@link ChartService#usage}):
+     * marked {@code busy}, so the dialog reads it again soon, saying so until its last try.
+     */
+    static final String USAGE_BUSY = "Open counts are being read already; try again later.";
 
     /**
      * The start of what a list or a chart's usage says when the time the table started counting could not be
@@ -189,29 +189,10 @@ final class ChartList {
         long countingSince = 0;
         // (An empty list too: its counting start alone, so the clean-up chip says when counting started.)
         {
-            long until = clock.getAsLong() + USAGE_BUDGET_MS;
-            // (Read on a thread of their own and waited for until the budget is spent: the budget asked
-            // before the connection is taken and after the last statement; before each statement the scan's
-            // stop too, never once the list stopped waiting; each statement given up when the budget is spent.)
-            Object lock = new Object();
-            boolean[] given = {false};
-            ChartStore.Check budget = () -> {
-                synchronized (lock) {
-                    if (given[0] || clock.getAsLong() >= until) {
-                        throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
-                    }
-                }
-            };
-            ChartStore.Check step = () -> {
-                synchronized (lock) {
-                    if (given[0]) {
-                        throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
-                    }
-                    statements.next();
-                }
-                budget.run();
-            };
-            IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
+            // (Read on a thread of their own in their database's turn, never waited for, and waited for until
+            // the budget is spent: the budget asked before the connection is taken and after the last
+            // statement; before each statement the scan's stop too, never once the list stopped waiting; each
+            // statement given up when the budget is spent.)
             List<String> ids = List.copyOf(shown);
             // (The counting start, its own small statement read first on the counts' connection, so both are of
             // one table: told even when the counts after it fail or run out of time, so the clean-up's chip does
@@ -219,27 +200,10 @@ final class ChartList {
             AtomicLong sinceRead = new AtomicLong();
             long firstDay = ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1);
             try {
-                long wait = until - clock.getAsLong();
-                if (wait <= 0) {
-                    throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
-                }
-                // (Only in its database's turn now: while another read of it holds that, no counts this time.)
-                Future<ChartOpens.Counted> read = usage.submit(store.opens().countingLane(),
-                    () -> store.opens().openCounts(ids, firstDay, budget, step, left, sinceRead::set));
-                ChartOpens.Counted c;
-                try {
-                    c = read.get(Math.max(0, until - clock.getAsLong()), TimeUnit.MILLISECONDS);
-                } catch (TimeoutException | InterruptedException e) {
-                    synchronized (lock) {
-                        given[0] = true;
-                    }
-                    if (e instanceof InterruptedException) {
-                        Thread.currentThread().interrupt();
-                    }
-                    throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
-                } catch (ExecutionException e) {
-                    throw e.getCause() instanceof Exception x ? x : e;
-                }
+                ChartOpens.Counted c = usage.inTurn(store.opens().countingLane(), clock, USAGE_BUDGET_MS, 0,
+                    statements::next, () -> new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET),
+                    (budget, step, left) -> store.opens().openCounts(ids, firstDay, budget, step, left,
+                        sinceRead::set));
                 countingSince = c.countingSince();
                 opens = c.opens();
             } catch (RejectedExecutionException e) {

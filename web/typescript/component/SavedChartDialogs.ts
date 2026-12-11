@@ -14,7 +14,7 @@ import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
 import { errorText } from './errors';
-import { ChartUsage, Deletion, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
+import { busyWait, ChartUsage, COUNTS_BUSY_RETRY_MS, Deletion, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
 
 /**
  * What the chart says of a write that was made but whose chart this user can no longer open (the
@@ -82,6 +82,11 @@ export interface UsageView {
     error: string | null;
     scope: ListScope;
 }
+
+/** What the usage dialog says while its counts are busy and it reads them again soon. */
+export const USAGE_BUSY_AGAIN = 'Open counts are being read already; trying again in a moment.';
+/** What it says when they were still busy at its last try. */
+export const USAGE_BUSY_LATER = 'Open counts are being read already; try again later.';
 
 /** The dialogs opened from the Charts list, each with the list it was opened from (`ListScope`). */
 type ListDialog = ListedDelete | UsageView;
@@ -181,6 +186,7 @@ export class SavedChartDialogs {
         }
         if (!stale) return false;
         this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
+        if (isListDialog(d) && d.kind === 'usage') this.usageAgain(null);
         return true;
     }
 
@@ -519,6 +525,8 @@ export class SavedChartDialogs {
 
     /** Counts the usage dialogs opened: an answer goes only into the dialog that asked, still open. */
     private usageAsked = 0;
+    /** The usage dialog's read again of counts that were busy, waiting (`usageAgain`). */
+    private usageRetry: ReturnType<typeof setTimeout> | null = null;
 
     /**
      * Opens the usage dialog of a saved chart and reads its opens per week; the answer, or why it did
@@ -527,16 +535,42 @@ export class SavedChartDialogs {
      */
     openUsage(id: string, title: string): void {
         const ask = ++this.usageAsked;
+        this.usageAgain(null);
         const d: UsageView = { kind: 'usage', id, title, usage: null, error: null, scope: this.listScope() };
         this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
-        const into = (patch: Partial<UsageView>) => {
+        // (Still the dialog that asked: open, of this chart, under the chart and configuration it opened in.)
+        const open = () => {
             const now = this.host.state().dialog;
-            if (this.host.mounted() && ask === this.usageAsked && now?.kind === 'usage' && (now as UsageView).id === id
-                && this.inScope(d.scope)) {
-                this.host.update({ dialog: { ...(now as UsageView), ...patch } });
-            }
+            return this.host.mounted() && ask === this.usageAsked && now?.kind === 'usage' && (now as UsageView).id === id
+                && this.inScope(d.scope) ? (now as UsageView) : null;
         };
-        this.host.savedCharts.usage(id).then((usage) => into({ usage }), (e: unknown) => into({ error: errorText(e) }));
+        const into = (patch: Partial<UsageView>) => {
+            const now = open();
+            if (now) this.host.update({ dialog: { ...now, ...patch } });
+        };
+        const read = (tries: number) => {
+            this.host.savedCharts.usage(id).then((usage) => {
+                // (Counts busy, another read held their turn: read again while the dialog is open, as the list is.)
+                if (usage.busy === true && tries < COUNTS_BUSY_RETRY_MS.length && open()) {
+                    into({ usage: { ...usage, problem: USAGE_BUSY_AGAIN } });
+                    this.usageAgain(busyWait(tries), () => { if (open()) read(tries + 1); });
+                    return;
+                }
+                into({ usage: usage.busy === true ? { ...usage, problem: USAGE_BUSY_LATER } : usage });
+            }, (e: unknown) => into({ error: errorText(e) }));
+        };
+        read(0);
+    }
+
+    /** The usage dialog's next read of busy counts (null: none, the one waiting dropped). */
+    private usageAgain(wait: number | null, then?: () => void): void {
+        if (this.usageRetry !== null) clearTimeout(this.usageRetry);
+        this.usageRetry = null;
+        if (wait === null || !then) return;
+        this.usageRetry = setTimeout(() => {
+            this.usageRetry = null;
+            then();
+        }, wait);
     }
 
     /** Opens the Revert to saved confirmation about the saved chart on screen. */

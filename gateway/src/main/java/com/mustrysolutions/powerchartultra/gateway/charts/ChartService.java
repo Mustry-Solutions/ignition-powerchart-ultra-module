@@ -10,7 +10,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -785,7 +788,7 @@ public final class ChartService {
      * counts are read on {@code usage} in their database's turn, as a list's are (never waited for), and
      * waited for {@link ChartList#USAGE_BUDGET_MS} at most: past it, while another read holds that turn, or
      * with its queue full, the report is left out and says why ({@link ChartList#OVER_BUDGET},
-     * {@link ChartList#COUNTS_BUSY}).
+     * {@link ChartList#USAGE_BUSY}).
      */
     public Usage usage(ChartUser user, String id, Scan scan, UsageThreads usage) throws ChartException {
         if (id == null || id.isBlank() || id.length() > 64) {
@@ -801,40 +804,21 @@ public final class ChartService {
         ChartUsage.Report report = null;
         String problem = null;
         long since = 0;
-        long until = clock.getAsLong() + ChartList.USAGE_BUDGET_MS;
-        // (As a list's counts: the budget, and the request's deadline and grant, asked when the task starts,
-        // before its connection is taken, and before each statement; never once this thread stopped waiting,
-        // so a task that waited past them does nothing.)
-        java.util.concurrent.atomic.AtomicBoolean given = new java.util.concurrent.atomic.AtomicBoolean();
-        ChartStore.Check step = () -> {
-            if (given.get() || clock.getAsLong() >= until) {
-                throw new ChartException(Code.TIMEOUT, ChartList.OVER_BUDGET);
-            }
-            scan.check();
-        };
-        java.util.function.IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
         try {
-            // (The counting start read first on the weeks' own connection, so both are of one table; not known,
-            // no weeks told: nothing reads as not opened since a day it does not know.)
-            java.util.concurrent.Future<ChartOpens.Weekly> read = usage.submit(store.opens().countingLane(), () -> {
+            // (As a list's counts: the budget, and the request's deadline and grant, asked when the task starts,
+            // before its connection is taken, and before each statement; never once this thread stopped
+            // waiting, so a task that waited past them does nothing. The counting start read first on the
+            // weeks' own connection, so both are of one table; not known, no weeks told: nothing reads as not
+            // opened since a day it does not know.)
+            ChartOpens.Weekly w = usage.inTurn(store.opens().countingLane(), clock, ChartList.USAGE_BUDGET_MS, 0,
+                scan::check, () -> new ChartException(Code.TIMEOUT, ChartList.OVER_BUDGET), (budget, step, left) -> {
                     step.run();
                     return store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, step, left);
                 });
-            ChartOpens.Weekly w;
-            try {
-                w = read.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
-            } catch (java.util.concurrent.ExecutionException e) {
-                throw e.getCause() instanceof Exception x ? x : e;
-            }
             report = w.report();
             since = w.countingSince();
-        } catch (java.util.concurrent.TimeoutException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            problem = ChartList.OVER_BUDGET;
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            problem = ChartList.COUNTS_BUSY;
+        } catch (RejectedExecutionException e) {
+            problem = ChartList.USAGE_BUSY;
         } catch (ChartOpens.StartUnknown e) {
             problem = ChartList.startUnknown(e);
         } catch (ChartException e) {
@@ -847,8 +831,6 @@ public final class ChartService {
             }
         } catch (Exception e) {
             problem = storage("read how often the chart was opened", e).getMessage();
-        } finally {
-            given.set(true);
         }
         scan.check();
         Opened o = open(user, own);
@@ -970,44 +952,28 @@ public final class ChartService {
 
     /**
      * A clean-up read on the hook's {@link UsageThreads} in its database's turn ({@link ChartOpens#countingLane}),
-     * as the lists' counts and a chart's weeks, within {@link ChartList#CLEAN_UP_BUDGET_MS}: a slow chart
-     * database holds one of those threads, never a work thread past the budget, and a turn held by another
-     * read is not waited for. {@code before} (the request's
+     * as the lists' counts and a chart's weeks, within {@link ChartList#CLEAN_UP_BUDGET_MS}
+     * ({@link UsageThreads#inTurn}): a slow chart database holds one of those threads, never a work thread
+     * past the budget, and a turn held by another read is waited for {@link UsageThreads#CLEAN_UP_WAITS} times
+     * {@link UsageThreads#TURN_WAIT_MS} at most, since a list's own read holds it briefly. {@code before} (the request's
      * deadline and grant) is asked before it is handed over, and the task's step asks the budget and
      * {@code before} again as it starts, before its connection is taken and before each statement; past the
      * budget, or once this thread stopped waiting, it does nothing more. Without the usage threads (tests) it
-     * runs here. Past the budget, with the turn held by another read or with their queue full, a timeout
-     * saying {@code busy}.
+     * runs here. Past the budget, with the turn still held by another read or with their queue full, a
+     * timeout saying {@code busy}.
      */
     private <T> T inUsageTurn(ChartViews views, ChartStore.Check before, String busy,
-            java.util.function.Function<ChartStore.Check, java.util.concurrent.Callable<T>> task) throws Exception {
-        long until = clock.getAsLong() + ChartList.CLEAN_UP_BUDGET_MS;
-        java.util.concurrent.atomic.AtomicBoolean given = new java.util.concurrent.atomic.AtomicBoolean();
-        ChartStore.Check step = () -> {
-            if (given.get() || clock.getAsLong() >= until) {
-                throw new ChartException(Code.TIMEOUT, busy);
-            }
+            Function<ChartStore.Check, Callable<T>> task) throws Exception {
+        UsageThreads threads = views == null || views.usage() == null ? UsageThreads.HERE : views.usage();
+        if (threads != UsageThreads.HERE) {
             before.run();
-        };
-        java.util.concurrent.Callable<T> read = task.apply(step);
+        }
         try {
-            if (views == null || views.usage() == null) {
-                return read.call();
-            }
-            before.run();
-            java.util.concurrent.Future<T> f = views.usage().submit(store.opens().countingLane(), read);
-            try {
-                return f.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
-            } catch (java.util.concurrent.ExecutionException e) {
-                throw e.getCause() instanceof Exception x ? x : e;
-            }
-        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.RejectedExecutionException e) {
+            return threads.inTurn(store.opens().countingLane(), clock, ChartList.CLEAN_UP_BUDGET_MS,
+                UsageThreads.CLEAN_UP_WAITS, before, () -> new ChartException(Code.TIMEOUT, busy),
+                (budget, step, left) -> task.apply(step).call());
+        } catch (RejectedExecutionException e) {
             throw new ChartException(Code.TIMEOUT, busy);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ChartException(Code.TIMEOUT, busy);
-        } finally {
-            given.set(true);
         }
     }
 

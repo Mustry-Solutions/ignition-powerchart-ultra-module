@@ -1,4 +1,4 @@
-import { addTag, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
+import { addTag, composing, enterPick, addTags, MAX_SUGGESTIONS, MAX_TAG, MAX_TAGS, removeLast, removeTag, squeeze, startTags, suggestions, usedTags } from '../chart/tagInput';
 
 const OPEN = { offered: ['Kiln', 'Energy'], usersCreate: true };
 const ONLY = { offered: ['Kiln', 'Energy'], usersCreate: false };
@@ -97,5 +97,16 @@ describe('tagInput', () => {
         } finally {
             spy.mockRestore();
         }
+    });
+});
+
+describe('an input method composing', () => {
+    test('its Enter, comma and Backspace are its own, never a tag\'s', () => {
+        expect(composing({ isComposing: true, keyCode: 13 })).toBe(true);
+        // (Browsers that do not set isComposing on the keydown give key code 229.)
+        expect(composing({ isComposing: false, keyCode: 229 })).toBe(true);
+        expect(composing({ keyCode: 229 })).toBe(true);
+        expect(composing({ isComposing: false, keyCode: 13 })).toBe(false);
+        expect(composing({})).toBe(false);
     });
 });

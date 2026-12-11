@@ -21,7 +21,8 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 /**
  * Counts the opens of saved charts over the gateway ({@link ChartUsage}): once a chart's answer was
  * sent, at the time it was sent, best effort, on the hook's counting threads ({@link #THREADS}), so an open
- * never waits for it nor fails by it. Each database has a queue of its own ({@link ChartOpens#countingLane}:
+ * never fails by it and waits only for the read of its table's id beside the chart, at most
+ * {@link ChartOpens#TABLE_ON_TIMEOUT_S} (an open whose id was not read then is lost, not counted). Each database has a queue of its own ({@link ChartOpens#countingLane}:
  * the database a chart table was reached on, a hash of its connection's URL brought to one form, catalog and
  * schema, {@link DatabaseLane}: fairness only;
  * {@link #MAX_WAITING_PER_DATABASE}, {@link #MAX_WAITING} over the gateway) and one count at a time, the
@@ -146,7 +147,9 @@ public final class ChartViews {
      * open), which all anonymous sessions count once a chart, chart table and UTC day, since they are one
      * viewer: a wall of anonymous displays makes one count a day, not one each, and none of them waits in the
      * queue. {@code table}: the id the opens table held as the chart was read, on the same connection
-     * ({@link ChartService#openShown}; null: none yet), the one table it is counted in and waits under.
+     * ({@link ChartService#openShown}; null: none yet), the one table it is counted in and waits under;
+     * {@link ChartOpens#NOT_READ}, not read within {@link ChartOpens#TABLE_ON_TIMEOUT_S}: not counted,
+     * remembered as lost for the table read there last ({@link ChartOpens#tableIdentity}), its minute untaken.
      */
     public void opened(ChartService charts, String session, ChartUser user, String chartId, long at, boolean daily,
             String table) {
@@ -157,6 +160,15 @@ public final class ChartViews {
         boolean anonymous = ANONYMOUS.equals(viewer);
         String once = anonymous ? "s\u0000" + session : "u\u0000" + viewer;
         ChartOpens opens = charts.opens();
+        if (ChartOpens.NOT_READ.equals(table)) {
+            // (Its table's id was not read in time beside the chart: which table it belongs in is not known.)
+            log.debugf("An open of chart %s was not counted: its opens table's id was not read", chartId);
+            String known = opens.tableIdentity();
+            if (known != null) {
+                ledger.lost(known, at, at);
+            }
+            return;
+        }
         // (Its slots by the table as its configuration reaches it, its connection and prefix, which never
         // changes as the table's own id is read. Reserved while its count waits or once it went
         // through; given back when it does not, below and in lost, so another display counts that day.)

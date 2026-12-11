@@ -144,3 +144,12 @@ export function usedTags(charts: Array<{ tags: string[] }>): string[] {
     }));
     return [...counts.values()].sort((a, b) => b.n - a.n || a.tag.localeCompare(b.tag)).map((x) => x.tag);
 }
+
+/**
+ * Whether a key or input event is part of an IME composition (a Japanese, Chinese or Korean input method
+ * still choosing what it types): its Enter or comma picks a candidate, never a tag. `keyCode` 229 is what
+ * browsers that do not set `isComposing` on the keydown give.
+ */
+export function composing(e: { isComposing?: boolean; keyCode?: number }): boolean {
+    return e.isComposing === true || e.keyCode === 229;
+}

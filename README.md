@@ -493,23 +493,27 @@ is made so before it is used, said at warn; where neither can be set, the log sa
 counting threads (never inside a count): a day of rows a statement, seven days a turn, the rest in the
 next turns, so a backlog catches up in steps; the day is taken as done only once none is left, and a
 removal that failed is tried again an hour later. That turn is the database's own counting turn: its
-opens queued meanwhile wait behind it (up to seven statements of at most 10 seconds each), while other
-databases' opens are counted beside it. A table nobody opens charts of
+opens queued meanwhile wait behind it, while other databases' opens are counted beside it. Each of the
+seven days takes two statements (finding the oldest day, then removing it), each given up after 10
+seconds, so a turn holds the database's counting for 140 seconds at most. A table nobody opens charts of
 keeps its older rows until the next open. One row without a chart records when the table started
 counting, written by the first open counted or the first read that needs it, and never later than
 an open counted (an open from before a read wrote it moves it back), so a chart is not called unused
 for days nobody counted. Its start and the table's own id (a random id written with it) are read by
 every request that tells or decides on them, never kept: the list and a chart's usage read them on the
 same connection as their counts, the clean-up on its own, and an open is counted in the table whose id
-was read beside its chart, on the same connection. So a connection of the same name set to another
+was read beside its chart, on the same connection. That read is given one second: a table locked
+meanwhile (a removal of old rows that took a table lock) holds a chart's open up by a second at most,
+and the open is then not counted but remembered as lost. So a connection of the same name set to another
 database counts from that database's start and counts its opens there, and a table wiped or made again
 counts its 30 days again.
 
 Opens that could not be counted (the table could not be written, or its counting queue was full) are
 remembered in two more rows without a chart, written together by the next open counted (both or
 neither; one found without the other, as an earlier version could leave it, is taken as opens lost from
-its time on, or up to it), and meanwhile in the gateway's memory, forgotten 91 days after the last one
-and, past 1,000 tables, once the table's rows hold them. Opens still waiting 2 s into a shutdown are
+its time on, or up to it), and meanwhile in the gateway's memory: one entry per table, the first and the
+latest open lost, those whose latest is 91 days old forgotten as another open is lost, and at most
+1,000 tables, past which the one lost from longest ago is forgotten. Opens still waiting 2 s into a shutdown are
 dropped and forgotten with the rest of the gateway's memory. That is best effort: a restart forgets the
 opens lost that no open counted since wrote to the table's rows, and the clean-up list then cannot warn
 of them. A clean-up list warns of the opens lost it knows of, and Restore, for 30 days, is the way back
@@ -534,16 +538,20 @@ never counted into the table there now. An open waiting to be counted keeps the 
 for: when the connection it is written with reaches another table by then (the id read on that
 connection itself) (set to another database meanwhile), it is written nowhere and remembered as lost
 for the table it was for. Nothing derived from a connection's URL is kept for it, so no password
-reaches the log. Until the gateway has read the id (on the table's first open counted or list read), it
-keeps them by the connection's name and table, and once it has, asks under both.
+reaches the log. An open of a table without an id yet (no open counted there, nor a read that needed its
+start) is counted without waiting under one: that table starts counting no earlier than this open, so
+no clean-up asks of it.
 The minute an open is counted once in is kept by the connection's name and table. The viewer key is
 the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
 counted as another viewer, and it knows only the opens it lost itself and those the table's rows
 hold. Each list reads its open counts on two threads of the module's own, at most one read of a
 database at a time (the database as the counting names it): a list of any chart table there while
-another list's counts of that database are being read shows no counts this time and says so, so a slow
-chart database holds one of these threads at most, no request waits for it, and the other databases'
-counts are left alone. The
+another list's counts of that database are being read shows no counts this time and says so, and the
+Charts tab and a chart's opens dialog read them again after about 3, 10 and 30 seconds (each with up to
+a second more at random, so lists that met one busy read do not ask together). So a slow chart database
+holds one of these threads at most, no request waits for it, and the other databases' counts are left
+alone. The clean-up list and a delete from it, which have 30 seconds, wait for that read twice, 0.3
+seconds each, before they say the counts are busy. The
 table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
 `<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
 with plain SQL in the same setup as the table, while it is new and empty. A table that exists

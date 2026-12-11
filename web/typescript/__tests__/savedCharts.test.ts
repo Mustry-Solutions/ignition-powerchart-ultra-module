@@ -1,7 +1,7 @@
 import { chartActions, savedTarget, stillAsked } from '../chart/actions';
 import { STAR_WISHES_KEY } from '../chart/favourites';
 import { ChartState, defaultState } from '../chart/state';
-import { COUNTS_BUSY_RETRY_MS, SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
+import { busyWait, COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -634,6 +634,13 @@ describe('the charts nobody opens', () => {
         expect(h.state.countingSince).toBeNull();
     });
 
+    test('a busy wait is its step and a random part of up to a second', () => {
+        expect(COUNTS_BUSY_JITTER_MS).toBe(1_000);
+        expect(busyWait(0, () => 0)).toBe(3_000);
+        expect(busyWait(1, () => 0.5)).toBe(10_500);
+        expect(busyWait(2, () => 0.9999)).toBe(30_999);
+    });
+
     test('counts busy (another read held their turn): the list is read again after 3, 10 and 30 s, then says so', async () => {
         const h = harness();
         void h.charts.load();
@@ -643,10 +650,11 @@ describe('the charts nobody opens', () => {
         expect(h.state.usageProblem).toContain('being read already');
         expect(COUNTS_BUSY_RETRY_MS).toEqual([3_000, 10_000, 30_000]);
         // Each busy answer read again, each wait longer (a clean-up list may hold the turn its whole 30 s).
+        // (Each with up to a second more at random, so lists that met one busy turn do not ask again together.)
         for (const [i, wait] of COUNTS_BUSY_RETRY_MS.entries()) {
             jest.advanceTimersByTime(wait - 1);
             expect(h.ops('charts.list')).toHaveLength(i + 1);
-            jest.advanceTimersByTime(1);
+            jest.advanceTimersByTime(COUNTS_BUSY_JITTER_MS);
             expect(h.ops('charts.list')).toHaveLength(i + 2);
             expect(h.ops('charts.list')[i + 1].payload).toEqual({});
             h.ops('charts.list')[i + 1].resolve(busy);
@@ -664,7 +672,7 @@ describe('the charts nobody opens', () => {
         void h.charts.load();
         h.ops('charts.list')[5].resolve(busy);
         await settle();
-        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0]);
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0] + COUNTS_BUSY_JITTER_MS);
         expect(h.ops('charts.list')).toHaveLength(7);
         // A switch of configuration: a read again asked before it is not made.
         h.ops('charts.list')[6].resolve({ items: [] });

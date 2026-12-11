@@ -13,8 +13,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * never by its connection, so nothing kept of one table is told of another the connection reaches later.
  * Held by {@link ChartViews}, one for the gateway, in memory only: the opens lost reach the table's markers
  * with its next count that goes through ({@link ChartOpens#countOpen}), which a clean-up reads beside these,
- * and a restart forgets those that did not yet. Those older than any clean-up asks about are forgotten
- * ({@link #KEEP_MS}). A table whose counts all ended is no longer kept in {@link #waiting}.
+ * and a restart forgets those that did not yet. Those older than any clean-up asks about are forgotten as a
+ * new one is lost ({@link #KEEP_MS}), and at most {@link #MAX_TABLES} tables' are kept, the one lost from
+ * longest ago forgotten first. A table whose counts all ended is no longer kept in {@link #waiting}, which
+ * holds no more than the counts waiting ({@link ChartViews#MAX_WAITING}).
  */
 final class OpenLedger {
 
@@ -23,6 +25,11 @@ final class OpenLedger {
      * {@link ChartUsage#UNUSED_DAYS} days, and the table's markers keep it longer.
      */
     static final long KEEP_MS = (ChartUsage.UNUSED_DAYS + 1) * ChartUsage.DAY_MS;
+    /**
+     * Most chart tables whose opens lost are remembered (each wipe of a table gives it another id): past it,
+     * the table whose latest open lost is the oldest is forgotten, as a restart would.
+     */
+    static final int MAX_TABLES = 1_000;
 
     private final Map<String, ChartOpens.Lost> lost = new ConcurrentHashMap<>();
     private final Map<String, Waiting> waiting = new ConcurrentHashMap<>();
@@ -77,6 +84,11 @@ final class OpenLedger {
             ChartOpens.Lost in = a.within(window);
             return in == null ? b : in.and(at);
         });
+        while (lost.size() > MAX_TABLES) {
+            lost.entrySet().stream().filter(e -> !e.getKey().equals(table))
+                .min((x, y) -> Long.compare(x.getValue().last(), y.getValue().last()))
+                .ifPresent(e -> lost.remove(e.getKey()));
+        }
     }
 
     /** The opens lost of {@code table} (null: none). */
