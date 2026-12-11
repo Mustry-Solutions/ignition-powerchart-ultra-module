@@ -38,7 +38,8 @@ final class Charts {
 
     static ChartRecord create(ChartService s, ChartUser user, String title, String folder, Visibility visibility,
             List<String> roles, String state) throws ChartException {
-        return s.create(as(s, user), title, folder, visibility, roles, state);
+        // (A folder as a browser from before tags sends it: its one tag.)
+        return s.create(as(s, user), title, ChartTags.fromFolder(folder), visibility, roles, state);
     }
 
     static ChartRecord update(ChartService s, ChartUser user, String id, ChartService.Patch patch, long expectedRevision)
@@ -58,11 +59,18 @@ final class Charts {
         s.delete(as(s, user), id, now == null ? 0 : now.revision());
     }
 
+    /** Restores the deletion of the chart that Recently deleted shows the user now. */
+    static ChartRecord restore(ChartService s, ChartUser user, String id) throws ChartException {
+        ChartRecord d = s.recentlyDeleted(new ChartService.Rights(user, s.permissions()), null, () -> { }).items()
+            .stream().map(ChartService.Deleted::chart).filter(r -> r.id().equals(id)).findFirst().orElseThrow();
+        return s.restore(as(s, user), id, d.deletedAt(), d.revision(), r -> { });
+    }
+
     static String star(ChartService s, ChartUser user, String id, boolean on) throws ChartException {
         return s.star(as(s, user), id, on);
     }
 
-    /** Charts the user may open: their own first, then shared ones, each by folder and title. */
+    /** Charts the user may open: their own first, then shared ones, each by title. */
     static List<ChartRecord> list(ChartService s, ChartUser user) throws ChartException {
         return ChartService.readable(s.permissions(), user, s.listing(user, SavedChartRequests.MAX_LISTED, () -> { }).rows());
     }

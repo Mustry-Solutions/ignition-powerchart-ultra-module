@@ -130,6 +130,8 @@ public final class TableOwnership {
         if (theirs.databaseConnection().equalsIgnoreCase(mine.databaseConnection())) {
             return true;
         }
+        // (On their connection, its owner table brought up to date with the platform's own timeouts, also within a
+        // clean-up's time: rare, a configuration of the same prefix on another connection, and left so.)
         Optional<TableClaims.Claim> there = claims.in(theirs);
         boolean elsewhere = there.isPresent() && sameOwner(there.get(), claim)
             && there.get().id() != null && !there.get().id().equals(claim.id());

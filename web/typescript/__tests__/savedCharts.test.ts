@@ -1,7 +1,7 @@
 import { chartActions, savedTarget, stillAsked } from '../chart/actions';
 import { STAR_WISHES_KEY } from '../chart/favourites';
 import { ChartState, defaultState } from '../chart/state';
-import { SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
+import { busyWait, COUNTS_BUSY_JITTER_MS, COUNTS_BUSY_RETRY_MS, keptCounts, SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
 
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
 
@@ -19,9 +19,9 @@ function storage() {
 }
 
 const summary = (id: string, starred = false, stars: number | null = 2) =>
-    ({ id, title: id, folder: '', visibility: 'everyone', roles: [], owner: 'bob', mine: true, canEdit: true, updatedAt: 0, starred, stars });
+    ({ id, title: id, tags: [], visibility: 'everyone', roles: [], owner: 'bob', mine: true, canEdit: true, updatedAt: 0, starred, stars });
 
-const record = (id: string, revision = 1) => ({ id, title: id, folder: '', visibility: 'private', roles: [], owner: 'bob', mine: true,
+const record = (id: string, revision = 1) => ({ id, title: id, tags: [], visibility: 'private', roles: [], owner: 'bob', mine: true,
     canEdit: true, canShare: true, revision, starred: false, stars: null, state: {} });
 
 /** Saved charts as a chart sees them, with the requests made and what was said. */
@@ -118,6 +118,28 @@ describe('stars', () => {
         const same = harness({ store });
         same.charts.replay();
         expect(same.ops('charts.star').map((s) => s.payload)).toEqual([{ id: 'a', on: true }]);
+    });
+
+    test('Clear removed asks the gateway to take a star off only when its chart cannot come back, also when sent again', () => {
+        const store = storage();
+        const h = harness({ store });
+        h.charts.star('a', false, 'clear');
+        // (A plain unstar names nothing more.)
+        h.charts.star('b', false);
+        expect(h.ops('charts.star').map((o) => o.payload)).toEqual([{ id: 'a', on: false, removedOnly: true }, { id: 'b', on: false }]);
+        // Not answered before a reload: sent again as Clear removed asked it.
+        const again = harness({ store });
+        again.charts.replay();
+        expect(again.ops('charts.star').map((o) => o.payload)).toEqual([{ id: 'a', on: false, removedOnly: true }, { id: 'b', on: false }]);
+    });
+
+    test('a star Clear removed left on (its chart may still be restored) stays on', async () => {
+        const h = harness();
+        h.charts.star('a', false, 'clear');
+        h.ops('charts.star')[0].resolve({ starred: true, stars: null, kept: true });
+        await settle();
+        expect(h.state.charts![0].starred).toBe(true);
+        expect(h.state.starStatus.a).toBeUndefined();
     });
 
     test('a session that may not star is told why', () => {
@@ -564,7 +586,7 @@ describe('a switch of configuration', () => {
 describe('a save the browser stopped waiting for', () => {
     test('a create or update that ran out of time reads the list again, since it may have been made; another failure does not', async () => {
         const h = harness();
-        const created = h.charts.create({ title: 'x', folder: '', visibility: 'private', roles: [], state: defaultState(T0, 3_600_000) });
+        const created = h.charts.create({ title: 'x', tags: [], visibility: 'private', roles: [], state: defaultState(T0, 3_600_000) });
         h.ops('charts.create')[0].reject(Object.assign(new Error('late'), { code: 'timeout' }));
         expect((await created).ok).toBe(false);
         await settle();
@@ -574,5 +596,180 @@ describe('a save the browser stopped waiting for', () => {
         expect((await updated).ok).toBe(false);
         await settle();
         expect(h.ops('charts.list')).toHaveLength(1);
+    });
+});
+
+describe('the charts nobody opens', () => {
+    test('are read on the gateway for an admin\'s clean-up, and a delete takes one off at once', async () => {
+        const h = harness();
+        void h.charts.loadUnused();
+        expect(h.ops('charts.list')[0].payload).toEqual({ unused: true });
+        expect(h.state.unused).toMatchObject({ items: null, error: null });
+        h.ops('charts.list')[0].resolve({ items: [summary('old'), summary('older')], unusedSince: T0 - 90 * 86_400_000,
+            countingSince: T0 - 400 * 86_400_000, truncated: true });
+        await settle();
+        expect(h.state.unused).toEqual({ items: [summary('old'), summary('older')], since: T0 - 90 * 86_400_000,
+            countingSince: T0 - 400 * 86_400_000, truncated: true, error: null, opensLostSince: null, listedAt: null });
+        const removed = h.charts.removeListed({ id: 'old', title: 'old', revision: 1 });
+        h.ops('charts.delete')[0].resolve({});
+        await removed;
+        expect(h.state.unused!.items!.map((c) => c.id)).toEqual(['older']);
+        void h.charts.loadUnused(true);
+        expect(h.state.unused).toBeNull();
+    });
+
+    test('a failure says why; an answer asked under another configuration is dropped, and the switch clears what the list said', async () => {
+        const h = harness();
+        void h.charts.loadUnused();
+        h.ops('charts.list')[0].reject(Object.assign(new Error('Usage counts are unavailable: no table'), { code: 'storage' }));
+        await settle();
+        expect(h.state.unused!.error).toContain('Usage counts are unavailable');
+        void h.charts.loadUnused();
+        Object.assign(h.state, { usageProblem: 'slow', countingSince: T0 });
+        h.switchTo('other');
+        h.ops('charts.list')[1].resolve({ items: [summary('x')] });
+        await settle();
+        expect(h.state.unused).toBeNull();
+        expect(h.state.usageProblem).toBeNull();
+        expect(h.state.countingSince).toBeNull();
+    });
+
+    test('a busy wait is its step and a random part of up to a second', () => {
+        expect(COUNTS_BUSY_JITTER_MS).toBe(1_000);
+        expect(busyWait(0, () => 0)).toBe(3_000);
+        expect(busyWait(1, () => 0.5)).toBe(10_500);
+        expect(busyWait(2, () => 0.9999)).toBe(30_999);
+    });
+
+    test('counts busy (another read held their turn): the list is read again after 3, 10 and 30 s, then says so', async () => {
+        const h = harness();
+        void h.charts.load();
+        const busy = { items: [summary('a')], usageProblem: 'Open counts are being read already', usageBusy: true };
+        h.ops('charts.list')[0].resolve(busy);
+        await settle();
+        expect(h.state.usageProblem).toContain('being read already');
+        expect(COUNTS_BUSY_RETRY_MS).toEqual([3_000, 10_000, 30_000]);
+        // Each busy answer read again, each wait longer (a clean-up list may hold the turn its whole 30 s).
+        // (Each with up to a second more at random, so lists that met one busy turn do not ask again together.)
+        for (const [i, wait] of COUNTS_BUSY_RETRY_MS.entries()) {
+            jest.advanceTimersByTime(wait - 1);
+            expect(h.ops('charts.list')).toHaveLength(i + 1);
+            jest.advanceTimersByTime(COUNTS_BUSY_JITTER_MS);
+            expect(h.ops('charts.list')).toHaveLength(i + 2);
+            expect(h.ops('charts.list')[i + 1].payload).toEqual({});
+            h.ops('charts.list')[i + 1].resolve(busy);
+            await settle();
+        }
+        // Busy past the last: left as it says, no further read.
+        jest.advanceTimersByTime(10 * 30_000);
+        expect(h.ops('charts.list')).toHaveLength(4);
+        expect(h.state.usageProblem).toContain('being read already');
+        // Once a list had its counts, a later busy one is read again from the first wait.
+        void h.charts.load();
+        h.ops('charts.list')[4].resolve({ items: [summary('a')] });
+        await settle();
+        expect(h.state.usageProblem).toBeNull();
+        void h.charts.load();
+        h.ops('charts.list')[5].resolve(busy);
+        await settle();
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0] + COUNTS_BUSY_JITTER_MS);
+        expect(h.ops('charts.list')).toHaveLength(7);
+        // A switch of configuration: a read again asked before it is not made.
+        h.ops('charts.list')[6].resolve({ items: [] });
+        await settle();
+        void h.charts.load();
+        h.ops('charts.list')[7].resolve(busy);
+        await settle();
+        h.switchTo('other');
+        jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[0]);
+        expect(h.ops('charts.list')).toHaveLength(8);
+    });
+
+    test('a list with its counts, a Refresh\'s too, drops a busy list\'s read again still waiting', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('a')], usageProblem: 'busy', usageBusy: true });
+        await settle();
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve({ items: [{ ...summary('a'), opens30: 4 }], countingSince: T0 - 5 });
+        await settle();
+        jest.advanceTimersByTime(10 * 31_000);
+        expect(h.ops('charts.list')).toHaveLength(2);
+        expect(h.state.charts![0].opens30).toBe(4);
+    });
+
+    test('counts busy after a list had them: its counts and sort kept, the busy word held until the last read again', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [{ ...summary('a'), opens30: 4, viewers30: 2, lastOpened: T0 - 1 }],
+            favourites: [{ id: 'a', status: 'ok', starredAt: 1, chart: { ...summary('a', true), opens30: 4, viewers30: 2, lastOpened: T0 - 1 } }],
+            countingSince: T0 - 5, unusedSince: T0 - 5, unusedFrom: T0 + 9, cleanUpReady: false });
+        await settle();
+        const cleanUp = { countingSince: T0 - 5, since: T0 - 5, from: T0 + 9, ready: false };
+        expect(h.state.cleanUp).toEqual(cleanUp);
+        const busy = { items: [summary('a'), summary('b')], favourites: [{ id: 'a', status: 'ok', starredAt: 1, chart: summary('a', true) }],
+            usageProblem: 'Open counts are being read already', usageBusy: true };
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve(busy);
+        await settle();
+        const kept = () => {
+            expect(h.state.usageProblem).toBeNull();
+            expect(h.state.countingSince).toBe(T0 - 5);
+            expect(h.state.cleanUp).toEqual(cleanUp);
+            expect(h.state.charts!.map((c) => c.opens30)).toEqual([4, undefined]);
+            expect(h.state.charts![0]).toMatchObject({ viewers30: 2, lastOpened: T0 - 1 });
+            expect(h.state.favourites![0].chart).toMatchObject({ opens30: 4, viewers30: 2 });
+        };
+        kept();
+        for (let i = 0; i < COUNTS_BUSY_RETRY_MS.length; i++) {
+            jest.advanceTimersByTime(COUNTS_BUSY_RETRY_MS[i] + COUNTS_BUSY_JITTER_MS);
+            expect(h.ops('charts.list')).toHaveLength(i + 3);
+            h.ops('charts.list')[i + 2].resolve(busy);
+            await settle();
+            if (i < COUNTS_BUSY_RETRY_MS.length - 1) kept();
+        }
+        // The last read again busy too: said, the counts gone with it.
+        expect(h.state.usageProblem).toContain('being read already');
+        expect(h.state.countingSince).toBeNull();
+        expect(h.state.cleanUp).toBeNull();
+        expect(h.state.charts![0].opens30).toBeUndefined();
+    });
+
+    test('keeps the counts of thousands of charts and favourites in one pass over each', () => {
+        const n = 5_000;
+        const before = Array.from({ length: n }, (_, i) => ({ ...summary(`c${i}`), opens30: i, viewers30: 1, lastOpened: T0 - i }));
+        const favsBefore = before.map((c) => ({ id: c.id, status: 'ok' as const, starredAt: 1, chart: c }));
+        const items = Array.from({ length: n }, (_, i) => summary(`c${i}`));
+        const favs = items.map((c) => ({ id: c.id, status: 'ok' as const, starredAt: 1, chart: c }));
+        const started = Date.now();
+        const kept = keptCounts(items, favs, before, favsBefore);
+        // (One lookup for both: a few ms, where one made per favourite froze the tab for seconds.)
+        expect(Date.now() - started).toBeLessThan(1_000);
+        expect(kept.charts[4_321]).toMatchObject({ id: 'c4321', opens30: 4_321, viewers30: 1, lastOpened: T0 - 4_321 });
+        expect(kept.favourites[17].chart).toMatchObject({ id: 'c17', opens30: 17 });
+        // (A chart the gateway sent counts of keeps its own.)
+        expect(keptCounts([{ ...summary('c1'), opens30: 99 }], [], before, []).charts[0].opens30).toBe(99);
+    });
+
+    test('the list says by the gateway\'s clock whether the clean-up is offered yet', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [], countingSince: T0 - 40 * 86_400_000, unusedSince: T0 - 40 * 86_400_000,
+            unusedFrom: T0 - 10 * 86_400_000, cleanUpReady: true });
+        await settle();
+        expect(h.state.cleanUp).toEqual({ countingSince: T0 - 40 * 86_400_000, since: T0 - 40 * 86_400_000,
+            from: T0 - 10 * 86_400_000, ready: true });
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve({ items: [], usageProblem: 'Usage counts are unavailable: no table' });
+        await settle();
+        expect(h.state.cleanUp).toBeNull();
+    });
+
+    test('the list keeps when counting started', async () => {
+        const h = harness();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('a')], countingSince: T0 - 5 });
+        await settle();
+        expect(h.state.countingSince).toBe(T0 - 5);
     });
 });

@@ -22,7 +22,7 @@ fee per gateway. The module never contacts Mustry.
   the line when the tag says how often it stores. A value is never drawn where there is none.
 - **One time model.** There is no separate realtime and historical mode. You pick a range; if it
   ends at "now" the chart is live and appends new values as they arrive.
-- **Saved charts.** A chart can be saved, put in a folder, starred, and shared with everyone or with
+- **Saved charts.** A chart can be saved, tagged, starred, and shared with everyone or with
   roles. The full chart also lives in the page address, so a link opens exactly what you see.
 - **Checked on the gateway.** Every request is checked against a named configuration on the
   gateway: which tags and historians a chart may read, who may save and share, and how large a

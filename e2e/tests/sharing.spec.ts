@@ -18,7 +18,9 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await preset(alice.page, '1d');
     await alice.page.getByTestId('pcu-save').click();
     await alice.page.getByTestId('pcu-dialog-title').fill(title);
-    await alice.page.getByTestId('pcu-dialog-folder').fill('E2E/Line 1');
+    await alice.page.getByTestId('pcu-dialog-tags').fill('E2E/Line 1');
+    await alice.page.getByTestId('pcu-dialog-tags').press('Enter');
+    await expect(alice.page.getByTestId('pcu-tag-chosen')).toContainText('E2E/Line 1');
     await alice.page.getByTestId('pcu-vis-private').check();
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-title')).toContainText(title);
@@ -26,10 +28,10 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     const url = alice.page.url().split('#')[0];
     const id = url.split('/').pop()!;
     await expect(alice.page.getByTestId('pcu-changed')).toHaveCount(0);
-    // The chart list shows it in its folder.
+    // The chart list shows it with its tag.
     await openTab(alice.page, 'charts');
     await expect(alice.page.locator(`[data-testid=pcu-chart-item][data-id="${id}"]`)).toBeVisible();
-    await expect(alice.page.locator('.pcu-folder__name').filter({ hasText: 'E2E/Line 1' })).toBeVisible();
+    await expect(alice.page.locator(`[data-testid=pcu-chart-row][data-id="${id}"] [data-testid=pcu-chart-tags]`)).toHaveText('E2E/Line 1');
 
     // A change shows the Changed mark; Revert takes it back.
     await preset(alice.page, '30d');
@@ -243,7 +245,7 @@ test('a title outside ASCII is stored and read back as written', async ({ browse
     const alice = await sessionAs(browser, 'alice');
     await alice.page.getByTestId('pcu-save').click();
     await alice.page.getByTestId('pcu-dialog-title').fill(title);
-    await alice.page.getByTestId('pcu-dialog-folder').fill('Usine \u00c9t\u00e9/\u5de5\u5834');
+    await alice.page.getByTestId('pcu-dialog-tags').fill('Usine \u00c9t\u00e9/\u5de5\u5834');
     await alice.page.getByTestId('pcu-vis-private').check();
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);

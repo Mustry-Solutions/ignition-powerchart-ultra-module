@@ -210,6 +210,8 @@ class SavedChartRequestsTest {
         SavedChartRequests r = new SavedChartRequests(
             () -> new SavedChartRequests.Grant(s, "", ALICE, 5, new PathRules(List.of("[default]Line1"), List.of())),
             Long.MAX_VALUE, commits::add);
+        // (The tables made first: making them writes the start of counting opens.)
+        s.ensureStorage();
         failCloseAfterWrite.set(true);
         // (Save a copy: stored once, answered as stored, not as a storage failure a retry would store twice.)
         JsonObject created = r.handle("charts.create", json("{\"title\":\"Copy\"}")).getAsJsonObject("chart");
@@ -319,10 +321,11 @@ class SavedChartRequestsTest {
         onRead.set(() -> adminRoleChanged("db|pcu_"));
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
             () -> r.handle("charts.list", new JsonObject())).code());
-        // (While its rows are read again, its fourth and last read after her stars, the candidates and the
-        // counts: the answer holds what she may read now.)
+        // (While its rows are read again, its seventh and last read after her stars, the candidates, the
+        // star counts, when counting started and the two of the open counts: the answer holds what she may
+        // read now.)
         grant.set(new SavedChartRequests.Grant(s, "db|pcu_", CAROL, 5, RULES));
-        atRead(4, () -> adminRoleChanged("db|pcu_"));
+        atRead(7, () -> adminRoleChanged("db|pcu_"));
         JsonObject out = r.handle("charts.list", new JsonObject());
         assertEquals(1, out.getAsJsonArray("items").size(), out.toString());
         assertFalse(out.toString().contains("secret"), out.toString());
@@ -498,11 +501,13 @@ class SavedChartRequestsTest {
         assertEquals(1, said.size(), said.toString());
         assertTrue(said.get(0).contains("\"starred\":true"), said.toString());
         assertTrue(sent(st, true).get("starred").getAsBoolean());
-        // A delete: acknowledged by its id.
+        // A delete: acknowledged by its id and the deletion a restore names (the revision and when).
         said.clear();
         long revision = s.open(ALICE, c.id()).chart().revision();
         r.write("charts.delete", json("{\"id\":\"" + c.id() + "\",\"revision\":" + revision + "}"));
-        assertEquals(List.of("{\"id\":\"" + c.id() + "\"}"), said);
+        assertEquals(1, said.size(), said.toString());
+        assertTrue(said.get(0).startsWith("{\"id\":\"" + c.id() + "\",\"revision\":" + revision + ",\"deletedAt\":"),
+            said.toString());
         // A refused write is never acknowledged.
         said.clear();
         assertThrows(ChartException.class, () -> r.write("charts.update", json("{\"id\":\"" + c.id()
@@ -534,7 +539,9 @@ class SavedChartRequestsTest {
     void aListSaysOneThingOfAChartMadePrivateWhileItIsRead() throws Exception {
         // (Made private at each read of the list in turn: before the chart rows are read, the list
         // and the favourites both leave it out; after, both show it as it was.)
-        for (int k = 1; k <= 6; k++) {
+        // (Her stars, the candidates, the star counts, when counting started (its marker, then the
+        // earliest open), the open counts and when each was last opened, the rows.)
+        for (int k = 1; k <= 8; k++) {
             ChartService s = service();
             ChartRecord c = Charts.create(s, BOB, "Bob's plans", "", Visibility.EVERYONE, List.of(), "{}");
             Charts.star(s, ALICE, c.id(), true);
@@ -684,8 +691,8 @@ class SavedChartRequestsTest {
         assertTrue(out.get("truncated").getAsBoolean(), out.toString());
         java.util.List<String> listed = new java.util.ArrayList<>();
         out.getAsJsonArray("items").forEach(e -> listed.add(e.getAsJsonObject().get("id").getAsString()));
-        // (The three saved last, in the list's own order: by folder, then title.)
-        assertEquals(List.of(made.get(2), made.get(4), made.get(3)), listed);
+        // (The three saved last, in the list's own order: by title.)
+        assertEquals(List.of(made.get(2), made.get(3), made.get(4)), listed);
         // (All of them fit: nothing said.)
         SavedChartRequests five = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
             Long.MAX_VALUE, System::currentTimeMillis, 5);

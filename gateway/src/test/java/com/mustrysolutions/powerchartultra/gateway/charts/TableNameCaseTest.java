@@ -63,6 +63,25 @@ class TableNameCaseTest {
     }
 
     /**
+     * A table and its index made from a prefix with capitals on a database that keeps the case of names and
+     * compares them without it (SQLite) are seen as there; on one that tells them apart (H2 keeping case, as
+     * MySQL on Linux) a table of other letters is another table.
+     */
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aTableOfOtherLettersIsTheSameWhereTheDatabaseComparesNamesWithoutCase(TestDb db) throws Exception {
+        try (Connection c = db.open(); var st = c.createStatement()) {
+            boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
+            st.execute("CREATE TABLE Line2_chart_view (view_id VARCHAR(64) PRIMARY KEY, view_day BIGINT)");
+            st.execute("CREATE INDEX Line2_view_day ON Line2_chart_view (view_day)");
+            boolean same = db.isSqlite() || upper;
+            String table = StoreSchema.cased("line2_chart_view", upper);
+            assertEquals(same, TableClaims.exists(c, table), "the table");
+            assertEquals(same, TableIndexes.has(c, table, StoreSchema.cased("line2_view_day", upper)), "its index");
+        }
+    }
+
+    /**
      * Tables made from a prefix with capitals before the names were lower case: the installer made
      * them in the case the database stores unquoted names in (as now), and the module's SQL named
      * them as typed, which these databases fold to that case. The charts stay.

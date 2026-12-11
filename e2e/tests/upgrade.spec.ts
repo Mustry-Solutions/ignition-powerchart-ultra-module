@@ -94,6 +94,9 @@ test('upgrade: tables of an earlier version are migrated on PostgreSQL without l
         // What DBTableSchema made of them: the favourite table added to v0, the missing column to v1.
         expect(columns(`${v0.prefix}favourite`)).toEqual(['chart_id', 'created_at', 'favourite_id', 'user_name', 'user_source']);
         expect(columns(`${v1.prefix}chart`)).toContain('deleted_at');
+        // (Tags came later still: the column added to both, empty, so each chart reads its folder as its tag.)
+        expect(columns(`${v0.prefix}chart`)).toContain('tags');
+        expect(sql(`SELECT tags IS NULL FROM ${v0.prefix}chart`)).toBe('t');
         // Nothing lost or changed: every row as it was, the column added empty.
         expect(sql(`SELECT title, folder, visibility, revision, chart_state FROM ${v0.prefix}chart`))
             .toBe(`Kept from v0|Upgrades|everyone|3|${state}`);
@@ -104,7 +107,7 @@ test('upgrade: tables of an earlier version are migrated on PostgreSQL without l
     } finally {
         for (const v of [v0, v1]) {
             await remove(page, v.name).catch(() => undefined);
-            sql(`DROP TABLE IF EXISTS ${v.prefix}chart, ${v.prefix}owner, ${v.prefix}favourite`);
+            sql(`DROP TABLE IF EXISTS ${v.prefix}chart, ${v.prefix}owner, ${v.prefix}favourite, ${v.prefix}chart_view`);
         }
     }
 });

@@ -24,8 +24,9 @@ class AnswersTest {
 
     private final WorkRequests.Reply out = new WorkRequests.Reply() {
         @Override
-        public void ok(JsonObject data) {
+        public boolean ok(JsonObject data) {
             said.add("ok: " + data);
+            return true;
         }
 
         @Override
@@ -67,8 +68,23 @@ class AnswersTest {
     @Test
     void aReadUnderTheSelectionStillCurrentGoesOut() {
         selection.select("broad");
-        answers.read(out, selection.current(), stored("x"));
+        assertTrue(answers.read(out, selection.current(), stored("x")));
         assertEquals(List.of("ok: {\"id\":\"x\"}"), said);
+    }
+
+    @Test
+    void theReadPublisherSaysWhetherTheAnswerWentOut() {
+        // (A saved chart opened is counted only when its answer went out: not stale, not after its deadline.)
+        selection.select("broad");
+        ConfigSelection.Selection arrived = selection.current();
+        selection.select("restricted");
+        assertFalse(answers.read(out, arrived, stored("x")));
+        WorkRequests.Once once = new WorkRequests.Once(out);
+        once.error("timeout", "The gateway did not get to this request in time.");
+        assertFalse(answers.read(once, selection.current(), stored("y")));
+        WorkRequests.Once fresh = new WorkRequests.Once(out);
+        assertTrue(answers.read(fresh, selection.current(), stored("z")));
+        assertEquals(3, said.size(), said.toString());
     }
 
     @Test

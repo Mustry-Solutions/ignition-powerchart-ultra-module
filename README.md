@@ -176,8 +176,12 @@ activation, no fee per gateway.
   holding, drawn as a line between its neighbours (an outage shows only when bad
   quality was stored for it). To have a gap shown for such a tag, give it a Max
   Time Between Samples. Bound pens say it with `gapAfter`.
-- **Saved charts** with folders: save, save a copy, rename, share or make
-  private, revert, delete with confirmation, and a "Changed" mark.
+- **Saved charts** with tags: save, save a copy, rename, share or make
+  private, revert, delete with confirmation, and a "Changed" mark. The Charts tab
+  groups them by person or by tag, filters on several tags at once, and shows how
+  often each chart was opened, so the charts in use and the ones nobody opens stand
+  out; the admin role reads the charts nobody opens from the gateway and deletes any chart
+  from the list.
 - **Favourites**: star any chart you can open, from the chart list or beside the
   chart's title; your starred charts head the Charts tab. Shared charts show how
   many people starred them, and the list sorts by it.
@@ -322,9 +326,9 @@ are renamed or deleted; the gateway page says so. Each has:
 
 | Setting | Meaning |
 |---|---|
-| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, folders and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
+| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, tags and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
 | Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`), which is lower case (`Line1_` gives `line1_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to by its key (the `uuid` in its `resource.json`, which a rename keeps and the gateway page's copy makes new), also while it is disabled, so a renamed configuration keeps them; one that is deleted, or that now names another table prefix, hands them on to the next configuration that uses them (one moved to another connection with the same prefix only once that connection shows its own tables claimed, since two connection names can reach one database). A chart table belongs to one gateway: two gateways on one database need different table prefixes. |
-| Admin role | Users with this role open, change and delete every chart. |
+| Admin role | Users with this role open, change and delete every chart, private ones too, also from the Charts tab's list, where they also get a "Not opened in 90 days" filter to clean up with. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
 | Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
@@ -334,6 +338,8 @@ are renamed or deleted; the gateway page says so. Each has:
 | Hide tags without history | Off (the default): the tag browser and search list tags that store no history too, marked `live`; such a tag charts its live values while the chart is open. On: they are left out of the tag browser and search, so operators only find tags with history. A tag whose history settings cannot be read is still listed. Only what is listed changes: such a tag already on a chart, in a saved chart or a link stays and keeps showing live values. A chart's `hideTagsWithoutHistory` prop overrides this setting for that chart, either way (see [Component props](#component-props)): one view can list realtime tags while another lists only tags with history. |
 | Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
+| Chart Tags | Tags offered for saved charts, one per line, such as `Energy` or `Line 1`: the Save dialog suggests them first and the Charts tab lists them first. At most 200 tags of at most 40 characters each, without commas (a comma separates tags as they are typed). A tag listed twice, in other letters or spacing, is offered once, as first written. Empty: none offered. |
+| Users May Create Tags | On (the default): users tag their charts with tags of their own too. Off: only the Chart Tags above; a tag a chart already carries may stay. Checked on the gateway. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
 
 The tag browser always omits Ignition's `_types_` definition folder. Browse UDT
@@ -446,9 +452,19 @@ it.
 ### Tables
 
 `<prefix>chart` holds one row per saved chart: id, owner (identity provider and user
-name), title, folder, visibility (`private`, `everyone`, `roles`), the roles it
-is shared with, the chart state as JSON, created and updated times, the last
-editor, a revision and a deletion time. Deleted charts stay as tombstones so a
+name), title, folder (charts saved before tags; see below), visibility (`private`,
+`everyone`, `roles`), the roles it is shared with, the chart state as JSON, created and
+updated times, the last editor, a revision, a deletion time, its tags (a JSON array of
+text) and who deleted it (`deleted_by_key`: a SHA-256 of the identity provider and user name, so
+"deleted by you" matches both; empty on a chart deleted before it). Its index
+`<prefix>chart_del` on `(deleted_at)` serves **Recently deleted**: made with a new table, and for a
+table from before by the store's own check of its tables (the first after the upgrade: as the gateway
+starts, for an enabled configuration whose status or charts check them, else its first use or Test
+Connection), with plain SQL given up after 10 s (on PostgreSQL its lock after 2 s); not on SQLite,
+where the log says once that it is missing. A failure is logged once, naming the index, and tried
+again at the next check; the list works without it. Every table and index name fits 30 bytes with
+the longest prefix (20 characters), as an Oracle before 12.2 needs. A chart without tags (saved before tags came) shows its folder as its one tag; once
+it is saved again its tags are written and its folder is left as it was. Deleted charts stay as tombstones so a
 link to one says "deleted". Columns are only ever added on upgrade (through
 Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 
@@ -463,10 +479,112 @@ be (Test Connection, or a use a minute later). A star is matched to its user
 exactly, case and all, as a chart's owner is, also on a database that compares
 text without case.
 
+`<prefix>chart_view` counts how often charts are opened: one row per chart, day (UTC) and
+viewer, with that day's opens and the last one's time. A viewer is a keyed code (HMAC-SHA-256)
+of the identity provider and user name, never the name itself; all anonymous sessions together are
+one viewer, `anonymous`. The key is made at random on the gateway's first start with this version and
+kept in `data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, outside the chart
+database, so the codes in the table cannot be matched to names without the gateway's own file
+(lose it and the people are counted afresh; the opens stay). The file is readable by the gateway's
+own user only: with POSIX permissions where the file system has them, else (Windows) an access list
+of its owner alone, nothing inherited from its folder; a file there from before that others could read
+is made so before it is used, said at warn; where neither can be set, the log says so. Rows older than
+400 days are removed once a day per table, after an open was counted, in a turn of their own on the
+counting threads (never inside a count): a day of rows a statement, seven days a turn, the rest in the
+next turns, so a backlog catches up in steps; the day is taken as done only once none is left, and a
+removal that failed is tried again an hour later. That turn is the database's own counting turn: its
+opens queued meanwhile wait behind it, while other databases' opens are counted beside it. Each of the
+seven days takes two statements (finding the oldest day, then removing it), each given up after 10
+seconds, so a turn holds the database's counting for 140 seconds at most. A table nobody opens charts of
+keeps its older rows until the next open. One row without a chart records when the table started
+counting, written by the first open counted or the first read that needs it, and never later than
+an open counted (an open from before a read wrote it moves it back), so a chart is not called unused
+for days nobody counted. Its start and the table's own id (a random id written with it) are read by
+every request that tells or decides on them, never kept: the list and a chart's usage read them on the
+same connection as their counts, the clean-up on its own, and an open is counted in the table whose id
+was read beside its chart, on the same connection. That read is given one second as its statement
+timeout: a table locked meanwhile (a removal of old rows that took a table lock) holds a chart's open up
+by about a second at most where the driver honours the timeout (one that does not can hold it until the
+request's deadline), and the open is then not counted but remembered as lost (once the gateway has read
+the table's id since it started: right after a restart, before any open or list read it, such an open is
+lost without being remembered). Every open whose read fails so while the table is there is lost so,
+the second as the first, never counted without the id a clean-up asks by. A failed read also has the
+table checked again: not on a timer, but by the next open whose read fails a minute or more later (or the
+next open counted), on the counting threads, so one dropped meanwhile is made again then. So a connection of the same name set to another
+database counts from that database's start and counts its opens there, and a table wiped or made again
+counts its 30 days again.
+
+Opens that could not be counted (the table could not be written, or its counting queue was full) are
+remembered, once the gateway knows the table's id (read by an open or a list of it since the gateway
+started; an open lost before that is not remembered), in two more rows without a chart, written together by the next open counted (both or
+neither; one found without the other, as an earlier version could leave it, is taken as opens lost from
+its time on, or up to it), and meanwhile in the gateway's memory: one entry per table, the first and the
+latest open lost, those whose latest is 91 days old forgotten as another open is lost, and at most
+1,000 tables, past which the one lost from longest ago is forgotten. Opens still waiting 2 s into a shutdown are
+dropped and forgotten with the rest of the gateway's memory. That is best effort: a restart forgets the
+opens lost that no open counted since wrote to the table's rows, and the clean-up list then cannot warn
+of them. A clean-up list warns of the opens lost it knows of, and Restore, for 30 days, is the way back
+from a delete that should not have been made.
+
+Opens are counted on four threads of the module's own, one count of a
+database at a time (a database as its connection's URL, brought to one form (the scheme, the hosts in
+lower case with their ports, the database; never a user, password or other option), catalog and schema
+name it, learned when the store checks its tables, and kept only as a SHA-256 hash: for fairness only, a
+URL in another form only gives a database another turn) and the databases in turn, each database with a queue of 250 (1,000 over the
+gateway): a chart database that is slow or hangs holds one counting thread at most and loses only the
+opens of its own tables, and the other databases keep counting. What the gateway knows of a table's
+opens beyond its rows (the opens lost, the counts waiting, its last removal) is kept by the table's own
+id: a random id the table holds in the row that records when it started counting, written with it and
+never changed. A connection renamed, made again, set to another
+address of the same database or with its options changed reaches the same table and so the same id,
+and a configuration that takes the table over keeps the warning; another
+database, or another table of the same name, has another id. A table wiped or made again gets a new
+one, and so does a table emptied in place: the next count finds its row gone, writes a new one and
+counts from then, and the opens still waiting for the table as it was are remembered as lost for it,
+never counted into the table there now. An open waiting to be counted keeps the id of the table it was
+for: when the connection it is written with reaches another table by then (the id read on that
+connection itself) (set to another database meanwhile), it is written nowhere and remembered as lost
+for the table it was for. Nothing derived from a connection's URL is kept for it, so no password
+reaches the log. An open of a table without an id yet (no open counted there, nor a read that needed its
+start) is counted without waiting under one: that table starts counting no earlier than this open, so
+no clean-up asks of it.
+The minute an open is counted once in is kept by the connection's name and table. The viewer key is
+the gateway's own: on a redundant pair the backup has its own key, so after a failover a person is
+counted as another viewer, and it knows only the opens it lost itself and those the table's rows
+hold. Each list reads its open counts on two threads of the module's own, at most one read of a
+database at a time (the database as the counting names it). A list or a chart's opens that would read a
+database's counts while another read of them runs is refused at once: the list shows no new counts this
+time, and the Charts tab and a chart's opens dialog read them again after about 3, 10 and 30 seconds
+(each with up to a second more at random, so lists that met one busy read do not ask together). While
+those reads again are still to come, the Charts tab keeps the counts, the counting start and the sort it
+already showed, and says the counts are being read already only once the last of them is busy too (a
+first list without counts says it at once and lists by name meanwhile); each row's ⋯ > **Usage…** still
+opens the chart's opens per week, read on their own. A list's own read of its counts takes up to its
+budget, about 5 seconds, and a clean-up list's up to 30 seconds: a slow chart database holds one of
+these threads at most, and the other databases' counts are left alone. The clean-up list and a delete
+from it wait for another read twice, 0.3 seconds each, before they say the counts are busy. The
+table has two indexes, `<prefix>view_day` on `(chart_id, view_day)` for the counts and
+`<prefix>view_days` on `(view_day)` for the daily removal (whose statement gives up after 10 s), made
+with plain SQL in the same setup as the table, while it is new and empty. A table that exists
+without them gets them after an open was counted, on a counting thread in a turn of their own after
+that count left its queue, outside the store's table checks, so no chart action waits for them nor is a
+count held in hand for them; the database's other counts do wait in their queue while one is built (on
+PostgreSQL `CREATE INDEX` holds writes to the table while it builds: a lock waited for 2 s at most,
+the statement given up after 10 s). A failure is logged once, naming the index that failed, and tried
+again an hour later, and the counts work without them. On SQLite, where building one would hold every chart write, they are not
+built: the log says once that they are missing. Like the favourites, the table is made
+when the store's tables are first checked (as the gateway starts, the first use, or Test Connection); if it cannot be,
+charts work as before, the Charts tab says why it shows no counts, the configuration's status says why
+(as for favourites), and it is tried again when an
+open is counted a minute or more later (a list and a chart's opens per week never wait for that
+try; Test Connection tries at once). A count that fails as one would on a table that is gone
+(dropped, or a SQLite database made again to get the indexes) has the table checked again, and made
+again with its indexes when it is missing, by a count a minute later; it then counts from that time.
+
 Text columns take the types of the connection's database translator: on SQL Server
 `NVARCHAR(255)` and `NVARCHAR(MAX)` (Unicode, whatever the database's collation), on
 PostgreSQL and MySQL `VARCHAR(255)` and `TEXT`, on Oracle `VARCHAR2(255)` and `NCLOB`. Those
-`VARCHAR` columns hold what the database's character set holds: a title, folder or tag path
+`VARCHAR` columns hold what the database's character set holds: a title, tag or tag path
 outside it (`Débit`, `流量`) is stored as `?` or refused. Use a Unicode database (PostgreSQL `UTF8`, MySQL
 and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and SQLite.
 
@@ -488,8 +606,10 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   when they must not see each other's charts. Which roles a chart is shared with
   is told only to who may change it (its owner, the admin role); anyone else who
   opens it sees that it is shared with roles.
-- A title or folder path has at most 200 characters, and at most 255 bytes as
-  stored (so fewer with accented letters or symbols). A chart's state is at most
+- A title has at most 200 characters, and at most 255 bytes as
+  stored (so fewer with accented letters or symbols). A chart has at most 10 tags of
+  at most 40 characters each; two that differ only in case are one tag, spelt as the
+  configuration's Chart Tags spell it, else as first typed. A chart's state is at most
   60 kB as stored: many chart notes or many long tag paths make it grow. A chart
   keeps at most 500 notes of its own: the note editor adds no more, and Save and
   Save a copy refuse a chart with more and say how many to remove in the notes list.
@@ -544,6 +664,184 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   Forward) closes the pen editor, the calculated pen editor with its draft, the
   comparisons and chart settings, and the dialogs of the chart before.
 
+### Tags and the Charts tab
+
+- A chart carries up to 10 tags, set in the Save, Save a copy and Rename dialogs: type a tag
+  and press Enter or a comma (a full-width or ideographic comma from an input method too, as it is
+  committed), or pick a suggestion (the configuration's Chart Tags first, then
+  the tags in use, only those a save would take: a tag from before, too long or with a comma, stays
+  on its chart but is not suggested); Backspace takes the last one off. When the configuration does not let users
+  create tags (**Users May Create Tags** off), only its own can be picked, and the dialog says so;
+  Enter then picks the suggestion that is the tag typed (ignoring case and white space), else the
+  first. Either way a chart keeps its own tags when it is saved again, also those that are not the
+  configuration's (a folder's from before, one with a comma), and **Rename** lists a tag of the chart
+  taken off under **This chart's tags**, so it can be put back as it was. The tags to pick are one stop
+  of the Tab key: the arrow keys, Home and End move in them, and Enter or Space picks one and moves the
+  focus to the next (to the input when the pick took a typed text away).
+  A typed tag the rules refuse stops the save, and the dialog says why. **Save a copy** starts
+  with the chart's tags and says which it left out (those the configuration no longer allows).
+- **Group** the list by **Person** (the default: Favourites, then **My charts**, then under
+  **Shared with me** (for the admin role **Other people's charts**) one heading per owner, each
+  owner once, headed by the owner's display name as stored with their most recently saved chart), by **Tag** (a heading per tag, the configuration's first, a chart
+  under each of its tags, the untagged last) or not at all. **Sort** by **Name**, **Most viewed**
+  (opens in the last 30 days), **Most starred** or **Least used** (never opened first, then by when
+  last opened). The browser keeps both choices. While the open counts cannot be read (the list says
+  why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
+  A chart whose counts are not known while they are read again (saved or shared meanwhile) shows no
+  count and comes last in both, by name.
+  A group shows its first 20 charts (**Show more** for 200 more at a time, the focus moving to the first of them), **My charts**, the ungrouped list and
+  the admins' clean-up list (in the gateway's order) too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
+  stay quick; the list follows the text filter once typing pauses.
+- Grouped by **Person**, each heading opens and closes its charts (the chevron and name; **My charts**
+  too) and says how many charts it holds, "1 of 2" while a filter leaves some out (a filter never
+  opens a closed group). A person's ⋯ has **Hide <name>**: their charts leave the list and their
+  heading moves to **Hidden people (n)** at the end of the people, above Recently deleted, closed
+  until you open it; there each hidden person is a closed, dimmed group that opens in place, and ⋯ >
+  **Show <name>** brings them back. A line says "<name> hidden" with **Undo**, and the focus moves to
+  the next heading. **My charts** cannot be hidden. With a filter, the heading says how many hidden
+  charts match ("Hidden people (2) · 3 match"), "None match." says when only hidden charts do (its
+  link opens the section), and a tag above the list counts only the charts the list shows. Hiding
+  applies in the Person grouping only: grouped by tag or not at all, everyone shows. Favourites always
+  show, a hidden person's starred chart too; the chart on screen stays marked as current inside Hidden
+  people; the admins' clean-up list ignores hiding; hidden people do not count towards the 30 groups
+  shown. The browser keeps who is hidden and which groups are closed per configuration and signed-in
+  user (an anonymous session its own), as a code per person the gateway gives each viewer
+  (`personKey`, never a name), and forgets people no longer listed.
+- Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
+  them; each tag counts the charts it would show picked (favourites the list does not hold too),
+  within the text typed and the tags picked already. A picked tag stays (with 0) while no chart
+  listed carries it, so it can be taken off again. The first 12 tags show, the rest behind
+  **more**: the tags of charts listed first (the configuration's own first, then the most used),
+  those no chart listed carries after them. The text filter looks in titles, tags and owners; **Clear
+  filters** takes off the tags, the text and the admins' clean-up. The refresh button beside it
+  reads the list again. A tag typed with a no-break space or another kind of white space is the
+  same tag as one typed with a space.
+- Each row has two lines. The first: whether the chart is private (a lock), shared with roles
+  (people) or with everyone (a globe), its title (a long one cut in the middle), then its star and ⋯ at
+  the same place on every row. The second, under the title: the owner when the list is grouped by tag
+  or not at all, the chart's tags on one line (those that do not fit as "+n", all of them in its
+  tooltip), and how often it was opened in the last 30 days ("6 opens", left out at 0; today and the 29 days before, UTC dates; its tooltip says by how many people and when it was last opened, read for each chart from its
+  newest day of opens). Click the count, or **Usage…** in
+  the row's ⋯ or the chart menu, for its opens per week over the last 26 weeks, the number of people, when it
+  was last opened, made and by whom. Tap a week's bar for its counts, or focus the weeks (one tab
+  stop) and move between them with the arrow keys, Home and End. Opens are counted per day. A person is kept as a keyed code,
+  so the count of people is known but not who they are. An open is each time a saved chart is put
+  on screen from the gateway: from the Charts tab, by its link, by browser Back and Forward or by the
+  view's `chartId`, counted once the chart has gone to the browser, at most once a minute per person
+  and chart. **Revert to saved** is not an open: it puts back the saved state the browser holds already,
+  of a chart counted when it was opened, and asks the gateway nothing. A saved
+  chart left on screen in a visible tab, such as a display left open, sends a daily open about once an
+  hour; a tab in the background sends none, so a chart nobody looks at becomes unused, and a tab shown
+  again after its hour has passed sends one then, never one for each hour it was hidden (an hour after
+  it was opened, or after the last daily open was answered or failed, and up to 10 minutes more at random,
+  so sessions spread out), on a clock no change of the workstation's time moves. The gateway counts at most
+  one daily open per person, chart and UTC day (by its own clock) when such a request reaches it, and
+  answers it as any open: the browser is never told whether it counted. After a restart the person's row
+  of that day decides. So a lost answer counts nothing twice and a workstation clock set wrong skips no
+  day, and a display that keeps reaching the gateway is never a chart nobody opens. All anonymous sessions
+  together are one person, so a wall of anonymous displays counts once a chart and day. The daily open also checks that the user may still open the
+  chart: a display of a chart deleted or no longer shared with its user says so and keeps what it shows
+  as an unsaved chart within about an hour. A chart opened in the Designer is never counted. The
+  same person opening the same chart again in the same minute of the clock (UTC, by when its answer
+  went) counts once, whatever order the two requests reach the gateway in (a chart of the same id in
+  another configuration's table is another chart); the first open of a new day always counts. All anonymous sessions
+  together count as one person, but each session's minute is its own: two anonymous sessions
+  opening a chart in the same minute count two opens by one person. An open that could not be counted (the counting
+  queue full, or its write failed) is lost and leaves the minute free for the next. Opens are
+  counted from this version on: a chart's opens dialog (⋯ > **Usage…**) says since when, and for a chart
+  not opened it says "not opened since" that day, or the first of the 400 days kept when later. When the
+  gateway cannot read or write when the table started counting (its marker row, for example for a
+  database user without the right to insert), the list and the dialog show no counts and say why,
+  never a day guessed, and the clean-up is not offered.
+- A row's ⋯, on every device, has **Copy link to chart** (the saved chart, for whoever may open it)
+  and **Usage…** for everyone, and for the chart's owner and the admin role **Rename…**, **Share…** and
+  **Delete** (last; for the admin role "Delete <owner>'s chart"). Rename and Share from a row change
+  that chart as the list showed it (a chart saved since is a conflict), also when another chart is on
+  screen. From the keyboard, Enter or Space opens it on its first item, the arrow keys, Home and End
+  move, Escape closes it and gives the focus back to ⋯; on a phone it opens as a sheet naming the chart.
+- The owner of a chart and the admin role delete it from its row, after a confirmation naming
+  that row's chart (at the revision the list showed: a chart saved since is not deleted); the
+  chart on screen deleted from its row is deleted as the chart menu's **Delete** does, and what is
+  on screen stays as an unsaved chart. The dialog closes once another chart or configuration is on
+  screen, or once the view turns read-only. When the confirmation closes,
+  cancelled, the focus goes back to that row's ⋯; done, the chart's rows are gone at once (from
+  the list, the clean-up list and Favourites) and the focus goes to the next row, or to the filter box
+  when there is none, never to a control about to go or to the toolbar. The toast that says a chart was deleted has **Undo**
+  (and says the chart is also in Recently deleted for 30 days, as the toast lasts 8 seconds), also when another
+  chart was opened before the delete was answered. Undo restores that deletion and nothing more: it
+  asks for no chart and replaces nothing on screen. When the deleted chart was on screen (deleted
+  with the chart menu's Delete or from its row, at whatever revision the row showed) and the unsaved
+  copy the delete left is still there (no other chart asked for or shown), that copy becomes the
+  restored chart again, edits made before or after the delete kept, marked Changed when they differ
+  from it as stored; otherwise it says to open it from the Charts tab. It is not offered, or refused
+  when clicked, once the view is read-only. **Restore** in Recently deleted does not attach an unsaved
+  copy on screen, only Undo does: open the restored chart from the list.
+- **Recently deleted**, at the bottom of the Charts tab (also under the admins' clean-up list),
+  lists the charts deleted in the last 30 days (a user's own; every one for the admin role), the
+  last deleted first; its heading says how many there are while it is closed, and "Reading…" when it
+  is opened before they came; it stays shown, and is read again, when the list of charts fails. It
+  reads 500 at a time, with **Show more** for the next 500; a list read
+  again (after a delete, a restore or the refresh button) reads as many as it shows when it is
+  answered, so a page **Show more** added meanwhile stays; **Show more** asked while the list is read
+  again waits for it, then reads on after the row it ends with, so a row that moved meanwhile is
+  neither skipped nor shown twice. A restore forgets who deleted the chart. Each row says
+  when it was deleted and by whom: "you" for your own delete (the same identity provider and user
+  name), the user name to the admin role, "an admin" to anyone else; to the owner of a chart deleted
+  before who deleted it was kept, "you or an admin". **Restore**
+  brings back the deletion the row shows (a chart deleted again or changed since is not restored)
+  whole: its state, tags, sharing and stars, a new revision (so a dialog still open on the old one is
+  refused). A restore counts as a save: the chart is saved then by the one who restored it, which
+  keeps it off the clean-up list for 90 days. The owner restores while they may save charts; the
+  admin role restores any. A chart deleted longer ago is no longer offered, and a restore that
+  reaches the gateway past its 30 days is refused. Deleting only marks the chart's row deleted:
+  **Restore** is offered for 30 days, and after that the row stays in the database (the module never
+  removes it). Each row says until when, with the time ("Restorable until Sun 10 Jan 2027 09:00", the
+  UTC offset added when that time happens twice as the clocks go back); once that passes (the panel
+  left open overnight), its **Restore** is disabled with why. The browser counts down what the gateway's
+  clock said was left when each page of the list was read, on its own monotonic clock, so a computer
+  clock running ahead or behind changes nothing. Recently deleted opened again 5 minutes or more after it
+  was read is read again, unless a read of it, or a page of **Show more**, is on its way. On a read-only view **Restore** shows disabled, with "Read only here". The gateway
+  still decides every restore. Restored from the keyboard, the focus moves to the next row's **Restore**, else the
+  one before, else the heading.
+- The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
+  holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not
+  opened in 90 days** filter reads from the gateway the charts made more than 90 days ago that
+  nobody opened or saved since, the least recently opened first, then the oldest made (at most
+  5,000; it says when there are more). It is one list in that order, without favourites or groups,
+  each row with its owner, when it was last opened (or "Never opened since" the day counting
+  started or the first of the 400 days of opens kept, whichever is later) and when it was last saved; a chart whose open still waits to be counted is left out (it
+  was opened). It is read again with the list (also when the list fails, and its own answer is shown
+  whatever the list or the favourites came to), by the refresh button once the list answered, and after
+  each delete.
+  It is offered once opens have been counted for 30 days, by the gateway's clock (the list says whether
+  it is offered yet, so a workstation's clock never decides it): before that it is unavailable and a line
+  under the filters says from when. From 30 to 90 days it reads **Not opened since** the day counting started, and charts
+  made before then; while it is on, the chip says the cut-off the clean-up list was read for. It
+  cannot be turned on, with why, when the gateway cannot say since when it counts (the list's counts
+  failing alone do not keep it off: that start is read on its own first, or taken as last read); once on, it
+  stays on (and its chip can turn it off) until the user turns it off, counting is too young or the
+  role is gone, whatever a list says of its counts; a change of the configuration taken in place, or
+  the side panel closed, puts it away too. A chart deleted from it, from whichever list, or with the
+  chart menu's **Delete** while the clean-up list shown lists it,
+  carries the time the clean-up list was read for. When the gateway knows of opens lost since its
+  cut-off (see above: a restart may forget them), a warning above the list, and in the dialog of a delete
+  from it, says "Some opens since <date> could not be counted; this chart may have been opened": a
+  warning only, the delete asks no more than any other. Opening a chart, also as the admin, takes it off
+  the list when the list is read again. The checks at a delete from the list are best effort, with
+  **Recently deleted** as the way back: a delete is refused when someone else opened the chart after the
+  list was read (counted, or waiting to be counted: "This chart was opened since the list was read"; the
+  admin's own opens, to look at it first, do not count), or when that cannot be read. It is refused too
+  when the opens the list was built from are gone ("Opens are counted afresh since the list was read":
+  the opens table was wiped or made again since, so it counts from later than the list allowed); the
+  list is then read again. The list and a delete from it each decide on what they read of the table
+  themselves, never on what another request read meanwhile. A delete from the list without the clean-up
+  shown is decided by the admin role alone. The gateway refuses the list too while opens have been
+  counted for less than 30 days, and says from when it can be read. The clean-up list, and a delete
+  from it as it reads when counting started and whether the chart was opened since, are read on the
+  threads of the lists' counts, one read of a chart database at a time, within 30 s; past it, or while
+  that database's counts are being read, the chart says the chart database is busy or did not answer in
+  time and nothing is deleted.
+
 ### Favourites
 
 - Any signed-in user stars a chart they can open (their own, or one shared with
@@ -551,10 +849,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   the Charts tab, or the star beside the open chart's title. Starring changes
   nothing of the chart, so it needs no save role. Anonymous sessions cannot star;
   their star says "Sign in to star charts".
-- **Favourites** is the first section of the Charts tab: the starred charts by
-  title (or by stars), each with its owner under the title, then the stars whose
-  chart can no longer be opened. **Shared with me** lists charts by owner (a
-  person) and the owner's folder.
+- **Favourites** is the first section of the Charts tab: the starred charts in
+  the list's order, each with its owner under the title, then the stars whose
+  chart can no longer be opened.
 - A shared chart shows how many people starred it, in the list and beside its
   title; **Most starred** sorts the list by it. Only a count: never who. A
   private chart shows no count.
@@ -562,11 +859,14 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   your roles. It then says why ("Removed chart", "No access") without the
   chart's title, with when it was starred (and, for a removed chart, when it was
   deleted), until you take the star off. **Clear removed (N)** under them takes the
-  stars of deleted charts off at once; a star without access stays, as its chart
+  stars of charts that can no longer be restored (not there, or deleted more than 30 days ago, as the
+  gateway decides by its own clock) off at once; the star of a chart deleted lately stays, as a restore brings the
+  chart back with every star, and a star without access stays, as its chart
   may be shared with you again. Deleting a chart keeps its row as
   a tombstone, so its stars can say "removed" rather than vanish without a word;
-  a chart shared again is back in your favourites as it was. The one who deletes
-  a chart knows it is gone: their own star goes with it.
+  a chart shared again is back in your favourites as it was. A delete takes no
+  star off, the deleting user's neither, so a restored chart is back in everyone's
+  favourites with its stars.
 - A star shows what was asked at once, faint and pulsing until the gateway has stored it. One the
   gateway refuses goes back as it was and says **Not saved** beside it (why in its tooltip and a
   message). Perspective sends a click a few milliseconds later, so a reload right after it could

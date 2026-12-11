@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { Page } from '@playwright/test';
 import { chartAction, exclusive, expect, openChart, openTab, sessionAs, test, unique } from './helpers';
 
@@ -5,6 +6,12 @@ test.describe.configure({ mode: 'serial' });
 
 // (Bob's removed stars are his, not a test's: Clear removed takes off all of them. The tests that
 // count them hold `bob-stars`, so a copy of this file running beside them changes none.)
+
+/** SQL in the stack's own database (PCU_STACK names a second stack, from its .env.local). */
+function sql(statement: string): string {
+    return execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-db`, 'psql', '-U', 'powerchart', '-d', 'powerchart', '-tA',
+        '-c', statement], { encoding: 'utf8' }).trim();
+}
 
 /** Saves what is on screen as a new chart; returns its id. */
 async function saveNew(page: Page, title: string, vis: 'private' | 'everyone'): Promise<string> {
@@ -99,15 +106,14 @@ test('star from the title and the list, the count across users, sort by it, unst
     await expect(row(bob.page, 'pcu-charts-shared', quietId).getByTestId('pcu-chart-stars')).toHaveCount(0);
 
     // Most starred: the popular chart comes before the quiet one.
-    await bob.page.getByTestId('pcu-chart-sort-stars').click();
-    await expect(bob.page.getByTestId('pcu-chart-sort-stars')).toHaveAttribute('aria-pressed', 'true');
+    await bob.page.getByTestId('pcu-chart-sort').selectOption('starred');
     const order = await bob.page.getByTestId('pcu-charts-shared').getByTestId('pcu-chart-item').evaluateAll(
         (els) => els.map((e) => e.getAttribute('data-id')));
     expect(order.indexOf(id)).toBeGreaterThanOrEqual(0);
     expect(order.indexOf(id)).toBeLessThan(order.indexOf(quietId));
 
     // Alice sees the new count in her list and on her title bar after a refresh.
-    await alice.page.getByRole('button', { name: 'Refresh the list' }).click();
+    await alice.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(row(alice.page, 'pcu-charts-mine', id).getByTestId('pcu-chart-stars')).toHaveText('2');
     await alice.page.reload();
     await expect(alice.page.getByTestId('pcu-star-count')).toHaveText('2');
@@ -159,13 +165,15 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-title')).toContainText('Private');
     await remove(alice.page, doomedId, doomed);
-    // Her own star went with it: no "removed" row for the one who deleted it.
+    // Her own star stays (a restore brings it back): a "removed" row for her too, never the title.
     await openTab(alice.page, 'charts');
-    await alice.page.getByRole('button', { name: 'Refresh the list' }).click();
-    await expect(alice.page.getByTestId('pcu-favourites')).not.toContainText('Removed chart');
-    await expect(alice.page.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`)).toHaveCount(0);
+    await alice.page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    const ownRemoved = alice.page.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`);
+    await expect(ownRemoved).toHaveAttribute('data-status', 'removed');
+    await expect(ownRemoved).toContainText('Removed chart');
+    await expect(alice.page.getByTestId('pcu-favourites')).not.toContainText(doomed);
 
-    await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+    await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     const noAccess = bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`);
     await expect(noAccess).toHaveAttribute('data-status', 'noAccess');
     await expect(noAccess).toContainText('No access');
@@ -187,7 +195,7 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await openTab(check, 'charts');
     await expect(check.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`)).toBeVisible();
     await expect.poll(async () => {
-        await check.getByRole('button', { name: 'Refresh the list' }).click();
+        await check.getByRole('button', { name: 'Refresh', exact: true }).click();
         return check.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`).count();
     }).toBe(0);
     await check.close();
@@ -202,7 +210,7 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await alice.page.getByTestId('pcu-vis-everyone').check();
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-title')).toContainText('Shared with everyone');
-    await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+    await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(row(bob.page, 'pcu-favourites', id)).toContainText(secret);
     await row(bob.page, 'pcu-favourites', id).getByTestId('pcu-chart-star').click();
     await expect(row(bob.page, 'pcu-favourites', id)).toHaveCount(0);
@@ -242,7 +250,7 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     const gone = (id: string) => bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`);
     // (Once the gateway has both deletions.)
     await expect.poll(async () => {
-        await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+        await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
         return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]')
             .evaluateAll((els, ids) => els.filter((e) => ids.includes(e.getAttribute('data-id') ?? '')).length, [aId, bId]);
     }).toBe(2);
@@ -256,17 +264,30 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     await expect(gone(keptId).getByTestId('pcu-fav-gone-when')).toHaveText(/^Starred /);
     await expect(bob.page.locator('body')).not.toContainText(a);
     await expect(bob.page.locator('body')).not.toContainText(kept);
-    // One action clears every removed star; the one without access stays (it may be shared again).
+    // One action clears every removed star of a chart that can no longer be restored (deleted more than 30
+    // days ago: the first, its deletion moved back); one deleted lately stays, as a restore brings it back,
+    // and so does the one without access (it may be shared again).
+    sql(`UPDATE pcu_chart SET deleted_at = ${Date.now() - 31 * 24 * 3600_000} WHERE chart_id = '${aId}'`);
+    await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
     const clear = bob.page.getByTestId('pcu-fav-clear');
     await expect(clear).toHaveText(/^Clear removed \((\d+)\)$/);
     await clear.click();
     await expect(gone(aId)).toHaveCount(0);
-    await expect(gone(bId)).toHaveCount(0);
+    await expect(gone(bId)).toBeVisible();
     await expect(gone(keptId)).toBeVisible();
+    // (Once it can no longer be restored either: taken off too.)
+    sql(`UPDATE pcu_chart SET deleted_at = ${Date.now() - 31 * 24 * 3600_000} WHERE chart_id = '${bId}'`);
+    await expect(async () => {
+        await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
+        await clear.click({ timeout: 2000 });
+        await expect(gone(bId)).toHaveCount(0, { timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
     await expect.poll(async () => {
-        await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
-        return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]').count();
+        await bob.page.getByRole('button', { name: 'Refresh', exact: true }).click();
+        return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]')
+            .evaluateAll((els, ids) => els.filter((e) => ids.includes(e.getAttribute('data-id') ?? '')).length, [aId, bId]);
     }).toBe(0);
+    // (Bob's stars of charts deleted lately by other tests stay: nothing is left to clear.)
     await expect(clear).toHaveCount(0);
     await row(bob.page, 'pcu-favourites', keptId).getByTestId('pcu-chart-star').click();
     await expect(gone(keptId)).toHaveCount(0);

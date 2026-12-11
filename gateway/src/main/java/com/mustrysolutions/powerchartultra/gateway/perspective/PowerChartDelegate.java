@@ -133,12 +133,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private volatile PropertyTree.Subscription listingSubscription;
     /** What a request may do now (see {@link Authorization}): asked afresh before every answer and write. */
     private final Authorization authorization;
+    /** Whether the component is drawn in the Designer ({@link #inDesigner}): no open of it is counted. */
+    private final boolean designer;
     /** How answers go out: a read's under the selection, a write's as made, a failure as told. */
     private final Answers answers;
 
     public PowerChartDelegate(Component component, Services services) {
         super(component);
         this.services = services;
+        this.designer = inDesigner(component);
         this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
             .getNamedResource(type, name));
         this.answers = new Answers(selection, log);
@@ -375,10 +378,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         // (Nothing is said once the component has shut down, its deadline's answer neither.)
         WorkRequests.Reply quiet = new WorkRequests.Reply() {
             @Override
-            public void ok(JsonObject data) {
-                if (!stopped) {
-                    to.ok(data);
-                }
+            public boolean ok(JsonObject data) {
+                return !stopped && to.ok(data);
             }
 
             @Override
@@ -415,8 +416,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private WorkRequests.Reply direct(String id) {
         return new WorkRequests.Reply() {
             @Override
-            public void ok(JsonObject data) {
+            public boolean ok(JsonObject data) {
                 replyOk(id, data);
+                return true;
             }
 
             @Override
@@ -476,17 +478,40 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * which no answer waits for.
      */
     private void savedCharts(String op, JsonObject req, ChartRequest r, WorkRequests.Reply out) throws Exception {
-        SavedChartRequests charts = new SavedChartRequests(authorization.charts(r), r.deadline(), out::committed);
+        SavedChartRequests charts = new SavedChartRequests(authorization.charts(r), r.deadline(), out::committed,
+            services.views());
         if (SavedChartRequests.writes(op)) {
             out.written(charts.write(op, req).send(selection.isCurrent(r.selection())));
             return;
         }
         // (Its own check right before it is sent, then the read publisher's.)
         SavedChartRequests.Read a = charts.read(op, req);
-        answers.read(out, r.selection(), a.send(selection.isCurrent(r.selection())));
+        // (The time it is counted at taken as it is put together, right before it goes.)
+        long at = System.currentTimeMillis();
+        boolean sent = answers.read(out, r.selection(), a.send(selection.isCurrent(r.selection())));
         if ("charts.list".equals(op)) {
             services.configurations().markHealthy(r.selection().name(), a.charts());
         }
+        // (A saved chart opened to be shown: counted only when its answer went out, not one answered at
+        // its deadline already, on the UTC day of the time it went; best effort, on a thread of its own.)
+        if (sent && a.shown() != null && services.views() != null && !designer) {
+            services.views().opened(a.charts(), sessionId, a.user(), a.shown(), at, a.daily(), a.table());
+        }
+    }
+
+    /**
+     * Whether {@code component} is drawn in the Designer, whose opens of a saved chart are no one's use of it:
+     * the platform models a Designer's components with classes of its own (8.3.0 to 8.3.6 and 2027:
+     * {@code DesignerComponentModel}), reached by name since they are not in its API (a renamed one counts
+     * as a session's, as before).
+     */
+    static boolean inDesigner(Object component) {
+        for (Class<?> c = component == null ? null : component.getClass(); c != null; c = c.getSuperclass()) {
+            if (c.getName().equals("com.inductiveautomation.perspective.gateway.model.DesignerComponentModel")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private JsonObject dispatch(String op, JsonObject req, ChartRequest r, long search) throws Exception {
@@ -712,6 +737,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             c.addProperty("alarms", !cfg.alarmJournal().isEmpty());
             // ("Cleaning = #2f6fb0" lines: the component reads them as it reads them on the gateway page.)
             c.add("stateColors", Json.array(cfg.stateColors()));
+            // (The tags offered to everyone, listed first, and whether users make their own: the gateway
+            // keeps a chart to them when they may not, ChartTags.)
+            c.add("chartTags", Json.array(p.tags().offered()));
+            c.addProperty("usersCreateTags", p.tags().usersCreate());
             Authorization.Rights r = Authorization.rights(a, user);
             u.addProperty("canSave", r.canSave());
             u.addProperty("canShare", r.canShare());

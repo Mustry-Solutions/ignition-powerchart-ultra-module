@@ -196,20 +196,73 @@ class FavouritesTest {
 
     @ParameterizedTest
     @MethodSource("databases")
-    void deletingAChartTakesOffOnlyTheDeletersStar(TestDb db) throws Exception {
+    void deletingAChartKeepsEveryStarAndARestoreBringsThemBack(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
         ChartRecord c = Charts.create(s, ALICE, "Going", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.star(s, ALICE, c.id(), true);
         Charts.star(s, BOB, c.id(), true);
         Charts.delete(s, ALICE, c.id());
-        // Alice deleted it: no "removed" star of her own. Bob keeps his, saying why.
-        assertTrue(Charts.favourites(s, ALICE).isEmpty());
-        List<ChartService.Favourite> bobs = Charts.favourites(s, BOB);
-        assertEquals(List.of(c.id()), bobs.stream().map(ChartService.Favourite::chartId).toList());
-        assertEquals(ReadStatus.REMOVED, bobs.get(0).status());
-        // When it was deleted, so two removed stars can be told apart; never its title.
-        assertNull(bobs.get(0).chart());
-        assertTrue(bobs.get(0).removedAt() > bobs.get(0).starredAt());
+        // Alice deleted it and Bob did not: both keep their star, which says it was removed.
+        for (ChartUser u : List.of(ALICE, BOB)) {
+            List<ChartService.Favourite> favs = Charts.favourites(s, u);
+            assertEquals(List.of(c.id()), favs.stream().map(ChartService.Favourite::chartId).toList());
+            assertEquals(ReadStatus.REMOVED, favs.get(0).status());
+            // When it was deleted, so two removed stars can be told apart; never its title.
+            assertNull(favs.get(0).chart());
+            assertTrue(favs.get(0).removedAt() > favs.get(0).starredAt());
+        }
+        // Restored: both stars are there again, with the chart.
+        Charts.restore(s, ALICE, c.id());
+        for (ChartUser u : List.of(ALICE, BOB)) {
+            List<ChartService.Favourite> favs = Charts.favourites(s, u);
+            assertEquals(ReadStatus.OK, favs.get(0).status());
+            assertEquals("Going", favs.get(0).chart().title());
+        }
+        assertEquals(2, Charts.starCounts(s).get(c.id()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void clearRemovedTakesOffOnlyTheStarsOfChartsThatCannotComeBackByTheGatewaysClock(TestDb db) throws Exception {
+        AtomicLong now = new AtomicLong(1_000_000);
+        AtomicInteger ids = new AtomicInteger();
+        ChartService s = new ChartService(Charts.store("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), now::get, () -> "pcu_chart" + ids.incrementAndGet());
+        ChartRecord live = Charts.create(s, ALICE, "Live", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord old = Charts.create(s, ALICE, "Old", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord lately = Charts.create(s, ALICE, "Lately", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord gone = Charts.create(s, ALICE, "Gone", "", Visibility.EVERYONE, List.of(), "{}");
+        for (ChartRecord c : List.of(live, old, lately, gone)) {
+            Charts.star(s, BOB, c.id(), true);
+        }
+        Charts.delete(s, ALICE, old.id());
+        now.addAndGet(ChartUsage.RESTORE_DAYS * ChartUsage.DAY_MS + 1);
+        Charts.delete(s, ALICE, lately.id());
+        // (A chart no longer in the table at all.)
+        db.exec("DELETE FROM pcu_chart WHERE chart_id = '" + gone.id() + "'");
+        // The list tells which of them Clear removed takes off, by the same clock: the browser's never decides.
+        java.util.Map<String, Boolean> clearable = new java.util.HashMap<>();
+        for (ChartService.Favourite f : Charts.favourites(s, BOB)) {
+            if (f.chart() == null) {
+                clearable.put(f.chartId(), s.clearable(f));
+            }
+        }
+        assertEquals(java.util.Map.of(old.id(), true, lately.id(), false, gone.id(), true), clearable);
+        java.util.List<String> told = new java.util.ArrayList<>();
+        for (ChartRecord c : List.of(live, old, lately, gone)) {
+            s.star(Charts.as(s, BOB), c.id(), false, true, told::add);
+        }
+        // Only the stars of the chart deleted over 30 days ago and of the one not there were taken off; the
+        // live chart's and the one deleted lately (a restore brings it back with every star) stay, nothing written.
+        assertEquals(List.of(old.id(), gone.id()), told);
+        assertEquals(java.util.Set.of(live.id(), lately.id()), java.util.Set.copyOf(favouriteIds(s, BOB)));
+        // Restored, its star is there with it.
+        Charts.restore(s, ALICE, lately.id());
+        assertEquals(ReadStatus.OK, Charts.favourites(s, BOB).stream().filter(f -> f.chartId().equals(lately.id())).findFirst()
+            .orElseThrow().status());
+        // A plain unstar takes a live chart's star off as before.
+        Charts.star(s, BOB, live.id(), false);
+        assertEquals(List.of(lately.id()), favouriteIds(s, BOB));
     }
 
     @ParameterizedTest
@@ -412,7 +465,7 @@ class FavouritesTest {
         // Two uses of favourites, due to try the table again, wait for the lock while a table check
         // (Test Connection) holds it: neither holds the pool's one connection meanwhile, so the check
         // gets it. The check tried the table just now, so under the lock neither tries it again.
-        now.set(ChartStore.FAVOURITE_RETRY_MILLIS + 1);
+        now.set(ChartStore.SIDE_TABLE_RETRY_MILLIS + 1);
         java.util.List<Throwable> failed = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         Runnable use = () -> {
             try {
@@ -441,7 +494,7 @@ class FavouritesTest {
         failed.forEach(e -> assertTrue(e.getMessage().startsWith("Favourites are unavailable: "), e.getMessage()));
         // Once the interval has passed again, one use tries again, under the lock; the table is made.
         db.allow("pcu_favourite");
-        now.set(2 * ChartStore.FAVOURITE_RETRY_MILLIS + 2);
+        now.set(2 * ChartStore.SIDE_TABLE_RETRY_MILLIS + 2);
         assertEquals(List.of(), store.stars("default", "alice"));
         assertEquals(3, tries.get());
         assertNull(store.favouriteProblem());

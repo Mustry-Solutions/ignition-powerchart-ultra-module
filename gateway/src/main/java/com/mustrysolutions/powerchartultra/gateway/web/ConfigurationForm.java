@@ -82,6 +82,8 @@ public final class ConfigurationForm {
         o.addProperty("maxExportPoints", c.maxExportPoints());
         o.addProperty("noteRoles", String.join("\n", c.noteRoles()));
         o.addProperty("stateColors", String.join("\n", c.stateColors()));
+        o.addProperty("chartTags", String.join("\n", c.chartTags()));
+        o.addProperty("usersCreateTags", c.usersCreateTags());
         return o;
     }
 
@@ -153,9 +155,12 @@ public final class ConfigurationForm {
             if ("hideTagsWithoutHistory".equals(key)) {
                 f.addProperty("inputLabel", "Leave tags without history out of the tag browser and search.");
             }
+            if ("usersCreateTags".equals(key)) {
+                f.addProperty("inputLabel", "Users may tag charts with tags of their own.");
+            }
             y = new JsonObject();
             y.addProperty("type", "boolean");
-            y.addProperty("default", false);
+            y.addProperty("default", p.has("default") && Boolean.parseBoolean(p.get("default").getAsString()));
         } else if (number) {
             y = yup("string", "");
             long min = p.get("minimum").getAsLong();

@@ -1,4 +1,4 @@
-import { ConfigHost, ConfigInfo, ConfigLink, ConfigNotice, Init, readPolicyChanged } from '../component/ConfigLink';
+import { asRead, ConfigHost, ConfigInfo, ConfigLink, ConfigNotice, Init, readPolicyChanged } from '../component/ConfigLink';
 
 /** A gateway's refusal as the delegate gives it (a message with its code). */
 class GatewayError extends Error {
@@ -233,5 +233,14 @@ describe('a change on the gateway', () => {
         await settle();
         expect(h.did).toContain('alarmsSwitched');
         expect(h.st.notice).toBeNull();
+    });
+});
+
+describe('init as the chart takes it', () => {
+    test('the configuration\'s tags with their white space as the gateway reads a tag, one per spelling', () => {
+        const init = { user: {}, configuration: { chartTags: ['Line\u00a01', ' Quality ', 'line 1', '', 'Energy'] } } as unknown as Init<unknown>;
+        expect(asRead(init).configuration.chartTags).toEqual(['Line 1', 'Quality', 'Energy']);
+        const none = { user: {}, configuration: {} } as unknown as Init<unknown>;
+        expect(asRead(none)).toBe(none);
     });
 });

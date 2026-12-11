@@ -19,6 +19,7 @@ import com.inductiveautomation.ignition.gateway.web.nav.FormFieldType;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartTags;
 import com.mustrysolutions.powerchartultra.gateway.charts.TablePrefix;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
@@ -53,6 +54,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * @param noteRoles roles that may add, change and remove notes (historian annotations); empty: everyone who may save
  * @param stateColors colours of step-lane states for every chart of this configuration, one per entry as
  *     {@code "Cleaning = #2f6fb0"} (a state's value or label, then a #rrggbb colour); empty: automatic colours
+ * @param chartTags tags offered for saved charts, one per entry, listed first wherever tags are picked
+ * @param usersCreateTags users may tag charts with tags of their own; false: only {@code chartTags}. Left
+ *     out (a configuration from before tags): true
  */
 public record ChartConfiguration(
     @FormCategory(SAVED_CHARTS)
@@ -180,7 +184,24 @@ public record ChartConfiguration(
     @Description("Colours of states in step lanes, for every chart of this configuration: one per line, a "
         + "state's value or label, then a colour, such as Cleaning = #2f6fb0. A chart can still set its own. "
         + "States not listed get an automatic colour.")
-    List<String> stateColors
+    List<String> stateColors,
+
+    @FormCategory(SAVED_CHARTS)
+    @Label("Chart Tags")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("Tags offered for saved charts, one per line, such as Line 1 or Quality: listed first when a "
+        + "chart is tagged and in the Charts tab's tag filter. At most 200 tags of at most 40 characters each, "
+        + "without commas. A tag listed twice, in other letters or spacing, is offered once, as first written.")
+    List<String> chartTags,
+
+    @FormCategory(SAVED_CHARTS)
+    @Label("Users May Create Tags")
+    @FormField(FormFieldType.CHECKBOX)
+    @DefaultValue("true")
+    @Description("Users may tag charts with tags of their own besides the Chart Tags. Off: a chart carries only "
+        + "the Chart Tags (and the tags it has already).")
+    Boolean usersCreateTags
 ) {
 
     static final String SAVED_CHARTS = "Saved Charts";
@@ -208,14 +229,14 @@ public record ChartConfiguration(
                               Integer maxPens, Integer maxRangeDays, String alarmJournal, Integer maxExportPoints,
                               List<String> noteRoles, List<String> stateColors) {
         this(databaseConnection, tablePrefix, false, adminRole, saveRoles, shareRoles, historianProviders, browseRoots,
-            List.of(), false, maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
+            List.of(), false, maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors, List.of(), true);
     }
 
     /** These settings with Switch Chart Storage clear, as they are kept. */
     public ChartConfiguration settled() {
         return !switchChartStorage ? this : new ChartConfiguration(databaseConnection, tablePrefix, false, adminRole,
             saveRoles, shareRoles, historianProviders, browseRoots, excludedTagPaths, hideTagsWithoutHistory, maxPens,
-            maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
+            maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors, chartTags, usersCreateTags);
     }
 
     public static final ResourceType RESOURCE_TYPE =
@@ -278,6 +299,13 @@ public record ChartConfiguration(
         maxExportPoints = clamp(maxExportPoints, 1000, LIMIT_MAX_EXPORT_POINTS);
         noteRoles = clean(noteRoles);
         stateColors = clean(stateColors);
+        // (Cleaned as a chart's tags are, white space included, so an offered tag is always accepted; one per
+        // tag as a chart's are told apart, ignoring case and white space, the first spelling kept; not cut at
+        // 200 as the other lists: more is refused with why, validate.)
+        java.util.Set<String> tagKeys = new java.util.HashSet<>();
+        chartTags = chartTags == null ? List.of() : chartTags.stream().filter(Objects::nonNull)
+            .map(ChartTags::squeeze).filter(v -> !v.isEmpty() && tagKeys.add(ChartTags.key(v))).toList();
+        usersCreateTags = usersCreateTags == null || usersCreateTags;
     }
 
     /** Throws {@link IllegalArgumentException} for a value a person must correct. */
@@ -289,6 +317,20 @@ public record ChartConfiguration(
         for (String path : excludedTagPaths) {
             PathRules.parseExcludedPath(path);
         }
+        if (chartTags.size() > ChartTags.MAX_OFFERED) {
+            throw new IllegalArgumentException("Chart Tags lists " + chartTags.size() + " tags: at most "
+                + ChartTags.MAX_OFFERED + " can be offered.");
+        }
+        for (String tag : chartTags) {
+            if (tag.length() > ChartTags.MAX_TAG) {
+                throw new IllegalArgumentException("Chart tag \"" + tag + "\" is longer than " + ChartTags.MAX_TAG
+                    + " characters.");
+            }
+            if (tag.indexOf(',') >= 0) {
+                throw new IllegalArgumentException("Chart tag \"" + tag + "\" has a comma: a tag has none, since a "
+                    + "comma separates tags where they are typed.");
+            }
+        }
         for (String entry : stateColors) {
             if (!STATE_COLOR.matcher(entry).matches()) {
                 throw new IllegalArgumentException("State colour \"" + entry
@@ -299,7 +341,8 @@ public record ChartConfiguration(
     }
 
     public ChartPermissions permissions() {
-        return new ChartPermissions(adminRole, saveRoles, shareRoles, noteRoles);
+        return new ChartPermissions(adminRole, saveRoles, shareRoles, noteRoles,
+            new ChartTags.Policy(chartTags, usersCreateTags));
     }
 
     public PathRules pathRules() {

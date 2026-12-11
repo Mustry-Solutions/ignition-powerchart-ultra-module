@@ -291,6 +291,8 @@ class HistorianNotesTest {
             .add(at(FLOW), null, 2000, null, "First", SAME, ANY);
         store.flush();
         store.stores.clear();
+        // (That add went through the store too: a test waits for a store of its own.)
+        store.inStore = new java.util.concurrent.CountDownLatch(1);
         return store.stored.get(0);
     }
 
