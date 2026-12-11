@@ -164,42 +164,64 @@ public final class TableClaims {
 
     /**
      * The columns of exactly the table {@code table} (as the database keeps its name, {@link #sameName}) in lower
-     * case, where {@link #placeOf} finds it; empty when there is no such table. The name's {@code _} and {@code %}
-     * escaped, and each row's table compared exactly, so a table whose name the pattern also matches ({@code pcu1chart}
-     * for {@code pcu_chart}) never lends its columns.
+     * case, where {@link #placeOf} finds it; empty when there is no such table ({@link #eachColumn}).
      */
     public static Optional<Set<String>> columnsOf(Connection c, String table) throws SQLException {
+        Set<String> out = new HashSet<>();
+        boolean there = eachColumn(c, table, rs -> out.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT)));
+        return there ? Optional.of(Set.copyOf(out)) : Optional.empty();
+    }
+
+    /** What is read of one column's row of the driver's column list. */
+    @FunctionalInterface
+    interface ColumnRow {
+        void read(ResultSet row) throws SQLException;
+    }
+
+    /**
+     * Each column row of exactly the table {@code table} where {@link #placeOf} finds it, handed to {@code row};
+     * false when there is no such table. Asked for by that place, its schema and name escaped ({@code _} and
+     * {@code %} match only themselves), and each row's catalog, schema and table compared exactly with it, so
+     * neither a table whose name the pattern also matches ({@code pcu1chart} for {@code pcu_chart}) nor one of
+     * a schema the pattern matches ({@code areaza} for {@code area_a}) lends its columns.
+     */
+    static boolean eachColumn(Connection c, String table, ColumnRow row) throws SQLException {
         String[] place = placeOf(c, table);
         if (place == null) {
-            return Optional.empty();
+            return false;
         }
         DatabaseMetaData meta = c.getMetaData();
         String escape = meta.getSearchStringEscape();
-        Set<String> out = new HashSet<>();
         try (ResultSet rs = meta.getColumns(place[0], place[1] == null ? null : escaped(place[1], escape),
                 escaped(place[2], escape), "%")) {
             while (rs.next()) {
-                if (place[2].equals(rs.getString("TABLE_NAME")) && sameSchema(place[1], rs.getString("TABLE_SCHEM"))) {
-                    out.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
+                if (place[2].equals(rs.getString("TABLE_NAME")) && same(place[1], rs.getString("TABLE_SCHEM"))
+                        && same(place[0], rs.getString("TABLE_CAT"))) {
+                    row.read(rs);
                 }
             }
         }
-        return Optional.of(Set.copyOf(out));
+        return true;
     }
 
-    private static boolean sameSchema(String found, String listed) {
+    /** Whether a listed catalog or schema is the one found (none found: any). */
+    private static boolean same(String found, String listed) {
         return found == null || found.equals(listed);
     }
 
     /**
      * Where the database keeps exactly the table {@code table} (as it compares names, {@link #sameName}): its
-     * catalog and schema as listed and its name as listed; null when it has none. By its metadata: in the
-     * connection's own catalog and schema where the driver says which, the name's {@code _} and {@code %}
-     * escaped so they match only themselves, and each name the driver lists compared exactly (a driver that
-     * escapes nothing lists every table the pattern matches). A scope the driver lists no table under at all
-     * (one it names but does not list by, as SQLite's "main") is widened: its catalog alone, then the whole
-     * database; never the connection's own schema where the database lists that schema (an empty PostgreSQL
-     * schema beside {@code archive.pcu_chart}: an unqualified {@code CREATE TABLE} makes the table there).
+     * catalog and schema as listed and its name as listed; null when it has none. By its metadata, the name's
+     * {@code _} and {@code %} escaped so they match only themselves and each name the driver lists compared
+     * exactly (a driver that escapes nothing lists every table the pattern matches), in the connection's own
+     * place, where an unqualified {@code CREATE TABLE} makes the table:
+     * <ul>
+     * <li>its schema (in its catalog) where it names one; a schema the database does not list (named but not
+     * listed by) is looked past to its catalog;</li>
+     * <li>its catalog where it names one, never outside it (MySQL and MariaDB name the database as the catalog:
+     * a database of its own holding no table yet is not one of the server's others with {@code pcu_chart});</li>
+     * <li>the whole database only where the connection names neither (SQLite).</li>
+     * </ul>
      */
     static String[] placeOf(Connection c, String table) throws SQLException {
         // (Compared as the database compares names: a table made from a prefix with capitals before the names
@@ -215,9 +237,10 @@ public final class TableClaims {
         if (catalog != null) {
             scopes.add(new String[] {catalog, null});
         }
-        scopes.add(new String[] {null, null});
+        if (catalog == null && schema == null) {
+            scopes.add(new String[] {null, null});
+        }
         for (String[] scope : scopes) {
-            boolean any = false;
             try (ResultSet rs = meta.getTables(scope[0], scope[1], escaped(table, escape), null)) {
                 while (rs.next()) {
                     String listed = rs.getString("TABLE_NAME");
@@ -226,10 +249,15 @@ public final class TableClaims {
                     }
                 }
             }
+            if (scope[1] == null) {
+                return null;
+            }
+            // (The connection's schema: not there when the database lists it, or any table under it.)
+            boolean any;
             try (ResultSet rs = meta.getTables(scope[0], scope[1], "%", null)) {
                 any = rs.next();
             }
-            if (any || scope[1] != null && listsSchema(meta, scope[0], scope[1])) {
+            if (any || listsSchema(meta, scope[0], scope[1])) {
                 return null;
             }
         }

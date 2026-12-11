@@ -48,6 +48,22 @@ class SchemaUpgradeTest {
     }
 
     @Test
+    void theWidthsAreThoseOfTheTableInItsOwnSchemaNotOfASchemaThePatternMatches() throws Exception {
+        // (Schema AREA_A as a pattern matches AREAaA too, which sorts after it and keeps tags narrower.)
+        TestDb db = TestDb.h2("widths" + DB.incrementAndGet());
+        try (Connection c = db.open(); var st = c.createStatement()) {
+            st.execute("CREATE SCHEMA AREA_A");
+            st.execute("CREATE SCHEMA \"AREAaA\"");
+            st.execute("CREATE TABLE AREA_A.PCU_CHART (CHART_ID VARCHAR(40), TAGS VARCHAR(4000))");
+            st.execute("CREATE TABLE \"AREAaA\".PCU_CHART (CHART_ID VARCHAR(40), TAGS VARCHAR(255))");
+            c.setSchema("AREA_A");
+            assertEquals(new ChartStore.Width(4000, false), ChartStore.widths(c, "PCU_CHART").get("tags"));
+            c.setSchema("AREAaA");
+            assertEquals(new ChartStore.Width(255, false), ChartStore.widths(c, "PCU_CHART").get("tags"));
+        }
+    }
+
+    @Test
     void dbTableSchemasOwnUpdateAddsBothNewColumnsInOneStatementWhichSqliteRefuses() throws Exception {
         TestDb db = TestDb.sqlite("upgrade" + DB.incrementAndGet());
         DBTranslator sqlite = translator(DatabaseVendor.SQLITE);

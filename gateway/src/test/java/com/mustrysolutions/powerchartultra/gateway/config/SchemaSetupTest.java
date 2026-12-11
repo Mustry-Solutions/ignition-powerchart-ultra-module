@@ -63,6 +63,42 @@ class SchemaSetupTest {
         }
     }
 
+    @Test
+    void aDatabaseOfItsOwnHoldingNoTableIsNotWidenedToTheServer() throws Exception {
+        // (MySQL and MariaDB name the connection's database as its catalog: an empty one of its own is where the
+        // tables go, never another database's pcu_chart, here the schema OTHERDB under another catalog.)
+        TestDb db = TestDb.h2("setup" + DB.incrementAndGet());
+        try (Connection c = db.open(); Statement st = c.createStatement()) {
+            st.execute("CREATE SCHEMA OTHERDB");
+            st.execute("CREATE TABLE OTHERDB.PCU_CHART (CHART_ID VARCHAR(40))");
+            Connection own = inCatalog(c, "NEWDB");
+            assertEquals(Optional.empty(), TableClaims.columnsOf(own, "PCU_CHART"));
+            SchemaSetup.install(own, GENERIC, "pcu_chart", StoreSchema.CHART_COLUMNS, true);
+            Set<String> made = TableClaims.columnsOf(c, "PCU_CHART").orElseThrow();
+            assertTrue(made.containsAll(Set.of("chart_id", "tags", "deleted_by_key")), made.toString());
+            try (var rs = st.executeQuery("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS "
+                    + "WHERE TABLE_SCHEMA = 'OTHERDB' AND TABLE_NAME = 'PCU_CHART'")) {
+                rs.next();
+                assertEquals(1, rs.getInt(1));
+            }
+        }
+    }
+
+    /**
+     * {@code c} as a MySQL connection sees itself: its own database the catalog {@code catalog}, which lists no
+     * table, and no schema, while the server's other databases list theirs.
+     */
+    private static Connection inCatalog(Connection c, String catalog) throws Exception {
+        DatabaseMetaData meta = c.getMetaData();
+        return (Connection) Proxy.newProxyInstance(SchemaSetupTest.class.getClassLoader(),
+            new Class<?>[] {Connection.class}, (proxy, m, args) -> switch (m.getName()) {
+                case "getCatalog" -> catalog;
+                case "getSchema" -> null;
+                case "getMetaData" -> meta;
+                default -> call(c, m, args);
+            });
+    }
+
     /** {@code c}, its metadata saying it has no search string escape, so a name's {@code _} stays a wildcard. */
     private static Connection withoutEscape(Connection c) throws Exception {
         DatabaseMetaData meta = c.getMetaData();

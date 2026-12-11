@@ -62,7 +62,9 @@ use or its Test Connection, so grant the database account its rights before the 
 Each column is added in a statement of its own, which SQLite needs. On a connection whose translator
 makes text columns with a limit (`VARCHAR(255)` by Ignition's GENERIC translator, `CLOB(65536)` by its
 DB2 one, `TEXT` on MySQL), a save whose tags, state or roles would not fit is refused with why; use a
-database whose own translator makes text columns without a limit, or widen the columns.
+database whose own translator makes text columns without a limit, or widen the columns. The tables
+are looked for only where the connection makes them, its own schema or, on MySQL and MariaDB, its own
+database: a new database of its own gets its own tables, whatever another database on the server holds.
 
 Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
 Charts deleted under the version before in the last 30 days show under **Recently deleted** and can

@@ -230,7 +230,8 @@ public final class ChartStore {
     private static void oneRowPerStar(Connection c, String t) throws SQLException {
         List<Object[]> twice = new ArrayList<>();
         try (PreparedStatement ps = prepare(c, "SELECT favourite_id, MIN(user_source), MIN(user_name), MIN(chart_id), "
-                + "MIN(created_at), COUNT(*) FROM " + t + " GROUP BY favourite_id HAVING COUNT(*) > 1");
+                + "MIN(created_at), COUNT(*) FROM " + t + " WHERE favourite_id IS NOT NULL GROUP BY favourite_id "
+                + "HAVING COUNT(*) > 1");
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 twice.add(new Object[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
@@ -301,30 +302,27 @@ public final class ChartStore {
      * lists the size of a LOB's locator (4000), not what the LOB holds. A size past what a string holds (a
      * driver's way of saying no limit) never refuses anything.
      */
-    private static Map<String, Width> widths(Connection c, String name) {
+    static Map<String, Width> widths(Connection c, String name) {
         Map<String, Width> out = new HashMap<>();
         try {
             DatabaseMetaData meta = c.getMetaData();
             String product = meta.getDatabaseProductName().toLowerCase(Locale.ROOT);
             boolean oracle = product.contains("oracle");
             boolean bytesAlways = oracle || product.contains("db2");
-            String escape = meta.getSearchStringEscape();
-            try (ResultSet rs = meta.getColumns(TableClaims.catalogOf(c), TableClaims.schemaOf(c),
-                    TableClaims.escaped(name, escape), "%")) {
-                while (rs.next()) {
-                    String column = rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT);
-                    int type = rs.getInt("DATA_TYPE");
-                    long size = rs.getLong("COLUMN_SIZE");
-                    boolean text = type == Types.VARCHAR || type == Types.CHAR;
-                    boolean national = type == Types.NVARCHAR || type == Types.NCHAR;
-                    boolean lob = type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR || type == Types.CLOB
-                        || type == Types.NCLOB;
-                    if (FILLED.containsKey(column) && (text || national || lob && !oracle) && size > 0
-                            && TableClaims.sameName(meta, name, rs.getString("TABLE_NAME"))) {
-                        out.put(column, new Width(size, lob || bytesAlways && !national));
-                    }
+            // (Exactly the table, in its own catalog and schema, TableClaims.eachColumn: another schema's table of
+            // that name, or a schema the pattern matches, never lends its widths.)
+            TableClaims.eachColumn(c, name, rs -> {
+                String column = rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT);
+                int type = rs.getInt("DATA_TYPE");
+                long size = rs.getLong("COLUMN_SIZE");
+                boolean text = type == Types.VARCHAR || type == Types.CHAR;
+                boolean national = type == Types.NVARCHAR || type == Types.NCHAR;
+                boolean lob = type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR || type == Types.CLOB
+                    || type == Types.NCLOB;
+                if (FILLED.containsKey(column) && (text || national || lob && !oracle) && size > 0) {
+                    out.put(column, new Width(size, lob || bytesAlways && !national));
                 }
-            }
+            });
         } catch (SQLException | RuntimeException e) {
             log.debugf("The widths of the table %s's text columns could not be read: %s", name, e.toString());
         }

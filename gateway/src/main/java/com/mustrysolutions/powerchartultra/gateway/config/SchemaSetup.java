@@ -31,7 +31,11 @@ import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
  * {@code _} a wildcard, and takes every row, so the check of {@code pcu_chart} found the columns of
  * {@code pcu1chart} (another configuration's prefix) and added none; and on PostgreSQL it asks under the schema
  * pattern {@code ""}, which the JDBC driver of Ignition 2027 reads as no schema at all. {@code columnsOf} escapes
- * the name, compares every row's table exactly and looks in the connection's own schema.
+ * the name and the schema, compares every row's catalog, schema and table exactly and looks where an unqualified
+ * {@code CREATE TABLE} makes the table ({@link TableClaims#columnsOf}): in the connection's own schema where it
+ * names one (a schema the database does not list: its catalog), else in its own catalog, never outside a catalog it
+ * names (MySQL's database, so an empty one of its own is not taken for another's with the table), and in the
+ * whole database only where the connection names neither (SQLite).
  *
  * <p>Missing columns are added one {@code ALTER TABLE} each: {@code DBTableSchema}'s own update puts every
  * missing column in one statement ({@code ADD COLUMN a ..., ADD COLUMN b ...}, 8.3.6), which SQLite refuses

@@ -50,21 +50,34 @@ final class TableIndexes {
     /**
      * Whether the database lists a primary key for exactly the table {@code table} in the connection's own schema.
      * The table is a name there, not a pattern (JDBC), so it is passed as it is; each row's table is compared
-     * exactly all the same ({@link TableClaims#sameName}), so a driver that matches it as a pattern never lends
-     * {@code pcu1chart}'s key to {@code pcu_chart}. The same holds for {@link #has}.
+     * exactly all the same ({@link TableClaims#sameName}), and its schema with the connection's
+     * ({@link #ownSchema}), so a driver that matches either as a pattern never lends {@code pcu1chart}'s key
+     * to {@code pcu_chart}, nor schema {@code areaza}'s to {@code area_a}. The same holds for {@link #has}.
      */
     static boolean hasPrimaryKey(Connection c, String table) throws SQLException {
         DatabaseMetaData meta = c.getMetaData();
         boolean byDatabase = resolvesNames(c);
-        try (ResultSet rs = meta.getPrimaryKeys(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table)) {
+        String schema = TableClaims.schemaOf(c);
+        try (ResultSet rs = meta.getPrimaryKeys(TableClaims.catalogOf(c), schema, table)) {
             while (rs.next()) {
                 String listed = rs.getString("TABLE_NAME");
+                if (!ownSchema(schema, rs.getString("TABLE_SCHEM"))) {
+                    continue;
+                }
                 if (byDatabase ? table.equalsIgnoreCase(listed) : TableClaims.sameName(meta, table, listed)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a listed row's schema is the connection's own (either not said: no schemas, as on MySQL and SQLite),
+     * ignoring case, as a schema a pattern also matches differs in more than case.
+     */
+    private static boolean ownSchema(String schema, String listed) {
+        return schema == null || listed == null || schema.equalsIgnoreCase(listed);
     }
 
     private static void ensure(Connection c, String table, String index, String columns, boolean unique)
@@ -139,10 +152,13 @@ final class TableIndexes {
         }
         DatabaseMetaData meta = c.getMetaData();
         boolean byDatabase = resolvesNames(c);
-        try (ResultSet rs = meta.getIndexInfo(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table,
-                false, true)) {
+        String schema = TableClaims.schemaOf(c);
+        try (ResultSet rs = meta.getIndexInfo(TableClaims.catalogOf(c), schema, table, false, true)) {
             while (rs.next()) {
                 String listed = rs.getString("TABLE_NAME");
+                if (!ownSchema(schema, rs.getString("TABLE_SCHEM"))) {
+                    continue;
+                }
                 boolean same = byDatabase ? table.equalsIgnoreCase(listed) : TableClaims.sameName(meta, table, listed);
                 if (same && index.equalsIgnoreCase(rs.getString("INDEX_NAME"))) {
                     return true;
