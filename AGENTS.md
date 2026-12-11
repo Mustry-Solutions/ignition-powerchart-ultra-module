@@ -418,11 +418,13 @@ Perspective session.
       read as any other; what only an aggregated line reads, its unsure slices told, only once it
       is kept: `readWide`, `refined`), any other counted first; a raw read takes the minute before
       its range with it (or as long as the range when shorter, `nearBefore`; a historian of no
-      known type reads the range alone, as before) for the value before it, and what the historian
+      known type, or one that gives bounding values, reads the range alone, as before) for the
+      value before it, and what the historian
       holds up to its end within a year, the latest whatever the rows' order, as `lastBefore` finds it
       (`readRaw`, `NEAR_MS`; the bounding value the range read alone had takes its place within the
-      limit and in the series, `TallWriter`, `withPoint`: one before the read, or on a historian
-      that gives them, `HistorianType.givesBoundingValues`, the last before the range); the last value
+      limit and in the series, also when it comes after the range's rows, `TallWriter`, `withPoint`:
+      one before the read, or on a historian that gives them, `HistorianType.givesBoundingValues`,
+      the last before the range); the last value
       before a range by the historian's type (`lastBefore`: the nearest minute read raw at once, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
       holds nothing, read no further; each window counted through its last millisecond, `lastIn`);
@@ -870,7 +872,8 @@ Perspective session.
   - `HistoryLoader.ts`: a plain class (no React) that reads history and keeps live values
     merged with it (a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
-    `QUERY_DEBOUNCE_MS` (100 ms) after the chart settles; a tag whose last read came aggregated
+    `QUERY_DEBOUNCE_MS` (100 ms) after a change of the range or width settles, at once for other
+    pens or a forced read; a tag whose last read came aggregated
     sent `wasAggregated` while the range is no shorter and no more raw points are allowed,
     `wasAggregatedFor`), with the
     request function and the chart's view and state handed in (its races

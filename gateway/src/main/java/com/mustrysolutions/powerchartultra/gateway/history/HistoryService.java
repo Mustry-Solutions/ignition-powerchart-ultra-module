@@ -300,16 +300,17 @@ public final class HistoryService {
                 } else if (wide != null) {
                     agg = refined(tag, end, type, wide);
                 }
+                if (agg != null && agg.size() > 0) {
+                    // The last value the historian holds: its slices cover up to there only.
+                    endOnBad(start, agg, lastStored);
+                    agg.storedUntil(storedAt);
+                    return new Read(withPrior(tag, start, agg, type), false, storedAt);
+                }
             } catch (Stop e) {
                 throw e;
             } catch (Exception e) {
-                // Not every historian aggregates: fall back to bucketing the raw data here.
-            }
-            if (agg != null && agg.size() > 0) {
-                // The last value the historian holds: its slices cover up to there only.
-                endOnBad(start, agg, lastStored);
-                agg.storedUntil(storedAt);
-                return new Read(withPrior(tag, start, agg, type), false, storedAt);
+                // Not every historian aggregates (or the value before failed this time): fall back
+                // to bucketing the raw data here.
             }
         }
         // Stream every stored point of the range into the slices; nothing is held in memory.
@@ -342,15 +343,17 @@ public final class HistoryService {
 
     /**
      * The range read raw, with the time before it ({@link #nearBefore}) in the same read for the
-     * value before the range (held into it, see {@link #withPrior}); null when it holds more than
+     * value before the range (held into it, see {@link #withPrior}; a historian that gives bounding
+     * values gives it as one, and one of no known type reads the range alone); null when it holds more than
      * {@code rawLimit} points. What the historian holds up to the end is what this read found, as
      * {@link #lastBefore} finds it from the end: its last value up to the end within the longest of
      * {@link #PRIOR_WINDOWS}.
      */
     private Read readRaw(TagRef tag, long start, long end, int rawLimit, HistorianType type) throws Exception {
         Series raw = new Series(Series.Mode.RAW);
-        // (A historian of no known type reads the range alone, as it always did.)
-        long near = type == HistorianType.UNKNOWN ? 0 : nearBefore(start, end);
+        // (A historian of no known type reads the range alone, as it always did; one that gives
+        // bounding values gives the value before the range itself.)
+        long near = type == HistorianType.UNKNOWN || type.givesBoundingValues() ? 0 : nearBefore(start, end);
         // Room for the bounding value on each side, so a pen of exactly rawLimit points
         // is not cut off. (More than that, values stored since the count or a historian that
         // cannot count: read and left out, never stopped for.)
@@ -1241,6 +1244,10 @@ public final class HistoryService {
                 bounded |= t < readFrom;
                 if ((t < readFrom || bounds) && bounding == 0) {
                     bounding = 1;
+                    // (Its room taken after the range's points, as a historian may give it last.)
+                    if (out.size() + bounding > limit) {
+                        limited = true;
+                    }
                 }
                 if (before == null || t >= before.t()) {
                     before = new Point(t, v, q);

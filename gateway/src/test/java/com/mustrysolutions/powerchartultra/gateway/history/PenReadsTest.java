@@ -5,6 +5,7 @@ import static com.mustrysolutions.powerchartultra.gateway.history.AggregatingHis
 import static com.mustrysolutions.powerchartultra.gateway.history.AggregatingHistorian.M;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -34,19 +35,24 @@ class PenReadsTest {
     @Test
     void aRawPenIsCountedAndReadOnceWithTheValueBeforeItsRangeInTheSameRead() throws Exception {
         for (Kind kind : Kind.values()) {
+            // (The TimescaleDB historian gives the value before as a bounding value of the range.)
             AggregatingHistorian h = new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD);
+            if (kind == Kind.TIMESCALEDB) {
+                h.boundingValues();
+            }
             long from = DAY + H + 30_000;
             HistoryService.Read r = read(h, from, DAY + 2 * H + 30_000, 1000, 0, false);
             Series s = r.series();
             assertEquals(Series.Mode.RAW, s.mode());
             // (The value stored 30 s before the range, held into it, from the read of the range.)
             assertEquals(DAY + H, s.time(0), kind.name());
-            assertEquals(DAY + 2 * H, s.time(s.size() - 1));
+            // (And the one after it where the historian gives bounding values, as the range read alone had.)
+            assertEquals(kind == Kind.CORE ? DAY + 2 * H : DAY + 2 * H + M, s.time(s.size() - 1));
             assertEquals(DAY + 2 * H, r.storedAt(), "the last value up to the end, from the same read");
             assertEquals(DAY + 2 * H, s.storedUntil());
             assertEquals(1, h.countReads.size(), "the count before the read");
-            assertEquals(1, h.rawReads.size(), "one raw read: the range and the minute before it");
-            assertEquals(from - HistoryService.NEAR_MS, h.rawReads.get(0)[0]);
+            assertEquals(1, h.rawReads.size(), "one raw read: the range, on the Core historian the minute before it");
+            assertEquals(kind == Kind.CORE ? from - HistoryService.NEAR_MS : from, h.rawReads.get(0)[0]);
             assertTrue(h.aggregateReads.isEmpty());
         }
     }
@@ -258,6 +264,56 @@ class PenReadsTest {
     }
 
     @Test
+    void aGuessDrawsWhatTheCountDrawsWithAValueStoredAtAnyEnd() throws Exception {
+        // (A value a minute and one at the range's end, on the slices' grid or not, inside a
+        // slice or on its edge: neither historian's count has the value at the end.)
+        for (Kind kind : Kind.values()) {
+            for (boolean apart : new boolean[] {false, true}) {
+                for (int buckets : new int[] {6, 24, 60}) {
+                    for (long off : new long[] {-30_000, -1, 0, 1, 30_000}) {
+                        long to = DAY + 2 * H + off;
+                        for (int rawLimit = 58; rawLimit <= 63; rawLimit++) {
+                            assertSameWithTheGuess(() -> {
+                                AggregatingHistorian h = new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD);
+                                return to % M == 0 ? h : h.add(to, 5, GOOD);
+                            }, DAY + H, to, rawLimit, buckets, apart,
+                                kind + " apart " + apart + " buckets " + buckets + " end " + off + " rawLimit " + rawLimit);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void aBoundingValueGivenAfterTheRowsStillTakesItsRoom() throws Exception {
+        // (101 values in the range, its end's among them, which the count leaves out: with both
+        // bounding values the read holds three more than allowed, whichever order they come in.)
+        for (Kind kind : Kind.values()) {
+            for (HistorianType type : new HistorianType[] {HistorianType.UNKNOWN, kind == Kind.CORE ? HistorianType.CORE
+                    : HistorianType.TIMESCALEDB}) {
+                Series first = new HistoryService(new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD)
+                    .boundingValues().manager()).read(TAG, DAY + H, DAY + H + 100 * M, 100, 24, false, 0, type, false).series();
+                Series last = new HistoryService(new AggregatingHistorian(kind).every(DAY, DAY + 3 * H, M, 4, GOOD)
+                    .boundingValuesLast().manager()).read(TAG, DAY + H, DAY + H + 100 * M, 100, 24, false, 0, type, false).series();
+                assertNotEquals(Series.Mode.RAW, last.mode(), kind + " " + type);
+                assertEquals(first.toJson(), last.toJson(), kind + " " + type);
+            }
+        }
+    }
+
+    @Test
+    void anAggregatedLineWhoseValueBeforeFailsThisTimeIsBucketed() throws Exception {
+        // (The TimescaleDB historian gives no row for the empty slices at the start, so the value
+        // before the range is looked up; that read fails once, as the old read fell back.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).add(DAY + H - 10 * M, 3, GOOD)
+            .every(DAY + H + 30 * M, DAY + 2 * H, 10_000, 4, GOOD).failingRawReadsBy(DAY + H, 1);
+        HistoryService.Read r = read(h, DAY + H, DAY + 2 * H, 50, 0, false);
+        assertTrue(r.bucketed());
+        assertEquals(DAY + H - 10 * M, r.series().time(0), "the value before, read again");
+    }
+
+    @Test
     void aGuessDrawsWhatTheCountDrawsWhenTheAggregatesFail() throws Exception {
         for (Kind kind : Kind.values()) {
             for (int rawLimit : new int[] {30, 100}) {
@@ -377,8 +433,8 @@ class PenReadsTest {
         HistoryService.Read r = read(h, DAY + H, DAY + 2 * H, 1000, 0, true);
         assertEquals(Series.Mode.AGGREGATED, r.series().mode());
         assertTrue(h.countReads.isEmpty(), "the slices' counts decided");
-        assertTrue(h.rawReads.stream().anyMatch(x -> x[0] == DAY + H - HistoryService.NEAR_MS && x[1] == DAY + 2 * H),
-            "read raw, given up");
+        // (The TimescaleDB historian gives the value before as a bounding value: the range alone.)
+        assertTrue(h.rawReads.stream().anyMatch(x -> x[0] == DAY + H && x[1] == DAY + 2 * H), "read raw, given up");
         assertEquals(1, h.aggregateReads.size(), "its aggregates kept, not read again");
     }
 

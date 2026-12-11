@@ -71,6 +71,9 @@ final class AggregatingHistorian {
     private boolean rawFails;
     private int aggregatesFail;
     private boolean bounds;
+    private boolean boundsLast;
+    private long rawFailsBy = Long.MIN_VALUE;
+    private int rawFailsLeft;
     private boolean countsFail;
     /** Rows written by raw reads. */
     final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
@@ -141,6 +144,20 @@ final class AggregatingHistorian {
         return this;
     }
 
+    /** As {@link #boundingValues}, the one before the read written after the read's own rows. */
+    AggregatingHistorian boundingValuesLast() {
+        bounds = true;
+        boundsLast = true;
+        return this;
+    }
+
+    /** Its first {@code n} raw reads ending at or before {@code t} fail with an error of the historian. */
+    AggregatingHistorian failingRawReadsBy(long t, int n) {
+        rawFailsBy = t;
+        rawFailsLeft = n;
+        return this;
+    }
+
     /** Its raw reads fail with an error of the historian. */
     AggregatingHistorian failingRawReads() {
         rawFails = true;
@@ -183,7 +200,7 @@ final class AggregatingHistorian {
                     counts(Math.max(1, p.getReturnSize()), from, to, w);
                 } else {
                     rawReads.add(new long[] {from, to});
-                    if (rawFails) {
+                    if (rawFails || (to <= rawFailsBy && rawFailsLeft > 0 && rawFailsLeft-- > 0)) {
                         w.finishWithError(new IllegalStateException("The historian did not answer."));
                         return null;
                     }
@@ -201,7 +218,7 @@ final class AggregatingHistorian {
                             after = s;
                         }
                     }
-                    if (bounded && before != null) {
+                    if (bounded && before != null && !boundsLast) {
                         rawRows.incrementAndGet();
                         w.write(new Object[] {"Line1/Flow", before.v(), before.q(), new Date(before.t())}, q);
                     }
@@ -214,6 +231,10 @@ final class AggregatingHistorian {
                     if (bounded && after != null) {
                         rawRows.incrementAndGet();
                         w.write(new Object[] {"Line1/Flow", after.v(), after.q(), new Date(after.t())}, q);
+                    }
+                    if (bounded && before != null && boundsLast) {
+                        rawRows.incrementAndGet();
+                        w.write(new Object[] {"Line1/Flow", before.v(), before.q(), new Date(before.t())}, q);
                     }
                 }
                 w.finish();
