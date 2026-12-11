@@ -1,6 +1,5 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -14,7 +13,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -30,8 +28,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * databases taking turns, so a chart database that is slow or hangs holds one counting thread at most and
  * loses only the opens of its own tables. A count that cannot be made (its
  * queue full, the write failed) is logged at debug, remembered as lost for its chart table by the id the
- * table holds ({@link #keyOf}, {@link OpenLedger#lost}: so a connection of another name or URL to it sees it too), kept in the file soon ({@link #saveSoon}: on a thread of its own, never the
- * request's, at once and then once a second at most) and takes no minute: the next open of that chart by
+ * table holds ({@link #keyOf}, {@link OpenLedger#lost}) and takes no minute: the next open of that chart by
  * that person is counted; an {@link Error} while counting too. Once
  * per person, chart of a chart table ({@link #keyOf}) and minute of the clock (UTC, by the time its answer
  * went, {@link #SAME_OPEN_MS}; an anonymous session: per session), decided at once whatever order two
@@ -44,16 +41,13 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * a turn; tried again an hour after a failure, {@link #PRUNE_RETRY_MS}), is a turn of its own in its
  * database's queue after the count that asked for it left it ({@link Upkeep}): never a count's, so module
  * upkeep holds no count in hand, and the database's counts and upkeep still go one at a time. It follows a
- * count: a table nobody opens a chart of keeps its old rows until one is. The opens lost are
- * kept over a restart: written to their table's markers by its next count that goes through, and to a
- * file of the gateway's own ({@link OpenLedger#save}) when a count fails or is refused and at shutdown,
- * which first
- * gives the counts waiting {@link #DRAIN_MS} to be made and takes those it could not make, the one in
- * hand too, as lost, then waits {@link #SAVE_WAIT_MS} at most for the file. Its {@link OpenLedger} also tells a clean-up the counts still waiting
- * ({@link #listedAt}, {@link #openedSince}), and it hands the lists the hook's threads for open counts
- * ({@link #usage}). The viewer key and the opens lost are this gateway's own: a redundant pair's backup
- * counts a person as another viewer after a failover, and knows only the opens it lost itself and those
- * the tables' markers hold.
+ * count: a table nobody opens a chart of keeps its old rows until one is. The opens lost are written to
+ * their table's markers by its next count that goes through; until then they are held in memory only, so a
+ * restart forgets them (best effort: a clean-up only warns of them, and Restore undoes a delete). Shutdown
+ * gives the counts waiting {@link #DRAIN_MS} to be made. Its {@link OpenLedger} also tells a clean-up the
+ * counts still waiting ({@link #listedAt}, {@link #openedSince}), and it hands the lists the hook's threads
+ * for open counts ({@link #usage}). The viewer key is this gateway's own: a redundant pair's backup counts a
+ * person as another viewer after a failover.
  */
 public final class ChartViews {
 
@@ -78,18 +72,12 @@ public final class ChartViews {
     public static final String ANONYMOUS = "anonymous";
     /** How long the counts still waiting at shutdown are given to be made; the rest are lost. */
     static final long DRAIN_MS = 2_000;
-    /** How long shutdown waits for the file of the opens lost to be written (one stuck is left, logged). */
-    static final long SAVE_WAIT_MS = 2_000;
     /** How long after a prune of a chart table failed (or ran out of time) it is tried again. */
     static final long PRUNE_RETRY_MS = 60 * 60_000;
     /** Days of opens a prune removes in one turn ({@link ChartOpens#pruneOldestDay}); more wait for its next. */
     static final int PRUNE_DAYS_PER_TURN = 7;
 
     private final Executor executor;
-    /** Where the file of the opens lost is written ({@link #saveSoon}): never a request's thread. */
-    private final Executor saver;
-    /** Whether a save of that file is asked for and not begun yet. */
-    private final AtomicBoolean saveAsked = new AtomicBoolean();
     private final KeyedHash viewers;
     /**
      * The minutes ({@link #SAME_OPEN_MS}) each person's (or anonymous session's) chart was counted in, by its key
@@ -112,9 +100,7 @@ public final class ChartViews {
     private final ExecutorService own;
     private final UsageThreads usage;
     /** The opens lost and the counts waiting, by chart table. */
-    private final OpenLedger ledger;
-    /** The counts the counting threads are making now. */
-    private final Set<Count> running = ConcurrentHashMap.newKeySet();
+    private final OpenLedger ledger = new OpenLedger();
     /** The counts waiting, by database ({@link ChartOpens#countingLane}); a database is here while it has a turn. */
     private final Map<String, ArrayDeque<Job>> lanes = new HashMap<>();
     /** How many counts the lanes hold (their upkeep left out). */
@@ -124,43 +110,22 @@ public final class ChartViews {
 
     /**
      * Counting on {@code counting}, the hook's {@link #THREADS} threads with a queue of {@link #MAX_WAITING}
-     * (drained by {@link #shutdown}, then shut down by the hook), the opens lost written to {@code lostFile}
-     * on {@code saver} (the hook's one thread for it; those the file kept taken back now), the lists' open
-     * counts read on {@code usage}, viewers kept as codes under {@code viewers}.
+     * (drained by {@link #shutdown}, then shut down by the hook), the lists' open counts read on
+     * {@code usage}, viewers kept as codes under {@code viewers}.
      */
-    public ChartViews(ExecutorService counting, Executor saver, UsageThreads usage, KeyedHash viewers,
-            Path lostFile) {
+    public ChartViews(ExecutorService counting, UsageThreads usage, KeyedHash viewers) {
         this.own = counting;
         this.executor = counting;
-        this.saver = saver;
         this.usage = usage;
         this.viewers = viewers;
-        this.ledger = new OpenLedger(lostFile);
     }
 
     /** On {@code executor} (tests). */
     ChartViews(Executor executor, KeyedHash viewers) {
-        this(executor, viewers, null);
-    }
-
-    /** On {@code executor}, the opens lost kept in {@code lostFile} (tests). */
-    ChartViews(Executor executor, KeyedHash viewers, Path lostFile) {
-        this(executor, Runnable::run, viewers, lostFile);
-    }
-
-    /** On {@code executor}, the file of the opens lost written on {@code saver} (tests). */
-    ChartViews(Executor executor, Executor saver, KeyedHash viewers, Path lostFile) {
-        this(executor, saver, viewers, lostFile, null);
-    }
-
-    /** The same, the file written by {@code writer} (null: as the gateway writes it; tests). */
-    ChartViews(Executor executor, Executor saver, KeyedHash viewers, Path lostFile, OpenLedger.FileWriter writer) {
         this.own = null;
         this.executor = executor;
-        this.saver = saver;
         this.usage = UsageThreads.forTests();
         this.viewers = viewers;
-        this.ledger = writer == null ? new OpenLedger(lostFile) : new OpenLedger(lostFile, writer);
     }
 
     /** What it keeps of the opens beyond the rows (tests). */
@@ -237,8 +202,6 @@ public final class ChartViews {
             // (Its database's queue, or the gateway's, is full: this open goes uncounted.)
             log.debugf("An open of chart %s was not counted: too many opens wait to be counted", chartId);
             count.drop();
-            // (Kept in the file on the saver's thread: never written here, on the request's.)
-            saveSoon();
         } else if (start) {
             turn(database);
         }
@@ -253,7 +216,6 @@ public final class ChartViews {
             executor.execute(() -> countFor(database));
         } catch (RejectedExecutionException e) {
             dropLane(database);
-            saveSoon();
         }
     }
 
@@ -296,7 +258,6 @@ public final class ChartViews {
                 } catch (RuntimeException x) {
                     log.debugf("Dropping it failed too: %s", x.toString());
                 }
-                saveSoon();
             }
             synchronized (lanes) {
                 ArrayDeque<Job> lane = lanes.get(database);
@@ -339,36 +300,6 @@ public final class ChartViews {
         }
     }
 
-    /**
-     * The opens lost written to the file on the saver's thread: at once, and once a second at most while
-     * opens keep being lost ({@link OpenLedger#SAVE_EVERY_MS}), the losses of that second in one write.
-     * Never blocks: a save asked while one waits is that one; one the saver refuses (shut down) is left to
-     * {@link #shutdown}, which writes the file in any case.
-     */
-    private void saveSoon() {
-        if (!saveAsked.compareAndSet(false, true)) {
-            return;
-        }
-        try {
-            saver.execute(() -> {
-                long wait = ledger.saveDueIn(System.currentTimeMillis());
-                if (wait > 0) {
-                    try {
-                        Thread.sleep(wait);
-                    } catch (InterruptedException e) {
-                        saveAsked.set(false);
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
-                saveAsked.set(false);
-                ledger.save();
-            });
-        } catch (RejectedExecutionException e) {
-            saveAsked.set(false);
-        }
-    }
-
     /** What a database's turn on the counting threads makes: a count, or a chart table's upkeep after one. */
     private interface Job extends Runnable {
         /** Not made (its queue dropped): a count is lost, an upkeep left for a later count to ask again. */
@@ -393,10 +324,6 @@ public final class ChartViews {
         private final String queuedFor;
         /** The anonymous daily slot it holds ({@link #firstAnonymousDaily}), or null. */
         final String daySlot;
-        /** Whether its open went into the table. */
-        private boolean finished;
-        /** The loss shutdown recorded while it was still being made ({@link #lostAtShutdown}), or null. */
-        private OpenLedger.Change shutdownLoss;
 
         Count(ChartOpens opens, String table, String chartId, String viewer, String key, long at, String daySlot) {
             this.daySlot = daySlot;
@@ -416,11 +343,9 @@ public final class ChartViews {
 
         @Override
         public void run() {
-            running.add(this);
             ChartOpens.Lost keep = ledger.toKeep(keysOf(opens));
             try {
                 boolean kept = opens.countOpen(chartId, viewer, at, keep, queuedFor);
-                finished();
                 if (kept) {
                     for (String k : keysOf(opens)) {
                         ledger.written(k, keep);
@@ -430,37 +355,15 @@ public final class ChartViews {
                 // (An Error too: the open is lost and its minute given back, then the Error goes on.)
                 log.debugf("An open of chart %s was not counted: %s", chartId, e.toString());
                 lost(this, e instanceof ChartOpens.Moved ? queuedFor : null);
-                // (Its table could not be written: the lost open kept in the file meanwhile.)
-                saveSoon();
                 if (e instanceof Error x) {
                     throw x;
                 }
                 return;
             } finally {
-                running.remove(this);
                 ledger.dequeued(table(), chartId, viewer, at);
             }
             // (Its table's indexes and prune in a turn of their own, after this count left the queue.)
             upkeepSoon(opens, lane, at);
-        }
-
-        /** Its open is in the table: a loss shutdown recorded for it meanwhile is taken back. */
-        private synchronized void finished() {
-            finished = true;
-            if (shutdownLoss != null) {
-                ledger.takeBack(shutdownLoss);
-                shutdownLoss = null;
-            }
-        }
-
-        /**
-         * At shutdown, still being made past the time given: taken as lost unless it went into the table, and
-         * that loss taken back should it go in before the file is written ({@link #finished}).
-         */
-        synchronized void lostAtShutdown() {
-            if (!finished && shutdownLoss == null) {
-                shutdownLoss = ledger.lostUnlessCounted(keyOf(opens), at, at);
-            }
         }
 
         /** Not counted: lost, and only then no longer waiting, so a clean-up always sees one or the other. */
@@ -575,8 +478,8 @@ public final class ChartViews {
 
     /**
      * Since when opens of {@code opens}' table after {@code since} may be missing (0: none lost then), of
-     * those lost on this gateway and those its markers hold as the asking request read them ({@code marked},
-     * {@link ChartOpens#freshMarkers}; null: none), never as another request read them meanwhile.
+     * those lost on this gateway since it started and those its markers hold as the asking request read them
+     * ({@code marked}, {@link ChartOpens#freshMarkers}; null: none).
      */
     long lostSince(ChartOpens opens, ChartOpens.Lost marked, long since) {
         return ledger.lostSince(keysOf(opens), marked, since);
@@ -594,16 +497,11 @@ public final class ChartViews {
 
     /**
      * Every key the opens of {@code opens}' table may be kept under: its own id, once read, and its
-     * connection's name, under which what was kept before that is known stays. What the name holds is
-     * carried to the id as well, so a connection of another name to it sees it too.
+     * connection's name, under which what was kept before that was known stays.
      */
-    private List<String> keysOf(ChartOpens opens) {
+    private static List<String> keysOf(ChartOpens opens) {
         String id = opens.tableIdentity();
-        if (id == null) {
-            return List.of(opens.usageTable());
-        }
-        ledger.carry(opens.usageTable(), id);
-        return List.of(id, opens.usageTable());
+        return id == null ? List.of(opens.usageTable()) : List.of(id, opens.usageTable());
     }
 
     /**
@@ -726,11 +624,7 @@ public final class ChartViews {
 
     /**
      * Stops the threads: the counts still waiting are given {@link #DRAIN_MS} to be made, the rest are
-     * dropped as lost, and one still in hand then is taken as lost too, unless it goes into the table before
-     * the file is written ({@link Count#lostAtShutdown}: made after the file, it was counted as well, and a
-     * lost open only says opens may be missing); no upkeep is made then; then the opens lost are kept in the file for the
-     * next start, waited for {@link #SAVE_WAIT_MS} at most: a write that does not end then (a file system
-     * that hangs, or a save before it stuck) is left to itself, logged, and the gateway goes on stopping.
+     * dropped (a restart forgets the opens lost that no marker holds yet); no upkeep is made then.
      */
     public void shutdown() {
         draining = true;
@@ -745,63 +639,6 @@ public final class ChartViews {
                 Thread.currentThread().interrupt();
             }
         }
-        for (Count c : running) {
-            c.lostAtShutdown();
-        }
-        saveWithin(SAVE_WAIT_MS);
-    }
-
-    /**
-     * The file written on a thread of its own, waited for {@code waitMs} at most; whether it was: neither
-     * when the write failed ({@link OpenLedger#save}, logged there) nor when it did not end in time.
-     */
-    boolean saveWithin(long waitMs) {
-        AtomicBoolean saved = new AtomicBoolean();
-        Thread t = new Thread(() -> saved.set(ledger.save()), "powerchart-ultra-opens-lost");
-        t.setDaemon(true);
-        t.start();
-        try {
-            t.join(waitMs);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        if (t.isAlive()) {
-            log.warnf("The opens lost were not kept for the next start: writing their file took more than %d ms.",
-                waitMs);
-            return false;
-        }
-        if (!saved.get()) {
-            log.warnf("The opens lost were not kept for the next start: their file could not be written.");
-        }
-        return saved.get();
-    }
-
-    /**
-     * Why the opens lost could not be written to their file the last time (null: they were), for the
-     * status of every configuration that saves charts: a restart would forget those not in their tables'
-     * markers yet, and meanwhile every clean-up delete asks to be confirmed.
-     */
-    public String opensLostProblem() {
-        String load = ledger.loadProblem();
-        String save = ledger.saveProblem();
-        return load == null ? save : save == null ? load : load + " " + save;
-    }
-
-    /**
-     * Whether opens lost may be unknown to every clean-up ({@link OpenLedger#lossesUnknown}): a clean-up
-     * delete then asks to be confirmed whatever time its list was read for.
-     */
-    boolean lossesUnknown() {
-        return ledger.lossesUnknown();
-    }
-
-    /**
-     * The chart tables of the configurations that run now, by their connection's name and table
-     * ({@link ChartService#usageTable}), as {@code names} gives them: opens lost under such a name belong to
-     * that table alone, those under a name none runs with to every table ({@link OpenLedger#lostSince}).
-     */
-    public void namesInUse(java.util.function.Supplier<Set<String>> names) {
-        ledger.namesInUse(names);
     }
 
     private void dropWaiting() {

@@ -944,7 +944,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {unusedOnly && p.unused?.error && <div className="pcu-error" data-testid="pcu-unused-error">{p.unused.error}</div>}
                 {unusedOnly && !p.unused?.error && !unusedItems && <div className="pcu-muted" data-testid="pcu-unused-loading">Reading the charts nobody opens…</div>}
                 {unusedOnly && p.unused?.opensLostSince ? <p className="pcu-warning pcu-small" data-testid="pcu-unused-lost" role="status">
-                    Some opens since {formatBoxTime(p.unused.opensLostSince, p.tz, now)} could not be recorded, so a chart listed here may have been opened.</p> : null}
+                    Some opens since {formatBoxTime(p.unused.opensLostSince, p.tz, now)} could not be counted; a chart listed here may have been opened.</p> : null}
                 {unusedOnly && p.unused?.truncated && <p className="pcu-muted pcu-small" data-testid="pcu-unused-truncated" role="status">
                     The least recently opened are listed: there are more charts nobody opens than the list holds. Delete some and refresh for the next.</p>}
                 {p.charts && !unusedOnly && <div className="pcu-section" data-testid="pcu-favourites">

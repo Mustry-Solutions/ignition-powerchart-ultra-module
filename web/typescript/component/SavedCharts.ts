@@ -125,10 +125,9 @@ export interface UnusedCharts {
     listedAt?: number | null;
 }
 
-/** The clean-up list a delete comes from: the time it was read for, its cut-off and since when it said opens were lost. */
+/** The clean-up list a delete comes from: the time it was read for and since when it said opens were lost. */
 export interface CleanUpOrigin {
     listedAt: number | null;
-    unusedSince?: number | null;
     opensLostSince: number | null;
 }
 
@@ -331,8 +330,9 @@ export class SavedCharts {
 
     /**
      * The user's charts and favourites, read again, and with them the clean-up list and Recently deleted
-     * while they are shown, also when the list fails (each is read on its own). `withUnused` false: the
-     * clean-up list is read by the caller itself (`refresh`).
+     * while they are shown, once the list answered, also when it failed (each is read on its own): so the
+     * clean-up's reads never ask for its database's turn of open counts while the list's counts hold it
+     * (the gateway refuses such a read at once, `UsageThreads`). `withUnused` false: not the clean-up list.
      */
     async load(withUnused = true): Promise<void> {
         // (A list read while a star change was on its way, or before one, may show an older star:
@@ -378,14 +378,9 @@ export class SavedCharts {
         }
     }
 
-    /**
-     * Refresh: the list read again, and the clean-up list while it is shown read at once on its own, so
-     * it does not wait for the list nor depend on it.
-     */
+    /** Refresh: the list read again, and the clean-up list while it is shown once the list answered. */
     refresh(): void {
-        const unused = !!this.host.state().unused;
-        void this.load(!unused);
-        if (unused) void this.loadUnused();
+        void this.load();
     }
 
     /**
@@ -393,29 +388,23 @@ export class SavedCharts {
      * and since when opens were lost), so a delete of it from anywhere is judged as one from that list;
      * null when it is not listed there.
      */
-    cleanUpOf(id: string): { opensLostSince: number | null; listedAt: number | null; unusedSince: number | null } | null {
+    cleanUpOf(id: string): CleanUpOrigin | null {
         const u = this.host.state().unused;
         if (!u?.items?.some((c) => c.id === id)) return null;
-        return { opensLostSince: u.opensLostSince ?? null, listedAt: u.listedAt ?? null, unusedSince: u.since ?? null };
-    }
-
-    /** The clean-up list read again while it is shown (one put away is not shown again by this). */
-    async cleanUpAgain(): Promise<string | null> {
-        return this.host.state().unused ? this.loadUnused() : null;
+        return { opensLostSince: u.opensLostSince ?? null, listedAt: u.listedAt ?? null };
     }
 
     /**
      * The charts nobody opens, read on the gateway (an admin's clean-up: not only those among the newest
-     * the list holds), least recently opened first. `off`: the list is put away. Why the read failed (null:
-     * it did not, or was not asked).
+     * the list holds), least recently opened first. `off`: the list is put away.
      */
-    async loadUnused(off = false): Promise<string | null> {
+    async loadUnused(off = false): Promise<void> {
         const generation = this.generation;
         const seq = this.lists.issue();
         if (off) {
             this.lists.accept('unused', seq);
             this.host.update(() => ({ unused: null }));
-            return null;
+            return;
         }
         // (Read again: what it listed stays until the answer comes.)
         this.host.update((s) => ({ unused: s.unused ? { ...s.unused, error: null }
@@ -426,17 +415,15 @@ export class SavedCharts {
         try {
             const r = await this.host.request<{ items: ChartSummary[]; unusedSince?: number; countingSince?: number; truncated?: boolean;
                 opensLostSince?: number; listedAt?: number }>('charts.list', { unused: true });
-            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return null;
-            if (!this.lists.accept('unused', seq) || !this.host.state().unused) return null;
+            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
+            if (!this.lists.accept('unused', seq) || !this.host.state().unused) return;
             this.host.update(() => ({ unused: { items: r.items ?? [], since: r.unusedSince ?? null, countingSince: r.countingSince ?? null,
                 truncated: r.truncated === true, error: null, opensLostSince: typeof r.opensLostSince === 'number' ? r.opensLostSince : null,
                 listedAt: typeof r.listedAt === 'number' ? r.listedAt : null } }));
-            return null;
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('unused', seq) && this.host.state().unused) {
                 this.host.update(() => ({ unused: { items: null, since: null, countingSince: null, truncated: false, error: errorText(e) } }));
             }
-            return errorText(e);
         }
     }
 
@@ -791,20 +778,31 @@ export class SavedCharts {
     /**
      * Deletes the saved chart at the revision the confirmation was about (`target` as the dialog
      * showed it when it opened, not the chart on screen now): the gateway refuses it as a conflict
-     * when the chart was saved since. From the clean-up list (`from`: the time it was read for, its cut-off
-     * and since when it said opens were lost): also when someone else opened the chart since, and while
-     * the gateway knows of opens lost that the list did not say, or the user did not confirm (`confirmed`).
+     * when the chart was saved since. From the clean-up list (`from`, the time it was read for): also when
+     * someone else opened the chart since. Once deleted, the chart is gone at once from the list, the
+     * clean-up list and Favourites (there a removed favourite, as the list read again says), so no row
+     * of it is left for the focus to go back to.
      */
-    remove(target: SavedTarget, from: CleanUpOrigin | null = null, confirmed = false): Promise<Outcome<Deletion | null>> {
-        return this.about(target.id, async () => {
+    async remove(target: SavedTarget, from: CleanUpOrigin | null = null): Promise<Outcome<Deletion | null>> {
+        const generation = this.generation;
+        const r = await this.about(target.id, async () => {
             const r = await this.host.request<{ id?: unknown; revision?: unknown; deletedAt?: unknown }>('charts.delete', {
-                id: target.id, revision: target.revision, ...(from?.listedAt ? {
-                    listedAt: from.listedAt, ...(from.unusedSince ? { unusedSince: from.unusedSince } : {}),
-                    ...(confirmed ? { confirmed: true, ...(from.opensLostSince ? { opensLostSince: from.opensLostSince } : {}) } : {}),
-                } : {}) });
+                id: target.id, revision: target.revision, ...(from?.listedAt ? { listedAt: from.listedAt } : {}) });
             return typeof r?.deletedAt === 'number' && typeof r.revision === 'number'
                 ? { id: target.id, title: target.title, revision: r.revision, deletedAt: r.deletedAt } : null;
         });
+        // (Answered after a switch of configuration: the lists shown are another configuration's.)
+        if (r.ok && generation === this.generation && this.host.mounted()) {
+            const id = target.id;
+            const removedAt = r.value?.deletedAt ?? Date.now();
+            this.host.update((s) => ({
+                ...(s.charts ? { charts: s.charts.filter((c) => c.id !== id) } : {}),
+                ...(s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== id) } } : {}),
+                ...(s.favourites ? { favourites: s.favourites.map((f) => f.id === id
+                    ? { id, status: 'removed' as const, starredAt: f.starredAt, removedAt } : f) } : {}),
+            }));
+        }
+        return r;
     }
 
     /** How often a saved chart was opened, per week (`charts.usage`): for a chart the user may open. */
@@ -817,20 +815,11 @@ export class SavedCharts {
      * reads the list again (and the clean-up list while it is shown, a refused delete too: one opened since
      * the clean-up list was read, `listedAt`, leaves it).
      */
-    async removeListed(target: SavedTarget, from: CleanUpOrigin | null = null, confirmed = false): Promise<Outcome<Deletion | null>> {
+    async removeListed(target: SavedTarget, from: CleanUpOrigin | null = null): Promise<Outcome<Deletion | null>> {
         const generation = this.generation;
-        const r = await this.remove(target, from, confirmed);
+        const r = await this.remove(target, from);
         // (Answered after a switch of configuration: the list shown is another configuration's.)
-        if (generation !== this.generation) return r;
-        if (r.ok) {
-            // (Gone from the list and the clean-up list at once, as from the list read again: so the focus of a
-            // dialog closing goes where the row was, not to a row about to go.)
-            this.host.update((s) => ({
-                ...(s.charts ? { charts: s.charts.filter((c) => c.id !== target.id) } : {}),
-                ...(s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== target.id) } } : {}),
-            }));
-        }
-        void this.load();
+        if (generation === this.generation) void this.load();
         return r;
     }
 

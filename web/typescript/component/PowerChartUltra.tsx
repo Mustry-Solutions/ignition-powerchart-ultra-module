@@ -2770,8 +2770,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDeleteChart={(c, unused) => this.savedDialogs.openDeleteListed({ id: c.id, title: c.title, revision: c.revision ?? 0 }, c.mine ? null : c.owner,
                                 // (A chart of the clean-up list, from whichever list it is deleted: its read and what it lost go with it.)
                                 s.unused && (unused || s.unused.items?.some((x) => x.id === c.id))
-                                    ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null,
-                                        unusedSince: s.unused.since ?? null } : null)}
+                                    ? { opensLostSince: s.unused.opensLostSince ?? null, listedAt: s.unused.listedAt ?? null } : null)}
                             onUsage={(c) => this.savedDialogs.openUsage(c.id, c.title)}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
@@ -3037,20 +3036,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 tagRules={{ offered: s.config?.chartTags ?? NO_TAGS, usersCreate: s.config?.usersCreateTags !== false }} usedTags={usedTags(s.charts ?? [])}
                 roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={(v) => void this.savedDialogs.submitSave(v)} onClose={close} />;
         }
-        // (From the clean-up list while the gateway lost opens: the chart may have been opened, confirmed once more.)
-        const lostCheck = (since: number | null | undefined) => since
-            ? `Some opens since ${formatBoxTime(since, this.tz, Date.now())} could not be recorded, so this chart may have been opened. Delete it anyway.`
+        // (From the clean-up list while the gateway lost opens: the chart may have been opened, said plainly.)
+        const lostWarning = (since: number | null | undefined) => since
+            ? `Some opens since ${formatBoxTime(since, this.tz, Date.now())} could not be counted; this chart may have been opened.`
             : undefined;
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
-                check={lostCheck(d.opensLostSince)} checkKey={`${d.opensLostSince ?? ''}:${d.listedAt ?? ''}`}
-                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDelete(sure)} onClose={close} />;
+                warning={lostWarning(d.opensLostSince)}
+                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDelete()} onClose={close} />;
         }
         if (d.kind === 'deleteListed') {
             const whose = d.owner ? ` by ${d.owner}` : '';
             return <ConfirmDialog title="Delete chart" text={`Delete "${d.target.title}"${whose}? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
-                check={lostCheck(d.opensLostSince)} checkKey={`${d.opensLostSince ?? ''}:${d.listedAt ?? ''}`}
-                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={(sure) => void this.savedDialogs.submitDeleteListed(sure)} onClose={close} />;
+                warning={lostWarning(d.opensLostSince)}
+                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDeleteListed()} onClose={close} />;
         }
         if (d.kind === 'usage') {
             return <UsageDialog title={d.title} usage={d.usage} error={d.error} tz={this.tz} now={Date.now()} onClose={close} />;

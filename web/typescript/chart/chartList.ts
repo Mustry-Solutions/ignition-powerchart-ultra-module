@@ -111,7 +111,7 @@ export function sortCharts<T extends Listed>(items: T[], sort: ListSort): T[] {
 export function matchesText(c: Listed, filter: string): boolean {
     const f = lower(filter.trim());
     if (!f) return true;
-    return lower(c.title).includes(f) || lower(c.owner).includes(f) || c.tags.some((t) => lower(t).includes(f));
+    return lower(c.title).includes(f) || lower(c.owner ?? '').includes(f) || c.tags.some((t) => lower(t).includes(f));
 }
 
 /** Whether the chart carries every one of these tags (ignoring case); none picked: every chart. */
@@ -262,7 +262,7 @@ export function groupCharts<T extends Listed>(items: T[], group: ChartGroup, sor
     if (group === 'person') {
         const owners = new Map<string, { name: string; at: number; charts: T[] }>();
         items.filter((c) => !c.mine).forEach((c) => {
-            const k = c.ownerKey ?? `name:${lower(c.owner)}`;
+            const k = c.ownerKey ?? `name:${lower(c.owner ?? '')}`;
             const o = owners.get(k);
             if (!o) owners.set(k, { name: c.owner, at: c.updatedAt, charts: [c] });
             else {

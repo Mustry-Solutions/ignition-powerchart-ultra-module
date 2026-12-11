@@ -75,7 +75,7 @@ final class Answers {
     void failed(WorkRequests.Reply out, String op, Throwable t) {
         Throwable e = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
         if (e instanceof ChartException c) {
-            out.error(c.key(), c.getMessage(), c.detail());
+            out.error(c.key(), c.getMessage());
         } else if (e instanceof Errors.Refused) {
             out.error("forbidden", e.getMessage());
         } else if (e instanceof SecurityException) {

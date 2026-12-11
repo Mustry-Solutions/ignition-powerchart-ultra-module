@@ -8,8 +8,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /**
  * The threads the open counts of the chart lists are read on ({@link #THREADS}, a queue of {@link #QUEUE}),
@@ -19,9 +17,9 @@ import java.util.concurrent.TimeoutException;
  * own (its statements stop at their timeout). One database holds at most {@link #PER_DATABASE} of them at a
  * time (queued or running on the threads, by {@link ChartOpens#countingLane}: the database a chart table was
  * reached on, its connection's URL, catalog and schema, as the counting threads take turns): a further read
- * of it, of any chart table there, waits for its turn on the list's own thread within the time it is given,
- * so one slow chart database holds one of these threads at most and never takes those of every other
- * configuration's lists, and lists of one database at once each get their counts in turn. A turn is a
+ * of it, of any chart table there, is refused at once, never waited for, so one slow chart database holds one
+ * of these threads at most and one work thread waiting for it, and never takes those of every other
+ * configuration's lists; a list refused so goes without counts this time. A turn is a
  * semaphore per database kept while any read holds or waits for it and dropped with the last
  * ({@link Turn#users}), so none is left behind nor two kept for one database.
  */
@@ -40,7 +38,7 @@ public final class UsageThreads {
 
     /** One database's turn: its permits, and how many reads hold or wait for it (changed only in the map's compute). */
     private static final class Turn {
-        final Semaphore permits = new Semaphore(PER_DATABASE, true);
+        final Semaphore permits = new Semaphore(PER_DATABASE);
         int users;
     }
 
@@ -50,14 +48,12 @@ public final class UsageThreads {
     }
 
     /**
-     * {@code read} of counts in database {@code table} ({@link ChartOpens#countingLane}) on these threads once
-     * it is that database's turn, waited for on the
-     * caller's thread {@code waitMs} at most. Throws {@link TimeoutException} when the turn did not come in
-     * that time, {@link RejectedExecutionException} when the queue is full, {@link InterruptedException} when
-     * the caller was interrupted while it waited. The turn is given back when the read ends, whether it ran,
-     * failed or was never queued.
+     * {@code read} of counts in database {@code table} ({@link ChartOpens#countingLane}) on these threads when
+     * it is that database's turn now. Throws {@link RejectedExecutionException} when another read of that
+     * database holds its turn (never waited for: the caller's thread is a shared work thread) or the queue is
+     * full. The turn is given back when the read ends, whether it ran, failed or was never queued.
      */
-    <T> Future<T> submit(String table, long waitMs, Callable<T> read) throws TimeoutException, InterruptedException {
+    <T> Future<T> submit(String table, Callable<T> read) {
         Turn turn = turns.compute(table, (k, t) -> {
             Turn held = t == null ? new Turn() : t;
             held.users++;
@@ -66,9 +62,9 @@ public final class UsageThreads {
         boolean acquired = false;
         boolean queued = false;
         try {
-            acquired = turn.permits.tryAcquire(Math.max(0, waitMs), TimeUnit.MILLISECONDS);
+            acquired = turn.permits.tryAcquire();
             if (!acquired) {
-                throw new TimeoutException("The open counts of " + table + " are being read already.");
+                throw new RejectedExecutionException("The open counts of this chart database are being read already.");
             }
             Future<T> f = executor.submit(() -> {
                 try {

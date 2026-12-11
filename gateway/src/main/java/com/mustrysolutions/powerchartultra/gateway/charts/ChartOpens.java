@@ -206,9 +206,11 @@ final class ChartOpens {
 
     /**
      * As above, for an open asked while this table was known by its id {@code queuedFor} ({@link
-     * #tableIdentity}; null: not known then): its markers read first, and nothing written but a
-     * {@link Moved} thrown when the connection reaches a table of another id, or one without its marker,
-     * now (the connection set to another database meanwhile, or the table made again).
+     * #tableIdentity}; null: not known then). The markers are read first on the count's own connection,
+     * every time: a table without its marker (emptied in place, or made again) gets a new one now, with a new
+     * id and the counting start now, and the counting start known is taken from it. An open asked for another
+     * id than the one the connection reaches then (the table emptied or made again, or the connection set to
+     * another database) is not written: a {@link Moved} is thrown, and it is lost for the table it was asked for.
      */
     boolean countOpen(String chartId, String viewer, long at, Lost keep, String queuedFor) throws Exception {
         long day = ChartUsage.dayOf(at);
@@ -220,19 +222,22 @@ final class ChartOpens {
         boolean inMarkers = false;
         try {
             String db = databaseOf(c);
-            if (queuedFor != null) {
-                // (By the id this very connection read, never the one kept for the table, which another
-                // thread may have read on another connection meanwhile.)
-                Markers here = markersOn(c, ChartStore.QUERY_TIMEOUT_S);
-                if (here.id() == null || !queuedFor.equals(TABLE_ID_KEY + here.id())) {
-                    throw new Moved();
-                }
-            }
             database = db;
-            if (countingSince == 0 || !db.equals(countingDb)) {
-                keepEarliest(countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at, null), db);
-            } else if (countingSince > at) {
-                notAfter(c, at);
+            String before = tableId;
+            Markers[] seen = new Markers[1];
+            long since = countingSince(c, () -> ChartStore.QUERY_TIMEOUT_S, ChartStore.Check.NONE, at, seen);
+            Markers here = seen[0];
+            String now = here == null ? null : here.id();
+            if (before != null && !before.equals(now)) {
+                // (Another table than the one known: its own counting start and markers only.)
+                restart(since, db, here == null ? null : here.lost());
+            } else {
+                keepEarliest(since, db);
+            }
+            // (By the id this very connection read, never the one kept for the table, which another thread
+            // may have read on another connection meanwhile.)
+            if (queuedFor != null && (now == null || !queuedFor.equals(TABLE_ID_KEY + now))) {
+                throw new Moved();
             }
             if (!addOpen(c, id, at)) {
                 insertOpen(c, id, chartId, day, viewer, at);
@@ -240,7 +245,7 @@ final class ChartOpens {
             counted = true;
             // (Only what falls within the days the opens lost are kept: older ones never widen the markers.)
             keep = keep == null ? null : keep.within(at - OpenLedger.KEEP_MS);
-            inMarkers = keep == null || keepLost(c, keep);
+            inMarkers = keep == null || keepLost(c, keep, here == null ? null : here.lost());
         } catch (Exception | Error e) {
             if (!counted) {
                 try {
@@ -283,6 +288,18 @@ final class ChartOpens {
             countingSince = since;
             countingDb = db;
         }
+        markersReadAt = clock.getAsLong();
+    }
+
+    /**
+     * The table is another than the one known (emptied in place or made again): its counting start
+     * {@code since} on database {@code db} and its markers {@code lost} taken as they are, nothing kept of
+     * the one before.
+     */
+    private synchronized void restart(long since, String db, Lost lost) {
+        countingSince = since;
+        countingDb = db;
+        marked = lost;
         markersReadAt = clock.getAsLong();
     }
 
@@ -449,18 +466,12 @@ final class ChartOpens {
      * one transaction or neither; but what they held before the days the opens lost are kept
      * ({@link OpenLedger#KEEP_MS}, read first) never widens them: the first moves up to the start of those
      * days, or, when the latest is before it too, both start again from {@code keep}. A failure leaves them
-     * for the next count, logged at debug (the open itself was counted). Whether they hold {@code keep} now,
-     * as read or written on {@code c}.
+     * for the next count, logged at debug (the open itself was counted). {@code stored}: what the markers
+     * held as the count read them on {@code c}. Whether they hold {@code keep} now, as read or written on
+     * {@code c}.
      */
-    private boolean keepLost(Connection c, Lost keep) {
+    private boolean keepLost(Connection c, Lost keep, Lost stored) {
         long window = keep.last() - OpenLedger.KEEP_MS;
-        Lost stored;
-        try {
-            stored = markersOn(c, ChartStore.QUERY_TIMEOUT_S).lost();
-        } catch (SQLException e) {
-            log.debugf("The opens lost in %s were not written to it: %s", viewTable, e.toString());
-            return false;
-        }
         if (stored != null && stored.covers(keep)) {
             return true;
         }
@@ -808,6 +819,9 @@ final class ChartOpens {
                     ps.setLong(5, start);
                 });
             tableId = made;
+            if (seen != null) {
+                seen[0] = new Markers(start, seen[0] == null ? null : seen[0].lost(), made);
+            }
         } catch (SQLException e) {
             step.run();
             Long stored = readMarkers(c, timeoutS.getAsInt(), seen);

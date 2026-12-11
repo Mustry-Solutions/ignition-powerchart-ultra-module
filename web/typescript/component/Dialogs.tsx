@@ -40,14 +40,20 @@ export class Modal extends React.Component<ModalProps> {
 
     /** The component the dialog belongs to: where the focus goes back to if its opener is gone. */
     private root: HTMLElement | null = null;
-    /** The row of the Charts list its opener is in (its chart and section; null: not from a row). */
-    private row: { id: string; section: string } | null = null;
+    /**
+     * The row of the Charts list its opener is in (its chart and section; null: not from a row), and the
+     * row after it in its list (null: none), where the focus goes once that row is gone (its chart deleted).
+     */
+    private row: { id: string; section: string; next: string | null } | null = null;
 
     componentDidMount(): void {
         this.opener = openerNow(null);
         this.root = this.box?.closest<HTMLElement>('.pcu') ?? null;
         const row = this.opener?.closest<HTMLElement>('[data-testid=pcu-chart-row]');
-        this.row = row ? { id: row.dataset.id ?? '', section: row.dataset.section ?? '' } : null;
+        let next = row?.nextElementSibling ?? null;
+        while (next && !(next instanceof HTMLElement && next.dataset.testid === 'pcu-chart-row')) next = next.nextElementSibling;
+        this.row = row ? { id: row.dataset.id ?? '', section: row.dataset.section ?? '',
+            next: next instanceof HTMLElement ? next.dataset.id ?? null : null } : null;
         traps.push(this, this.root ?? document);
         this.tabStops()[0]?.focus();
         document.addEventListener('focusin', this.keepFocus, true);
@@ -57,16 +63,19 @@ export class Modal extends React.Component<ModalProps> {
         document.removeEventListener('focusin', this.keepFocus, true);
         traps.remove(this);
         // Back to what opened it; if that is gone (a menu item, the plot), from a row of the Charts list that
-        // row, else the list; else the chart's first control.
+        // row, else (its chart deleted) the row after it, else the list's filter; else the chart's first control.
+        // (A deleted chart's rows are gone before the dialog closes, SavedCharts.remove: none is focused.)
         const root = this.root;
         const opener = this.opener;
         const row = this.row;
         // (After the dialog's own change has drawn: Save replaces its button with Share.)
         window.setTimeout(() => {
             const alive = opener && opener !== document.body && document.contains(opener) ? opener : null;
-            const rowOf = (section: string | null) => row ? root?.querySelector<HTMLElement>(`[data-testid=pcu-chart-row][data-id="${
-                cssText(row.id)}"]${section !== null ? `[data-section="${cssText(section)}"]` : ''} [data-testid=pcu-chart-item]`) ?? null : null;
-            const back = focusBack(alive, !!row, rowOf(row?.section ?? null) ?? rowOf(null),
+            const rowOf = (id: string | null, section: string | null) => row && id !== null ? root?.querySelector<HTMLElement>(
+                `[data-testid=pcu-chart-row][data-id="${cssText(id)}"]${section !== null ? `[data-section="${cssText(section)}"]` : ''
+                } [data-testid=pcu-chart-item]`) ?? null : null;
+            const back = focusBack(alive, !!row, rowOf(row?.id ?? null, row?.section ?? null) ?? rowOf(row?.id ?? null, null)
+                ?? rowOf(row?.next ?? null, row?.section ?? null),
                 row ? root?.querySelector<HTMLElement>('input[aria-label="Filter saved charts"]') ?? null : null,
                 (this.props.returnFocus ? root?.querySelector<HTMLElement>(this.props.returnFocus) : null)
                     ?? root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled)') ?? null);
@@ -428,60 +437,23 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
     }
 }
 
-interface ConfirmProps {
-    title: string;
-    text: string;
-    ok: string;
-    busy: boolean;
-    error: string | null;
-    /** A second confirmation: OK stays off until this box is ticked (its words), and `onOk` is told it was. */
-    check?: string;
-    /**
-     * What the box confirms beyond its words (the clean-up list's warning as read: since when opens were
-     * lost and the time the list was read for): when it or the words change, the box is unticked again.
-     */
-    checkKey?: string;
-    onOk(sure: boolean): void;
-    onClose(): void;
-}
-
-interface ConfirmState {
-    sure: boolean;
-    /** The confirmation the tick was given for (`confirmKey`). */
-    key: string | null;
-}
-
-/** What a tick of the box confirms: its words and `checkKey`; none without a box. */
-export function confirmKey(props: Pick<ConfirmProps, 'check' | 'checkKey'>): string | null {
-    return props.check ? `${props.checkKey ?? ''}\n${props.check}` : null;
-}
-
-export class ConfirmDialog extends React.Component<ConfirmProps, ConfirmState> {
-    state: ConfirmState = { sure: false, key: confirmKey(this.props) };
-
-    /** A tick holds only for the warning it was given for: another one (an earlier loss, say) unticks it. */
-    static getDerivedStateFromProps(props: ConfirmProps, state: ConfirmState): Partial<ConfirmState> | null {
-        const key = confirmKey(props);
-        return key === state.key ? null : { sure: false, key };
-    }
-
-    render() {
-        const props = this.props;
-        const sure = this.state.sure;
-        return (
-            <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" closeOnBackdrop footer={<>
-                <button type="button" className="pcu-btn" onClick={props.onClose}>Cancel</button>
-                <button type="button" className="pcu-btn pcu-btn--danger" disabled={props.busy || (!!props.check && !sure)} data-testid="pcu-dialog-ok"
-                    onClick={() => props.onOk(sure)}>{props.ok}</button>
-            </>}>
-                <p>{props.text}</p>
-                {props.check && <label className="pcu-check pcu-confirm__check" data-testid="pcu-confirm-check">
-                    <input type="checkbox" checked={sure} onChange={(e) => this.setState({ sure: e.target.checked })} />
-                    <span>{props.check}</span></label>}
-                {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
-            </Modal>
-        );
-    }
+/**
+ * A confirmation: OK does it. `warning`, when given, is said above the error (a clean-up delete while some
+ * opens could not be counted), never a further box to tick.
+ */
+export function ConfirmDialog(props: { title: string; text: string; ok: string; busy: boolean; error: string | null;
+    warning?: string; onOk(): void; onClose(): void }) {
+    return (
+        <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" closeOnBackdrop footer={<>
+            <button type="button" className="pcu-btn" onClick={props.onClose}>Cancel</button>
+            <button type="button" className="pcu-btn pcu-btn--danger" disabled={props.busy} data-testid="pcu-dialog-ok"
+                onClick={props.onOk}>{props.ok}</button>
+        </>}>
+            <p>{props.text}</p>
+            {props.warning && <p className="pcu-warning" role="status" data-testid="pcu-confirm-warning">{props.warning}</p>}
+            {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
+        </Modal>
+    );
 }
 
 export interface NotePen {

@@ -46,8 +46,8 @@ export function pickOpener<E>(pressed: E | null, active: E | null, handOff: E | 
 
 /**
  * Where the focus goes back to as a dialog closes: what opened it while it is still there; else, for one
- * opened from a row of a list (`fromRow`), that row's own control (`row`, null once the row is gone too),
- * else the list (`list`); the chart's own place (`fallback`, such as the toolbar) only for one opened
+ * opened from a row of a list (`fromRow`), that row's own control (`row`: else the row after it once its
+ * chart was deleted, null once both are gone), else the list's filter (`list`); the chart's own place (`fallback`, such as the toolbar) only for one opened
  * elsewhere, or when the list is gone as well.
  */
 export function focusBack<E>(opener: E | null, fromRow: boolean, row: E | null, list: E | null, fallback: E | null): E | null {

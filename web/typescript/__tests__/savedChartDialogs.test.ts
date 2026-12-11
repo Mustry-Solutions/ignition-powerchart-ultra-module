@@ -391,7 +391,7 @@ describe('Delete from the Charts list', () => {
         h.state.saved = h.savedOf('a');
         h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
         expect(h.state.dialog).toEqual({ kind: 'deleteListed', target: { id: 'b', title: 'Kiln', revision: 4 }, owner: 'carol',
-            scope: { gen: 0, config: 0 }, opensLostSince: null, listedAt: null, unusedSince: null });
+            scope: { gen: 0, config: 0 }, opensLostSince: null, listedAt: null });
         const p = h.dialogs.submitDeleteListed();
         expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4 });
         h.ops('charts.delete')[0].resolve({ ok: true });
@@ -449,23 +449,32 @@ describe('Delete from the Charts list', () => {
         expect(h.said.nav).toContain(null);
     });
 
-    test('from the clean-up list while opens were lost, a delete is made only once confirmed again', async () => {
+    test('from the clean-up list while opens were lost, a delete only warns and is made at once', async () => {
         const h = harness();
-        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: T0 - 3_600_000, listedAt: null });
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: T0 - 3_600_000, listedAt: T0 - 5 });
         expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', opensLostSince: T0 - 3_600_000 });
-        await h.dialogs.submitDeleteListed();
-        expect(h.ops('charts.delete')).toHaveLength(0);
-        const p = h.dialogs.submitDeleteListed(true);
-        expect(h.ops('charts.delete')).toHaveLength(1);
+        const p = h.dialogs.submitDeleteListed();
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4, listedAt: T0 - 5 });
         h.ops('charts.delete')[0].resolve({ ok: true });
         await p;
-        // (The chart on screen from that list: the toolbar's Delete, asking the same.)
-        h.state.saved = h.savedOf('a');
-        h.dialogs.openDeleteListed({ id: 'a', title: 'a', revision: 1 }, null, { opensLostSince: T0 - 1000, listedAt: null });
-        await h.dialogs.submitDelete();
-        expect(h.ops('charts.delete')).toHaveLength(1);
-        void h.dialogs.submitDelete(true);
-        expect(h.ops('charts.delete')).toHaveLength(2);
+        expect(h.state.dialog).toBeNull();
+    });
+
+    test('a chart deleted is gone at once from the list, the clean-up list and Favourites', async () => {
+        const h = harness();
+        h.state.charts = [record('b') as any, record('c') as any];
+        h.state.unused = { items: [record('b') as any], since: T0, countingSince: T0, truncated: false, error: null, listedAt: T0 - 5 };
+        h.state.favourites = [{ id: 'b', status: 'ok', starredAt: T0 - 9, chart: record('b') as any },
+            { id: 'c', status: 'ok', starredAt: T0 - 8, chart: record('c') as any }];
+        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol');
+        const p = h.dialogs.submitDeleteListed();
+        h.ops('charts.delete')[0].resolve({ id: 'b', revision: 4, deletedAt: T0 });
+        await p;
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['c']);
+        expect(h.state.unused!.items).toEqual([]);
+        // (A removed favourite, as the list read again says: no row of the chart is left to focus.)
+        expect(h.state.favourites).toEqual([{ id: 'b', status: 'removed', starredAt: T0 - 9, removedAt: T0 },
+            { id: 'c', status: 'ok', starredAt: T0 - 8, chart: record('c') }]);
     });
 
     test('from the clean-up list a delete names the time it was read, and a refusal reads the list again', async () => {
@@ -502,12 +511,9 @@ describe('Delete from the Charts list', () => {
             listedAt: T0 - 5, opensLostSince: T0 - 50 };
         h.dialogs.openDelete();
         expect(h.state.dialog).toMatchObject({ kind: 'delete', listedAt: T0 - 5, opensLostSince: T0 - 50 });
-        // (Opens were lost since: made only once confirmed again, as from the row.)
+        // (Opens were lost since: said, and made at once, as from the row.)
         void h.dialogs.submitDelete();
-        expect(h.ops('charts.delete')).toHaveLength(0);
-        void h.dialogs.submitDelete(true);
-        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1, listedAt: T0 - 5, unusedSince: T0,
-            confirmed: true, opensLostSince: T0 - 50 });
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1, listedAt: T0 - 5 });
         // A chart the clean-up list does not list: a plain delete.
         const k = harness();
         k.state.saved = k.savedOf('a');
@@ -531,77 +537,6 @@ describe('Delete from the Charts list', () => {
         await h.dialogs.submitDelete();
         expect(h.ops('charts.delete')).toHaveLength(0);
         expect(h.state.dialog).toBeNull();
-    });
-
-    test('from the clean-up list a delete the gateway wants confirmed (opens lost since) reads the list again, asks, then sends what it said', async () => {
-        const h = harness();
-        h.state.unused = { items: [record('b') as any], since: T0 - 90, countingSince: T0 - 100, truncated: false, error: null, listedAt: T0 - 5 };
-        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5, unusedSince: T0 - 90 });
-        void h.dialogs.submitDeleteListed();
-        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'b', revision: 4, listedAt: T0 - 5, unusedSince: T0 - 90 });
-        const lists = h.ops('charts.list').length;
-        h.ops('charts.delete')[0].reject(Object.assign(new Error('Some opens could not be recorded that the list did not warn of.'),
-            { code: 'unconfirmed' }));
-        await settle();
-        // (The clean-up list read again: the dialog asks about what it says now.)
-        const again = h.ops('charts.list').slice(lists).find((o) => o.payload.unused);
-        expect(again).toBeDefined();
-        again!.resolve({ items: [record('b')], unused: true, unusedSince: T0 - 80, countingSince: T0 - 100, listedAt: T0 - 2,
-            opensLostSince: T0 - 40 });
-        await settle();
-        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', opensLostSince: T0 - 40, listedAt: T0 - 2, unusedSince: T0 - 80 });
-        expect(h.state.dialogError).toContain('could not be recorded');
-        await h.dialogs.submitDeleteListed();
-        expect(h.ops('charts.delete')).toHaveLength(1);
-        void h.dialogs.submitDeleteListed(true);
-        expect(h.ops('charts.delete')[1].payload).toEqual({ id: 'b', revision: 4, listedAt: T0 - 2, unusedSince: T0 - 80,
-            confirmed: true, opensLostSince: T0 - 40 });
-        // A chart that list no longer has (opened since): not deleted, the dialog closed with why.
-        const k = harness();
-        k.state.unused = { items: [record('b') as any], since: T0 - 90, countingSince: T0 - 100, truncated: false, error: null, listedAt: T0 - 5 };
-        k.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5, unusedSince: T0 - 90 });
-        void k.dialogs.submitDeleteListed();
-        k.ops('charts.delete')[0].reject(Object.assign(new Error('Some opens could not be recorded.'), { code: 'unconfirmed' }));
-        await settle();
-        k.ops('charts.list').find((o) => o.payload.unused)!.resolve({ items: [], unused: true, unusedSince: T0 - 80, listedAt: T0 - 2 });
-        await settle();
-        expect(k.state.dialog).toBeNull();
-        expect(k.said.toasts).toContain('Not deleted: the chart is no longer in the list of charts nobody opens.');
-        expect(k.ops('charts.delete')).toHaveLength(1);
-    });
-
-    test('refused for a loss the list read again does not name: the warning says the time the gateway refused for', async () => {
-        const h = harness();
-        h.state.unused = { items: [record('b') as any], since: T0 - 90, countingSince: T0 - 100, truncated: false, error: null, listedAt: T0 - 5 };
-        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5, unusedSince: T0 - 90 });
-        void h.dialogs.submitDeleteListed();
-        h.ops('charts.delete')[0].reject(Object.assign(new Error('Some opens could not be recorded.'),
-            { code: 'unconfirmed', detail: { opensLostSince: T0 - 30 } }));
-        await settle();
-        h.ops('charts.list').find((o) => o.payload.unused)!.resolve({ items: [record('b')], unused: true, unusedSince: T0 - 80,
-            countingSince: T0 - 100, listedAt: T0 - 2 });
-        await settle();
-        // (Not the time the list was read for: the loss the gateway refused for.)
-        expect(h.state.dialog).toMatchObject({ kind: 'deleteListed', opensLostSince: T0 - 30, listedAt: T0 - 2 });
-        void h.dialogs.submitDeleteListed(true);
-        expect(h.ops('charts.delete')[1].payload).toMatchObject({ confirmed: true, opensLostSince: T0 - 30 });
-    });
-
-    test('refused for a loss and the list cannot be read again: the dialog says why and stays as it was', async () => {
-        const h = harness();
-        h.state.unused = { items: [record('b') as any], since: T0 - 90, countingSince: T0 - 100, truncated: false, error: null, listedAt: T0 - 5 };
-        h.dialogs.openDeleteListed({ id: 'b', title: 'Kiln', revision: 4 }, 'carol', { opensLostSince: null, listedAt: T0 - 5, unusedSince: T0 - 90 });
-        const d = h.state.dialog;
-        void h.dialogs.submitDeleteListed();
-        h.ops('charts.delete')[0].reject(Object.assign(new Error('Some opens could not be recorded.'), { code: 'unconfirmed' }));
-        await settle();
-        h.ops('charts.list').find((o) => o.payload.unused)!.reject(Object.assign(new Error('The chart database did not answer.'), { code: 'timeout' }));
-        await settle();
-        expect(h.state.dialog).toBe(d);
-        expect(h.state.dialogBusy).toBe(false);
-        expect(h.state.dialogError).toContain('could not be recorded');
-        expect(h.state.dialogError).toContain('could not be read again: The chart database did not answer.');
-        expect(h.said.toasts).not.toContain('Not deleted: the chart is no longer in the list of charts nobody opens.');
     });
 
     test('a delete answered after a switch of configuration says the delete and touches neither list nor chart', async () => {
@@ -675,7 +610,7 @@ describe('the clean-up list is read again', () => {
         expect(unusedReads(h)).toHaveLength(2);
     });
 
-    test('a list that fails reads it again, and Refresh reads it on its own at once', async () => {
+    test('a list that fails reads it again, and Refresh reads it once the list answered', async () => {
         const h = harness();
         unusedShown(h);
         const lists = () => h.ops('charts.list').filter((x) => !x.payload.unused);
@@ -687,9 +622,9 @@ describe('the clean-up list is read again', () => {
         unusedReads(h)[0].resolve({ items: [record('b')], unusedSince: T0, countingSince: T0 });
         await settle();
         expect(h.state.unused!.items).toHaveLength(1);
-        // Refresh: read before the list answers, and not once more after it.
+        // Refresh: read once the list answered, failed too, never beside it (one turn of open counts a database).
         h.savedCharts.refresh();
-        expect(unusedReads(h)).toHaveLength(2);
+        expect(unusedReads(h)).toHaveLength(1);
         lists()[1].reject(new Error('The chart database is down.'));
         await settle();
         expect(unusedReads(h)).toHaveLength(2);

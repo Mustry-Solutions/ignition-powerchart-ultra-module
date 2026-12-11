@@ -131,8 +131,6 @@ public final class Configurations {
     private final Rewrites rewrites;
     private final TableOwnership ownership;
     private final ConfigurationChanges changes = new ConfigurationChanges();
-    /** What the gateway's own upkeep of chart opens says beside every chart store's status (null: nothing). */
-    private volatile Supplier<String> opensProblem = () -> null;
 
     public Configurations(GatewayContext context) {
         this.context = context;
@@ -144,14 +142,6 @@ public final class Configurations {
             .context(context)
             .onInitialOrUpdate(this::apply)
             .build();
-    }
-
-    /**
-     * What the gateway's own upkeep of chart opens (the file of the opens lost) says beside the status of
-     * every configuration that saves charts, as {@code problem} gives it (null: nothing).
-     */
-    public void opensProblem(Supplier<String> problem) {
-        this.opensProblem = problem == null ? () -> null : problem;
     }
 
     public NamedResourceHandler<ChartConfiguration> handler() {
@@ -232,20 +222,6 @@ public final class Configurations {
     }
 
     /** The running configuration with this name, ignoring case. */
-    /**
-     * The chart tables of the configurations running now by their connection's name and table
-     * ({@code ChartService.usageTable}), for the opens lost the gateway keeps by that name.
-     */
-    public Set<String> usageTables() {
-        Set<String> tables = new HashSet<>();
-        for (Active a : active.values()) {
-            if (a.charts() != null) {
-                tables.add(a.charts().usageTable());
-            }
-        }
-        return tables;
-    }
-
     public Optional<Active> find(String name) {
         if (name == null) {
             return Optional.empty();
@@ -707,19 +683,16 @@ public final class Configurations {
                 probeLater(act.name().toLowerCase(Locale.ROOT));
             }
         }
-        return runningStatus(act, p == null ? null : p.result(), act.config().savesCharts() ? opensProblem.get() : null);
+        return runningStatus(act, p == null ? null : p.result());
     }
 
     /**
-     * The status of a configuration that runs, by its tables' last check ({@code checked}, null: none yet);
-     * {@code lost}, why opens that could not be counted are not kept (null: they are), said beside every
-     * status of one that saves charts, its faults too, so another problem never hides it.
+     * The status of a configuration that runs, by its tables' last check ({@code checked}, null: none yet).
      */
-    static HealthCheck.Result runningStatus(Active act, TestResult checked, String lost) {
-        String lostToo = lost == null ? "" : " " + lost;
+    static HealthCheck.Result runningStatus(Active act, TestResult checked) {
         if (act.charts() == null) {
             if (act.problem() != null) {
-                return ConfigurationStatus.faulted(act.problem() + lostToo,
+                return ConfigurationStatus.faulted(act.problem(),
                     Map.of(ConfigurationStatus.SAVES_CHARTS, act.config().savesCharts()));
             }
             return ConfigurationStatus.healthy("No database connection: charts can be explored and shared as links, "
@@ -727,17 +700,17 @@ public final class Configurations {
         }
         // (Saved charts work all the same: said beside the status, never instead of it.)
         String upkeep = act.charts().upkeepProblem();
-        String also = (upkeep == null ? "" : " " + upkeep) + lostToo;
+        String also = upkeep == null ? "" : " " + upkeep;
         if (checked == null) {
             return act.problem() != null
-                ? ConfigurationStatus.faulted(act.problem() + lostToo, Map.of(ConfigurationStatus.SAVES_CHARTS, true))
+                ? ConfigurationStatus.faulted(act.problem(), Map.of(ConfigurationStatus.SAVES_CHARTS, true))
                 : ConfigurationStatus.healthy("Running." + also, Map.of(ConfigurationStatus.SAVES_CHARTS, true));
         }
         TestResult t = checked;
         return t.ok()
             ? ConfigurationStatus.healthy(t.message() + also, Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts()))
             // (Faulted with a count: saved charts work, only favourites or open counts do not.)
-            : ConfigurationStatus.faulted(t.message() + lostToo, t.charts() > 0
+            : ConfigurationStatus.faulted(t.message(), t.charts() > 0
                 ? Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts())
                 : Map.of(ConfigurationStatus.SAVES_CHARTS, true));
     }

@@ -43,11 +43,6 @@ final class WorkRequests {
 
         void error(String code, String message);
 
-        /** As above, with what the browser is told beside the message ({@code detail}; null: nothing). */
-        default void error(String code, String message, JsonObject detail) {
-            error(code, message);
-        }
-
         /** A write's answer, once it was made: sent as it is. */
         void written(Committed answer);
 
@@ -89,16 +84,11 @@ final class WorkRequests {
 
         @Override
         public void error(String code, String message) {
-            error(code, message, null);
-        }
-
-        @Override
-        public void error(String code, String message, JsonObject detail) {
             Committed ack = made.get();
             if (ack != null) {
                 written(ack);
             } else if (first()) {
-                to.error(code, message, detail);
+                to.error(code, message);
             }
         }
 

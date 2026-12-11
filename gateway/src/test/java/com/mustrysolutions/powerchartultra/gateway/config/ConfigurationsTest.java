@@ -139,30 +139,6 @@ class ConfigurationsTest {
     }
 
     @Test
-    void theOpensLostWarningIsSaidBesideEveryStatusFaultsToo() throws Exception {
-        ChartConfiguration c = CODEC.decode(stored("{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\"}", null))
-            .config();
-        var store = new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore("pcu_", () -> {
-            throw new java.sql.SQLException("not used");
-        }, new SchemaSetup(), null, null, TableClaims.Owners.NONE);
-        var service = new com.mustrysolutions.powerchartultra.gateway.charts.ChartService(store, c.permissions());
-        String lost = "The opens that could not be counted were not written to opens-lost.";
-        Configurations.Active running = new Configurations.Active("Plant", c, service, null);
-        Configurations.Active failing = new Configurations.Active("Plant", c, service, "The database is down.");
-        Configurations.Active off = new Configurations.Active("Plant", c, null, "Its table belongs to another.");
-        var healthy = Configurations.runningStatus(running, Configurations.tablesResult(2, null), lost);
-        assertTrue(healthy.isHealthy());
-        assertTrue(healthy.getMessage().endsWith(lost), healthy.getMessage());
-        for (var faulted : List.of(Configurations.runningStatus(failing, null, lost),
-                Configurations.runningStatus(off, null, lost),
-                Configurations.runningStatus(running, Configurations.tablesResult(2, "no favourites"), lost))) {
-            assertFalse(faulted.isHealthy());
-            assertTrue(faulted.getMessage().endsWith(lost), faulted.getMessage());
-        }
-        assertEquals("The database is down.", Configurations.runningStatus(failing, null, null).getMessage());
-    }
-
-    @Test
     void anOpensTableThatCannotBeCreatedFaultsTheStatusAsFavouritesDo() {
         Configurations.TestResult r = Configurations.tablesResult(2, null,
             "the table pcu_chart_view could not be created: permission denied for schema public");

@@ -14,13 +14,6 @@ export function codeOf(e: unknown): string {
     return typeof c === 'string' ? c : '';
 }
 
-/** A number the gateway said beside a failure's message (`detail`), else null. */
-export function detailNumber(e: unknown, key: string): number | null {
-    const d = (e as { detail?: unknown } | null)?.detail;
-    const v = d && typeof d === 'object' ? (d as Record<string, unknown>)[key] : undefined;
-    return typeof v === 'number' && Number.isFinite(v) ? v : null;
-}
-
 /**
  * The codes of a read that did not come through this time (the gateway busy, the historian or the
  * gateway not answering in time): read again after the backoff, unlike a refusal.

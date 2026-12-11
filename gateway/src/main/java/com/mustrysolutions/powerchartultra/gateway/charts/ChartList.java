@@ -50,20 +50,20 @@ final class ChartList {
     static final String OVER_BUDGET = "Counting the opens took too long this time, so the list shows none.";
 
     /**
-     * What a list says when the reads of open counts waiting for their threads fill the queue
-     * ({@link UsageThreads#QUEUE}). Waiting for its database's turn ({@link UsageThreads#PER_DATABASE}) is
-     * part of the budget: past it the list says {@link #OVER_BUDGET}.
+     * What a list says when another read of its database's counts holds its turn
+     * ({@link UsageThreads#PER_DATABASE}, never waited for) or the reads waiting for the threads fill the
+     * queue ({@link UsageThreads#QUEUE}).
      */
-    static final String COUNTS_BUSY = "The gateway is reading many open counts at once, so the list shows none this time.";
+    static final String COUNTS_BUSY = "Open counts are being read already, so the list shows none this time.";
 
     /**
-     * How long the reads of the list of the charts nobody opens may take, the wait for its database's turn
-     * on the usage threads included ({@link ChartService#unused}).
+     * How long the reads of the list of the charts nobody opens may take on the usage threads
+     * ({@link ChartService#unused}).
      */
     static final long CLEAN_UP_BUDGET_MS = 30_000;
 
     /** What that list says past {@link #CLEAN_UP_BUDGET_MS}, or when the usage threads' queue is full. */
-    static final String CLEAN_UP_BUSY = "The chart database did not answer in time while the charts nobody opens "
+    static final String CLEAN_UP_BUSY = "The chart database was busy or did not answer in time while the charts nobody opens "
         + "were read. Try again in a moment.";
 
     /** What the open counts of a list came to: when counting started and the counts. */
@@ -209,20 +209,12 @@ final class ChartList {
                 if (wait <= 0) {
                     throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
                 }
-                Future<Counted> read;
-                try {
-                    // (Its database's turn waited for within the budget: another list of it reads first.)
-                    read = usage.submit(store.opens().countingLane(), wait, () -> {
-                        long since = store.opens().countingSince(budget, step, left);
-                        sinceRead.set(since);
-                        return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
-                    });
-                } catch (TimeoutException | InterruptedException e) {
-                    if (e instanceof InterruptedException) {
-                        Thread.currentThread().interrupt();
-                    }
-                    throw new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET);
-                }
+                // (Only in its database's turn now: while another read of it holds that, no counts this time.)
+                Future<Counted> read = usage.submit(store.opens().countingLane(), () -> {
+                    long since = store.opens().countingSince(budget, step, left);
+                    sinceRead.set(since);
+                    return new Counted(since, store.opens().openCounts(ids, firstDay, budget, step, left));
+                });
                 Counted c;
                 try {
                     c = read.get(Math.max(0, until - clock.getAsLong()), TimeUnit.MILLISECONDS);

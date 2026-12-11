@@ -383,7 +383,7 @@ test('a typed tag the rules refuse stops the save and says why', async ({ browse
     await alice.context.close();
 });
 
-test('on a phone, Delete is in a row menu: a sheet naming the chart, closed by ×, Escape or a tap outside', async ({ browser }) => {
+test('on a phone, Delete is in a row menu: a sheet naming the chart, closed by ×, Escape or a tap outside, the focus then on the next row', async ({ browser }) => {
     const title = unique('E2E phone menu');
     const alice = await sessionAs(browser, 'alice');
     const id = await saveAs(alice.page, title, []);
@@ -408,12 +408,21 @@ test('on a phone, Delete is in a row menu: a sheet naming the chart, closed by �
     await more.click();
     await page.getByLabel('Filter saved charts').click();
     await expect(menu).toHaveCount(0);
+    // (The row after it in its list: where the focus goes once the chart is deleted, else the list's filter.)
+    const next = await row.first().evaluate((r) => {
+        let n = r.nextElementSibling as HTMLElement | null;
+        while (n && n.dataset.testid !== 'pcu-chart-row') n = n.nextElementSibling as HTMLElement | null;
+        return n ? { id: n.dataset.id ?? '', section: n.dataset.section ?? '' } : null;
+    });
     await more.click();
     await menu.getByTestId('pcu-chart-menu-delete').click();
     await expect(page.getByTestId('pcu-confirm')).toContainText(title);
     await page.getByTestId('pcu-dialog-ok').click();
     await expect(page.getByTestId('pcu-toast')).toContainText('was deleted');
     await expect(rowOf(page, id)).toHaveCount(0);
+    await expect(next
+        ? page.locator(`[data-testid=pcu-chart-row][data-id="${next.id}"][data-section="${next.section}"] [data-testid=pcu-chart-item]`)
+        : page.getByLabel('Filter saved charts')).toBeFocused();
     await context.close();
     await alice.context.close();
 });

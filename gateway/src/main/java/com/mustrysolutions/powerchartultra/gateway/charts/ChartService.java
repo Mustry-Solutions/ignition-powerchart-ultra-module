@@ -14,7 +14,6 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
-import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -440,16 +439,10 @@ public final class ChartService {
     }
 
     /**
-     * A delete from the list of the charts nobody opens: the time it was read for ({@code listedAt}), the
-     * cut-off it was read with ({@code unusedSince}, 0: worked out again from when counting started), the
-     * time it said opens were lost from ({@code lostShown}, 0: it said none), whether the user confirmed
-     * the delete knowing that ({@code confirmed}), and the gateway's opens ({@code views}, null: none).
+     * A delete from the list of the charts nobody opens: the time it was read for ({@code listedAt}) and the
+     * gateway's opens ({@code views}, null: none).
      */
-    public record CleanUp(long listedAt, long unusedSince, long lostShown, boolean confirmed, ChartViews views) {
-        public CleanUp(long listedAt, boolean confirmed, ChartViews views) {
-            this(listedAt, 0, 0, confirmed, views);
-        }
-    }
+    public record CleanUp(long listedAt, ChartViews views) {}
 
     /**
      * As above, for a chart deleted from the list of the charts nobody opens ({@code from}; null: from
@@ -458,11 +451,8 @@ public final class ChartService {
      * {@link ChartUsage#unusedFrom} after {@code listedAt}: wiped or made again since); as a conflict when someone
      * other than the user opened the chart since the list was read (an open counted at or after
      * {@code listedAt}, or one still waiting to be counted; the user's own opens, to look at it before
-     * deleting it, are no use), or when that cannot be read; and as {@code UNCONFIRMED} when the gateway
-     * knows now of opens lost within the list's days that the list did not warn of: any when it said none,
-     * or from earlier than it said, or any while the user did not confirm ({@link #unwarnedLoss}, the
-     * markers read fresh, asked again right before the write). No star is taken off: a restore brings the
-     * chart back with them.
+     * deleting it, are no use), or when that cannot be read. Opens that could not be counted are only a
+     * warning of the list, never a refusal. No star is taken off: a restore brings the chart back with them.
      */
     public void delete(Guard guard, String id, long expectedRevision, CleanUp from, Runnable made)
             throws ChartException {
@@ -483,16 +473,12 @@ public final class ChartService {
             throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
                 + "was deleted. Open it again to see that version.");
         }
-        long window = 0;
-        // (The markers of the opens lost as this delete read them: never as another request read them since.)
-        ChartOpens.Lost markers = null;
         if (from != null && from.listedAt() > 0) {
             // (The list's basis first: the opens it was built from are still the table's. Both reads on the usage
             // threads in the table's database turn, as the list's own.)
-            long since;
             boolean opened;
             try {
-                DeleteBasis read = inUsageTurn(from.views(), () -> guard.now(), DELETE_BUSY, step -> () -> {
+                opened = inUsageTurn(from.views(), () -> guard.now(), DELETE_BUSY, step -> () -> {
                     step.run();
                     ChartOpens.Read start;
                     try {
@@ -506,19 +492,15 @@ public final class ChartService {
                         throw new ChartException(Code.STALE, COUNTED_AGAIN_SINCE_LISTED);
                     }
                     try {
-                        boolean seen = from.views() == null
+                        return from.views() == null
                             ? store.opens().openedSince(current.id(), from.listedAt(), null, step)
                             : from.views().openedSince(store.opens(), current.id(), from.listedAt(), user, step);
-                        return new DeleteBasis(start.since(), start.lost(), seen);
                     } catch (ChartException e) {
                         throw e;
                     } catch (Exception e) {
                         throw cannotTell(storage("read whether the chart was opened", e).getMessage());
                     }
                 });
-                since = read.since();
-                opened = read.opened();
-                markers = read.lost();
             } catch (ChartException e) {
                 if (e.code() == Code.TIMEOUT || e.code() == Code.STALE || String.valueOf(e.getMessage()).startsWith(CANNOT_TELL)) {
                     throw e;
@@ -527,27 +509,12 @@ public final class ChartService {
             } catch (Exception e) {
                 throw cannotTell(storage("read whether the chart was opened", e).getMessage());
             }
-            // (The list's days: from its own cut-off, as it said opens were lost within them.)
-            window = from.unusedSince() > 0 ? from.unusedSince() : ChartUsage.unusedSince(since, from.listedAt());
             if (opened) {
                 throw new ChartException(Code.CONFLICT, OPENED_SINCE_LISTED);
             }
-            long unwarned = unwarnedLoss(from, markers, window);
-            if (unwarned > 0) {
-                throw unconfirmed(unwarned);
-            }
         }
-        long days = window;
-        ChartOpens.Lost read = markers;
-        // (Right before the statement, on its connection: the grant, and for a clean-up delete the opens
-        // lost since the list was read once more, which the user confirmed or not.)
-        ChartStore.Check check = () -> {
-            mayEdit(sameUser(guard.now(), user), current);
-            long unwarned = from != null && from.listedAt() > 0 ? unwarnedLoss(from, read, days) : 0;
-            if (unwarned > 0) {
-                throw unconfirmed(unwarned);
-            }
-        };
+        // (Right before the statement, on its connection.)
+        ChartStore.Check check = () -> mayEdit(sameUser(guard.now(), user), current);
         try {
             long now = clock.getAsLong();
             if (!store.markDeleted(current.id(), current.revision(), now, user, check,
@@ -607,12 +574,8 @@ public final class ChartService {
     }
 
     /** What a clean-up delete says when its reads of the opens did not get their turn in time. */
-    static final String DELETE_BUSY = "The chart database did not answer in time while this chart's opens were read: "
+    static final String DELETE_BUSY = "The chart database was busy or did not answer in time while this chart's opens were read: "
         + "nothing was deleted. Try again in a moment.";
-
-    /** What a delete from the clean-up list is refused with when opens since the list was read were lost. */
-    public static final String LOST_SINCE_LISTED = "Some opens could not be recorded that the list did not warn of, so "
-        + "this chart may be in use: nothing was deleted. Confirm the delete again to delete it all the same.";
 
     // ----- recently deleted -----
 
@@ -766,41 +729,6 @@ public final class ChartService {
     // ----- usage -----
 
     /**
-     * Since when the gateway knows now of opens of this table lost within the clean-up list's days (from
-     * {@code window}) that the user was not warned of and confirmed (0: none): the markers as this delete
-     * read them ({@code markers}, {@link ChartOpens#freshMarkers}: never as another request read them since)
-     * and the gateway's ledger now, held only in memory or unknown too ({@link ChartViews#lostSince}). None
-     * lost: none. Lost: unless the list said so from no later than they start and the user confirmed it,
-     * whenever they were lost (a loss written to the markers by another gateway after the list was read
-     * included).
-     */
-    private long unwarnedLoss(CleanUp from, ChartOpens.Lost markers, long window) {
-        if (from.views() == null) {
-            return 0;
-        }
-        long lost = from.views().lostSince(store.opens(), markers, window);
-        return lost > 0 && !(from.confirmed() && from.lostShown() > 0 && lost >= from.lostShown()) ? lost : 0;
-    }
-
-    /**
-     * A clean-up delete refused until it is confirmed, naming since when opens were lost
-     * ({@code opensLostSince}), so the warning the user confirms says the time the gateway refused for.
-     */
-    private static ChartException unconfirmed(long lostSince) {
-        JsonObject detail = new JsonObject();
-        detail.addProperty("opensLostSince", lostSince);
-        return new ChartException(Code.UNCONFIRMED, LOST_SINCE_LISTED, detail);
-    }
-
-    /**
-     * This chart table by its connection's name and table ({@link ChartOpens#usageTable}), for the opens
-     * lost the gateway keeps by that name.
-     */
-    public String usageTable() {
-        return store.opens().usageTable();
-    }
-
-    /**
      * What keeps the upkeep of the chart table's opens from being done, for the configuration's status (null:
      * nothing): the opens past {@link ChartUsage#KEEP_DAYS} days could not be removed, and why
      * ({@link ChartOpens#pruneProblem}). Counting and the lists work all the same.
@@ -821,10 +749,10 @@ public final class ChartService {
      * what goes out (a sharing change made while the counts were read applies). Anyone else gets the
      * chart's status alone. Counts that cannot be read (their table is unavailable, the database
      * failed) leave the report out and say why. With the report, when the table started counting. The
-     * counts are read on {@code usage} in their database's turn, as a list's are, and waited for
-     * {@link ChartList#USAGE_BUDGET_MS} at most (the turn too): past it, or with its queue full, the report
-     * is left out and says why ({@link ChartList#OVER_BUDGET}, {@link ChartList#COUNTS_BUSY}), so a slow
-     * chart database never holds the request's own work thread.
+     * counts are read on {@code usage} in their database's turn, as a list's are (never waited for), and
+     * waited for {@link ChartList#USAGE_BUDGET_MS} at most: past it, while another read holds that turn, or
+     * with its queue full, the report is left out and says why ({@link ChartList#OVER_BUDGET},
+     * {@link ChartList#COUNTS_BUSY}).
      */
     public Usage usage(ChartUser user, String id, Scan scan, UsageThreads usage) throws ChartException {
         if (id == null || id.isBlank() || id.length() > 64) {
@@ -853,8 +781,7 @@ public final class ChartService {
         };
         java.util.function.IntSupplier left = () -> (int) Math.max(1, Math.ceil((until - clock.getAsLong()) / 1000.0));
         try {
-            java.util.concurrent.Future<Weekly> read = usage.submit(store.opens().countingLane(),
-                Math.max(0, until - clock.getAsLong()), () -> {
+            java.util.concurrent.Future<Weekly> read = usage.submit(store.opens().countingLane(), () -> {
                     step.run();
                     ChartUsage.Report r = store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, step);
                     long s;
@@ -1018,11 +945,13 @@ public final class ChartService {
     /**
      * A clean-up read on the hook's {@link UsageThreads} in its database's turn ({@link ChartOpens#countingLane}),
      * as the lists' counts and a chart's weeks, within {@link ChartList#CLEAN_UP_BUDGET_MS}: a slow chart
-     * database holds one of those threads, never a work thread past the budget. {@code before} (the request's
+     * database holds one of those threads, never a work thread past the budget, and a turn held by another
+     * read is not waited for. {@code before} (the request's
      * deadline and grant) is asked before it is handed over, and the task's step asks the budget and
      * {@code before} again as it starts, before its connection is taken and before each statement; past the
      * budget, or once this thread stopped waiting, it does nothing more. Without the usage threads (tests) it
-     * runs here. Past the budget, or with their queue full, a timeout saying {@code busy}.
+     * runs here. Past the budget, with the turn held by another read or with their queue full, a timeout
+     * saying {@code busy}.
      */
     private <T> T inUsageTurn(ChartViews views, ChartStore.Check before, String busy,
             java.util.function.Function<ChartStore.Check, java.util.concurrent.Callable<T>> task) throws Exception {
@@ -1040,8 +969,7 @@ public final class ChartService {
                 return read.call();
             }
             before.run();
-            java.util.concurrent.Future<T> f = views.usage().submit(store.opens().countingLane(),
-                Math.max(0, until - clock.getAsLong()), read);
+            java.util.concurrent.Future<T> f = views.usage().submit(store.opens().countingLane(), read);
             try {
                 return f.get(Math.max(0, until - clock.getAsLong()), java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (java.util.concurrent.ExecutionException e) {
@@ -1059,9 +987,6 @@ public final class ChartService {
 
     /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */
     private record CleanUpRead(long countingSince, long since, List<ChartOpens.UnusedChart> rows, ChartOpens.Lost lost) {}
-
-    /** What a clean-up delete read in its database's turn: the counting start, the opens lost and whether opened. */
-    private record DeleteBasis(long since, ChartOpens.Lost lost, boolean opened) {}
 
     /** The UTC day of an instant, as ISO text. */
     private static String day(long epochMs) {
