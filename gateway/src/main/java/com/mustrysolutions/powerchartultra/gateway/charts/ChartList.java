@@ -198,10 +198,14 @@ final class ChartList {
             AtomicLong sinceRead = new AtomicLong();
             long firstDay = ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1);
             try {
+                // (Refused at once while a clean-up's check of the tables runs or waits, before and in its turn.)
+                store.notBeingChecked();
                 ChartOpens.Counted c = usage.inTurn(store.opens().countingLane(), clock, USAGE_BUDGET_MS, 0,
                     statements::next, () -> new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET),
-                    (budget, step, left) -> store.opens().openCounts(ids, firstDay, budget, step, left,
-                        sinceRead::set));
+                    (budget, step, left) -> {
+                        store.notBeingChecked();
+                        return store.opens().openCounts(ids, firstDay, budget, step, left, sinceRead::set);
+                    });
                 countingSince = c.countingSince();
                 opens = c.opens();
             } catch (RejectedExecutionException e) {

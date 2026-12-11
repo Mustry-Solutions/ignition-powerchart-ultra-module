@@ -157,6 +157,60 @@ class UsageThreadsTest {
     }
 
     /** Whether {@code database} is still busy once it is free, or after 5 s. */
+    @Test
+    void aCheckWaitsForItsDatabasesTurnHoldsItWhileItRunsAndGivesItBack() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch running = new CountDownLatch(1);
+        Future<String> first = usage.submit("t", () -> {
+            running.countDown();
+            release.await();
+            return "first";
+        });
+        assertTrue(running.await(5, TimeUnit.SECONDS));
+        CountDownLatch checking = new CountDownLatch(1);
+        CountDownLatch endCheck = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean dropped = new java.util.concurrent.atomic.AtomicBoolean();
+        assertTrue(usage.whenFree("t", () -> {
+            checking.countDown();
+            try {
+                endCheck.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, () -> dropped.set(true)));
+        assertFalse(checking.await(UsageThreads.TURN_WAIT_MS, TimeUnit.MILLISECONDS), "not beside the read");
+        release.countDown();
+        assertEquals("first", first.get(5, TimeUnit.SECONDS));
+        assertTrue(checking.await(5, TimeUnit.SECONDS), "once the read ended");
+        // (It holds the turn as the database's one read: another is refused at once, another database's read.)
+        assertTrue(usage.busy("t"));
+        assertThrows(RejectedExecutionException.class, () -> usage.submit("t", () -> "second"));
+        assertEquals("other", usage.submit("u", () -> "other").get(5, TimeUnit.SECONDS));
+        endCheck.countDown();
+        assertFalse(waitWhileBusy("t"));
+        assertFalse(dropped.get());
+        assertEquals("next", usage.submit("t", () -> "next").get(5, TimeUnit.SECONDS));
+        assertFalse(waitWhileBusy("t"));
+        assertEquals(0, usage.databases(), "none left busy");
+    }
+
+    @Test
+    void aCheckTheThreadsRefuseIsDroppedAndGivesTheTurnBackAndThereAreNoneWithoutThreads() throws Exception {
+        ExecutorService stopped = Executors.newSingleThreadExecutor();
+        stopped.shutdown();
+        UsageThreads refusing = new UsageThreads(stopped);
+        java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean dropped = new java.util.concurrent.atomic.AtomicBoolean();
+        assertTrue(refusing.whenFree("t", () -> ran.set(true), () -> dropped.set(true)));
+        assertFalse(ran.get());
+        assertTrue(dropped.get());
+        assertFalse(refusing.busy("t"));
+        dropped.set(false);
+        assertFalse(UsageThreads.HERE.whenFree("t", () -> ran.set(true), () -> dropped.set(true)));
+        assertFalse(ran.get());
+        assertFalse(dropped.get());
+    }
+
     private boolean waitWhileBusy(String database) throws InterruptedException {
         long until = System.currentTimeMillis() + 5_000;
         while (usage.busy(database) && System.currentTimeMillis() < until) {

@@ -1,10 +1,12 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -30,7 +32,10 @@ import java.util.function.Supplier;
  * {@link #TURN_WAIT_MS} apart before they are refused. The databases with a read on them are a set
  * ({@link #busy}): a read adds its database or is refused, and takes it out when it ends, ran, failed or was
  * never queued. Every read is made through {@link #inTurn}: its budget, its step and how long it waits for
- * its turn.
+ * its turn. A store's check of its tables that a clean-up found not ready ({@link #whenFree}) is one more read
+ * of its database: it waits for that database's turn (the clean-up that asks holds it) and holds it while it
+ * runs, so no other read of the database runs beside it, and a list's counts of a store being checked are
+ * refused at once ({@link ChartStore#notBeingChecked}) rather than wait for the store's lock.
  */
 public final class UsageThreads {
 
@@ -60,8 +65,12 @@ public final class UsageThreads {
     }
 
     private final ExecutorService executor;
-    /** The databases with a read queued or running on these threads. */
+    /** The databases with a read queued or running on these threads, changed under {@link #lanes}. */
     private final Set<String> busy = ConcurrentHashMap.newKeySet();
+    /** The lock of {@link #busy} and {@link #waiting}. */
+    private final Object lanes = new Object();
+    /** By database, the checks that start once its read ends ({@link #whenFree}), in the order they came. */
+    private final Map<String, ArrayDeque<Runnable>> waiting = new HashMap<>();
 
     /** On {@code executor}, which its owner shuts down. */
     public UsageThreads(ExecutorService executor) {
@@ -76,8 +85,10 @@ public final class UsageThreads {
      * queued.
      */
     <T> Future<T> submit(String database, Callable<T> read) {
-        if (!busy.add(database)) {
-            throw new RejectedExecutionException("The open counts of this chart database are being read already.");
+        synchronized (lanes) {
+            if (!busy.add(database)) {
+                throw new RejectedExecutionException("The open counts of this chart database are being read already.");
+            }
         }
         boolean queued = false;
         try {
@@ -85,16 +96,70 @@ public final class UsageThreads {
                 try {
                     return read.call();
                 } finally {
-                    busy.remove(database);
+                    free(database);
                 }
             });
             queued = true;
             return f;
         } finally {
             if (!queued) {
-                busy.remove(database);
+                free(database);
             }
         }
+    }
+
+    /**
+     * {@code job} on these threads in {@code database}'s turn: at once when no read of it is on them, else as
+     * soon as the one that is ends (also when it was never queued), holding the turn in its place. A job the
+     * threads refuse (shut down, the queue full) runs {@code dropped} instead and gives the turn back. False,
+     * nothing done, on {@link #HERE}.
+     */
+    boolean whenFree(String database, Runnable job, Runnable dropped) {
+        if (executor == null) {
+            return false;
+        }
+        Runnable start = () -> {
+            try {
+                executor.execute(() -> {
+                    try {
+                        job.run();
+                    } finally {
+                        free(database);
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                try {
+                    dropped.run();
+                } finally {
+                    free(database);
+                }
+            }
+        };
+        synchronized (lanes) {
+            if (!busy.add(database)) {
+                waiting.computeIfAbsent(database, d -> new ArrayDeque<>()).add(start);
+                return true;
+            }
+        }
+        start.run();
+        return true;
+    }
+
+    /** {@code database}'s turn handed to the job waiting for it ({@link #whenFree}), else given back. */
+    private void free(String database) {
+        Runnable next;
+        synchronized (lanes) {
+            ArrayDeque<Runnable> jobs = waiting.get(database);
+            next = jobs == null ? null : jobs.poll();
+            if (jobs != null && jobs.isEmpty()) {
+                waiting.remove(database);
+            }
+            if (next == null) {
+                busy.remove(database);
+                return;
+            }
+        }
+        next.run();
     }
 
     /**
@@ -166,15 +231,6 @@ public final class UsageThreads {
                 given[0] = true;
             }
         }
-    }
-
-    /**
-     * The threads a store's check of its tables runs on when a clean-up found them not ready
-     * ({@link ChartStore.CleanUpTime}), outside any database's turn (the clean-up that asks holds it); null on
-     * {@link #HERE}.
-     */
-    Executor checks() {
-        return executor;
     }
 
     /** Whether a read of {@code database} is on the threads ({@link #inTurn} waits while one is; tests). */

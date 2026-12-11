@@ -843,8 +843,11 @@ public final class ChartService {
             // waiting, so a task that waited past them does nothing. The counting start read first on the
             // weeks' own connection, so both are of one table; not known, no weeks told: nothing reads as not
             // opened since a day it does not know.)
+            // (Refused at once while a clean-up's check of the tables runs or waits, before and in its turn.)
+            store.notBeingChecked();
             ChartOpens.Weekly w = usage.inTurn(store.opens().countingLane(), clock, ChartList.USAGE_BUDGET_MS, 0,
                 scan::check, () -> new ChartException(Code.TIMEOUT, ChartList.OVER_BUDGET), (budget, step, left) -> {
+                    store.notBeingChecked();
                     step.run();
                     return store.opens().weeklyOpens(own, ChartUsage.firstWeek(now), now, step, left);
                 });
@@ -1012,7 +1015,7 @@ public final class ChartService {
                 (budget, step, left) -> {
                     IntSupplier request = secondsLeft(deadline);
                     ChartStore.CleanUpTime time = new ChartStore.CleanUpTime(
-                        () -> Math.min(left.getAsInt(), request.getAsInt()), threads.checks());
+                        () -> Math.min(left.getAsInt(), request.getAsInt()), threads);
                     return task.apply(step, time).call();
                 });
         } catch (RejectedExecutionException e) {
@@ -1037,11 +1040,11 @@ public final class ChartService {
 
     /**
      * {@link #secondsLeft} for a clean-up: no check of the tables within it, one started on {@code views}' usage
-     * threads instead ({@link ChartStore.CleanUpTime}; null: none).
+     * threads in its database's turn instead ({@link ChartStore.CleanUpTime}; null: none).
      */
     private ChartStore.CleanUpTime cleanUpLeft(long deadline, ChartViews views) {
         return new ChartStore.CleanUpTime(secondsLeft(deadline),
-            views == null || views.usage() == null ? null : views.usage().checks());
+            views == null ? null : views.usage());
     }
 
     /** What the clean-up list read of the opens: when counting started, the cut-off and the charts found. */

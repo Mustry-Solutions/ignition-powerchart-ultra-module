@@ -23,7 +23,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntSupplier;
@@ -570,11 +569,11 @@ public final class ChartStore {
      * ({@code left}), and no check of the tables within it. A store whose tables are not known to be ready (a claim
      * that failed on a passing error marks them so, the clean-up's own too) refuses such a use as busy
      * ({@link #CHECKING}) rather than set them up with statements its request has no time for, and starts that check
-     * on {@code checks} (the clean-up's usage threads; null: none, the next use without a clean-up's time makes it):
-     * once, with the statements' own timeouts, under the store's lock ({@link #checkSoon}), so a clean-up asked again
-     * a moment later finds them ready.
+     * on {@code checks} (the clean-up's usage threads, in its database's turn; null: none, the next use without a
+     * clean-up's time makes it): once, with the statements' own timeouts, under the store's lock
+     * ({@link #checkSoon}), so a clean-up asked again a moment later finds them ready.
      */
-    public record CleanUpTime(IntSupplier left, Executor checks) implements IntSupplier {
+    public record CleanUpTime(IntSupplier left, UsageThreads checks) implements IntSupplier {
         @Override
         public int getAsInt() {
             return left.getAsInt();
@@ -605,25 +604,36 @@ public final class ChartStore {
 
     /**
      * The tables' check ({@link #ensureReady}, under the store's lock, so it runs once with any other use that
-     * sets them up) on {@code checks}, one at a time: not when one already runs or waits, nor without threads.
-     * A failure leaves them not ready, logged, and the next clean-up starts it again.
+     * sets them up) on {@code checks} in its database's turn ({@link UsageThreads#whenFree}: after the clean-up that
+     * asks, which holds it, as that database's one read), one at a time: not when one already runs or waits, nor
+     * without threads. A failure leaves them not ready, logged, and the next clean-up starts it again.
      */
-    private void checkSoon(Executor checks) {
+    private void checkSoon(UsageThreads checks) {
         if (checks == null || !checking.compareAndSet(false, true)) {
             return;
         }
-        try {
-            checks.execute(() -> {
-                try {
-                    ensureReady();
-                } catch (Exception e) {
-                    log.warn("The chart tables " + table + " could not be checked for a clean-up: " + e.getMessage());
-                } finally {
-                    checking.set(false);
-                }
-            });
-        } catch (RejectedExecutionException e) {
+        Runnable job = () -> {
+            try {
+                ensureReady();
+            } catch (Exception e) {
+                log.warn("The chart tables " + table + " could not be checked for a clean-up: " + e.getMessage());
+            } finally {
+                checking.set(false);
+            }
+        };
+        if (!checks.whenFree(opens.countingLane(), job, () -> checking.set(false))) {
             checking.set(false);
+        }
+    }
+
+    /**
+     * Refuses at once, as busy ({@link RejectedExecutionException}, {@link #CHECKING}), a read of open counts while a
+     * check of the tables a clean-up started runs or waits ({@link #checkSoon}): it would wait for the store's lock,
+     * holding a usage thread, rather than go without its counts this time.
+     */
+    void notBeingChecked() {
+        if (checking.get()) {
+            throw new RejectedExecutionException(CHECKING);
         }
     }
 

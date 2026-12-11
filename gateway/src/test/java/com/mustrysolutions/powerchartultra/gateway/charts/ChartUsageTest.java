@@ -1108,6 +1108,76 @@ class ChartUsageTest {
         assertEquals(ReadStatus.REMOVED, s.open(BOB, other.id()).status());
     }
 
+    @ParameterizedTest
+    @MethodSource("databases")
+    void theCheckACleanUpStartsHoldsItsDatabasesTurnAndCountsOfThatStoreAreRefusedAtOnceMeanwhile(TestDb db)
+            throws Exception {
+        clock.set(NOW - 200 * DAY);
+        ChartService s = service(db);
+        Charts.create(s, BOB, "Still unused", "", Visibility.EVERYONE, List.of(), "{}");
+        countingSince(s);
+        clock.set(NOW);
+        // (A store whose tables are not known to be ready, its connections held while its check runs.)
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean hold = new java.util.concurrent.atomic.AtomicBoolean(true);
+        ChartStore store = Charts.store("pcu_", () -> {
+            if (hold.get()) {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new java.sql.SQLException("interrupted");
+                }
+            }
+            return db.open();
+        }, db);
+        store.clock(clock::get);
+        ChartService fresh = new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of()), clock::get, () -> "chart" + ids.incrementAndGet());
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(UsageThreads.THREADS);
+        UsageThreads threads = new UsageThreads(pool);
+        java.util.concurrent.ExecutorService counts = java.util.concurrent.Executors.newSingleThreadExecutor();
+        ChartViews views = new ChartViews(counts, threads, KEY);
+        try {
+            ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+                () -> fresh.unused(ADMIN, 100, () -> { }, views));
+            assertEquals(ChartException.Code.BUSY, e.code());
+            String lane = store.opens().countingLane();
+            long until = System.nanoTime() + 5_000_000_000L;
+            while (!threads.busy(lane) && System.nanoTime() < until) {
+                Thread.sleep(10);
+            }
+            // The check holds its database's turn, one thread: a read of that database is refused at once, a
+            // list's counts of the store too, before they would wait for its lock; another database's is read.
+            assertTrue(store.checking());
+            assertTrue(threads.busy(lane));
+            assertEquals(1, threads.databases());
+            java.util.function.Supplier<ChartException> over = () -> new ChartException(ChartException.Code.TIMEOUT,
+                "over");
+            long before = System.nanoTime();
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                () -> threads.inTurn(lane, clock::get, 5_000, 0, ChartStore.Check.NONE, over, (b, st, l) -> "read"));
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.RejectedExecutionException.class, store::notBeingChecked);
+            assertTrue(System.nanoTime() - before < 1_000_000_000L, "refused at once");
+            assertEquals("other", threads.inTurn("another database", System::currentTimeMillis, 5_000, 0,
+                ChartStore.Check.NONE, over, (b, st, l) -> "other"));
+            hold.set(false);
+            release.countDown();
+            readyOnItsOwn(store);
+            until = System.nanoTime() + 5_000_000_000L;
+            while (threads.busy(lane) && System.nanoTime() < until) {
+                Thread.sleep(10);
+            }
+            assertFalse(threads.busy(lane), "the turn given back");
+            store.notBeingChecked();
+            assertEquals(1, fresh.unused(ADMIN, 100, () -> { }, views).charts().size());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+            counts.shutdownNow();
+        }
+    }
+
     /** Waits (5 s at most) for the check a clean-up started on {@code store}'s tables to have made them ready. */
     private static void readyOnItsOwn(ChartStore store) throws InterruptedException {
         long until = System.nanoTime() + 5_000_000_000L;
