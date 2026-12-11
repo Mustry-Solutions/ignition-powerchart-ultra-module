@@ -60,6 +60,17 @@ export function arrived(loads: PenLoads, id: string, by: string, totalMs: number
 }
 
 /**
+ * Read `by` brought a part of a pen's data only (bars refreshed for the periods still open): no
+ * spinner, and the times of the read that brought the whole stay, as a live chart's do.
+ */
+export function refreshed(loads: PenLoads, id: string, by: string): PenLoads {
+    const was = loads[id];
+    if (was?.by !== by) return loads;
+    const { by: _by, ...kept } = was;
+    return { ...loads, [id]: { ...kept, loading: false } };
+}
+
+/**
  * Read `by` ended without these pens' data (an error, no answer, given up): no spinner, and no
  * times that are not theirs. A pen a newer read waits for is left to it.
  */

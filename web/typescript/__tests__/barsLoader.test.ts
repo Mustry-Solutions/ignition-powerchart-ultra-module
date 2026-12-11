@@ -592,6 +592,28 @@ describe('bars per period', () => {
             expect(move(10 * MIN).payload.start).toBe(T0 + H);
         });
 
+        test('a refresh of the open periods spins but keeps the times of the read of the whole range', async () => {
+            const h = harness({ bars: [flow], span: 3 * H });
+            const move = (ms: number) => {
+                jest.advanceTimersByTime(ms);
+                h.state.chart = { start: Date.now() - 3 * H, end: Date.now(), live: true };
+                h.bars.schedule(true);
+                jest.advanceTimersByTime(0);
+                return h.ops('bars')[h.ops('bars').length - 1];
+            };
+            const first = move(2 * MIN);
+            jest.advanceTimersByTime(8000);
+            first.resolve({ pens: { p1: { ...read(T0 - 3 * H, T0 + H, [1, 2, 3, 4]), queryMs: 7900 } } });
+            await settle();
+            expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 8000, queryMs: 7900 });
+            const r = move(10 * MIN);
+            expect(r.payload.start).toBe(T0);
+            expect(h.state.loads!.p1).toMatchObject({ loading: true, totalMs: 8000 });
+            r.resolve({ pens: { p1: { ...read(T0, T0 + H, [5]), queryMs: 30 } } });
+            await settle();
+            expect(h.state.loads!.p1).toEqual({ loading: false, totalMs: 8000, queryMs: 7900, path: '[default]Line1/Flow' });
+        });
+
         test('a comparison reads only its earlier period\'s open bars again, kept with its shift', async () => {
             const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
             jest.advanceTimersByTime(2 * MIN);

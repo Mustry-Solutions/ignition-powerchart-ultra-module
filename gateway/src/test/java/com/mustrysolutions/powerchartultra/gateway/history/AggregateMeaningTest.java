@@ -114,6 +114,8 @@ class AggregateMeaningTest {
         AggregatingHistorian unknown = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H, M, 4, GOOD);
         assertNull(new HistoryService(unknown.manager()).lastBefore(TAG, DAY, HistorianType.UNKNOWN));
         assertEquals(HistoryService.PRIOR_WINDOWS.length, unknown.rawReads.size());
+        // (Each counted first, the nearest too, as before: such a historian may refuse a read of many rows.)
+        assertEquals(HistoryService.PRIOR_WINDOWS.length, unknown.countReads.size());
         // (A tag with no history at all: its range read raw once with its bounding values, then the
         // value before it searched as above, nothing before or after it.)
         AggregatingHistorian none = new AggregatingHistorian(Kind.TIMESCALEDB).boundingValues();

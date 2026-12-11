@@ -53,6 +53,9 @@ describe('the legend\'s pens', () => {
         // (The tooltip says a pen's times whether or not the legend does.)
         expect(off[0].tip).toContain('Total wait 0.42 s');
         expect(off[0].tip).toContain('Query 0.35 s');
+        // (A loading pen's tooltip, which a screen reader says too, says so; one that is not, not.)
+        expect(off[1].tip).toContain('Loading: its data is on its way.');
+        expect(off[0].tip).not.toContain('Loading');
         const on = legendPens(input({ loads, showTimes: true }));
         // (Every pen has the place for its times, empty until its first read came.)
         expect(on.map((p) => p.load)).toEqual(['0.42 s · query 0.35 s', '', '']);

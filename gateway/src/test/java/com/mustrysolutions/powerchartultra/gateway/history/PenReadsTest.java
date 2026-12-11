@@ -522,7 +522,11 @@ class PenReadsTest {
         HistoryService.Read r = new HistoryService(h.manager()).read(TAG, DAY + H, DAY + 2 * H, 1000, 24, false, 1_000,
             HistorianType.UNKNOWN, true);
         assertEquals(Series.Mode.RAW, r.series().mode());
-        assertEquals(1, h.countReads.size(), "counted first, the guess not taken");
+        // (The range counted first, the guess not taken; and, as before, the minute before its end
+        // counted before it is read for what it holds.)
+        assertEquals(2, h.countReads.size(), "counted first, the guess not taken");
+        assertEquals(DAY + 2 * H - HistoryService.NEAR_MS + 1, h.countReads.get(0)[0]);
+        assertEquals(DAY + H, h.countReads.get(1)[0]);
         assertTrue(h.aggregateReads.isEmpty());
         assertTrue(h.rawReads.stream().anyMatch(x -> x[0] == DAY + H && x[1] == DAY + 2 * H), "the range alone");
         // (What it holds up to the end read first, before the data, as before.)

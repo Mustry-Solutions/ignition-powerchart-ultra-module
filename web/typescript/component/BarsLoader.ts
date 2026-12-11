@@ -11,7 +11,7 @@
  * state through `update`. No React and no browser APIs beyond timers, so its races are tested on
  * their own.
  */
-import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
+import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf, refreshed } from '../chart/loadTimes';
 import { barsEnd, barsRefreshFrom, mergeBars } from '../chart/bars';
 import { Comparison, shiftForward } from '../chart/compare';
 import { CompareBars } from '../chart/penData';
@@ -423,7 +423,8 @@ export class BarsLoader {
                     if (!failed) {
                         for (const id of ids) {
                             const raw = res?.pens?.[id];
-                            if (readSeries(raw).data) loads = arrived(loads, id, by, total, queryMsOf(raw));
+                            // (A refresh of the periods still open keeps the times of the read of the whole.)
+                            if (readSeries(raw).data) loads = from !== null ? refreshed(loads, id, by) : arrived(loads, id, by, total, queryMsOf(raw));
                         }
                     }
                     return { loads: ended(loads, ids, by) };

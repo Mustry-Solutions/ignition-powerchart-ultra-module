@@ -117,6 +117,9 @@ export function legendPens(input: LegendInput): LegendPen[] {
             : label.kind === 'named' ? `${label.text}\nName set on this chart. Tag: ${st.path ?? ''}`
                 : label.kind === 'bound' ? `Bound pen "${label.text}" (binding ${st.ref ?? ''})`
                     : st.name ? `${st.name}\n${input.source(st)}` : `Calculated: ${label.text}`;
+        // (A calculated pen or a condition loads while a pen it is worked out from does. Its tooltip,
+        // which a screen reader says too, says so, as the spinner does.)
+        const loading = st.kind === 'tag' ? !!own?.loading : !!input.loads && penLoading(input.loads, pen.id, input.inputsOf);
         const tip = [source,
             friendly && friendly !== label.text ? `Tag tooltip: ${friendly}` : '',
             pen.unit && !pen.discrete && !pen.condition ? `Unit: ${pen.unit}` : '',
@@ -127,9 +130,8 @@ export function legendPens(input: LegendInput): LegendPen[] {
             error ? `Error: ${error}` : '',
             noData ? 'No data in this range' : '',
             d?.truncated ? 'More data than the chart reads at once: zoom in for every point' : '',
+            loading ? 'Loading: its data is on its way.' : '',
             clean ? '' : loadTip(own)].filter(Boolean).join('\n');
-        // (A calculated pen or a condition loads while a pen it is worked out from does.)
-        const loading = st.kind === 'tag' ? !!own?.loading : !!input.loads && penLoading(input.loads, pen.id, input.inputsOf);
         // (While the legend says times, every pen has its place for them, empty until its first read comes.)
         const load = input.showTimes ? loadText(own) ?? '' : undefined;
         const group = grouped ? groupOf(pen) : null;

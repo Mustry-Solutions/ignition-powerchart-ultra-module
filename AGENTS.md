@@ -427,7 +427,7 @@ Perspective session.
       limit and in the series, each one, also when it comes after the range's rows, `TallWriter`,
       `withBounds`: a value before the read; a historian that gives them,
       `HistorianType.givesBoundingValues`, reads the range alone); the last value
-      before a range by the historian's type (`lastBefore`: the nearest minute read raw at once, a
+      before a range by the historian's type (`lastBefore`: the nearest minute read raw at once on a historian of a known type, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
       holds nothing, read no further; each wider window counted through its last millisecond, `lastIn`);
       a wide read of several aggregates, for lines and bars alike, made as one read, or on a gateway
@@ -732,13 +732,14 @@ Perspective session.
   - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
     header, the comparisons its head has room for and the earlier bars that failed or left
     periods out (`compareErrors`, `incomplete`), the phone
-    readout's rows, the pen an alarm is on by its whole path (`alarmPen`); each pen's spinner (a
-    calculated pen's while an input reads), its load times in its tooltip (but on a clean tile)
+    readout's rows, the pen an alarm is on by its whole path (`alarmPen`); each pen's spinner and its tooltip's
+    "Loading" (a calculated pen's while an input reads), its load times in its tooltip (but on a clean tile)
     and, with View > Load times, beside it (`loading`, `load`).
   - `loadTimes.ts`: each pen's load: whether it is being read and by which read (`asking`, `arrived`,
     `ended`, a read replaced never ending a newer one's; a loader's reads given up stop spinning at
     once, `abandon`), its last read's whole wait on the monotonic clock (`monoNow`) and the
-    historian's `queryMs`, kept until the pen's next read comes in or ends without its data, a pen's only while it shows the
+    historian's `queryMs`, kept until the pen's next read comes in or ends without its data (a refresh of bars still open
+    keeps them, `refreshed`), a pen's only while it shows the
     tag they were read for (`loadOf`), and their words (`loadText`, `loadTip`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
     points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`

@@ -578,8 +578,10 @@ public final class HistoryService {
         // A count of 0 is not taken as empty: some historians count only good samples, and
         // a window of bad samples alone is exactly the value that must come before a range. (No
         // Count row at all is empty, on a historian that leaves empty slices out.)
-        if (depth == 0 && to - from < NEAR_MS) {
-            // (The nearest window is read at once: a count first would cost as much as the read.)
+        if (depth == 0 && to - from < NEAR_MS && type != HistorianType.UNKNOWN) {
+            // (The nearest window is read at once on a historian of a known type: a count first would
+            // cost as much as the read. One of no known type, which may refuse a read of many rows,
+            // is counted first, as before.)
             LastWriter near = new LastWriter();
             run(tag, rawParams(tag, from, to, false), near);
             return near.last;
