@@ -286,7 +286,8 @@ Perspective session.
       asks `TableOwnership`); text lists.
     - `SchemaSetup`: the tables created or their missing columns added through `DBTableSchema`,
       one `ALTER TABLE` per column (`install`: its own update puts them all in one, which SQLite
-      refuses), the names in the case the database keeps unquoted ones.
+      refuses), what is there read by `TableClaims.columnsOf`, never `refreshTableState`, the names in
+      the case the database keeps unquoted ones.
     - `LimitAdapter`: a configuration's limit read from a number or text (empty: no limit), always
       written as a number or null. `TextListAdapter`: a list read from an array or from text with
       one entry per line, always written as an array.
@@ -297,10 +298,11 @@ Perspective session.
       exactly in `ChartService`; the rows of given charts (`charts`); the star counts of given
       charts only (`starCounts`); the side tables (favourites, opens) made at the store's first check of
       its tables and one that could not be made tried again a minute later (`SideTable`, `checkAgain`);
-      a unique key index where the translator made no primary key (`keyIndex`, the SQLITE translator);
-      the widths of its text columns read at that check, a write that would not fit refused with why
-      (`textWidths`, `fits`: the GENERIC translator makes text `VARCHAR(255)`); the index by deletion
-      (`deletedIndex`, never added to an existing SQLite table); the recently deleted pages and restore
+      a unique key index where the translator makes no primary key (SQLite, DB2; `keyIndex`, existing
+      tables too, a star stored twice kept once first, `oneRowPerStar`); the widths of its text columns
+      read at that check, a write that would not fit refused with why (`textWidths`, `fits`, `Width`: in
+      bytes where the database counts them); the index by deletion (`deletedIndex`, never added to an
+      existing SQLite table); the recently deleted pages and restore
       (`deleted`, `restore`; a delete keeps the whole row and who deleted it, `markDeleted`,
       `deleterKey`); a request's remaining time as its statements' timeout where it has one (`IntSupplier
       timeoutS` overloads, the claim's statements too); each write's `made` run the moment its statement
@@ -327,8 +329,8 @@ Perspective session.
     - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
-      by its owner by `Names`; `Owned`; `exists`, a table by its exact name in the connection's own
-      catalog and schema, `sameName`: ignoring case on SQLite and SQL Server, whatever SQL Server's
+      by its owner by `Names`; `Owned`; `exists` and `columnsOf`, a table and its columns by its exact
+      name (escaped, each row compared) in the connection's own catalog and schema, `placeOf`, `sameName`: ignoring case on SQLite and SQL Server, whatever SQL Server's
       driver says; `standing`, what the owner row as stored says of a configuration: its key, its exact
       name, its name in other letters, or not its own); `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol); one rule of
@@ -1174,7 +1176,8 @@ Protocol:
   `CLEAN_UP_BUSY`), every statement given what is left of its request. `charts.delete {id, revision,
   listedAt}` from it is refused `stale` when the table counts again since (`COUNTED_AGAIN_SINCE_LISTED`),
   a conflict when someone else opened it since or that cannot be read (`OPENED_SINCE_LISTED`), and
-  `busy` when its reads did not get their turn (`DELETE_BUSY`: nothing written, try again). These guard
+  `busy` when its reads did not get their turn (`DELETE_BUSY`: nothing written, try again); each of its
+  statements, from the chart's first read and the claim to the delete, given what is left of its request. These guard
   the clean-up flow, never security: a plain admin delete carries no `listedAt`. A delete takes no star
   off and is acknowledged `{id, revision, deletedAt}`, the deletion a toast's Undo restores.
   `charts.deleted {after?}` answers a page of the charts deleted in the last 30 days (the user's own, an
@@ -1321,16 +1324,21 @@ Protocol:
   as any schema in 42.7.2 (bundled with 8.3.6) and as none in 42.7.14 (bundled with
   2027.2.0-beta3): there every existing table looks missing and `verifyAndUpdate` fails on
   `CREATE TABLE` (measured on both drivers against the dev database, 2026-12-06).
-  `SchemaSetup` hands it a PostgreSQL connection whose metadata reads `""` as the connection's
-  own schema (`getSchema()`, escaped for LIKE; any schema only where it names none), so a table
-  of that name in another schema (such as `archive.pcu_chart`) is not taken for the module's.
+  `SchemaSetup` no longer lets it look (`TableClaims.columnsOf` reads the connection's own schema,
+  `getSchema()`, escaped for LIKE), so a table of that name in another schema (such as
+  `archive.pcu_chart`) is not taken for the module's.
 - `DBTableSchema.verifyAndUpdate` adds every missing column in one statement
   (`DefaultDBTranslator.getAlterCommand`: `ALTER TABLE t ADD COLUMN a ..., ADD COLUMN b ...`),
   which SQLite refuses (8.3.6, read in the bytecode and reproduced in `SchemaUpgradeTest`). The
-  platform's SQLITE translator has an empty `primaryKeyDef`, so its tables have no primary key, and
-  the GENERIC translator an empty `textType`, so its `Text` columns are `VARCHAR(255)`.
+  platform's SQLITE and DB2 translators have an empty `primaryKeyDef`, so their tables have no primary
+  key; the GENERIC translator an empty `textType`, so its `Text` columns are `VARCHAR(255)`, DB2's is
+  `CLOB(65536)` and MySQL's `TEXT` (8.3.6, printed from `createForVendor`).
   `DbTranslatorResource.Companion.createForVendor(DatabaseVendor)` builds the platform's own
   translators (the tests use it; the gateway's are the `database-translator` resources).
+- `DBTableSchema.refreshTableState` passes the table name to `getTables` and `getColumns` as a pattern,
+  its `_` a wildcard, and takes every row: the check of `pcu_chart` took the columns of `pcu1chart`
+  (8.3.6, reproduced in `SchemaUpgradeTest`). `SchemaSetup` reads them itself
+  (`TableClaims.columnsOf`: escaped, each row's table compared exactly, the connection's own schema).
 - A tall raw history read on 2027.2.0-beta3 fills the `quality` column from another column of
   its query: a value stored bad came back with a good column, its own cell quality (the
   value's entry in the writer's qualities) bad. `HistoryService.rowQuality` takes the worse of

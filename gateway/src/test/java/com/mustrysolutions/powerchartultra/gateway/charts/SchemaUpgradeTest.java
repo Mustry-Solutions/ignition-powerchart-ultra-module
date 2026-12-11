@@ -124,7 +124,7 @@ class SchemaUpgradeTest {
         ChartException tooLong = assertThrows(ChartException.class,
             () -> Charts.update(s, ALICE, made.id(), new ChartService.Patch(null, longest(), null, null, null)));
         assertEquals(ChartException.Code.INVALID, tooLong.code());
-        assertTrue(tooLong.getMessage().contains("at most 255 in the column tags"), tooLong.getMessage());
+        assertTrue(tooLong.getMessage().contains("at most 255 characters in the column tags"), tooLong.getMessage());
         assertEquals(List.of(), s.open(ALICE, made.id()).chart().tags());
         ChartException state = assertThrows(ChartException.class, () -> Charts.create(s, ALICE, "Big", "",
             Visibility.EVERYONE, List.of(), "{\"note\":\"" + "x".repeat(300) + "\"}"));
@@ -140,14 +140,96 @@ class SchemaUpgradeTest {
         return out;
     }
 
-    /** The tables as v1.3.0 made them through {@code t}, with one chart it saved (in the folder Energy). */
-    private static void released(TestDb db, DBTranslator t) throws Exception {
+    @Test
+    void aStarStoredTwiceBeforeTheKeyIndexIsKeptOnceSoTheIndexIsMade() throws Exception {
+        // (A SQLite favourites table from before has no key: two sessions starring at one moment stored the star
+        // twice. The index could never be made over it, and the user counted as two stars.)
+        TestDb db = TestDb.sqlite("upgrade" + DB.incrementAndGet());
+        released(db, translator(DatabaseVendor.SQLITE));
+        try (Connection c = db.open()) {
+            star(c, "fav1", "alice", 2000);
+            star(c, "fav1", "alice", 2001);
+            star(c, "fav1", "alice", 2001);
+            star(c, "fav2", "bob", 3000);
+        }
+        store(db).ensureSchema();
+        try (Connection c = db.open()) {
+            assertTrue(TableIndexes.has(c, "pcu_favourite", "pcu_fav_key"));
+            assertEquals(List.of("fav1 alice old1 2000", "fav2 bob old1 3000"), stars(c));
+            assertThrows(SQLException.class, () -> star(c, "fav2", "bob", 4000));
+        }
+    }
+
+    private static void star(Connection c, String id, String user, long at) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("INSERT INTO pcu_favourite (favourite_id, user_source, "
+                + "user_name, chart_id, created_at) VALUES (?, 'default', ?, 'old1', ?)")) {
+            ps.setString(1, id);
+            ps.setString(2, user);
+            ps.setLong(3, at);
+            ps.executeUpdate();
+        }
+    }
+
+    private static List<String> stars(Connection c) throws SQLException {
+        List<String> out = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT favourite_id, user_name, chart_id, created_at FROM "
+                + "pcu_favourite ORDER BY favourite_id, created_at"); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                out.add(rs.getString(1) + " " + rs.getString(2) + " " + rs.getString(3) + " " + rs.getLong(4));
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void onSqliteAnotherPrefixsTableWhoseNameTheUnderscoreMatchesNeverLendsItsColumns() throws Exception {
+        twoPrefixes(TestDb.sqlite("upgrade" + DB.incrementAndGet()), translator(DatabaseVendor.SQLITE));
+    }
+
+    @Test
+    void onH2AnotherPrefixsTableWhoseNameTheUnderscoreMatchesNeverLendsItsColumns() throws Exception {
+        twoPrefixes(TestDb.h2Generic("upgrade" + DB.incrementAndGet()), translator(DatabaseVendor.GENERIC));
+    }
+
+    /**
+     * Two configurations on the tables v1.3.0 made, prefixes {@code pcu_} and {@code pcu1}: {@code pcu1} upgraded
+     * first, then {@code pcu_}, whose {@code _} matches the {@code 1} as a metadata pattern. Each table gets its
+     * own columns and keeps its own chart.
+     */
+    private static void twoPrefixes(TestDb db, DBTranslator t) throws Exception {
+        released(db, t, "pcu_");
+        released(db, t, "pcu1");
+        ChartStore first = Charts.store("pcu1", db, db);
+        first.ensureSchema();
         try (Connection c = db.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
-            SchemaSetup.install(c, t, "pcu_chart", RELEASED_CHART_COLUMNS, upper);
-            SchemaSetup.install(c, t, "pcu_owner", StoreSchema.OWNER_COLUMNS, upper);
-            SchemaSetup.install(c, t, "pcu_favourite", StoreSchema.FAVOURITE_COLUMNS, upper);
-            try (PreparedStatement ps = c.prepareStatement("INSERT INTO pcu_chart (chart_id, owner_source, owner_user, "
+            assertTrue(columns(c, StoreSchema.cased("pcu1chart", upper)).contains("tags"));
+            assertFalse(columns(c, StoreSchema.cased("pcu_chart", upper)).contains("tags"), "not upgraded yet");
+        }
+        ChartStore second = store(db);
+        second.ensureSchema();
+        try (Connection c = db.open()) {
+            boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
+            assertTrue(columns(c, StoreSchema.cased("pcu_chart", upper)).containsAll(List.of("tags", "deleted_by_key")));
+        }
+        assertEquals(List.of("Energy"), service(second).open(ALICE, "old1").chart().tags());
+        assertEquals(List.of("Energy"), service(first).open(ALICE, "old1").chart().tags());
+    }
+
+    /** The tables as v1.3.0 made them through {@code t}, with one chart it saved (in the folder Energy). */
+    private static void released(TestDb db, DBTranslator t) throws Exception {
+        released(db, t, "pcu_");
+    }
+
+    /** The tables of {@code prefix} as v1.3.0 made them through {@code t}, with one chart it saved (folder Energy). */
+    private static void released(TestDb db, DBTranslator t, String prefix) throws Exception {
+        try (Connection c = db.open()) {
+            boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
+            SchemaSetup.install(c, t, StoreSchema.chartTable(prefix), RELEASED_CHART_COLUMNS, upper);
+            SchemaSetup.install(c, t, StoreSchema.ownerTable(prefix), StoreSchema.OWNER_COLUMNS, upper);
+            SchemaSetup.install(c, t, StoreSchema.favouriteTable(prefix), StoreSchema.FAVOURITE_COLUMNS, upper);
+            try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + StoreSchema.chartTable(prefix)
+                    + " (chart_id, owner_source, owner_user, "
                     + "owner_name, title, folder, visibility, share_roles, chart_state, created_at, updated_at, "
                     + "updated_by, revision, deleted_at) VALUES ('old1', 'default', 'alice', 'Alice', 'Old', 'Energy', "
                     + "'everyone', '[]', '{}', 1000, 1000, 'alice', 1, 0)")) {
@@ -168,11 +250,14 @@ class SchemaUpgradeTest {
             clock::incrementAndGet, () -> "chart" + ids.incrementAndGet());
     }
 
+    /** The columns of exactly {@code table}, by name (no pattern), in lower case. */
     private static Set<String> columns(Connection c, String table) throws SQLException {
         Set<String> out = new HashSet<>();
-        try (ResultSet rs = c.getMetaData().getColumns(null, null, table, null)) {
+        try (ResultSet rs = c.getMetaData().getColumns(null, null, "%", null)) {
             while (rs.next()) {
-                out.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
+                if (table.equals(rs.getString("TABLE_NAME"))) {
+                    out.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
+                }
             }
         }
         return out;

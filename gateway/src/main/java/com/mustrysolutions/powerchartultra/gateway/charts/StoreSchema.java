@@ -164,8 +164,8 @@ public final class StoreSchema {
     public static final int MAX_NAME_BYTES = 30;
 
     /** Every table and index name of a (validated) prefix. */
-    public static java.util.List<String> names(String prefix) {
-        return java.util.List.of(ownerTable(prefix), chartTable(prefix), favouriteTable(prefix), viewTable(prefix),
+    public static List<String> names(String prefix) {
+        return List.of(ownerTable(prefix), chartTable(prefix), favouriteTable(prefix), viewTable(prefix),
             viewIndex(prefix), dayIndex(prefix), deletedIndex(prefix), keyIndex(prefix, chartTable(prefix)),
             keyIndex(prefix, ownerTable(prefix)), keyIndex(prefix, favouriteTable(prefix)),
             keyIndex(prefix, viewTable(prefix)));

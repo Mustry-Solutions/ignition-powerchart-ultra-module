@@ -274,6 +274,11 @@ public final class ChartService {
     }
 
     private Opened open(ChartPermissions permissions, ChartUser user, String id, boolean shown) throws ChartException {
+        return open(permissions, user, id, shown, () -> ChartStore.QUERY_TIMEOUT_S);
+    }
+
+    private Opened open(ChartPermissions permissions, ChartUser user, String id, boolean shown, IntSupplier timeoutS)
+            throws ChartException {
         if (id == null || id.isBlank() || id.length() > 64) {
             return new Opened(ReadStatus.NOT_FOUND, null, null);
         }
@@ -285,7 +290,7 @@ public final class ChartService {
                 found = f.chart();
                 table = f.table();
             } else {
-                found = store.find(id.trim());
+                found = store.find(id.trim(), timeoutS);
             }
         } catch (ChartException e) {
             throw e;
@@ -510,7 +515,9 @@ public final class ChartService {
         Rights first = guard.now();
         ChartUser user = first.user();
         storable(user);
-        ChartRecord current = editable(first, id);
+        // (A clean-up delete's every statement within what is left of its request, the claim's too.)
+        IntSupplier left = secondsLeft(from == null ? Long.MAX_VALUE : from.deadline());
+        ChartRecord current = editable(first, id, left);
         if (expectedRevision != current.revision()) {
             throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
                 + "was deleted. Open it again to see that version.");
@@ -563,10 +570,8 @@ public final class ChartService {
         ChartStore.Check check = () -> mayEdit(sameUser(guard.now(), user), current);
         try {
             long now = clock.getAsLong();
-            // (A clean-up delete's within what is left of its request, as its reads of the opens.)
             if (!store.markDeleted(current.id(), current.revision(), now, user, check,
-                    () -> made.accept(new Deletion(current.id(), current.revision(), now)),
-                    secondsLeft(from == null ? Long.MAX_VALUE : from.deadline()))) {
+                    () -> made.accept(new Deletion(current.id(), current.revision(), now)), left)) {
                 throw new ChartException(Code.CONFLICT,
                     "This chart was changed or deleted since it was read: nothing was deleted. Open it again to see "
                     + "its current version.");
@@ -582,7 +587,12 @@ public final class ChartService {
 
     /** The chart as stored now, for a user who may change it under these rights. */
     private ChartRecord editable(Rights r, String id) throws ChartException {
-        Opened o = open(r.permissions(), r.user(), id);
+        return editable(r, id, () -> ChartStore.QUERY_TIMEOUT_S);
+    }
+
+    /** As above, its statements given up after {@code timeoutS}. */
+    private ChartRecord editable(Rights r, String id, IntSupplier timeoutS) throws ChartException {
+        Opened o = open(r.permissions(), r.user(), id, false, timeoutS);
         switch (o.status()) {
             case NOT_FOUND -> throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
             case REMOVED -> throw new ChartException(Code.REMOVED, "This chart was deleted.");

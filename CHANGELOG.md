@@ -9,12 +9,13 @@ All notable changes to PowerChart Ultra. The format follows
 and makes the table `<prefix>chart_view` with its two indexes; nothing is dropped. Each column is added
 in a statement of its own (SQLite takes one at a time). On SQLite no index for reading is added to a table
 that exists already (so not `<prefix>chart_del` to a chart table from before, said once in the log); a
-table made new, the opens table always, gets its indexes with it. Where the connection's translator makes
-no primary key (Ignition's SQLite translator), each of the module's tables gets a unique index on its key
-instead (`<prefix>chart_key`, `<prefix>owner_key`, `<prefix>fav_key`, `<prefix>view_key`), so a key is
-stored once; one that cannot be made (a key stored twice before) is said once in the log. Where the
-translator makes text columns `VARCHAR(255)` (Ignition's GENERIC), a save whose tags, state or roles
-would not fit is refused with why. That check may
+table made new, the opens table always, gets its indexes with it. Where the translator makes no primary
+key (SQLite, DB2), each of the module's tables gets a unique index on its key instead, a table from before
+too (`<prefix>chart_key`, `<prefix>owner_key`, `<prefix>fav_key`, `<prefix>view_key`), so a key is
+stored once; a star stored twice before is kept once first, and an index that cannot be made (a chart or
+claim stored twice) is said once in the log. Where the translator makes text columns with a limit
+(`VARCHAR(255)` by Ignition's GENERIC, `CLOB(65536)` by DB2's, `TEXT` on MySQL), a save whose tags, state
+or roles would not fit is refused with why. That check may
 run as the gateway starts, for every enabled configuration (its status and its charts check its
 tables), not only at its first use or its Test Connection: grant the rights before the upgrade. The database account needs `ALTER TABLE` for the columns: without it the configuration
 stops with the database's reason on the gateway page and its saved charts do not load until the right

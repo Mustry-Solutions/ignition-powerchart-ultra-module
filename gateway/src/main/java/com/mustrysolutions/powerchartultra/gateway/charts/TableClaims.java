@@ -6,8 +6,11 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntSupplier;
 
@@ -143,7 +146,7 @@ public final class TableClaims {
             return false;
         }
         try {
-            String product = meta.getDatabaseProductName().toLowerCase(java.util.Locale.ROOT);
+            String product = meta.getDatabaseProductName().toLowerCase(Locale.ROOT);
             return product.contains("sqlite") || product.contains("sql server")
                 || meta.storesMixedCaseIdentifiers() && !meta.supportsMixedCaseIdentifiers();
         } catch (SQLException | RuntimeException | AbstractMethodError e) {
@@ -153,13 +156,52 @@ public final class TableClaims {
 
     /**
      * Whether the database has a table of exactly this name (as the database keeps it, {@link #sameName}), by its
-     * metadata: in the connection's own catalog and schema where the driver says which, the name's
-     * {@code _} and {@code %} escaped so they match only themselves, and each name the driver lists
-     * compared exactly (a driver that escapes nothing lists every table the pattern matches). A
-     * scope the driver lists no table under at all (one it names but does not list by, as SQLite's
-     * "main") is widened: its catalog alone, then the whole database.
+     * metadata ({@link #placeOf}).
      */
     static boolean exists(Connection c, String table) throws SQLException {
+        return placeOf(c, table) != null;
+    }
+
+    /**
+     * The columns of exactly the table {@code table} (as the database keeps its name, {@link #sameName}) in lower
+     * case, where {@link #placeOf} finds it; empty when there is no such table. The name's {@code _} and {@code %}
+     * escaped, and each row's table compared exactly, so a table whose name the pattern also matches ({@code pcu1chart}
+     * for {@code pcu_chart}) never lends its columns.
+     */
+    public static Optional<Set<String>> columnsOf(Connection c, String table) throws SQLException {
+        String[] place = placeOf(c, table);
+        if (place == null) {
+            return Optional.empty();
+        }
+        DatabaseMetaData meta = c.getMetaData();
+        String escape = meta.getSearchStringEscape();
+        Set<String> out = new HashSet<>();
+        try (ResultSet rs = meta.getColumns(place[0], place[1] == null ? null : escaped(place[1], escape),
+                escaped(place[2], escape), "%")) {
+            while (rs.next()) {
+                if (place[2].equals(rs.getString("TABLE_NAME")) && sameSchema(place[1], rs.getString("TABLE_SCHEM"))) {
+                    out.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return Optional.of(Set.copyOf(out));
+    }
+
+    private static boolean sameSchema(String found, String listed) {
+        return found == null || found.equals(listed);
+    }
+
+    /**
+     * Where the database keeps exactly the table {@code table} (as it compares names, {@link #sameName}): its
+     * catalog and schema as listed and its name as listed; null when it has none. By its metadata: in the
+     * connection's own catalog and schema where the driver says which, the name's {@code _} and {@code %}
+     * escaped so they match only themselves, and each name the driver lists compared exactly (a driver that
+     * escapes nothing lists every table the pattern matches). A scope the driver lists no table under at all
+     * (one it names but does not list by, as SQLite's "main") is widened: its catalog alone, then the whole
+     * database; never the connection's own schema where the database lists that schema (an empty PostgreSQL
+     * schema beside {@code archive.pcu_chart}: an unqualified {@code CREATE TABLE} makes the table there).
+     */
+    static String[] placeOf(Connection c, String table) throws SQLException {
         // (Compared as the database compares names: a table made from a prefix with capitals before the names
         // were lower case keeps them on SQLite or SQL Server, where it is the same table, sameName.)
         DatabaseMetaData meta = c.getMetaData();
@@ -178,19 +220,29 @@ public final class TableClaims {
             boolean any = false;
             try (ResultSet rs = meta.getTables(scope[0], scope[1], escaped(table, escape), null)) {
                 while (rs.next()) {
-                    if (sameName(meta, table, rs.getString("TABLE_NAME"))) {
-                        return true;
+                    String listed = rs.getString("TABLE_NAME");
+                    if (sameName(meta, table, listed)) {
+                        return new String[] {rs.getString("TABLE_CAT"), rs.getString("TABLE_SCHEM"), listed};
                     }
                 }
             }
             try (ResultSet rs = meta.getTables(scope[0], scope[1], "%", null)) {
                 any = rs.next();
             }
-            if (any) {
-                return false;
+            if (any || scope[1] != null && listsSchema(meta, scope[0], scope[1])) {
+                return null;
             }
         }
-        return false;
+        return null;
+    }
+
+    /** Whether the database lists the schema {@code pattern} (escaped) in {@code catalog}; a driver that cannot say: no. */
+    private static boolean listsSchema(DatabaseMetaData meta, String catalog, String pattern) {
+        try (ResultSet rs = meta.getSchemas(catalog, pattern)) {
+            return rs.next();
+        } catch (SQLException | RuntimeException | AbstractMethodError e) {
+            return false;
+        }
     }
 
     /** The connection's own catalog, null when it cannot say. */

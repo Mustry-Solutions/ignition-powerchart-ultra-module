@@ -1,13 +1,12 @@
 package com.mustrysolutions.powerchartultra.gateway.config;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
-import java.sql.DatabaseMetaData;
-import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
 
 import com.inductiveautomation.ignition.common.db.schema.Column;
 import com.inductiveautomation.ignition.common.db.schema.ColumnProperty;
@@ -16,25 +15,23 @@ import com.inductiveautomation.ignition.gateway.datasource.SRConnection;
 import com.inductiveautomation.ignition.gateway.db.DBTranslator;
 import com.inductiveautomation.ignition.gateway.db.schema.ColumnList;
 import com.inductiveautomation.ignition.gateway.db.schema.DBTableSchema;
-import com.inductiveautomation.ignition.gateway.db.schema.TableState;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
 import com.mustrysolutions.powerchartultra.gateway.charts.StoreSchema;
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 
 /**
- * Creates the tables, or adds missing columns, through Ignition's {@link DBTableSchema},
- * which picks the column types of the connection's database. Column names are passed in
- * the case the database stores unquoted names in (upper case on Oracle), so the module's
- * unquoted SQL finds them everywhere.
+ * Creates the tables, or adds missing columns, through Ignition's {@link DBTableSchema}, which picks the column
+ * types of the connection's database. Column names are passed in the case the database stores unquoted names in
+ * (upper case on Oracle), so the module's unquoted SQL finds them everywhere.
  *
- * <p>{@code DBTableSchema} looks a PostgreSQL table up under the schema pattern {@code ""}, which
- * the PostgreSQL JDBC driver read as any schema up to 42.7.2 (Ignition 8.3.6) and reads as none in
- * 42.7.14 (Ignition 2027.2.0-beta3; measured): there every table looks missing, is created again,
- * and that fails. So a PostgreSQL connection is given with metadata that reads {@code ""} as the
- * connection's own schema (where an unqualified {@code CREATE TABLE} puts the table), so a table of
- * that name in another schema is not taken for ours; as any schema only where the connection names
- * none. Any other database's connection is given as it is.
+ * <p>Whether the table is there and which columns it has is read by the module ({@link TableClaims#columnsOf}),
+ * never by {@code DBTableSchema.refreshTableState}: that passes the table name to the metadata as a pattern, its
+ * {@code _} a wildcard, and takes every row, so the check of {@code pcu_chart} found the columns of
+ * {@code pcu1chart} (another configuration's prefix) and added none; and on PostgreSQL it asks under the schema
+ * pattern {@code ""}, which the JDBC driver of Ignition 2027 reads as no schema at all. {@code columnsOf} escapes
+ * the name, compares every row's table exactly and looks in the connection's own schema.
  *
  * <p>Missing columns are added one {@code ALTER TABLE} each: {@code DBTableSchema}'s own update puts every
  * missing column in one statement ({@code ADD COLUMN a ..., ADD COLUMN b ...}, 8.3.6), which SQLite refuses
@@ -56,87 +53,30 @@ public final class SchemaSetup implements ChartStore.SchemaInstaller {
      */
     public static void install(Connection c, DBTranslator translator, String table, List<StoreSchema.Column> columns,
             boolean upperCase) throws Exception {
-        DBTableSchema schema = new DBTableSchema(StoreSchema.cased(table, upperCase), translator);
+        String name = StoreSchema.cased(table, upperCase);
+        DBTableSchema schema = new DBTableSchema(name, translator);
+        List<Column> wanted = new ArrayList<>();
         for (StoreSchema.Column col : columns) {
-            String name = StoreSchema.cased(col.name(), upperCase);
-            if (col.primaryKey()) {
-                schema.addRequiredColumn(name, col.type(), EnumSet.of(ColumnProperty.PrimaryKey, ColumnProperty.NotNull));
-            } else {
-                schema.addRequiredColumn(name, col.type());
-            }
+            String cased = StoreSchema.cased(col.name(), upperCase);
+            Column column = col.primaryKey()
+                ? new Column(cased, col.type(), EnumSet.of(ColumnProperty.PrimaryKey, ColumnProperty.NotNull))
+                : new Column(cased, col.type());
+            schema.addRequiredColumn(column);
+            wanted.add(column);
         }
-        Connection own = c instanceof SRConnection sr ? forTables(sr) : c;
-        TableState state = schema.refreshTableState(own);
-        if (!state.getTableExists()) {
-            schema.createTable(own);
+        Optional<Set<String>> present = TableClaims.columnsOf(c, name);
+        if (present.isEmpty()) {
+            schema.createTable(c);
             log.infof("Created table %s.", table);
             return;
         }
-        for (Column missing : List.copyOf(state.getMissingColumns())) {
-            ColumnList one = new ColumnList();
-            one.add(missing);
-            schema.addColumnsToTable(own, one);
-            log.infof("Added the column %s to the table %s.", missing.getName(), table);
-        }
-    }
-
-    /**
-     * The connection DBTableSchema is given: on PostgreSQL {@code c} with the schema pattern
-     * {@code ""} read as its own schema (see {@link #inSchema}), any other connection as it is.
-     */
-    static SRConnection forTables(SRConnection c) throws SQLException {
-        DatabaseMetaData meta = c.getMetaData();
-        if (!"PostgreSQL".equalsIgnoreCase(meta.getDatabaseProductName())) {
-            return c;
-        }
-        return inSchema(c, pattern(c.getSchema(), meta.getSearchStringEscape()));
-    }
-
-    /** {@code schema} as a pattern that matches only it; null (any schema) for none. */
-    static String pattern(String schema, String escape) {
-        if (schema == null) {
-            return null;
-        }
-        if (escape == null || escape.isEmpty()) {
-            return schema;
-        }
-        StringBuilder b = new StringBuilder(schema.length() + 4);
-        for (char ch : schema.toCharArray()) {
-            if (ch == '%' || ch == '_' || escape.indexOf(ch) >= 0) {
-                b.append(escape);
+        for (Column missing : wanted) {
+            if (!present.get().contains(missing.getName().toLowerCase(Locale.ROOT))) {
+                ColumnList one = new ColumnList();
+                one.add(missing);
+                schema.addColumnsToTable(c, one);
+                log.infof("Added the column %s to the table %s.", missing.getName(), table);
             }
-            b.append(ch);
-        }
-        return b.toString();
-    }
-
-    /** {@code c}, its metadata reading the schema pattern {@code ""} as {@code schema} (null: any). */
-    static SRConnection inSchema(SRConnection c, String schema) {
-        return (SRConnection) Proxy.newProxyInstance(SchemaSetup.class.getClassLoader(), new Class<?>[] {SRConnection.class},
-            (proxy, m, args) -> {
-                Object r = call(c, m, args);
-                return "getMetaData".equals(m.getName()) && r != null ? inSchema((DatabaseMetaData) r, schema) : r;
-            });
-    }
-
-    /** {@code meta}, its tables and columns under the schema pattern {@code ""} those of {@code schema} (null: any). */
-    static DatabaseMetaData inSchema(DatabaseMetaData meta, String schema) {
-        return (DatabaseMetaData) Proxy.newProxyInstance(SchemaSetup.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class},
-            (proxy, m, args) -> {
-                if (("getTables".equals(m.getName()) || "getColumns".equals(m.getName()))
-                        && args != null && args.length > 1 && "".equals(args[1])) {
-                    args = args.clone();
-                    args[1] = schema;
-                }
-                return call(meta, m, args);
-            });
-    }
-
-    private static Object call(Object target, Method m, Object[] args) throws Throwable {
-        try {
-            return m.invoke(target, args);
-        } catch (InvocationTargetException e) {
-            throw e.getCause();
         }
     }
 }

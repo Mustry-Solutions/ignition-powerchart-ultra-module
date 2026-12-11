@@ -39,15 +39,25 @@ export const SORT_LABEL: Record<ListSort, string> = { name: 'Name', viewed: 'Mos
 
 /**
  * Why a sort cannot be used now: Most viewed and Least used order by the open counts, which a list that says
- * `usageProblem` does not have (the clean-up chip is disabled for the same reason). Null when it can.
+ * `usageProblem` does not have (the clean-up chip is disabled for the same reason); Most starred by the star
+ * counts, which a list that says `favouritesProblem` does not have (the gateway sends none then). Null when it can.
  */
-export function sortUnavailable(sort: ListSort, usageProblem: string | null | undefined): string | null {
-    return usageProblem && (sort === 'viewed' || sort === 'leastUsed') ? `Unavailable: ${usageProblem}` : null;
+export function sortUnavailable(sort: ListSort, usageProblem: string | null | undefined,
+    favouritesProblem?: string | null): string | null {
+    if (usageProblem && (sort === 'viewed' || sort === 'leastUsed')) return `Unavailable: ${usageProblem}`;
+    if (favouritesProblem && sort === 'starred') return `Unavailable: ${favouritesProblem}`;
+    return null;
 }
 
 /** The sort the list uses: the one chosen, or by name while it cannot be used (the choice is kept for later). */
-export function sortInUse(sort: ListSort, usageProblem: string | null | undefined): ListSort {
-    return sortUnavailable(sort, usageProblem) ? 'name' : sort;
+export function sortInUse(sort: ListSort, usageProblem: string | null | undefined,
+    favouritesProblem?: string | null): ListSort {
+    return sortUnavailable(sort, usageProblem, favouritesProblem) ? 'name' : sort;
+}
+
+/** The line under the filters that says why Most starred is disabled; null while it can be used. */
+export function starSortWhy(favouritesProblem: string | null | undefined): string | null {
+    return favouritesProblem ? `Most starred is unavailable: ${favouritesProblem}` : null;
 }
 
 /** How long a chart goes unopened before the admins' clean-up lists it (the gateway's `ChartUsage.UNUSED_DAYS`). */

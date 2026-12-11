@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -35,8 +36,8 @@ final class TableIndexes {
 
     /**
      * The unique index {@code index} on the key {@code column} of {@code table}, unless the table has a primary
-     * key: a translator whose primary key definition is empty (the platform's SQLITE) makes the table without
-     * one, so nothing else keeps two rows of one key apart and every read by the key reads the whole table.
+     * key: a translator whose primary key definition is empty (the platform's SQLITE and DB2) makes the table
+     * without one, so nothing else keeps two rows of one key apart and every read by the key reads the whole table.
      * A table that holds two rows of one key already is refused it (the caller says so).
      */
     static void ensureKey(Connection c, String table, String index, String column) throws SQLException {
@@ -46,9 +47,14 @@ final class TableIndexes {
         ensure(c, table, index, column, true);
     }
 
-    /** Whether the database lists a primary key for exactly the table {@code table} in the connection's own schema. */
+    /**
+     * Whether the database lists a primary key for exactly the table {@code table} in the connection's own schema.
+     * The table is a name there, not a pattern (JDBC), so it is passed as it is; each row's table is compared
+     * exactly all the same ({@link TableClaims#sameName}), so a driver that matches it as a pattern never lends
+     * {@code pcu1chart}'s key to {@code pcu_chart}. The same holds for {@link #has}.
+     */
     static boolean hasPrimaryKey(Connection c, String table) throws SQLException {
-        java.sql.DatabaseMetaData meta = c.getMetaData();
+        DatabaseMetaData meta = c.getMetaData();
         boolean byDatabase = resolvesNames(c);
         try (ResultSet rs = meta.getPrimaryKeys(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table)) {
             while (rs.next()) {
@@ -131,7 +137,7 @@ final class TableIndexes {
         if (productHas(c, "oracle")) {
             return oracleIndex(c, table, index);
         }
-        java.sql.DatabaseMetaData meta = c.getMetaData();
+        DatabaseMetaData meta = c.getMetaData();
         boolean byDatabase = resolvesNames(c);
         try (ResultSet rs = meta.getIndexInfo(TableClaims.catalogOf(c), TableClaims.schemaOf(c), table,
                 false, true)) {

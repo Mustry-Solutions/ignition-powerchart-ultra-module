@@ -5,9 +5,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -15,9 +17,12 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 
@@ -183,19 +188,31 @@ public final class ChartStore {
     }
 
     /** The key indexes whose failure was said ({@link #keyIndex}), by name: each once. */
-    private final java.util.Set<String> keyIndexSaid = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<String> keyIndexSaid = ConcurrentHashMap.newKeySet();
 
     /**
      * The unique index on the key column of one of the store's tables where the database gave it no primary key
-     * (the platform's SQLITE translator makes none): so a key is stored once and read by its index. A failure,
-     * such as rows of one key stored twice before it, is logged once by the index's name and tried again at the
-     * next check of the tables; the store works on without it. Never thrown.
+     * (the SQLITE and DB2 translators make none): so a key is stored once and read by its index. Made on a table
+     * that exists already too, SQLite's included: a key index is what every read and write of the table finds its
+     * row by, so building it once (the table's rows read once) is the price of every later read not reading them
+     * all, unlike the index by deletion ({@link #deletedIndex}), which only the recently deleted list reads by.
+     * Before it is made on the favourites, a star stored twice (two sessions starring at one moment, with nothing
+     * to keep the key once) is kept once ({@link #oneRowPerStar}). A failure, such as a chart, claim or open
+     * stored twice under one key, which is never removed, is logged once by the index's name and tried again at
+     * the next check of the tables; the store works on without it. Never thrown.
      */
     void keyIndex(Connection c, String name, List<StoreSchema.Column> columns, boolean upper) {
         String index = StoreSchema.keyIndex(prefix, name);
         try {
-            TableIndexes.ensureKey(c, StoreSchema.cased(name, upper), StoreSchema.cased(index, upper),
-                StoreSchema.cased(StoreSchema.keyColumn(columns), upper));
+            String t = StoreSchema.cased(name, upper);
+            String ix = StoreSchema.cased(index, upper);
+            if (TableIndexes.hasPrimaryKey(c, t) || TableIndexes.has(c, t, ix)) {
+                return;
+            }
+            if (name.equals(favouriteTable)) {
+                oneRowPerStar(c, t);
+            }
+            TableIndexes.ensureKey(c, t, ix, StoreSchema.cased(StoreSchema.keyColumn(columns), upper));
         } catch (SQLException | RuntimeException | AbstractMethodError e) {
             if (keyIndexSaid.add(index)) {
                 log.warnf("The table %s has no primary key (its database connection's translator made none), and its "
@@ -206,31 +223,105 @@ public final class ChartStore {
     }
 
     /**
-     * The chart table's text columns a write fills from what users give it, and the most characters each takes,
-     * as the database lists the column (a translator may make a text column {@code VARCHAR(255)}: the platform's
-     * GENERIC, and a column made so by another release); none: no limit known. Read at the check of the tables.
+     * The favourites table {@code t} with each star once: rows of one {@code favourite_id} (a hash of the user
+     * and the chart, so they say the same) replaced by one, the earliest, in a transaction of their own. Nothing
+     * is lost: a favourite is only that user and that chart. Said once in the log when any was removed.
      */
-    private volatile Map<String, Integer> textWidths = Map.of();
+    private static void oneRowPerStar(Connection c, String t) throws SQLException {
+        List<Object[]> twice = new ArrayList<>();
+        try (PreparedStatement ps = prepare(c, "SELECT favourite_id, MIN(user_source), MIN(user_name), MIN(chart_id), "
+                + "MIN(created_at), COUNT(*) FROM " + t + " GROUP BY favourite_id HAVING COUNT(*) > 1");
+                ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                twice.add(new Object[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getLong(5), rs.getLong(6)});
+            }
+        }
+        if (twice.isEmpty()) {
+            return;
+        }
+        long removed = 0;
+        boolean auto = c.getAutoCommit();
+        c.setAutoCommit(false);
+        try {
+            for (Object[] star : twice) {
+                try (PreparedStatement del = prepare(c, "DELETE FROM " + t + " WHERE favourite_id = ?")) {
+                    del.setString(1, (String) star[0]);
+                    del.executeUpdate();
+                }
+                try (PreparedStatement ins = prepare(c, "INSERT INTO " + t
+                        + " (favourite_id, user_source, user_name, chart_id, created_at) VALUES (?, ?, ?, ?, ?)")) {
+                    for (int i = 0; i < 4; i++) {
+                        ins.setString(i + 1, (String) star[i]);
+                    }
+                    ins.setLong(5, (Long) star[4]);
+                    ins.executeUpdate();
+                }
+                removed += (Long) star[5] - 1;
+            }
+            c.commit();
+        } catch (SQLException | RuntimeException e) {
+            try {
+                c.rollback();
+            } catch (SQLException ignored) {
+                // (The failure is what is told.)
+            }
+            throw e;
+        } finally {
+            c.setAutoCommit(auto);
+        }
+        log.infof("The table %s held %d stars twice (stored at one moment before it had its key index): each is kept "
+            + "once, so its key index can be made. Nothing else changed.", t, removed);
+    }
+
+    /**
+     * The chart table's text columns a write fills from what users give it, and the most each takes, as the
+     * database lists the column (a translator may make a text column {@code VARCHAR(255)}: the platform's GENERIC,
+     * and a column made so by another release); none: no limit known. Read at the check of the tables.
+     */
+    private volatile Map<String, Width> textWidths = Map.of();
+
+    /** A column's limit: {@code size} characters, or UTF-8 bytes where the database counts bytes ({@code bytes}). */
+    record Width(long size, boolean bytes) {
+        long of(String value) {
+            return bytes ? value.getBytes(StandardCharsets.UTF_8).length : value.length();
+        }
+    }
 
     /** The columns {@link #textWidths} keeps a limit of, with what fills them as a user is told it. */
     private static final Map<String, String> FILLED = Map.of("tags", "Its tags", "chart_state", "The chart",
         "share_roles", "The roles it is shared with");
 
-    /** The widths of {@link #FILLED}'s columns of {@code name} that are limited text columns; a failure: none. */
-    private static Map<String, Integer> widths(Connection c, String name) {
-        Map<String, Integer> out = new HashMap<>();
+    /**
+     * The widths of {@link #FILLED}'s columns of exactly the table {@code name} that are limited text columns; a
+     * failure: none. Text columns ({@code VARCHAR}, {@code CHAR}, their national forms) and bounded long text and
+     * LOB columns ({@code LONGVARCHAR}, {@code CLOB}: MySQL's {@code TEXT}, DB2's {@code CLOB(65536)}) where the
+     * driver lists a size. Long text and LOBs count bytes (MySQL, DB2), and so do DB2's and Oracle's text columns
+     * (by default); a national column counts UTF-16 units, any other characters. Not Oracle's LOBs: its driver
+     * lists the size of a LOB's locator (4000), not what the LOB holds. A size past what a string holds (a
+     * driver's way of saying no limit) never refuses anything.
+     */
+    private static Map<String, Width> widths(Connection c, String name) {
+        Map<String, Width> out = new HashMap<>();
         try {
-            java.sql.DatabaseMetaData meta = c.getMetaData();
-            try (ResultSet rs = meta.getColumns(TableClaims.catalogOf(c), TableClaims.schemaOf(c), name, null)) {
+            DatabaseMetaData meta = c.getMetaData();
+            String product = meta.getDatabaseProductName().toLowerCase(Locale.ROOT);
+            boolean oracle = product.contains("oracle");
+            boolean bytesAlways = oracle || product.contains("db2");
+            String escape = meta.getSearchStringEscape();
+            try (ResultSet rs = meta.getColumns(TableClaims.catalogOf(c), TableClaims.schemaOf(c),
+                    TableClaims.escaped(name, escape), "%")) {
                 while (rs.next()) {
-                    String column = rs.getString("COLUMN_NAME").toLowerCase(java.util.Locale.ROOT);
+                    String column = rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT);
                     int type = rs.getInt("DATA_TYPE");
-                    int size = rs.getInt("COLUMN_SIZE");
-                    boolean limited = type == java.sql.Types.VARCHAR || type == java.sql.Types.CHAR
-                        || type == java.sql.Types.NVARCHAR || type == java.sql.Types.NCHAR;
-                    if (FILLED.containsKey(column) && limited && size > 0 && size < 1_000_000
+                    long size = rs.getLong("COLUMN_SIZE");
+                    boolean text = type == Types.VARCHAR || type == Types.CHAR;
+                    boolean national = type == Types.NVARCHAR || type == Types.NCHAR;
+                    boolean lob = type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR || type == Types.CLOB
+                        || type == Types.NCLOB;
+                    if (FILLED.containsKey(column) && (text || national || lob && !oracle) && size > 0
                             && TableClaims.sameName(meta, name, rs.getString("TABLE_NAME"))) {
-                        out.put(column, size);
+                        out.put(column, new Width(size, lob || bytesAlways && !national));
                     }
                 }
             }
@@ -251,12 +342,17 @@ public final class ChartStore {
     }
 
     private void fits(String column, String value) throws ChartException {
-        Integer width = textWidths.get(column);
-        if (width != null && value != null && value.length() > width) {
-            throw new ChartException(ChartException.Code.INVALID, FILLED.get(column) + " take " + value.length()
-                + " characters as stored, but the chart database keeps at most " + width + " in the column " + column
+        Width width = textWidths.get(column);
+        if (width == null || value == null) {
+            return;
+        }
+        long size = width.of(value);
+        if (size > width.size()) {
+            String unit = width.bytes() ? " bytes" : " characters";
+            throw new ChartException(ChartException.Code.INVALID, FILLED.get(column) + " take " + size + unit
+                + " as stored, but the chart database keeps at most " + width.size() + unit + " in the column " + column
                 + " of " + table + " (as its connection's translator made it): nothing was saved."
-                + ("tags".equals(column) ? " Use fewer or shorter tags, or have the column widened." 
+                + ("tags".equals(column) ? " Use fewer or shorter tags, or have the column widened."
                     : " Have the column made a text type without a limit."));
         }
     }
@@ -269,7 +365,9 @@ public final class ChartStore {
      * The chart table's index by deletion ({@link StoreSchema#deletedIndex}), which the recently deleted
      * list reads by: made with the table when it is new, and for a table from before it by this check of
      * the tables (the first use after the upgrade, or Test Connection), never on SQLite, where building it
-     * holds the whole database: there it is said once that it is missing. A failure is logged once by the
+     * holds the whole database while it reads every row, for a list read now and then: there it is said once
+     * that it is missing. (A key index is built there all the same, {@link #keyIndex}: every read and write of
+     * the table finds its row by it.) A failure is logged once by the
      * index's name and tried again at the next check; the list works without it, only slower. Never thrown.
      */
     private void deletedIndex(Connection c, boolean upper, boolean existed) {
@@ -606,8 +704,13 @@ public final class ChartStore {
 
     /** The chart with its state, deleted or not. */
     public Optional<ChartRecord> find(String id) throws Exception {
+        return find(id, () -> QUERY_TIMEOUT_S);
+    }
+
+    /** As above, its statements (the claim's too) given up after {@code timeoutS}. */
+    public Optional<ChartRecord> find(String id, IntSupplier timeoutS) throws Exception {
         String sql = "SELECT " + SUMMARY_COLUMNS + ", chart_state FROM " + table + " WHERE chart_id = ?";
-        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+        try (Connection c = open(timeoutS); PreparedStatement ps = prepare(c, sql, timeoutS.getAsInt())) {
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(read(rs, true)) : Optional.empty();

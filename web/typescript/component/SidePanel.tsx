@@ -14,7 +14,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable,
+    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
     sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
@@ -703,8 +703,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const unusedOnly = !!p.unused && !!p.isAdmin;
         const unusedInfo = unusedChip(p.cleanUp, p.usageProblem, p.tz, now, unusedOnly ? p.unused : null);
         // (The clean-up is one flat list in the gateway's order: least recently opened first.)
-        // (Without open counts, Most viewed and Least used cannot order anything: by name meanwhile, the choice kept.)
-        const sort: ListSort = sortInUse(this.state.chartSort, p.usageProblem);
+        // (Without open counts, Most viewed and Least used cannot order anything, nor Most starred without the star
+        // counts: by name meanwhile, the choice kept.)
+        const sort: ListSort = sortInUse(this.state.chartSort, p.usageProblem, p.favouritesProblem);
         const group = this.state.chartGroup;
         const picked = this.state.pickedTags;
         const offered = p.chartTags ?? NONE;
@@ -943,9 +944,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             <select className="pcu-select" value={sort} data-testid="pcu-chart-sort" aria-label="Sort the charts" disabled={unusedOnly}
                                 title={unusedOnly ? 'The charts nobody opens are listed least recently opened first' : undefined}
                                 onChange={(e) => setPrefs({ sort: e.target.value as ListSort })}>
-                                {/* (Why a sort is disabled is the usage problem's line under the list: a native
-                                    option shows no title.) */}
-                                {SORTS.map((k) => <option key={k} value={k} disabled={!!sortUnavailable(k, p.usageProblem)}>{SORT_LABEL[k]}</option>)}
+                                {/* (Why a sort is disabled is the usage problem's or the stars' line under the filters: a
+                                    native option shows no title.) */}
+                                {SORTS.map((k) => <option key={k} value={k} disabled={!!sortUnavailable(k, p.usageProblem, p.favouritesProblem)}>{SORT_LABEL[k]}</option>)}
                             </select></label>
                     </>}
                     <div className="pcu-spacer" />
@@ -985,6 +986,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <p className="pcu-muted pcu-small" data-testid="pcu-unused-why">{unusedInfo.title}</p>)}
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
                 {p.usageProblem && <p className="pcu-muted pcu-small" data-testid="pcu-usage-problem">{p.usageProblem}</p>}
+                {!unusedOnly && starSortWhy(p.favouritesProblem) && (
+                    <p className="pcu-muted pcu-small" data-testid="pcu-star-sort-why">{starSortWhy(p.favouritesProblem)}</p>)}
                 {!p.charts && !p.chartsError && !unusedOnly && <div className="pcu-muted">Loading charts…</div>}
                 {p.charts && p.chartsTruncated && !unusedOnly && <ChartsNotAll />}
                 {unusedOnly && p.unused?.error && <div className="pcu-error" data-testid="pcu-unused-error">{p.unused.error}</div>}

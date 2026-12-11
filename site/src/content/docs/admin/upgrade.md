@@ -37,19 +37,22 @@ use or its Test Connection, so grant the database account its rights before the 
 
 - **The chart table** (`<prefix>chart`) gets two columns: `tags` (a chart's tags; a chart saved
   before shows its folder as its one tag) and `deleted_by_key` (who deleted a chart, for Recently
-  deleted). It also gets the index `<prefix>chart_del` on `(deleted_at)`, except on SQLite, where no
-  index is added to a table that exists already and the log says once that it is missing (a chart table
-  made new gets it with the table).
+  deleted). It also gets the index `<prefix>chart_del` on `(deleted_at)`, except on SQLite, where that
+  index is not added to a chart table that exists already (building it holds the whole database, for a
+  list read now and then) and the log says once that it is missing; a chart table made new gets it with
+  the table. The key indexes below are the one exception: they are added on SQLite too.
 - **A new table** `<prefix>chart_view` counts the opens of saved charts, made with its indexes
   `<prefix>view_day` and `<prefix>view_days`, on SQLite too. Counting starts with the first open
   counted after the upgrade, or the first chart list that reads the counts and writes that start,
   whichever comes first (not when the table is made), and the clean-up list of charts nobody opens is
   offered 30 days after that.
-- **Key indexes on SQLite.** Ignition's SQLite translator makes tables without a primary key, so each
-  of the module's tables gets a unique index on its key there (`<prefix>chart_key`, `<prefix>owner_key`,
-  `<prefix>fav_key`, `<prefix>view_key`), also a table that exists already, so a key is stored once and
-  read by its index. A table that holds a key twice already keeps working without it, and the log says
-  so once. Other databases' translators make primary keys, and no such index is added.
+- **Key indexes where the translator makes no primary key (SQLite, DB2).** Ignition's SQLite and DB2
+  translators make tables without a primary key, so each of the module's tables gets a unique index on
+  its key there (`<prefix>chart_key`, `<prefix>owner_key`, `<prefix>fav_key`, `<prefix>view_key`), also
+  a table that exists already, so a key is stored once and read by its index. A star stored twice before
+  (two sessions starring at one moment) is kept once first, which loses nothing, and the log says so. A
+  table that holds a chart or a claim twice keeps working without its index, nothing of it removed, and
+  the log says so once. Other databases' translators make primary keys, and no such index is added.
 - **A file** `data/config/local/com.mustrysolutions.powerchartultra/viewer-key` on the gateway,
   readable by the gateway's own user only (permissions 600, or an access list of that user alone): the
   key that turns a person into a keyed code in the opens table, never in the chart database. Back it up
@@ -57,9 +60,9 @@ use or its Test Connection, so grant the database account its rights before the 
   redundant pair each gateway has its own.
 
 Each column is added in a statement of its own, which SQLite needs. On a connection whose translator
-makes text columns `VARCHAR(255)` (Ignition's GENERIC translator), a save whose tags, state or roles
-would not fit is refused with why; use a database whose own translator makes text columns without a
-limit, or widen the columns.
+makes text columns with a limit (`VARCHAR(255)` by Ignition's GENERIC translator, `CLOB(65536)` by its
+DB2 one, `TEXT` on MySQL), a save whose tags, state or roles would not fit is refused with why; use a
+database whose own translator makes text columns without a limit, or widen the columns.
 
 Nothing is dropped or rewritten: a chart saved before keeps its folder until it is saved with tags.
 Charts deleted under the version before in the last 30 days show under **Recently deleted** and can

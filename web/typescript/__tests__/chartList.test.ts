@@ -1,5 +1,5 @@
 import {
-    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
+    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, UNUSED_DAYS, cleanUpOf, countingTooYoung, countsUnknown, type CleanUpTimes
 } from '../chart/chartList';
 
@@ -344,5 +344,16 @@ describe('chartList', () => {
         expect(sortInUse('viewed', 'x')).toBe('name');
         expect(sortInUse('starred', 'x')).toBe('starred');
         expect(sortInUse('leastUsed', null)).toBe('leastUsed');
+    });
+
+    it('takes Most starred away while the stars could not be read, saying why under the filters', () => {
+        // (The gateway sends no star counts with a favourites problem: the sort would order by nothing.)
+        expect(sortUnavailable('starred', null, 'The stars could not be read')).toBe('Unavailable: The stars could not be read');
+        expect(sortUnavailable('viewed', null, 'x')).toBeNull();
+        expect(sortUnavailable('name', 'y', 'x')).toBeNull();
+        expect(sortInUse('starred', null, 'x')).toBe('name');
+        expect(sortInUse('starred', null, null)).toBe('starred');
+        expect(starSortWhy('The stars could not be read')).toBe('Most starred is unavailable: The stars could not be read');
+        expect(starSortWhy(null)).toBeNull();
     });
 });
