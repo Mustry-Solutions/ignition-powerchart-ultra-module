@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BoundedRows, ChartsNotAll, cleanUpSection, DeletedTags } from '../component/SidePanel';
-import { GROUP_ROWS } from '../chart/chartList';
+import { GROUP_ROWS, GROUP_STEP } from '../chart/chartList';
 import { SearchNone } from '../component/TagTree';
 
 const say = (query: string, complete: boolean, roots: string[] = []) =>
@@ -38,16 +38,18 @@ describe('the clean-up list', () => {
 
     test('draws its first rows in the gateway\'s order and the rest only on asking', () => {
         const charts = Array.from({ length: 5000 }, (_, i) => chart(i));
-        const draw = (expanded: string[]) => renderToStaticMarkup(React.createElement(BoundedRows, {
-            section: cleanUpSection(charts), expanded,
-            item: (c: { id: string }) => React.createElement('li', { key: c.id }, c.id), onShowAll: () => undefined }));
-        const first = draw([]);
+        const draw = (rows: Record<string, number>) => renderToStaticMarkup(React.createElement(BoundedRows, {
+            section: cleanUpSection(charts), rows,
+            item: (c: { id: string }) => React.createElement('li', { key: c.id }, c.id), onMore: () => undefined }));
+        const first = draw({});
         const rows = first.match(/<li>c\d+<\/li>/g)!;
         expect(rows).toHaveLength(GROUP_ROWS);
         // (In the order the gateway gave: least recently opened first, never sorted here.)
         expect(rows.map((r) => r.replace(/<\/?li>/g, ''))).toEqual(charts.slice(0, GROUP_ROWS).map((c: { id: string }) => c.id));
-        expect(first.replace(/<[^>]+>/g, '')).toContain('Show all 5,000');
-        expect(draw(['unused']).match(/<li>/g)).toHaveLength(5000);
+        expect(first.replace(/<[^>]+>/g, '')).toContain('Show 200 more of 4,980');
+        expect(draw({ unused: GROUP_ROWS + GROUP_STEP }).match(/<li>/g)).toHaveLength(GROUP_ROWS + GROUP_STEP);
+        expect(draw({ unused: 5000 }).match(/<li>/g)).toHaveLength(5000);
+        expect(draw({ unused: 5000 })).not.toContain('pcu-group-more');
     });
 });
 

@@ -14,7 +14,7 @@ import { ChartState, notesRefusal } from '../chart/state';
 import { emptyHistory, RangeHistory } from '../chart/timeModel';
 import type { SaveMode, SaveValues } from './Dialogs';
 import { codeOf, errorText } from './errors';
-import { busyWait, ChartUsage, COUNTS_BUSY_RETRY_MS, Deletion, isHidden, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
+import { busyWait, ChartUsage, COUNTS_BUSY_RETRY_MS, Deletion, isHidden, RESTORE_DAYS, SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
 
 /**
  * What the chart says of a write that was made but whose chart this user can no longer open (the
@@ -386,7 +386,7 @@ export class SavedChartDialogs {
         } else if (r.ok && !r.current) {
             // (Another chart was opened before the answer came: the delete said, with its Undo.)
             if (open) this.host.update({ dialog: null, dialogBusy: false });
-            this.host.toast(`"${target.title}" was deleted.`, this.undo(r.value, null));
+            this.deletedToast(`"${target.title}" was deleted.`, this.undo(r.value, null));
             this.host.fire('onChartDeleted', { chartId: target.id });
             void this.host.savedCharts.load();
         } else if (r.ok) {
@@ -394,7 +394,7 @@ export class SavedChartDialogs {
             this.host.update({ saved: null, ...(open ? { dialog: null, dialogBusy: false } : {}) });
             this.host.navigate(null, false);
             this.host.scheduleUrl();
-            this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, was?.id === target.id ? was : null));
+            this.deletedToast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, was?.id === target.id ? was : null));
             this.host.fire('onChartDeleted', { chartId: target.id });
             void this.host.savedCharts.load();
         } else if (open) {
@@ -403,6 +403,18 @@ export class SavedChartDialogs {
         } else {
             this.host.toast(`Not deleted: ${errorText(r.error)}`);
         }
+    }
+
+    /**
+     * A delete said in a toast; with its Undo, which lasts only as long as the toast, also where the chart can be
+     * restored after that: "Also in Recently deleted for 30 days." (`RESTORE_DAYS`, the gateway's `ChartUsage.RESTORE_DAYS`).
+     */
+    private deletedToast(text: string, undo: { label: string; run: () => void } | undefined) {
+        if (!undo) {
+            this.host.toast(text);
+            return;
+        }
+        this.host.toast(`${text} Also in Recently deleted for ${RESTORE_DAYS} days.`, undo);
     }
 
     /**
@@ -512,9 +524,9 @@ export class SavedChartDialogs {
                 this.host.update({ saved: null });
                 this.host.navigate(null, false);
                 this.host.scheduleUrl();
-                this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, was));
+                this.deletedToast('Chart deleted. What is on screen is kept as an unsaved chart.', this.undo(r.value, was));
             } else {
-                this.host.toast(`"${target.title}" was deleted.`, here ? this.undo(r.value, null) : undefined);
+                this.deletedToast(`"${target.title}" was deleted.`, here ? this.undo(r.value, null) : undefined);
             }
             this.host.fire('onChartDeleted', { chartId: target.id });
         } else if (open) {

@@ -14,7 +14,7 @@ import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { clearable, Favourite, favouriteRows, goneWhen, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import {
     ChartGroup, GROUP_LABEL, GROUPS, groupCharts, hasTags, isPicked, LIST_PREFS_KEY, ListPrefs, ListSort, matchesText, opensText, readPrefs,
-    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, restoreLabel, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
+    type CleanUpTimes, countingTooYoung, countsUnknown, type DeletedChart, deletedFacts, deletedStale, nextRestoreEnd, restoreLabel, restoreWhy, GROUPS_SHOWN, Section, type ShownSection, shownChips, chipToggle, CHIPS_SHOWN, shownSections, moreRows, moreRowsText, SORT_LABEL, SORTS, sortInUse, sortUnavailable, starSortWhy,
     sortCharts, type TagChip, tagChips, togglePicked, unusedChip, unusedFacts
 } from '../chart/chartList';
 import { cutMiddle } from '../chart/names';
@@ -157,9 +157,12 @@ interface State {
     chartFilter: string;
     /** The filter text the list applies: `chartFilter` once typing pauses (`FILTER_PAUSE_MS`). */
     filterApplied: string;
-    /** How many groups are drawn (`GROUPS_SHOWN` more each "Show more groups"), and the groups drawn whole. */
+    /**
+     * How many groups are drawn (`GROUPS_SHOWN` more each "Show more groups"), and how many rows a group draws, by its
+     * key, once its "Show more" was clicked (`GROUP_STEP` more each click, `moreRows`).
+     */
     groupsShown: number;
-    groupsExpanded: string[];
+    groupRows: Record<string, number>;
     chartGroup: ChartGroup;
     chartSort: ListSort;
     /** The tags picked in the filter: a chart must carry them all. */
@@ -174,6 +177,8 @@ interface State {
     rowMenu?: string | null;
     /** Recently deleted is open under its heading (its count shows while it is closed). */
     deletedOpen?: boolean;
+    /** Counts the times a deleted row's restore days ended while shown (`watchRestoreEnds`), so it is drawn again. */
+    restoreClock?: number;
 }
 
 /** How long typing in the charts filter pauses before the list applies it. */
@@ -193,7 +198,7 @@ const VIS_ICON: Record<string, React.ReactElement> = {
  * It keeps the tag tree and search while it is open, whichever tab shows.
  */
 export class SidePanel extends React.Component<SidePanelProps, State> {
-    state: State = { tagTree: 0, chartFilter: '', filterApplied: '', groupsShown: GROUPS_SHOWN, groupsExpanded: [],
+    state: State = { tagTree: 0, chartFilter: '', filterApplied: '', groupsShown: GROUPS_SHOWN, groupRows: {},
         pickedTags: [], chipsLimit: CHIPS_SHOWN,
         listW: 0, addOpen: false, ...SidePanel.keptPrefs() };
 
@@ -281,8 +286,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         items[next].focus();
     }
 
-    componentDidUpdate(prev: SidePanelProps): void {
+    componentDidUpdate(prev: SidePanelProps, prevState: State): void {
         this.readWidth();
+        if (prev.deleted !== this.props.deleted || prevState.deletedOpen !== this.state.deletedOpen
+            || prevState.restoreClock !== this.state.restoreClock) this.watchRestoreEnds();
         // (Another configuration: the tag tree and search start again. The chart's own choice of listing
         // tags without history: the tree starts again, and the query typed is searched again.)
         if (prev.generation !== this.props.generation) {
@@ -392,8 +399,34 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         this.setState({ chartFilter: text, filterApplied: text });
     }
 
+    /**
+     * Opens or closes Recently deleted; opened again a while after it was read (`chartList.deletedStale`), it is read
+     * again, what it showed staying until the answer comes.
+     */
+    private toggleDeleted(open: boolean) {
+        this.setState({ deletedOpen: open });
+        if (open && this.props.deleted && deletedStale(this.props.deleted.readAt, Date.now())) this.props.onDeleted?.(true);
+    }
+
+    /** Draws Recently deleted again as the next row's restore days end, so its Restore is disabled with why. */
+    private restoreEndTimer: number | null = null;
+
+    private watchRestoreEnds() {
+        if (this.restoreEndTimer !== null) window.clearTimeout(this.restoreEndTimer);
+        this.restoreEndTimer = null;
+        const d = this.props.deleted;
+        if (!this.mounted || !this.state.deletedOpen || !d?.items) return;
+        const wait = nextRestoreEnd(d.items, d.restoreDays ?? RESTORE_DAYS, Date.now());
+        if (wait === null) return;
+        this.restoreEndTimer = window.setTimeout(() => {
+            this.restoreEndTimer = null;
+            if (this.mounted) this.setState((s) => ({ restoreClock: (s.restoreClock ?? 0) + 1 }));
+        }, wait);
+    }
+
     componentWillUnmount(): void {
         if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
+        if (this.restoreEndTimer !== null) window.clearTimeout(this.restoreEndTimer);
         // (The clean-up list is the component's: put away with the panel, so it is not read on with every list.)
         if (this.props.unused) this.props.onUnused?.(false);
         if (this.props.deleted) this.props.onDeleted?.(false);
@@ -881,20 +914,20 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         };
         const sections = memo.sections;
         // (A group draws its first rows, and the groups drawn are bounded, so thousands of charts with many tags
-        // each stay quick to draw: "Show all" and "Show more groups" draw more.)
+        // each stay quick to draw: "Show more" draws a group's next rows, "Show more groups" more groups.)
         const group_ = ({ section: s, rows, hidden }: ShownSection<ChartSummary>, icon: React.ReactNode) => (
             <div key={s.key} className="pcu-folder" data-testid="pcu-chart-group" data-kind={s.kind}>
                 <div className="pcu-folder__name pcu-folder__name--owner" data-testid={s.kind === 'owner' ? 'pcu-chart-owner-head' : 'pcu-chart-tag-head'}>
                     {icon}<span>{s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
                 </div>
                 <ul className="pcu-charts pcu-charts--nested">{rows.map((c) => item(c, s.key, s.kind !== 'owner'))}</ul>
-                {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-all"
-                    onClick={() => this.setState({ groupsExpanded: [...this.state.groupsExpanded, s.key] })}>
-                    Show all {s.charts.length.toLocaleString('en')}</button>}
+                {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more"
+                    onClick={() => this.setState({ groupRows: moreRows(this.state.groupRows, s.key) })}>
+                    {moreRowsText(hidden)}</button>}
             </div>
         );
         const groupList = (of: Section<ChartSummary>[], icon: React.ReactNode) => {
-            const shown = shownSections(of, this.state.groupsShown, this.state.groupsExpanded);
+            const shown = shownSections(of, this.state.groupsShown, this.state.groupRows);
             return <>
                 {shown.sections.map((x) => group_(x, icon))}
                 {shown.hiddenGroups > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-groups-more"
@@ -904,8 +937,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         };
         // (A list of its own, My charts, All charts or the clean-up, the same: its first rows, the rest on asking.)
         const rowsOf = (s: Section<ChartSummary>, where: string, tags?: boolean) =>
-            <BoundedRows section={s} expanded={this.state.groupsExpanded} item={(c) => item(c, where, tags)}
-                onShowAll={() => this.setState({ groupsExpanded: [...this.state.groupsExpanded, s.key] })} />;
+            <BoundedRows section={s} rows={this.state.groupRows} item={(c) => item(c, where, tags)}
+                onMore={() => this.setState({ groupRows: moreRows(this.state.groupRows, s.key) })} />;
         const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
         let body: React.ReactNode;
         if (unusedOnly) {
@@ -947,7 +980,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             const prefs = { group: this.state.chartGroup, sort: this.state.chartSort, ...next };
             const regroup = prefs.group !== this.state.chartGroup;
             this.setState({ chartGroup: prefs.group, chartSort: prefs.sort,
-                groupsShown: regroup ? GROUPS_SHOWN : this.state.groupsShown, groupsExpanded: regroup ? [] : this.state.groupsExpanded });
+                groupsShown: regroup ? GROUPS_SHOWN : this.state.groupsShown, groupRows: regroup ? {} : this.state.groupRows });
             this.keepPrefs(prefs);
         };
         return (
@@ -1055,7 +1088,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <div className="pcu-section pcu-deleted" data-testid="pcu-charts-deleted" ref={this.deletedSection}>
                 <h4 className="pcu-h">
                     <button type="button" className="pcu-disclosure" aria-expanded={open} data-testid="pcu-deleted-toggle"
-                        onClick={() => this.setState({ deletedOpen: !open })}>
+                        onClick={() => this.toggleDeleted(!open)}>
                         <span className="pcu-disclosure__mark" aria-hidden="true">{open ? '▾' : '▸'}</span>Recently deleted
                         <span data-testid="pcu-deleted-count">{count}</span></button>
                 </h4>
@@ -1066,7 +1099,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     ? <p className="pcu-muted pcu-small" data-testid="pcu-deleted-empty">None deleted in the last {days} days.</p>
                     : <ul className="pcu-charts">{d.items.map((c) => {
                         const busy = d.restoring.includes(c.id);
-                        const why = p.readOnly ? 'Read only here' : !c.canRestore ? 'Only its owner, while they may save charts, or an admin can restore it' : '';
+                        const why = restoreWhy(c, days, now, p.readOnly);
                         return (
                             <li key={c.id} className="pcu-chartrow" data-testid="pcu-deleted-row" data-id={c.id}>
                                 <div className="pcu-chart pcu-chart--gone">
@@ -1143,16 +1176,16 @@ export function cleanUpSection(charts: ChartSummary[]): Section<ChartSummary> {
 }
 
 /**
- * A list of its own (My charts, All charts, the clean-up): its first `GROUP_ROWS` rows in the order given, the
- * rest drawn once "Show all" is asked (its key in `expanded`), so a list of thousands stays quick to draw.
+ * A list of its own (My charts, All charts, the clean-up): its first `GROUP_ROWS` rows in the order given, then
+ * `GROUP_STEP` more each "Show more" (as many as `rows` holds for its key), so a list of thousands stays quick to draw.
  */
-export function BoundedRows({ section, expanded, item, onShowAll }: { section: Section<ChartSummary>;
-    expanded: readonly string[]; item: (c: ChartSummary) => React.ReactNode; onShowAll: () => void }) {
-    const { rows, hidden } = shownSections([section], 1, expanded).sections[0];
+export function BoundedRows({ section, rows: kept, item, onMore }: { section: Section<ChartSummary>;
+    rows: Readonly<Record<string, number>>; item: (c: ChartSummary) => React.ReactNode; onMore: () => void }) {
+    const { rows, hidden } = shownSections([section], 1, kept).sections[0];
     return <>
         <ul className="pcu-charts">{rows.map(item)}</ul>
-        {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-all" onClick={onShowAll}>
-            Show all {section.charts.length.toLocaleString('en')}</button>}
+        {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more" onClick={onMore}>
+            {moreRowsText(hidden)}</button>}
     </>;
 }
 

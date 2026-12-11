@@ -143,8 +143,12 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                     // (Two groups, the chart's own tags last, under one tab stop: `i` counts over both.)
                     const items = offered.map((t, i) => ({ t, i })).filter((x) => chartsOwn(x.t, p.rules) === own);
                     if (items.length === 0) return null;
-                    return (
-                        <div key={own ? 'own' : 'offered'} className={`pcu-chips${all && !own ? ' pcu-chips--all' : ''}`} role="group"
+                    return (<React.Fragment key={own ? 'own' : 'offered'}>
+                        {/* (The chart's own tags under a small heading of their own, the group's name as seen; read once, as
+                            the group's name.) */}
+                        {own && <p className="pcu-muted pcu-small pcu-tags__head" aria-hidden="true" data-testid="pcu-tag-own-head">
+                            This chart's tags</p>}
+                        <div className={`pcu-chips${all && !own ? ' pcu-chips--all' : ''}${own ? ' pcu-chips--own' : ''}`} role="group"
                             aria-label={own ? "This chart's tags" : all ? "This configuration's tags" : 'Suggested tags'}
                             data-testid={own ? 'pcu-tag-own' : 'pcu-tag-suggestions'}>
                             {items.map(({ t, i }) => (
@@ -166,7 +170,7 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                                     }}>+ {t}</button>
                             ))}
                         </div>
-                    );
+                    </React.Fragment>);
                 })}
                 {more > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tag-more">
                     {more.toLocaleString('en')} more: type to find them</p>}

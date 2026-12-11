@@ -549,7 +549,7 @@ Perspective session.
       answered "not started yet". It follows both props for changes made on the gateway only, never
       a browser's write. A saved chart opened for the screen is counted only when the read publisher
       says its answer went out (`Answers.read`, `Reply.ok`), on the UTC day of the time it is put together
-      (`ChartViews.opened`, with the browser's `daily`, which decides whether it counts), never one of a
+      (`ChartViews.opened`, with the browser's `daily`; the gateway alone decides whether a daily open counts), never one of a
       component drawn in the Designer (`inDesigner`: its model's
       class, `DesignerComponentModel`, by name); `init` tells the configuration's `chartTags` and `usersCreateTags`.
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
@@ -779,9 +779,12 @@ Perspective session.
     list cannot read them, `sortUnavailable`), filters (`matchesText`, `hasTags`, `togglePicked`), the tag
     chips (`tagChips`, bounded, `shownChips`), recently deleted rows' words (`deletedFacts`,
     `deletedByText`, the deletion to the second, its offset in a fold, `format.formatBoxSecond`, until when
-    with its time, `restorableUntil`, both in a Restore's accessible name too, `restoreLabel`), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
+    with its time and its offset in a fold, `restorableUntil`, `format.formatBoxMinute`, both in a Restore's
+    accessible name too, `restoreLabel`; a Restore disabled with why once that end passed by this clock,
+    `restoreWhy`, the panel drawn again then, `nextRestoreEnd`, and the list read again as it opens a while
+    after it was read, `deletedStale`; the gateway decides), the admins' clean-up chip by what the gateway says of it (`unusedChip`,
     `CleanUpTimes`, never this clock), a chart's opens in words (`opensText`), the groups drawn bounded
-    (`shownSections`) and the choices the browser keeps (`readPrefs`).
+    (`shownSections`, a group's next `GROUP_STEP` rows each "Show more", `moreRows`) and the choices the browser keeps (`readPrefs`).
   - `tagInput.ts`: the tags input by the gateway's `ChartTags` rules (`squeeze`, `addTags` split at
     commas, full-width and ideographic ones too, `addTag`, `enterPick`, `startTags`,
     `savable`, every offered tag when users may not make their own, `tagOffers`, the chart's own it no longer
@@ -906,7 +909,7 @@ Perspective session.
     a delete from a Charts row or the clean-up list (`openDeleteListed`, `submitDeleteListed`, its
     `listedAt` and a warning when opens were lost), a busy refusal leaving the dialog open for a retry;
     a delete's toast **Undo**, which only restores and attaches the deleted chart's unsaved copy still on
-    screen to it, edits kept (`undo`); the usage dialog (`openUsage`, busy counts read again,
+    screen to it, edits kept (`undo`), the toast saying the chart is also in Recently deleted (`deletedToast`); the usage dialog (`openUsage`, busy counts read again,
     `USAGE_BUSY_AGAIN`, then `USAGE_BUSY_LATER`, a failure its error alone); the list's dialogs belong to
     the chart and configuration generations they opened in (`ListScope`, `inScope`).
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
@@ -967,9 +970,10 @@ Perspective session.
     one is on, its capsules to pick) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
     tag chips, rows with tags, opens and delete (a ⋯ menu where a pointer cannot hover); a list the gateway
     cut says so, `ChartsNotAll`; worked out again only when its inputs change, `listMemo`, and drawn
-    bounded, `groupsShown`; the admins' clean-up list, `onUnused`, `cleanUpSection`, its chip's why under
+    bounded, `groupsShown`, `groupRows`; the admins' clean-up list, `onUnused`, `cleanUpSection`, its chip's why under
     the chips, `pcu-unused-why`; **Recently deleted** at the bottom, `renderDeleted`, each row's tags as
-    chips, `DeletedTags`, a disabled Restore's why in its row, `pcu-deleted-why`, the focus after a Restore,
+    chips, `DeletedTags`, a disabled Restore's why in its row, `pcu-deleted-why`, its end watched,
+    `watchRestoreEnds`, read again when opened a while after it was read, `toggleDeleted`, the focus after a Restore,
     `focusAfterRestore`, given up once the list read after a failure fails or is `RESTORE_FOCUS_WAIT_MS` late); it keeps the tag tree and search while it
     is open, whichever tab shows; when `hideTagsWithoutHistory` changes (the gateway reads the prop
     itself) it starts the tree again and searches the query typed again (`TagTreeLoader.restart(true)`).
@@ -992,7 +996,8 @@ Perspective session.
     unsaved one by its view and place in it, the height going with it when it is first saved).
   - `Dialogs.tsx`: the modal dialogs (save with its tags, confirm with an optional warning, note,
     comparison, a chart's opens per week, `UsageDialog`, `USAGE_NOTE`).
-  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions and "This chart's tags" as one tab stop
+  - `TagsInput.tsx`: the Save dialog's tags: chips, typing, suggestions and "This chart's tags" (under a visible
+    heading of that name) as one tab stop
     (`step`), the first again once the text typed changes; a suggestion picked from the keyboard moves the focus to
     the next one (`pickedAt`), unless the pick took a typed text away; then, as one clicked or a tag removed, it
     goes back to the input (`refocus`), so Escape still reaches the dialog; with no tags to pick, no input, no

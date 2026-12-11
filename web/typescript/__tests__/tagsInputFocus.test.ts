@@ -190,6 +190,11 @@ describe('the chart\'s own tags in Rename', () => {
         expect(byTestId(tree, 'pcu-tag-suggestions')[0].props['aria-label']).toBe('Suggested tags');
         const own = byTestId(tree, 'pcu-tag-own');
         expect(own[0].props['aria-label']).toBe("This chart's tags");
+        // (Under a visible heading of its own, which a screen reader reads once, as the group's name.)
+        const head = byTestId(tree, 'pcu-tag-own-head');
+        expect(head).toHaveLength(1);
+        expect(head[0].props['aria-hidden']).toBe('true');
+        expect([head[0].props.children].flat().join('')).toBe("This chart's tags");
         // (One tab stop over both groups.)
         const buttons = byTestId(tree, 'pcu-tag-suggestion');
         expect(buttons.map((b: any) => b.key)).toEqual(['Energy', 'Shift', 'Plant, east']);
@@ -197,6 +202,7 @@ describe('the chart\'s own tags in Rename', () => {
         buttons[2].props.onClick({ detail: 1 });
         expect(props.tags).toEqual(['Plant, east']);
         expect(byTestId(input.render(), 'pcu-tag-own')).toEqual([]);
+        expect(byTestId(input.render(), 'pcu-tag-own-head')).toEqual([]);
     });
 });
 

@@ -1,5 +1,5 @@
 import {
-    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, restoreLabel, GROUP_ROWS, groupCharts, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
+    CHIPS_MORE, CHIPS_SHOWN, deletedFacts, DELETED_FRESH_MS, deletedStale, nextRestoreEnd, restorableUntil, restoreLabel, restoreWhy, GROUP_ROWS, GROUP_STEP, groupCharts, moreRows, moreRowsText, GROUPS_SHOWN, shownSections, sortInUse, sortUnavailable, starSortWhy, hasTags, isPicked, Listed, matchesText, notOpenedSince, opensText, readPrefs, shownChips, chipToggle, sortCharts, tagChips, togglePicked,
     unusedChip, unusedFacts, UNUSED_DAYS, cleanUpOf, countingTooYoung, countsUnknown, type CleanUpTimes
 } from '../chart/chartList';
 
@@ -313,15 +313,15 @@ describe('chartList', () => {
                 chart(`c${i}`, { tags: Array.from({ length: 10 }, (_, j) => `Tag ${(i * 10 + j) % distinct}`) }));
             const started = Date.now();
             const sections = groupCharts(list, 'tag', 'name');
-            const shown = shownSections(sections, GROUPS_SHOWN, []);
+            const shown = shownSections(sections, GROUPS_SHOWN, {});
             expect(Date.now() - started).toBeLessThan(5_000);
             const rows = shown.sections.reduce((n, x) => n + x.rows.length, 0);
             expect(shown.sections.length).toBeLessThanOrEqual(GROUPS_SHOWN);
             expect(rows).toBeLessThanOrEqual(GROUPS_SHOWN * GROUP_ROWS);
             expect(shown.hiddenGroups).toBe(sections.length - shown.sections.length);
-            // ("Show all" of one group draws it whole; the others stay bounded.)
-            const one = shownSections(sections, GROUPS_SHOWN, [sections[0].key]);
-            expect(one.sections[0].rows).toHaveLength(sections[0].charts.length);
+            // ("Show more" of one group draws GROUP_STEP more of it; the others stay bounded.)
+            const one = shownSections(sections, GROUPS_SHOWN, moreRows({}, sections[0].key));
+            expect(one.sections[0].rows).toHaveLength(Math.min(sections[0].charts.length, GROUP_ROWS + GROUP_STEP));
             expect(one.sections[1].hidden).toBe(Math.max(0, sections[1].charts.length - GROUP_ROWS));
         }
     });
@@ -331,11 +331,35 @@ describe('chartList', () => {
         for (const group of ['person', 'none'] as const) {
             const own = groupCharts(list, group, 'name')[0];
             expect(own.charts).toHaveLength(5_000);
-            const shown = shownSections([own], 1, []).sections[0];
+            const shown = shownSections([own], 1, {}).sections[0];
             expect(shown.rows).toHaveLength(GROUP_ROWS);
             expect(shown.hidden).toBe(5_000 - GROUP_ROWS);
-            expect(shownSections([own], 1, [own.key]).sections[0].rows).toHaveLength(5_000);
+            let rows: Record<string, number> = {};
+            for (let i = 0; i < 30; i++) rows = moreRows(rows, own.key);
+            expect(shownSections([own], 1, rows).sections[0].rows).toHaveLength(5_000);
         }
+    });
+
+    it('grows a group by GROUP_STEP rows a "Show more", so groups asked for more stay bounded together', () => {
+        const list = Array.from({ length: 5_000 }, (_, i) =>
+            chart(`c${i}`, { tags: Array.from({ length: 10 }, (_, j) => `Tag ${j}`) }));
+        const sections = groupCharts(list, 'tag', 'name');
+        expect(sections).toHaveLength(10);
+        // (Every group asked for more once: each draws GROUP_ROWS + GROUP_STEP, never its 5,000.)
+        const once = sections.reduce((r, x) => moreRows(r, x.key), {} as Record<string, number>);
+        const shown = shownSections(sections, GROUPS_SHOWN, once);
+        expect(shown.sections.every((x) => x.rows.length === GROUP_ROWS + GROUP_STEP)).toBe(true);
+        expect(shown.sections.reduce((n, x) => n + x.rows.length, 0)).toBe(10 * (GROUP_ROWS + GROUP_STEP));
+        expect(shown.sections[0].hidden).toBe(5_000 - GROUP_ROWS - GROUP_STEP);
+        // (Its button says how many come next of how many are left.)
+        expect(moreRowsText(4_980)).toBe('Show 200 more of 4,980');
+        expect(moreRowsText(37)).toBe('Show 37 more of 37');
+        // (A twice-asked group grows again; its last click draws what is left.)
+        const twice = moreRows(once, sections[0].key);
+        expect(twice[sections[0].key]).toBe(GROUP_ROWS + 2 * GROUP_STEP);
+        expect(twice[sections[1].key]).toBe(GROUP_ROWS + GROUP_STEP);
+        // (A key named like an Object property is no row count.)
+        expect(shownSections([{ ...sections[0], key: 'constructor' }], 1, {}).sections[0].rows).toHaveLength(GROUP_ROWS);
     });
 
     it('takes Most viewed and Least used away while the open counts are unavailable, saying why', () => {
@@ -386,5 +410,42 @@ describe('a deleted chart\'s Restore', () => {
         expect(restoreLabel({ title: 'Shift report', owner: 'alice', tags: [], deletedAt: at }, tz, now, 30))
             .toBe('Restore Shift report (alice; deleted Fri 11 Dec 07:24:00, restorable until Sun 10 Jan 2027 07:24)');
         expect(restoreLabel({ title: 'Shift report', owner: '', tags: [], deletedAt: 0 }, tz, now)).toBe('Restore Shift report');
+    });
+    test('says until when with the offset where that time happens twice, in the row and in its name', () => {
+        const fold = Date.UTC(2026, 9, 25, 0, 30);
+        const tz = 'Europe/Brussels';
+        const early = fold - 30 * DAY;
+        const late = fold + 3_600_000 - 30 * DAY;
+        expect(restorableUntil(early, 30, tz, fold)).toBe('Sun 25 Oct 02:30 +02:00');
+        expect(restorableUntil(late, 30, tz, fold)).toBe('Sun 25 Oct 02:30 +01:00');
+        expect(restorableUntil(fold + 7_200_000 - 30 * DAY, 30, tz, fold)).toBe('Sun 25 Oct 03:30');
+        const row = { id: 'a', title: 'Kiln', tags: [], owner: 'bob', mine: true, revision: 1, deletedAt: late, deletedByYou: true, canRestore: true };
+        expect(deletedFacts(row, 30, tz, fold)[1]).toBe('Restorable until Sun 25 Oct 02:30 +01:00');
+        expect(restoreLabel(row, tz, fold, 30)).toMatch(/, restorable until Sun 25 Oct 02:30 \+01:00\)$/);
+    });
+
+    test('is disabled with why once its days end by the browser\'s clock, and drawn again then', () => {
+        const at = Date.UTC(2026, 11, 11, 7, 24);
+        const end = at + 30 * DAY;
+        const row = { deletedAt: at, canRestore: true };
+        expect(restoreWhy(row, 30, end - 1)).toBe('');
+        expect(restoreWhy(row, 30, end)).toBe('Its 30 days ended: it can no longer be restored');
+        expect(restoreWhy(row, 30, end + DAY)).toBe('Its 30 days ended: it can no longer be restored');
+        // (Read only and a user who may not restore it say so first.)
+        expect(restoreWhy(row, 30, end, true)).toBe('Read only here');
+        expect(restoreWhy({ ...row, canRestore: false }, 30, at)).toMatch(/^Only its owner/);
+        // (The panel is drawn again a second after the next row's end, waiting an hour at most at a time.)
+        expect(nextRestoreEnd([row, { deletedAt: at + 60_000 }], 30, end - 10_000)).toBe(11_000);
+        expect(nextRestoreEnd([row], 30, at)).toBe(3_600_000);
+        expect(nextRestoreEnd([row], 30, end)).toBeNull();
+        expect(nextRestoreEnd([], 30, at)).toBeNull();
+    });
+
+    test('Recently deleted opened again a while after it was read is read again', () => {
+        const now = Date.UTC(2026, 11, 11, 12, 0);
+        expect(deletedStale(now - 60_000, now)).toBe(false);
+        expect(deletedStale(now - DELETED_FRESH_MS, now)).toBe(true);
+        expect(deletedStale(now - 12 * 3_600_000, now)).toBe(true);
+        expect(deletedStale(undefined, now)).toBe(true);
     });
 });

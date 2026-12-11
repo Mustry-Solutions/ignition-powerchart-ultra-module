@@ -689,7 +689,7 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   why), **Most viewed** and **Least used** are disabled with that reason and the list is sorted by name.
   A chart whose counts are not known while they are read again (saved or shared meanwhile) shows its
   eye without a number and comes last in both, by name.
-  A group shows its first 20 charts (**Show all** for the rest), **My charts**, the ungrouped list and
+  A group shows its first 20 charts (**Show more** for 200 more at a time), **My charts**, the ungrouped list and
   the admins' clean-up list (in the gateway's order) too, and grouped by person or tag the first 30 groups show (**Show more groups** for 30 more), so thousands of charts with many tags each
   stay quick; the list follows the text filter once typing pauses.
 - Click tags above the list, or a tag in a chart's row, to show only the charts that carry all of
@@ -744,7 +744,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   Home and End move, Escape closes it and gives the focus back to ⋯). When the confirmation closes,
   cancelled, the focus goes back to that row's ⋯ (or bin); done, the chart's rows are gone at once (from
   the list, the clean-up list and Favourites) and the focus goes to the next row, or to the filter box
-  when there is none, never to a control about to go or to the toolbar. The toast that says a chart was deleted has **Undo**, also when another
+  when there is none, never to a control about to go or to the toolbar. The toast that says a chart was deleted has **Undo**
+  (and says the chart is also in Recently deleted for 30 days, as the toast lasts 8 seconds), also when another
   chart was opened before the delete was answered. Undo restores that deletion and nothing more: it
   asks for no chart and replaces nothing on screen. When the deleted chart was on screen (deleted
   with the chart menu's Delete or from its row, at whatever revision the row showed) and the unsaved
@@ -772,7 +773,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   admin role restores any. A chart deleted longer ago is no longer offered, and a restore that
   reaches the gateway past its 30 days is refused. Deleting only marks the chart's row deleted:
   **Restore** is offered for 30 days, and after that the row stays in the database (the module never
-  removes it). Restored from the keyboard, the focus moves to the next row's **Restore**, else the
+  removes it). Each row says until when, with the time ("Restorable until Sun 10 Jan 2027 09:00", the
+  UTC offset added when that time happens twice as the clocks go back); once that passes by the
+  browser's clock (the panel left open overnight), its **Restore** is disabled with why, and Recently
+  deleted opened again 5 minutes or more after it was read is read again. The gateway still decides
+  every restore. Restored from the keyboard, the focus moves to the next row's **Restore**, else the
   one before, else the heading.
 - The admin role sees the charts of everyone, private ones marked with a lock, as far as the list
   holds them (the newest 5,000; the list says when it holds fewer than there are). Its **Not

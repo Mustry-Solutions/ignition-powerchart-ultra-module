@@ -7,7 +7,7 @@
  * them. Pure.
  */
 
-import { formatBoxDate, formatBoxSecond, formatBoxTime } from './format';
+import { formatBoxDate, formatBoxMinute, formatBoxSecond, formatBoxTime } from './format';
 import { squeeze } from './tagInput';
 
 /** A chart as the list knows it (the gateway's summary). */
@@ -328,8 +328,12 @@ export function groupCharts<T extends Listed>(items: T[], group: ChartGroup, sor
     return sections;
 }
 
-/** Rows a group shows until its "Show all"; groups shown until "Show more groups" (grouped by person or tag). */
+/**
+ * Rows a group shows at first; `GROUP_STEP` more each "Show more" (grouped by person or tag, and a list of its own);
+ * groups shown until "Show more groups".
+ */
 export const GROUP_ROWS = 20;
+export const GROUP_STEP = 200;
 export const GROUPS_SHOWN = 30;
 
 /** A group as drawn: its first rows, and how many it holds beyond them. */
@@ -340,17 +344,28 @@ export interface ShownSection<T extends Listed> {
 }
 
 /**
- * The groups drawn of `sections`: the first `groups` of them, each with its first `GROUP_ROWS` rows unless its
- * key is `expanded`, so a list of thousands of charts with many tags draws a bounded number of rows; with how
- * many groups are left out.
+ * The groups drawn of `sections`: the first `groups` of them, each with its first `GROUP_ROWS` rows, or as many as
+ * `rows` holds for its key (`moreRows`), so a list of thousands of charts with many tags draws a bounded number of
+ * rows, a group asked for more grows by `GROUP_STEP` a click; with how many groups are left out.
  */
-export function shownSections<T extends Listed>(sections: Section<T>[], groups: number, expanded: readonly string[]): { sections: ShownSection<T>[]; hiddenGroups: number } {
+export function shownSections<T extends Listed>(sections: Section<T>[], groups: number, rows: Readonly<Record<string, number>>): { sections: ShownSection<T>[]; hiddenGroups: number } {
     const shown = sections.slice(0, Math.max(0, groups)).map((section) => {
-        const all = expanded.includes(section.key);
-        const rows = all ? section.charts : section.charts.slice(0, GROUP_ROWS);
-        return { section, rows, hidden: section.charts.length - rows.length };
+        const own = Object.prototype.hasOwnProperty.call(rows, section.key) ? rows[section.key] : GROUP_ROWS;
+        const drawn = section.charts.slice(0, Math.max(GROUP_ROWS, own));
+        return { section, rows: drawn, hidden: section.charts.length - drawn.length };
     });
     return { sections: shown, hiddenGroups: Math.max(0, sections.length - shown.length) };
+}
+
+/** The rows kept per group once "Show more" of `key` was clicked: `GROUP_STEP` more than it draws now. */
+export function moreRows(rows: Readonly<Record<string, number>>, key: string): Record<string, number> {
+    const now = Object.prototype.hasOwnProperty.call(rows, key) ? rows[key] : GROUP_ROWS;
+    return { ...rows, [key]: Math.max(GROUP_ROWS, now) + GROUP_STEP };
+}
+
+/** What the "Show more" of a group says: how many it draws next of how many are left ("Show 200 more of 4,980"). */
+export function moreRowsText(hidden: number): string {
+    return `Show ${Math.min(GROUP_STEP, hidden).toLocaleString('en')} more of ${hidden.toLocaleString('en')}`;
 }
 
 /** What "the last 30 days" of the opens counted are: UTC dates, today's included. */
@@ -449,9 +464,51 @@ export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, n
         `Restorable until ${restorableUntil(c.deletedAt, restoreDays, tz, now)}`];
 }
 
-/** Until when a chart deleted at `deletedAt` can be restored, with its time: "Sun 10 Jan 09:00". */
+/**
+ * Until when a chart deleted at `deletedAt` can be restored, with its time ("Sun 10 Jan 2027 09:00", the year when it
+ * is not this year), and the offset where that time happens twice (`formatBoxMinute`).
+ */
 export function restorableUntil(deletedAt: number, restoreDays: number, tz: string, now: number): string {
-    return formatBoxTime(deletedAt + restoreDays * 86_400_000, tz, now);
+    return formatBoxMinute(restorableEnd(deletedAt, restoreDays), tz, now);
+}
+
+/** When a chart deleted at `deletedAt` can no longer be restored, by the browser's clock (the gateway decides). */
+export function restorableEnd(deletedAt: number, restoreDays: number): number {
+    return deletedAt + restoreDays * 86_400_000;
+}
+
+/**
+ * Why a deleted chart's Restore is disabled, said in its row, else ''. Read only here, a user who may not restore it,
+ * or its restore days ended by the browser's clock (a row read before its end, the panel left open overnight). The
+ * gateway stays the judge: a Restore it refuses says why.
+ */
+export function restoreWhy(c: Pick<DeletedChart, 'deletedAt' | 'canRestore'>, restoreDays: number, now: number, readOnly?: boolean): string {
+    if (readOnly) return 'Read only here';
+    if (!c.canRestore) return 'Only its owner, while they may save charts, or an admin can restore it';
+    if (now >= restorableEnd(c.deletedAt, restoreDays)) return `Its ${restoreDays} days ended: it can no longer be restored`;
+    return '';
+}
+
+/**
+ * When the rows shown must be drawn again for a Restore to be disabled as its days end: in ms from `now`, at the
+ * next row's end (a second after it), at most `max`; null when no row is still restorable.
+ */
+export function nextRestoreEnd(items: readonly Pick<DeletedChart, 'deletedAt'>[], restoreDays: number, now: number,
+    max = 3_600_000): number | null {
+    let next: number | null = null;
+    for (const c of items) {
+        const end = restorableEnd(c.deletedAt, restoreDays);
+        if (end > now && (next === null || end < next)) next = end;
+    }
+    return next === null ? null : Math.min(max, next - now + 1_000);
+}
+
+/** How long Recently deleted, read once, is shown again as it was when it is opened: read again after that. */
+export const DELETED_FRESH_MS = 5 * 60_000;
+
+/** Whether Recently deleted, read at `readAt`, is read again as it is opened: never read, or read too long ago. */
+export function deletedStale(readAt: number | undefined, now: number): boolean {
+    return typeof readAt !== 'number' || now - readAt >= DELETED_FRESH_MS;
 }
 
 /**
@@ -459,7 +516,7 @@ export function restorableUntil(deletedAt: number, restoreDays: number, tz: stri
  * chart's zone, to the second, with the offset where that time happens twice, `formatBoxSecond`), so rows of one
  * title, owner and tags are told apart by a screen reader, also two deleted within a minute, and with
  * `restoreDays` until when it can be restored, as its row says it
- * (`Restore Shift report (alice; Line 1, Quality; deleted Fri 11 Dec 07:24:05, restorable until Sun 10 Jan 07:24)`).
+ * (`Restore Shift report (alice; Line 1, Quality; deleted Fri 11 Dec 07:24:05, restorable until Sun 10 Jan 2027 07:24)`).
  */
 export function restoreLabel(c: Pick<DeletedChart, 'title' | 'owner' | 'tags' | 'deletedAt'>, tz: string, now: number,
     restoreDays?: number): string {

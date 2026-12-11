@@ -252,7 +252,8 @@ describe('answers', () => {
         expect(h.said.nav).toEqual([]);
         expect(h.said.events).toEqual(['onChartDeleted']);
         // (Said all the same, with its Undo, which restores and opens nothing over the chart on screen.)
-        expect(h.said.toasts).toContain('"a" was deleted.');
+        // (Its Undo lasts as long as the toast: it says where the chart can be restored after that.)
+        expect(h.said.toasts).toContain('"a" was deleted. Also in Recently deleted for 30 days.');
         const undo = h.said.actions[h.said.actions.length - 1];
         expect(undo?.label).toBe('Undo');
         undo!.run();
@@ -406,6 +407,7 @@ describe('Delete from the Charts list', () => {
         await p;
         await settle();
         expect(h.state.dialog).toBeNull();
+        // (No Undo, the gateway not saying what it deleted: no hint either.)
         expect(h.said.toasts).toContain('"Kiln" was deleted.');
         expect(h.said.events).toContain('onChartDeleted');
         expect(h.ops('charts.list')).toHaveLength(1);
@@ -1067,7 +1069,7 @@ describe('recently deleted', () => {
         await p;
         await settle();
         expect(h.state.saved).toBeNull();
-        expect(h.said.toasts).toContain('Chart deleted. What is on screen is kept as an unsaved chart.');
+        expect(h.said.toasts).toContain('Chart deleted. What is on screen is kept as an unsaved chart. Also in Recently deleted for 30 days.');
         const onScreen = h.state.chart;
         const undo = h.said.actions[h.said.actions.length - 1];
         expect(undo?.label).toBe('Undo');

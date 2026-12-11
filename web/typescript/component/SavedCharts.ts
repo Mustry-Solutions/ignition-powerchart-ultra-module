@@ -147,6 +147,8 @@ export interface DeletedCharts {
     restoreDays: number;
     error: string | null;
     restoring: string[];
+    /** When the browser last read it whole (its clock): opened again after a while, it is read again. */
+    readAt?: number;
 }
 
 /** How often a saved chart was opened (`charts.usage`): counts only. */
@@ -579,7 +581,7 @@ export class SavedCharts {
             if (version < this.deletedTaken || !this.lists.accept('deleted', seq) || !this.host.state().deleted) return;
             this.deletedTaken = version;
             this.host.update((s) => ({ deleted: { items, more, restoreDays, error: null, loadingMore: s.deleted?.loadingMore === true
-                && this.deletedVersion > version, restoring: s.deleted?.restoring ?? [] } }));
+                && this.deletedVersion > version, restoring: s.deleted?.restoring ?? [], readAt: Date.now() } }));
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && version >= this.deletedTaken
                     && this.lists.accept('deleted', seq) && this.host.state().deleted) {

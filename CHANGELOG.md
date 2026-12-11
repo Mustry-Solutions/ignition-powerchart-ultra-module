@@ -54,7 +54,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   **Least used**; the browser keeps both. Click several tags to see the charts that carry them
   all; the text filter looks in titles, tags and owners, once typing pauses. The first 12 tag chips
   show (the picked ones always), and **N more** shows 50 more a click. A group shows its first
-  20 charts (**Show all**) and the first 30 groups show (**Show more groups**), so 5,000 charts with
+  20 charts (**Show more** draws 200 more at a time) and the first 30 groups show (**Show more groups**), so 5,000 charts with
   10 tags each stay quick. While the open counts cannot be read, **Most viewed** and **Least used**
   are disabled with why and the list is sorted by name; a chart whose counts are not known yet comes
   last in both. Tag suggestions offer only tags a save takes.
@@ -83,7 +83,7 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   - When the gateway cannot record when counting started (for example, the database user may not insert
     into the opens table), the list and the opens dialog show no counts and say why, and the clean-up list
     is not offered.
-  - **My charts**, the ungrouped list and the clean-up list show their first 20 charts with **Show all**,
+  - **My charts**, the ungrouped list and the clean-up list show their first 20 charts with **Show more**,
     as a group does.
   - For integrators: the list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and
     `tags` per chart, `countingSince`, `usageBusy`, and by the gateway's clock `unusedSince`, `unusedFrom`
@@ -136,14 +136,18 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   named for a screen reader by the chart's title, owner, tags, the time it was deleted, to the
   second (with the UTC offset when that time happens twice as the clocks go back), and until when it
   can be restored; the row says the same, the deletion to the second and the end with its time
-  ("Restorable until Sun 10 Jan 09:00"), and its tags are a list. A restore or an Undo that timed out says only that it may still have been made; the lists
+  ("Restorable until Sun 10 Jan 2027 09:00", with the UTC offset when that time happens twice), and
+  its tags are a list. Once that end passes by the browser's clock (a panel left open overnight), its
+  **Restore** is disabled with why; opened again 5 minutes or more after it was read, Recently deleted
+  is read again (the gateway still decides). A restore or an Undo that timed out says only that it may still have been made; the lists
   read again show where the chart is. **Restore** is offered for 30 days; the deleted chart's row
   stays in the database after that (it is not removed). The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
   made by the store's check of its tables in the first use after the upgrade, but not on SQLite,
   where building it would hold every chart write: the log says once that it is missing. A restore
   forgets who deleted the chart. **Clear removed** under Favourites leaves the stars of charts that
   can still be restored, as the gateway's clock says. A delete keeps the
-  chart's row and every star, and its toast has **Undo** (`charts.delete` answers with the `revision`
+  chart's row and every star, and its toast has **Undo**, saying the chart is also in Recently deleted
+  for 30 days (`charts.delete` answers with the `revision`
   and `deletedAt` of the deletion), also when another chart was opened before the answer: Undo
   restores and replaces nothing on screen; while the deleted chart's copy is still on screen (deleted
   from the chart menu or from its row) it becomes that chart again, edits kept and marked Changed.

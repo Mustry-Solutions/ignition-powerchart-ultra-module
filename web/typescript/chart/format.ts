@@ -366,6 +366,14 @@ export function formatBoxTime(t: number, tz: string, ref = t, seconds = false): 
 }
 
 /**
+ * The short form to the minute, with the offset when the time happens twice that night: "Sun 25 Oct 02:30 +01:00"
+ * (the year when it is not the year of `ref`), so a time in the hour clocks go back says which of the two it is.
+ */
+export function formatBoxMinute(t: number, tz: string, ref = t): string {
+    return formatBoxTime(t, tz, ref) + (isAmbiguous(t, tz) ? ` ${offsetText(offsetAt(t, tz))}` : '');
+}
+
+/**
  * The same short form to the second, with the offset when the time happens twice that night: "Sun 25 Oct
  * 02:30:07 +01:00" (the year when it is not the year of `ref`), so two times a second or more apart never
  * read alike.
