@@ -499,8 +499,13 @@ const TIPS = {
 
 const VALUE_KEYS: StatKey[] = ['median', 'sum', 'stddev', 'lcl', 'ucl'];
 
+/**
+ * A pen's or comparison's row over `brush`. `within`: the words of that part of the group's brush when the rows of
+ * a group cover different parts, said in a message that judges it (bad quality, nothing stored, no data).
+ */
 function rowOf(id: string, name: string, color: string, d: PenData | undefined, pen: BrushPen, brush: Brush, now: number,
-    aggregated: boolean, compare: boolean, ofValues = true, cuts?: SpanOptions['cuts']): BrushRow {
+    aggregated: boolean, compare: boolean, ofValues = true, cuts?: SpanOptions['cuts'], within?: string): BrushRow {
+    const where = within ?? 'the brush';
     const reduced = !!d?.reduced;
     const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
     if (pen.bars) return { ...base, cells: EMPTY, message: 'Shown as bars per period: hover a bar for its value', aggregated: false };
@@ -519,7 +524,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     if (s.uncertain) flags.push('includes uncertain values');
     if (s.kind === 'states') {
         const say = (v: Value) => (v === null ? '' : formatValue(v, pen.format, undefined, pen.states));
-        if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? 'Bad quality' : 'No data in the brush', flags: [] };
+        if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? (within ? `Bad quality in ${within}` : 'Bad quality') : `No data in ${where}`, flags: [] };
         // (Changes reduced to two per slice of the chart's width: at least as many as counted.)
         const changes = s.changes === 1 ? '1 change' : `${s.changes} changes`;
         const tips: Partial<Record<StatKey, string>> = {};
@@ -528,8 +533,8 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
             delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, tips, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {
-        return { ...base, cells: EMPTY, message: s.bad && !s.gap ? 'Bad quality in the whole brush' : s.gap && !s.bad ? 'Nothing stored in the brush'
-            : 'No data in the brush', flags: [] };
+        return { ...base, cells: EMPTY, message: s.bad && !s.gap ? `Bad quality in ${within ? `all of ${within}` : 'the whole brush'}`
+            : s.gap && !s.bad ? `Nothing stored in ${where}` : `No data in ${where}`, flags: [] };
     }
     const t = (v: number | null, signed = false) => statText(v, pen.format, '', signed);
     // (Of slices' averages, a sum is no sum of the values stored, and their spread hides the spread
@@ -567,7 +572,8 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         // without it; the pens that came over its cover so far, those that wait over either.)
         const apartPart = r?.hidden ? null : input.partial && input.apartHeld ? heldPart(brush, input.apartHeld, now) : covered;
         const labelPart = covered ?? apartPart;
-        const made: Array<{ row: BrushRow; part: Brush }> = [];
+        // (Each row's part first: whether the rows that judge their part cover different ones decides how each says it.)
+        const made: Array<{ make: (within?: string) => BrushRow; part: Brush; judges: boolean }> = [];
         const agg = new Set<string>();
         for (const pen of pens) {
             const ownPart = pen.apart ? apartPart : pen.loading ? labelPart : covered;
@@ -576,26 +582,30 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             if (ownPart) {
                 // (A pen whose row waits for its read says nothing of how its values were read.)
                 if (aggregated && d && !pen.loading) agg.add(how(d, pen));
-                made.push({ row: rowOf(pen.id, pen.name, pen.color, d, pen, ownPart, now, aggregated, false, ofValues, input.cuts), part: ownPart });
+                made.push({ make: (w) => rowOf(pen.id, pen.name, pen.color, d, pen, ownPart, now, aggregated, false, ofValues, input.cuts, w),
+                    part: ownPart, judges: !!d && !pen.bars && !pen.loading });
             }
             if (!apartPart) continue;
             (pen.compare ?? []).forEach((c, k) => {
                 const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                 if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
                 // (An earlier period's values are drawn up to now plus how far back it reads.)
-                made.push({ row: rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, apartPart, now + (c.shift ?? 0), ca, true, ofValues),
-                    part: apartPart });
+                made.push({ make: (w) => rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, apartPart, now + (c.shift ?? 0), ca, true, ofValues, undefined, w),
+                    part: apartPart, judges: !pen.bars });
             });
         }
-        // (Rows with numbers over different parts of the brush, while a read is on its way: no part said of the group, each
-        // such row over less than the brush saying its own.)
+        // (Rows that judge different parts of the brush, while a read is on its way: no part said of the group, each such
+        // row over less than the brush saying its own, in its flags or its message.)
         const same = (x: Brush, y: Brush) => x.start === y.start && x.end === y.end;
-        const numbered = made.filter((m) => !m.row.message);
-        const mixed = numbered.some((m) => !same(m.part, numbered[0].part));
+        const judging = made.filter((m) => m.judges);
+        const mixed = judging.some((m) => !same(m.part, judging[0].part));
         const words = (x: Brush) => { const rx = input.real ? input.real(x, index) : null; return brushWords(rx?.brush ?? x, tz, ref); };
-        const rows = made.map(({ row, part }) => (mixed && !row.message && !same(part, brush)
-            ? { ...row, flags: [...row.flags, `over ${words(part)}`] } : row));
-        const groupPart = mixed ? brush : numbered[0]?.part ?? labelPart;
+        const rows = made.map(({ make, part, judges }) => {
+            if (!mixed || !judges || same(part, brush)) return make();
+            const row = make(words(part));
+            return row.message ? row : { ...row, flags: [...row.flags, `over ${words(part)}`] };
+        });
+        const groupPart = mixed ? brush : judging[0]?.part ?? labelPart;
         // (Beyond the cover with no row to give: outside, as it is once the read is whole.)
         const shown = covered || rows.length ? groupPart : null;
         const whole = !!shown && same(shown, brush);

@@ -2064,7 +2064,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // hover frame. A view's x is no clock time: its lines end where their values are known.)
         const now = plan ? plan.scale.max : Math.floor(Date.now() / 1000) * 1000;
         // (While a read of the range on screen is on its way past what was loaded, the pens whose answer came in it
-        // give their rows over what it covers so far; the others say they load, as their readings do.)
+        // give their rows over what it covers so far; the others say they load, as their readings do, also before
+        // any answer came.)
         const reading = !plan && this.pendingRead();
         const arrived = reading ? this.loader.arrivedEnds() : undefined;
         const cover = reading ? this.loader.arrivedCover() : undefined;
@@ -2073,7 +2074,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const row = rows.find((r) => r.pen.id === x.id);
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
                 line: x.line, data: x.data, bars: !!x.data?.ends,
-                loading: !!x.preview || (!!cover && this.waitsForRead(facts.get(x.id)) && !arrived?.has(x.id)), calculated: !!row?.calculated,
+                loading: !!x.preview || (reading && this.waitsForRead(facts.get(x.id)) && !arrived?.has(x.id)), calculated: !!row?.calculated,
                 apart: !this.waitsForRead(facts.get(x.id)) && !row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };

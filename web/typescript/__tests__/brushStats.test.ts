@@ -288,6 +288,13 @@ describe('brushGroups', () => {
         expect([across.outside, across.part]).toEqual([false, undefined]);
         expect(across.rows.map((r) => [r.id, r.cells.max, r.flags])).toEqual([['came', '2.0', ['over Thu 26 Nov 07:59 to 08:00']],
             ['came:0', '8.0', []]]);
+        // (A row that judges its part by a message, bad quality over the part read so far, says that part in it.)
+        const [judged] = brushGroups({ ...base, held: { start: T0, end: T0 + 60 * M }, partial: { readAt: T0 + 60 * M }, apartHeld: held,
+            brushes: [{ start: T0 - M, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0, T0 + 30_000], [null, null], [BAD, BAD]) }),
+                pen({ id: 'bound', apart: true, data: raw([T0 - M, T0, T0 + M], [10, 10, 10]) })] });
+        expect([judged.outside, judged.part]).toEqual([false, undefined]);
+        expect(judged.rows.map((r) => [r.id, r.message ?? r.cells.avg])).toEqual([['came', 'Bad quality in all of Thu 26 Nov 08:00 to 08:01'],
+            ['bound', '10.0']]);
         // (Without a partial cover nothing changes: apartHeld is not asked.)
         expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
             pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);
