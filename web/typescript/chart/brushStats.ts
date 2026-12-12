@@ -586,6 +586,7 @@ const TIPS = {
     sliced: 'Not from aggregated data, whose slices hide the spread within them: zoom in for the stored values',
     sum: 'Not from aggregated data: a total of averages is no total of the values. Zoom in for the stored values',
     one: 'One value stored in the brush: no spread',
+    roughLevel: 'Near only: a level follows a pen read as aggregated data (slices\' averages). Zoom in for its stored values',
     count: 'Not from aggregated data: its slices do not say how many values each holds. Zoom in for the stored values',
     reduced: 'Changes reduced to two per slice of the chart\'s width: zoom in to count the values stored',
     partial: 'Not every value stored was read (more than the chart reads raw, or live values skipped): at least as many',
@@ -657,9 +658,12 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     const over = beyondColumn && pen.limits?.length && !compare
         ? beyondTime(d, brush.start, Math.min(brush.end, now), pen.limits, pen.line === 'linear', cuts) : null;
     if (beyondColumn && !over) tips.beyond = compare ? 'Limits are the pen\'s own, not its earlier period\'s' : TIPS.noLimits;
+    // (A level that follows a pen read aggregated: near only, whatever this pen's data is, and said so in the cell.)
+    const roughLevel = !!over && !!pen.limits?.some((l) => l.rough);
+    if (roughLevel) tips.beyond = TIPS.roughLevel;
     return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), median: t(s.median),
         stddev: sliced ? '' : t(s.stddev), lcl: sliced ? '' : t(s.lcl), ucl: sliced ? '' : t(s.ucl), sum: sliced ? '' : t(s.sum),
-        count: sliced ? '' : counted(s.points), beyond: over ? beyondText(over, s.span) : '',
+        count: sliced ? '' : counted(s.points), beyond: over ? `${roughLevel ? '≈ ' : ''}${beyondText(over, s.span)}` : '',
         delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, ...(Object.keys(tips).length ? { tips } : {}), flags };
 }
 

@@ -531,6 +531,35 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const compareBar = (c: CompareCurve) => compareBarSeries(pen, c, axis.plot, yi,
             barRects(c.data, start, end, input.until, g.plotWidth, Infinity, Infinity, false));
         const compareBars = () => curves.filter((c) => c.data.ends).map(compareBar);
+        // Capsule Time: each older period a solid line in its own colour (the capsule's, the same on every pen);
+        // a reference period thicker and dashed, in the pen's own colour.
+        const curveSeries = (c: CompareCurve): Record<string, unknown> => {
+            const capsule = c.source === 'capsule';
+            return {
+                // (The first keeps the id it always had.)
+                id: c.ref ? `ref${c.index}:${pen.id}` : capsule ? `cap${c.index}:${pen.id}` : c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
+                name: `${pen.name} (${c.label})`,
+                type: 'line',
+                xAxisIndex: axis.plot,
+                yAxisIndex: yi,
+                // Not drawn past what was read (or what its binding covers).
+                data: clipPoints(linePoints(c.data, start, end, Math.min(end, c.data.heldUntil ?? Infinity)),
+                    c.data.heldUntil ?? Infinity, pen.line !== 'step'),
+                showSymbol: false,
+                step: pen.line === 'step' ? 'end' : false,
+                connectNulls: false,
+                animation: false,
+                silent: true,
+                // Each comparison its own dash and a lighter shade of the pen's colour.
+                lineStyle: c.ref ? { color: pen.color, width: (pen.width ?? 1.5) + 1.5, type: REF_DASH, opacity: 0.85 }
+                    : capsule ? { color: c.color ?? pen.color, width: 1.5, type: 'solid', opacity: 1 }
+                    : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
+                emphasis: EMPHASIS,
+                blur: BLUR,
+                z: 2
+            };
+        };
+
         if (pen.style === 'bar' && !pen.data) {
             series.push(...compareBars());
             continue;
@@ -575,6 +604,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot), ink));
             if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
             series.push(...compareBars());
+            // (In a view, its older capsules and reference periods as their lines, as for any pen: viewData lays them.)
+            series.push(...curves.filter((c) => !c.data.ends && (c.source === 'capsule' || c.ref)).map(curveSeries));
             continue;
         }
         // (A colour set here would win over the visual map's: left out when the limits colour the line.
@@ -638,38 +669,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         }
         // (Bars have theirs pushed with them, above.)
         if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
-        for (const c of curves) {
-            if (c.data.ends) {
-                series.push(compareBar(c));
-                continue;
-            }
-            // Capsule Time: each older period a solid line in its own colour (the capsule's, the same on every pen);
-            // a reference period thicker and dashed, in the pen's own colour.
-            const capsule = c.source === 'capsule';
-            series.push({
-                // (The first keeps the id it always had.)
-                id: c.ref ? `ref${c.index}:${pen.id}` : capsule ? `cap${c.index}:${pen.id}` : c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
-                name: `${pen.name} (${c.label})`,
-                type: 'line',
-                xAxisIndex: axis.plot,
-                yAxisIndex: yi,
-                // Not drawn past what was read (or what its binding covers).
-                data: clipPoints(linePoints(c.data, start, end, Math.min(end, c.data.heldUntil ?? Infinity)),
-                    c.data.heldUntil ?? Infinity, pen.line !== 'step'),
-                showSymbol: false,
-                step: pen.line === 'step' ? 'end' : false,
-                connectNulls: false,
-                animation: false,
-                silent: true,
-                // Each comparison its own dash and a lighter shade of the pen's colour.
-                lineStyle: c.ref ? { color: pen.color, width: (pen.width ?? 1.5) + 1.5, type: REF_DASH, opacity: 0.85 }
-                    : capsule ? { color: c.color ?? pen.color, width: 1.5, type: 'solid', opacity: 1 }
-                    : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
-                emphasis: EMPHASIS,
-                blur: BLUR,
-                z: 2
-            });
-        }
+        for (const c of curves) series.push(c.data.ends ? compareBar(c) : curveSeries(c));
     }
 
     // Notes and alarms on an empty series per plot and lane, so every plot shows them.

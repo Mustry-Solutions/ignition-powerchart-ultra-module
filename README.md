@@ -1783,7 +1783,9 @@ range starts is left out of both views, since its real start is not in the range
   comparison (a day, a week, other times) ends it, and the regular comparisons are not drawn in
   either view.
 - **Reference periods** (Capsule Time): **☆** beside a period in the Pens tab pins it as a
-  reference, such as a golden batch, kept whatever range the chart shows afterwards. Up to three,
+  reference, such as a golden batch, kept whatever range the chart shows afterwards: a period with
+  its own start and end only (not one the range cuts, nor one known only roughly from aggregated
+  data: zoom in to pin it). Up to three,
   each with a name you type (`Golden, product A`), are drawn from the same start as a thicker
   dashed line in each pen's own colour, named in the legend's head and the x-trace, and the axis
   reaches as far as the longest of them. **×** removes one. With references, the periods shown

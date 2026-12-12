@@ -13,7 +13,7 @@ import { DEFAULT_PICK, viewable } from '../chart/conditions';
 import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, movedZoom, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
 import { scaleTicks, scaleTimeText, timeNear, TimeScale } from '../chart/timeScale';
 import {
-    compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
+    compareChip, CompareCurve, curveColor, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     parseCompareTimes, shiftTo
 } from '../chart/compare';
 import { browserTimeZone, formatBoxTime, formatInput, formatLong, formatNumber, validTimeZone } from '../chart/format';
@@ -2154,7 +2154,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 loading: !!x.preview || (!!cover && this.waitsForRead(facts.get(x.id)) && !arrived?.has(x.id)), calculated: !!row?.calculated,
                 apart: !this.waitsForRead(facts.get(x.id)) && !row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error, limits: x.limits?.levels,
-                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
+                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: curveColor(x.color, c), data: c.data, shift: c.shift })) };
         });
         // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)
         const real = plan ? (b: { start: number; end: number }, index: number) => viewBrushReal(plan, b, this.state.chart.brushes?.[index]) : undefined;
@@ -2534,7 +2534,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 steps = stepsOf(q.data);
                 this.limitSteps.set(q.data, steps);
             }
-            return { name: q.name, steps };
+            return { name: q.name, steps, rough: q.data.mode === 'agg' || !!q.data.reduced };
         };
         // (A pen of another unit gives no level: limits.unitsAgree.)
         return pens.map((p) => (p.limits?.fromPens

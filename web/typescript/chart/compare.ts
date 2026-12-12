@@ -307,10 +307,18 @@ export function emphasisedCompare(emphasis: string | null | undefined): number |
     return m ? Number(m[1]) : null;
 }
 
+/**
+ * The colour a comparison's curve is said in (x-trace, brush table) as it is drawn: a reference period in the pen's own
+ * colour, a capsule in its own, any other comparison a lighter shade of the pen's.
+ */
+export function curveColor(penColor: string, c: { ref?: boolean; color?: string; index: number }): string {
+    return c.ref ? penColor : c.color ?? compareColor(penColor, c.index);
+}
+
 /** A chart series that draws this comparison (a curve, a lane's strip or bars, of any pen). */
 export function isCompareSeries(id: string, index: number): boolean {
-    // (A capsule's curve in Capsule Time too: "cap0:p1".)
-    const m = /^(?:(?:lane|bar)?cmp|cap)(\d*):/.exec(id);
+    // (A capsule's curve in Capsule Time too, "cap0:p1", and a reference period's, "ref20:p1".)
+    const m = /^(?:(?:lane|bar)?cmp|cap|ref)(\d*):/.exec(id);
     return !!m && (m[1] ? Number(m[1]) : 0) === index;
 }
 

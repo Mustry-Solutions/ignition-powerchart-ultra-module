@@ -61,8 +61,7 @@ const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'T
 
 interface PenEditorState {
     stateRefusal: string | null;
-    /** The scale fields while they are typed in (null: they show the axis as it is). */
-    /** The ends typed (an end not typed keeps the axis's own, exactly). */
+    /** The ends typed (null: the fields show the axis as it is; an end not typed keeps the axis's own, exactly). */
     scaleDraft: { min?: string; max?: string } | null;
     scaleRefusal: string | null;
 }

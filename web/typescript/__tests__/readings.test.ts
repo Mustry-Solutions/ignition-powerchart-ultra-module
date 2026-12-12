@@ -233,6 +233,11 @@ describe('a reading: its value', () => {
         const gi = gm.data.findIndex(([x]) => x <= T0 - 30 * MIN + 2000 && T0 - 30 * MIN + 2000 - x < gm.step);
         expect(reading(withBad, T0 - 30 * MIN + 2000, ctx()).s?.v).toBe(gm.data[gi][1]);
         expect(reading(withBad, T0 - 30 * MIN + 5000, ctx()).text).toContain('bad quality');
+        // (Also before a later mark: in a bad stretch the pointer reads it as bad, never the good value after it.)
+        const later = pen(raw([T0 - 30 * MIN, T0 - 30 * MIN + 9000, T0 - 30 * MIN + 15_000], [1, null, 7], [0, BAD, 0]), { style: 'points' });
+        expect(reading(later, T0 - 30 * MIN + 14_000, ctx()).text).toContain('bad quality');
+        // (A dot of several values is their average in its tooltip too, never "a stored value".)
+        expect(reading(dense, T0 - 30 * MIN + 2000, ctx()).note).toMatch(/^The average of \d+ stored values from/);
         // (Not past what the pen is known to, as its dots are drawn: a binding's cover ends before the second value.)
         const covered = pen({ ...raw([T0 - 30 * MIN, T0 - 10 * MIN], [60, 40]), heldUntil: T0 - 20 * MIN } as never, { style: 'points' });
         expect(reading(covered, T0 - 10 * MIN - 2000, ctx()).s?.v).not.toBe(40);

@@ -729,12 +729,13 @@ Perspective session.
     pen of the same unit or one without (`unitsAgree`), laid on as the level
     (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
     (`limitTimePieces`, on time, at most `MAX_TIME_PIECES`, past which the line keeps its colour and its excursions their shading; points and bars each at its own time, `marks.BarRect`, a bar per period at its
-    start or where its levels are first known within it, `periodLevelTime`), the excursions and
-    the x-trace take it at each moment.
+    start, each level that follows a pen where it is first known within it, `periodLevels`), the excursions and
+    the x-trace take it at each moment; a level from a pen read aggregated is `rough`, its Beyond near only (≈).
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
     earlier bars' quality flags moved with them, `shiftForward`); a capsule's read is a comparison
     with a `range` along x and a `width` of its own (`source: 'capsule'`), on streams `compare0` to
-    `compare19` (`HistoryRequests.stream`; bars only on `compare0` to `compare3`).
+    `compare19` (`HistoryRequests.stream`; bars only on `compare0` to `compare3`); a curve said in the colour it is
+    drawn in (`curveColor`: a reference period the pen's own).
   - `timeAxis.ts`: the time axis.
   - `axes.ts`: axes and plot layouts; each manual scale under its plot and unit (`axisKey`; the
     unit alone, as charts kept it before, read where a plot has none of its own, `Axis.scaleKey`),
@@ -1077,7 +1078,7 @@ Perspective session.
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
     **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
-    one is on, its capsules to pick, each closed one pinned as a Capsule Time reference, `renderPin`, `renderRefs`) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
+    one is on, its capsules to pick, each closed one with its own edges (neither cut by the range nor `rough`) pinned as a Capsule Time reference, `renderPin`, `renderRefs`) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
     tag chips, rows in two lines (visibility, title, star and ⋯; then owner, tags fitted with "+n" and opens),
     the row's ⋯ on every device (Copy link to chart, Usage, and for who may change it Rename, Share and Delete
     last); grouped by person each heading a disclosure with a ⋯ to hide or show that person, **Hidden people**

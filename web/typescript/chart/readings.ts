@@ -7,12 +7,12 @@
  */
 import { Axis, AxisLayout } from './axes';
 import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, barCut, barCutWords, barFlagsAt, barIndexAt, barPeriodWords, barTraceWord, capTraceY } from './bars';
-import { comparedAt, compareColor, CompareCurve, compareDash, compareTraceTag, compareValueText } from './compare';
+import { comparedAt, CompareCurve, curveColor, compareDash, compareTraceTag, compareValueText } from './compare';
 import { STATE_PALETTE, stateColor } from './discrete';
 import { formatBoxTime, formatLong, formatShort, formatValue, shortDateParts } from './format';
 import { Geometry, xOf, yOf } from './layout';
 import { themedCss } from './ink';
-import { breachWords, levelsAt, LIMIT_CSS, LIMIT_NAMES, limitBreach, periodLevelTime } from './limits';
+import { breachWords, levelsAt, Limit, LIMIT_CSS, LIMIT_NAMES, limitBreach, periodLevels } from './limits';
 import { marksPerPx, Marks, storedOnly } from './marks';
 import { RenderPen } from './options';
 import { BAD, GAP, indexAtOrBefore, PenData, readTo, Sample, sampleAt, typicalStep, Value, windowOf } from './series';
@@ -91,11 +91,17 @@ function markNear(d: PenData, t: number, ctx: ReadingContext, until: number): { 
     const i = lo > 0 && Math.abs(m.data[lo - 1][0] - t) <= Math.abs(m.data[lo][0] - t) ? lo - 1 : lo;
     const [mt, v] = m.data[i];
     if (Math.abs(mt - t) > Math.max(m.step, 6 * ctx.perPx)) return null;
+    // (Not past what the pen is known to: a mark is never read for a time after it.)
+    if (t > until) return null;
     const from = Math.min(mt, t);
     const to = Math.max(mt, t);
-    // (A bad value or a gap between them, or at the pointer itself, is said as it is: never a mark beside it.)
+    const bad = (k: number) => d.v[k] === null || d.q?.[k] === GAP || d.q?.[k] === BAD;
+    // (A bad value or a gap between them, or holding at the pointer itself, is said as it is: never a mark beside it.
+    // Before a later mark, the row that holds at the pointer is the one at or before it.)
+    const atPointer = indexAtOrBefore(d.t, t);
+    if (t < mt && atPointer >= 0 && bad(atPointer)) return null;
     for (let k = Math.max(0, indexAtOrBefore(d.t, from)); k < d.t.length && d.t[k] <= to; k++) {
-        if (d.t[k] !== mt && d.t[k] >= from && (d.v[k] === null || d.q?.[k] === GAP || d.q?.[k] === BAD)) return null;
+        if (d.t[k] !== mt && d.t[k] >= from && bad(k)) return null;
     }
     // (The stored values it averages: those of its slot, as marksPerPx groups them.)
     const slotEnd = (Math.floor(mt / m.step) + 1) * m.step;
@@ -312,6 +318,8 @@ export function sampleNote(p: RenderPen, t: number, ctx: ReadingContext): string
     if (r.s.interpolated && r.s.between) {
         return `Read off the line between ${what(r.s.between[1], true)} at ${at(r.s.between[0])} and ${at(r.s.between[1])}`;
     }
+    // (A mark that averages several stored values, as the trace says: their average, never "a stored value".)
+    if (r.averaged) return `The average of ${r.averaged} ${what(r.s.t, true)} from ${at(r.s.t)}, drawn as one mark`;
     const v = what(r.s.t, false);
     return `${v[0].toUpperCase()}${v.slice(1)}${v.endsWith('up to') ? '' : ' at'} ${at(r.s.t)}`;
 }
@@ -393,12 +401,12 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
     return { s, text: valueText + quality, muted: s === null || s.v === null || held, held, note: pending ? '' : sampleNote(p, t, ctx), color };
 }
 
-/** Where a bar's or a point's levels are read: its own time, for a bar per period as its colour has it (periodLevelTime). */
-function ownLevelTime(p: RenderPen, at: number): number {
+/** A bar's or a point's levels: at its own time, for a bar per period as its colour has them (periodLevels). */
+function ownLevels(p: RenderPen, levels: Limit[], at: number): Limit[] {
     const d = p.data;
-    if (!d?.ends || !p.limits) return at;
+    if (!d?.ends) return levelsAt(levels, at);
     const i = indexAtOrBefore(d.t, at);
-    return i >= 0 && d.t[i] === at ? periodLevelTime(p.limits.levels, at, d.ends[i] ?? at) : at;
+    return i >= 0 && d.t[i] === at ? periodLevels(levels, at, d.ends[i] ?? at) : levelsAt(levels, at);
 }
 
 /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
@@ -412,7 +420,7 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     const period = !!p.data?.ends;
     const own = period || p.style === 'bar' || p.style === 'points';
     const over = typeof v === 'number' && p.limits && !p.discrete && (period || !pendingFor(p, ctx))
-        ? limitBreach(v, levelsAt(p.limits.levels, own ? ownLevelTime(p, r.s?.t ?? t) : t)) : null;
+        ? limitBreach(v, own ? ownLevels(p, p.limits.levels, r.s?.t ?? t) : levelsAt(p.limits.levels, t)) : null;
     if (!over) return r;
     const high = over.level === 'hi' || over.level === 'hihi';
     // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)
@@ -585,7 +593,7 @@ export function traceView(t: number, pinned: boolean, pens: RenderPen[], layout:
                 add(axis.plot, { id: compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)),
                     height: lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H, lines,
                     name: `${tag} · ${name}`, short, value, title: `${compareTitle(cv, t, ctx)} · ${full}: ${value}${compareBarNote(cv, t)}`,
-                    color: cv.color ?? compareColor(p.color, cv.index), muted: true, tag });
+                    color: curveColor(p.color, cv), muted: true, tag });
             }
         }
     }
@@ -656,7 +664,7 @@ export function readoutReading(pen: RenderPen, t: number, ctx: ReadingContext, f
         const how = /\s*\(([^()]*)\)$/.exec(was);
         return [{ id: compareBoxId(pen.id, cv), index: cv.index, when: tag, value: how ? was.slice(0, how.index) : was,
             noReading: !c || c.v === null, title: `${compareTitle(cv, t, ctx)} · ${full}: ${was}${compareBarNote(cv, t)}`,
-            color: cv.color ?? compareColor(pen.color, cv.index), dash: compareDash(cv),
+            color: curveColor(pen.color, cv), dash: compareDash(cv),
             ...(pen.discrete && c && c.v !== null ? { state: themedCss(stateColor(c.v, pen.states, STATE_PALETTE, pen.stateColors)) } : {}) }];
     });
     return { value, detail: r?.detail, noReading: !r || r.s === null || r.s.v === null,

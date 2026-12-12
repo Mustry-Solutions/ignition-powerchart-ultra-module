@@ -142,6 +142,8 @@ export interface Limit {
     pen?: string;
     penName?: string;
     steps?: LimitSteps;
+    /** Its steps are the pen it follows read aggregated (slices' averages): what is worked out against it is near only. */
+    rough?: true;
 }
 
 /** A pen's limits as drawn: the levels that have a value, how they are drawn, and whether the line is coloured outside them. */
@@ -270,6 +272,8 @@ export function resolveLimits(own: PenLimits | undefined, source: LimitSource | 
 export interface LevelPen {
     name: string;
     steps: LimitSteps;
+    /** Its values are slices' averages (read aggregated or reduced). */
+    rough?: boolean;
 }
 
 /**
@@ -300,7 +304,7 @@ export function withPenLevels(r: ResolvedLimits, pens: (id: string) => LevelPen 
             if (v !== null) value = limitValue(v);
         }
         if (value === undefined) continue;
-        levels.push({ level, value, typed: false, from: p.name, pen: id, penName: p.name, steps: p.steps });
+        levels.push({ level, value, typed: false, from: p.name, pen: id, penName: p.name, steps: p.steps, ...(p.rough ? { rough: true as const } : {}) });
     }
     levels.sort((a, b) => LIMIT_LEVELS.indexOf(a.level) - LIMIT_LEVELS.indexOf(b.level));
     return { ...r, levels };
@@ -354,19 +358,24 @@ export function levelsAt(levels: Limit[], t: number): Limit[] {
 }
 
 /**
- * The moment a bar per period [from, to) is held against its levels: its start, unless a level that follows a pen
- * is not known there (the pen it follows was read from the chart's start, later than a period cut by it) and is
- * known later in the period: then from where every such level is first known within it, so the part of the period
- * read is still told, never no level at all.
+ * The levels a bar per period [from, to) is held against: each as it is at the period's start, or, for a level that
+ * follows a pen and is not known there (the pen it follows was read from the chart's start, later than a period cut
+ * by it), as it is where it is first known within the period, so the part of the period read is still told. Each
+ * level at its own moment: one known only later never moves another's (a Hi known at the start is held at the start).
  */
-export function periodLevelTime(levels: Limit[], from: number, to: number): number {
-    let at = from;
+export function periodLevels(levels: Limit[], from: number, to: number): Limit[] {
+    if (!levels.some((l) => l.steps)) return levels;
+    const out: Limit[] = [];
     for (const l of levels) {
-        if (!l.steps || limitAt(l, from) !== null) continue;
-        const first = l.steps.find(([t, v]) => t > from && t < to && v !== null);
-        if (first && first[0] > at) at = first[0];
+        if (!l.steps) {
+            out.push(l);
+            continue;
+        }
+        const first = limitAt(l, from) !== null ? from : l.steps.find(([t, v]) => t > from && t < to && v !== null)?.[0];
+        const v = first === undefined ? null : limitAt(l, first);
+        if (v !== null) out.push({ ...l, value: v });
     }
-    return at;
+    return out;
 }
 
 /** Whether some level follows a pen, so the limits change over time. */

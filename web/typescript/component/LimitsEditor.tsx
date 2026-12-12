@@ -53,8 +53,6 @@ export function notFollowed(x: LimitPen): string | null {
         : x.notLevel === 'bars' ? 'its pen is shown as bars per period' : x.notLevel === 'lane' ? 'its pen is shown as a step lane' : null;
 }
 
-/** What a row of the Pens tab, or a pen here, carries when dragged. */
-
 interface LimitsEditorState {
     /** What is typed in each level's field while it does not read as a number yet. */
     drafts: Partial<Record<LimitLevel, string>>;

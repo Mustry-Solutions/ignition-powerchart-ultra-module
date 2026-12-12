@@ -746,10 +746,15 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const full = refs.length >= MAX_REFS;
         // (A chart keeps no longer one: refsOf.)
         const long = c.end - c.start > MAX_REF_SPAN;
+        // (Only a period with its own edges: not one the range cuts, nor one whose edges came from aggregated slices.)
+        const cut = !!(c.before || c.after);
+        const rough = !!c.rough;
         return (
-            <button type="button" className="pcu-icon pcu-capsules__pin" data-testid="pcu-capsule-pin" disabled={full || long}
+            <button type="button" className="pcu-icon pcu-capsules__pin" data-testid="pcu-capsule-pin" disabled={full || long || cut || rough}
                 aria-label={`Pin the period from ${when} as a reference`}
-                title={long ? `A reference period is ${durationText(MAX_REF_SPAN)} at most` : full ? `At most ${MAX_REFS} reference periods`
+                title={cut ? 'The chart\'s range cuts this period: show all of it to pin it'
+                    : rough ? 'Its edges are known only roughly, from aggregated data: zoom in to pin it'
+                    : long ? `A reference period is ${durationText(MAX_REF_SPAN)} at most` : full ? `At most ${MAX_REFS} reference periods`
                     : 'Pin as a reference: kept, by its name, whatever range the chart shows'}
                 onClick={(e) => {
                     // (The ☆ becomes the ★ of a reference, which takes no focus: the focus goes to its name to type.)
