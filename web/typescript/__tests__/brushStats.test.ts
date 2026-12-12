@@ -353,6 +353,29 @@ describe('brushes at the edges of the data held', () => {
         expect(heldSpan(loaded, chart, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 40 * M });
         // (A read of a range ending in the past holds only what it read.)
         expect(heldSpan({ ...loaded, asOf: T0 + 90 * M }, chart, T0 + 90 * M)).toEqual({ start: T0, end: T0 + 30 * M });
+        // (What a read on its way covers for the pens that came, HistoryLoader.arrivedCover: up to their ends only,
+        // what was stored since comes with the others.)
+        const { asOf, ...arrived } = loaded;
+        void asOf;
+        expect(heldSpan(arrived, chart, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 30 * M });
+    });
+
+    test('a comparison read again for another range waits for it where what it holds does not reach', () => {
+        const cmp = (waits?: { start: number; end: number } | null) => ({ label: '1 day earlier', color: '#99c', data: raw([T0 - 60 * M], [7]),
+            ...(waits !== undefined ? { waits } : {}) });
+        const brushes = [{ start: T0, end: T0 + 10 * M }];
+        const pen = (over: Partial<BrushPen>): BrushPen => ({ id: 'p1', name: 'Line1/Flow', color: '#2a78d6', unit: 'm³/h', format: '#,##0.0',
+            discrete: false, line: 'linear', bars: false, calculated: false, fromAggregated: false, ...over });
+        const base = { held: { start: T0 - 60 * M, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0 };
+        const rowsOf = (waits?: { start: number; end: number } | null) =>
+            brushGroups({ ...base, brushes, pens: [pen({ data: raw([T0, T0 + 10 * M], [1, 3]), compare: [cmp(waits)] })] })[0].rows;
+        // (What it holds is of the range before: not of this brush, read on its way.)
+        expect(rowsOf({ start: T0 - 60 * M, end: T0 })[1].message).toBe('Loading: its earlier values are on their way');
+        expect(rowsOf(null)[1].message).toBe('Loading: its earlier values are on their way');
+        expect(rowsOf(null)[0].cells.avg).toBe('2.0');
+        // (A brush inside what it holds: its values; none on its way: as always.)
+        expect(rowsOf({ start: T0 - 60 * M, end: T0 + 60 * M })[1].message).toBeUndefined();
+        expect(rowsOf()[1].message).toBeUndefined();
     });
 
     test('a drag from the plot\'s edge stays within the range on screen', () => {

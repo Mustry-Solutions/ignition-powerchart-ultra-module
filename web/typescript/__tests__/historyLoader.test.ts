@@ -156,7 +156,9 @@ describe('a pen read aggregated, provisional first', () => {
         // (The read's end: its averages reach to it.)
         expect(h.loader.arrived('p1')).toBe(T0 - MIN);
         // (What the read covers so far, for the brush table's rows of the pens that came.)
-        expect(h.loader.arrivedCover()).toMatchObject({ start: T0 - 10 * MIN, end: T0 - MIN, asOf: T0 });
+        expect(h.loader.arrivedCover()).toMatchObject({ start: T0 - 10 * MIN, end: T0 - MIN });
+        // (Never held on to now as a whole read is: the others bring what was stored since.)
+        expect(h.loader.arrivedCover()!.asOf).toBeUndefined();
         expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 330, queryMs: 120 });
         // (One after the pen's answer changes nothing.)
         h.loader.onSeries(read.payload.seq, 'p1', { ...agg(7), provisional: true });
@@ -1562,6 +1564,31 @@ describe('comparisons', () => {
         await settle();
         expect(h.state.compare.day.pens.p1.t).toEqual([T0 - MIN]);
         expect(h.state.compare.day.shift).toBe(day.shift);
+    });
+
+    test('a comparison\'s read on its way is said with what its last answer covers (the brush table\'s rows wait for it)', async () => {
+        const h = harness({ comparisons: [day] });
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[0].resolve({});
+        await settle();
+        // (Its first read: nothing of it held.)
+        expect(h.loader.comparesPending().get('day')).toBeNull();
+        const cmp = h.ops('history')[1];
+        h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
+        cmp.resolve({});
+        await settle();
+        expect(h.loader.comparesPending().size).toBe(0);
+        // (Another range: what the last answer holds, on the chart's time, until this read comes.)
+        const n = h.ops('history').length;
+        h.state.chart = { ...h.state.chart, start: T0 - 20 * MIN };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[n].resolve({});
+        await settle();
+        expect(h.ops('history')[n + 1].payload.stream).toBe('compare0');
+        expect(h.loader.comparesPending().get('day')).toMatchObject({ start: T0 - 10 * MIN });
+        h.loader.dispose();
     });
 
     test('the chart\'s history and its comparisons share one count; another chart drops a comparison\'s reply on its way', async () => {

@@ -642,13 +642,21 @@ export class HistoryLoader {
 
     /**
      * What the read on its way covers so far, for the pens whose answer came in it (`arrived`): its range up to
-     * the latest of their ends, as of when it was made; undefined while none came or it is not of the range on
-     * screen. (The brush table's rows of those pens, as their readings are.)
+     * the latest of their ends; undefined while none came or it is not of the range on screen. (The brush table's
+     * rows of those pens, as their readings are.) Never held on to now as a whole read is (no `asOf`,
+     * brushStats.heldSpan): what was stored since it was made comes with the pens still on their way.
      */
     arrivedCover(): Loaded | undefined {
         const ends = this.arrivedEnds();
         if (!ends?.size || !this.inFlight) return undefined;
-        return { ...this.inFlight, end: Math.max(...ends.values()), asOf: this.queryAt };
+        const { asOf, ...read } = this.inFlight;
+        void asOf;
+        return { ...read, end: Math.max(...ends.values()) };
+    }
+
+    /** The comparisons whose read of another range is on its way, with what their last answer covers (CompareLoader.pending). */
+    comparesPending(): ReadonlyMap<string, { start: number; end: number } | null> {
+        return this.compare.pending();
     }
 
     /**

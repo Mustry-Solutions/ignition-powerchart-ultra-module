@@ -902,7 +902,7 @@ Perspective session.
     before at the same resolution, such as the clock's refresh (unless it has nothing to show there, `series.hasDataIn`, for points and bars
     `hasPointIn`, `LoaderPen.marks`), nor for a pen they would not be drawn for (`LoaderPen.noQuick`), said to the gateway per pen, each pen's
     answer marked with when its read was made (`readAt`), what the read covers so far for the pens that came
-    (`arrivedCover`, the brush table's rows of those pens, the others loading), an error said on what the pen holds as
+    (`arrivedCover`, the brush table's rows of those pens, never held on to now, the others loading), an error said on what the pen holds as
     its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
@@ -936,7 +936,8 @@ Perspective session.
     covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or
     on its way; an earlier range wholly after now empty until it starts; a comparison's read on its
     way kept apart from what the last one that answered covers, its pens that did not come through
-    owed and read again alone over that cover after the same backoff, `CompareSlot`).
+    owed and read again alone over that cover after the same backoff, `CompareSlot`; a read of another range on its
+    way said with what the last answer covers, `pending`, where the brush table's rows of a comparison wait for it).
   - `LiveSubscription.ts`: a plain class for the live subscription that `HistoryLoader` hands
     the pens to subscribe: its generations and the pens a batch is for (`owns`), the numbered
     messages and their heartbeat (a number skipped or a silence past `LIVE_LATE_MS`: the history
