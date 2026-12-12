@@ -196,7 +196,7 @@ export interface ChartState {
 }
 
 /** The statistics the brush table can show, in its order (chart/brushStats.ts says them). */
-export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'delta', 'first', 'last'] as const;
+export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'count', 'delta', 'first', 'last'] as const;
 export type StatKey = typeof STAT_KEYS[number];
 
 /**

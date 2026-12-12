@@ -7,7 +7,7 @@
  * Pure.
  */
 import { Loaded } from './aggregation';
-import { formatBoxDate, formatValue, wallTime } from './format';
+import { formatBoxDate, formatNumber, formatValue, wallTime } from './format';
 import { BAD, GAP, GOOD, indexAtOrBefore, PenData, sampleAt, typicalStep, UNCERTAIN, Value } from './series';
 import { Brush, MAX_BRUSHES, StatKey } from './state';
 
@@ -49,7 +49,7 @@ export interface StateStats {
 
 /** What spanStats says of a pen over a span. */
 export type SpanStats = (NumericStats | StateStats) & {
-    /** Stored values (or aggregated slices) inside the span, gap points left out. */
+    /** Stored values (or aggregated slices) inside the span, bad ones too, gap points and rows only drawn left out. */
     points: number;
     /** Time in the span without a good value (bad quality, nothing stored, before the data), ms. */
     missing: number;
@@ -163,7 +163,7 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
             missing += len;
             continue;
         }
-        if (inside) points++;
+        if (inside && !drawnOnly.has(t)) points++;
         const v = d.v[k];
         if (v === null || q === BAD || (typeof v === 'number' && !Number.isFinite(v))) {
             if (inside || len > 0) bad = true;
@@ -407,6 +407,7 @@ export const STAT_COLUMNS = [
     { key: 'lcl', label: 'LCL', name: 'Lower control limit', tip: 'The mean of the values stored in the brush minus three standard deviations' },
     { key: 'ucl', label: 'UCL', name: 'Upper control limit', tip: 'The mean of the values stored in the brush plus three standard deviations' },
     { key: 'sum', label: 'Sum', name: 'Sum', tip: 'The total of the values stored in the brush' },
+    { key: 'count', label: 'Count', name: 'Count', tip: 'How many values are stored in the brush, bad ones too' },
     { key: 'delta', label: 'Delta', name: 'Delta', tip: 'Last minus First (of a step lane: how often its state changed)' },
     { key: 'first', label: 'First', name: 'First', tip: 'The value at the brush\'s start' },
     { key: 'last', label: 'Last', name: 'Last', tip: 'The value at the brush\'s end' }
@@ -485,13 +486,20 @@ export interface BrushTableInput {
     cuts?: ReadonlyArray<{ x0: number; x1: number }>;
 }
 
-const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', median: '', stddev: '', lcl: '', ucl: '', sum: '', delta: '', first: '', last: '' };
+const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', median: '', stddev: '', lcl: '', ucl: '', sum: '', count: '', delta: '', first: '', last: '' };
+
+/** A count of values stored, with thousands grouped. */
+function countText(n: number): string {
+    return formatNumber(n, '#,##0');
+}
 
 /** What a cell left empty says, where the row has numbers. */
 const TIPS = {
     sliced: 'Not from aggregated data, whose slices hide the spread within them: zoom in for the stored values',
     sum: 'Not from aggregated data: a total of averages is no total of the values. Zoom in for the stored values',
     one: 'One value stored in the brush: no spread',
+    count: 'Not from aggregated data: its slices do not say how many values each holds. Zoom in for the stored values',
+    reduced: 'Changes reduced to two per slice of the chart\'s width: zoom in to count the values stored',
     states: 'A step lane has no arithmetic: its states at the edges and how often they changed are under First, Last and Delta'
 };
 
@@ -522,7 +530,8 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
         const changes = s.changes === 1 ? '1 change' : `${s.changes} changes`;
         const tips: Partial<Record<StatKey, string>> = {};
         for (const k of ['min', 'max', 'avg', ...VALUE_KEYS] as StatKey[]) tips[k] = TIPS.states;
-        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last),
+        if (reduced) tips.count = TIPS.reduced;
+        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last), count: reduced ? '' : countText(s.points),
             delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, tips, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {
@@ -536,6 +545,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     const sliced = d.mode === 'agg' || (aggregated && !reduced);
     const tips: Partial<Record<StatKey, string>> = {};
     if (sliced) {
+        tips.count = TIPS.count;
         if (s.sum !== null) tips.sum = TIPS.sum;
         if (s.median !== null) tips.stddev = tips.lcl = tips.ucl = TIPS.sliced;
     } else if (s.median !== null && s.stddev === null) {
@@ -543,6 +553,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     }
     return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), median: t(s.median),
         stddev: sliced ? '' : t(s.stddev), lcl: sliced ? '' : t(s.lcl), ucl: sliced ? '' : t(s.ucl), sum: sliced ? '' : t(s.sum),
+        count: sliced ? '' : countText(s.points),
         delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, ...(Object.keys(tips).length ? { tips } : {}), flags };
 }
 

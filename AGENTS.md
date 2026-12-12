@@ -734,7 +734,8 @@ Perspective session.
     slice's own min and max, the line at the edges; the line's average weighted by time; the line's
     value at each edge and their difference; the median, sum, standard deviation of a sample and
     the control limits, mean ± 3σ, of the values stored in it, each once, `ofValues`, worked out
-    only when a column shows them; of aggregated slices the sum, standard deviation and limits left
+    only when a column shows them; how many values are stored in it, bad ones too, `points`, the Count
+    column; of aggregated slices the sum, standard deviation, limits and count left
     empty with why; bad quality, gaps and time before the data missing; a
     step lane's or text pen's states at the edges and changes; kept per data and span), the time the
     data held reaches over (`heldSpan`, `brushHeld`; a read on its way's cover to its end exactly, `heldPart`'s `partial`, past it the rows of the pens apart from that read over `apartHeld`), a drag's edges on whole steps (`snapBrush`),

@@ -97,8 +97,9 @@ activation, no fee per gateway.
   legend's words with the pen's unit and number format, and a row under the pen for each
   comparison: by default **Min**, **Max**, **Avg** (weighted by time), **Delta** (Last minus
   First), **First** and **Last**; its **Columns** menu adds **Median**, **Std dev**, **LCL**,
-  **UCL** and **Sum** (of the values stored in the span: their median, standard deviation as of a
-  sample, mean minus and plus three standard deviations, and total) or takes any away. The pick
+  **UCL**, **Sum** and **Count** (of the values stored in the span: their median, standard deviation
+  as of a sample, mean minus and plus three standard deviations, total, and how many there are, bad
+  ones too) or takes any away. The pick
   goes with the chart, in its link and saved chart; the view's `brushColumns` prop sets the
   default. The table takes at most about a third of the component's height and scrolls beyond
   that; drag the border between the chart and the table (or focus it and use the arrow keys)
@@ -110,9 +111,10 @@ activation, no fee per gateway.
   The numbers come from the data the chart holds: of a pen read as aggregated slices, Min and Max
   are the slices' own minimum and maximum, Avg weighs the slices' averages and Median is the
   slices' averages' median, and the table says so ("≈ From averages of 1 minute with their min
-  and max: zoom in for raw values"); Sum, Std dev, LCL and UCL are left empty there with why (a
-  total of averages is no total of the values, and averages hide the spread within each slice). Bad quality
-  and gaps are left out of every number, and the row says for how long; uncertain values count
+  and max: zoom in for raw values"); Sum, Std dev, LCL, UCL and Count are left empty there with why (a
+  total of averages is no total of the values, averages hide the spread within each slice, and a slice
+  does not say how many values it holds). Bad quality
+  and gaps are left out of every number but Count, and the row says for how long; uncertain values count
   and the row says so. A step lane gives its state at each edge and how often it changed, a pen
   shown as bars per period says to hover a bar. A brush keeps its times while you pan, zoom or go
   Live; one outside the data the chart holds says so, with **Show it**, and one only partly inside
@@ -1057,7 +1059,7 @@ times… or from Chart settings.
 | `hideTagsWithoutHistory` | `null` | Whether this chart's tag browser and search leave out tags that store no history. `true` or `false` overrides the configuration's *Hide tags without history* for this chart, either way, so a view of realtime tags can list them where the configuration hides them. Like the setting it changes only what is listed, not what the chart may read: the browse roots, excluded paths and allowed historians still decide, and a tag on the chart, in a saved chart or a link stays. Any other value (`null`, the default, also a view from before this prop, text such as `"true"`, or a number such as `0` or `1` from an integer binding) follows the configuration. The gateway reads the prop as it reads `configuration`: set it in the view or by a binding or script, as a write from the browser is ignored. A bidirectional binding lets such a write through (it writes the binding's source, which then sets the prop on the gateway), as for `configuration`. A change starts the tag tree again and searches the query typed again. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
 | `cleanNavigation` | `false` | In clean display, enable drag to pan and Alt/Option-scroll to zoom time. Plain scrolling still moves the page. |
-| `brushColumns` | `["min", "max", "avg", "delta", "first", "last"]` | The statistics the range brush table shows in this view (see *Range brush*): any of `min`, `max`, `avg`, `median`, `stddev`, `lcl`, `ucl`, `sum`, `delta`, `first`, `last`, in any order (the table keeps its own). A user's pick in the table's **Columns** menu goes with their chart, in its link and saved chart, and comes first. Empty, or no name it knows: the default. |
+| `brushColumns` | `["min", "max", "avg", "delta", "first", "last"]` | The statistics the range brush table shows in this view (see *Range brush*): any of `min`, `max`, `avg`, `median`, `stddev`, `lcl`, `ucl`, `sum`, `count`, `delta`, `first`, `last`, in any order (the table keeps its own). A user's pick in the table's **Columns** menu goes with their chart, in its link and saved chart, and comes first. Empty, or no name it knows: the default. |
 | `liveDelivery` | `batched` | `responsive` sends live samples on changes, grouping bursts to at most ten batches per second. `batched` chooses an interval based on the time range and plot width. |
 | `theme` | `light` | `dark` for the dark theme. Every colour is a `--pcu-*` CSS variable that the component's `style` can set, in either theme (see *Themes and colours*). |
 | `legend` | `true` | In the clean display: show the legend under the plot. |

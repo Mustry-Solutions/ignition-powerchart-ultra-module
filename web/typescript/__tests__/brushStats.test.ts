@@ -20,6 +20,7 @@ describe('spanStats', () => {
         expect(ofValues([10]).sum).toBe(10);
         expect(s.sum).toBe(10);
         expect(s.max).toBe(10);
+        expect(s.points).toBe(1);
     });
 
     test('Chain View\'s cuts are no time: neither held through nor missing', () => {
@@ -243,7 +244,7 @@ describe('brushGroups', () => {
         const [row, cmp] = groups[0].rows;
         // (Of the values stored inside, 1 and 3: their median, sum, standard deviation and mean ± 3σ.)
         expect(row.cells).toEqual({ min: '1.0', max: '3.0', avg: '2.0', delta: '+2.0', first: '1.0', last: '3.0',
-            median: '2.0', sum: '4.0', stddev: '1.4', lcl: '-2.2', ucl: '6.2' });
+            median: '2.0', sum: '4.0', stddev: '1.4', lcl: '-2.2', ucl: '6.2', count: '2' });
         expect(row.unit).toBe('m³/h');
         expect(row.flags).toEqual([]);
         expect(cmp).toMatchObject({ id: 'p1:0', name: '1 day earlier', compare: true });
@@ -306,6 +307,7 @@ describe('brushGroups', () => {
             pen({ id: 'err', error: 'No such tag.' })] });
         expect(g.rows[0].cells).toMatchObject({ first: 'Stopped', last: 'Running', delta: '1 change', min: '', avg: '', median: '' });
         expect(g.rows[0].tips?.median).toMatch(/First, Last and Delta/);
+        expect(g.rows[0].cells.count).toBe('2');
         expect(g.rows[1].message).toBe('Shown as bars per period: hover a bar for its value');
         expect(g.rows[2].message).toBe('No data in the brush');
         expect(g.rows[3].message).toBe('Bad quality in the whole brush');
@@ -336,6 +338,9 @@ describe('brushes at the edges of the data held', () => {
         const [g] = brushGroups({ held: { start: T0, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
             brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ discrete: true, line: 'step', data: d })] });
         expect(g.rows[0].cells.delta).toBe('at least 3 changes');
+        // (Reduced: not every value stored is held, so no count, and why.)
+        expect(g.rows[0].cells.count).toBe('');
+        expect(g.rows[0].tips?.count).toMatch(/zoom in/);
         expect(g.rows[0].aggregated).toBe(true);
         expect(g.aggregated).toContain('reduced');
     });
@@ -431,6 +436,20 @@ describe('the statistics of the values stored', () => {
         const s = spanStats(d, T0, T0 + 3 * M, step);
         if (s.kind !== 'numeric') throw new Error('numeric');
         expect([s.median, s.sum]).toEqual([2, 4]);
+        // (The count is of every value stored inside, the bad one too; the gap and the value before are none.)
+        expect(s.points).toBe(3);
+    });
+
+    test('the count is grouped by thousands, bad values counted, and said in the row', () => {
+        const t = Array.from({ length: 1200 }, (_, i) => T0 + i * 1000);
+        const v = t.map((_, i) => i);
+        const q = t.map((_, i) => (i === 5 ? BAD : 0));
+        const [g] = brushGroups({ held: { start: T0 - 60 * M, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
+            brushes: [{ start: T0, end: T0 + 1300 * 1000 }], pens: [{ id: 'p1', name: 'Flow', color: '#000', unit: '', format: '#,##0.0',
+                discrete: false, line: 'step', bars: false, calculated: false, fromAggregated: false, data: raw(t, v, q) }] });
+        expect(g.rows[0].cells.count).toBe('1,200');
+        expect(STAT_COLUMNS.find((c) => c.key === 'count')).toMatchObject({ label: 'Count', name: 'Count' });
+        expect(STAT_KEYS).toContain('count');
     });
 
     test('of aggregated data the sum is left out with why: a sum of averages is no sum of the values', () => {
@@ -445,6 +464,9 @@ describe('the statistics of the values stored', () => {
         // which would fall inside the band the min and max say.)
         expect([g.rows[0].cells.stddev, g.rows[0].cells.lcl, g.rows[0].cells.ucl]).toEqual(['', '', '']);
         expect(g.rows[0].tips?.ucl).toMatch(/spread/);
+        // (Nor how many values: a slice does not say how many it holds.)
+        expect(g.rows[0].cells.count).toBe('');
+        expect(g.rows[0].tips?.count).toMatch(/how many values/);
     });
 });
 
