@@ -81,6 +81,8 @@ class HistoryRequestsTest {
     private final AtomicReference<Exception> nextHistorianFailure = new AtomicReference<>();
     /** The next permission read fails with this, once. */
     private final AtomicReference<RuntimeException> nextPermissionFailure = new AtomicReference<>();
+    /** The next this many permission reads answer that the provider could not say, for every tag. */
+    private final java.util.concurrent.atomic.AtomicInteger undecidedReads = new java.util.concurrent.atomic.AtomicInteger();
     /** The levels each permission read was made under, in order. */
     private final List<Clearance> permissionReads = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static final Clearance OPERATOR = Clearance.of(SecurityLevelConfig.fromPaths(
@@ -105,6 +107,12 @@ class HistoryRequestsTest {
             RuntimeException failure = nextPermissionFailure.getAndSet(null);
             if (failure != null) {
                 return CompletableFuture.failedFuture(failure);
+            }
+            if (undecidedReads.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                java.util.Map<String, String> out = new java.util.HashMap<>();
+                tags.forEach(t -> out.put(t.full().toLowerCase(java.util.Locale.ROOT),
+                    com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.undecided(t.full(), "Bad_NotConnected")));
+                return CompletableFuture.completedFuture(out);
             }
             // (Answered as the tags are when the read answers: a pending read sees what changed meanwhile.
             // Only reads of several tags wait: a bars answer's last pass, not each pen's own.)
@@ -349,6 +357,41 @@ class HistoryRequestsTest {
         assertFalse(got.get(0).has("provisional"));
         assertFalse(got.get(0).has("error"), "" + got);
         assertEquals("agg", got.get(0).get("mode").getAsString());
+    }
+
+    @Test
+    void aPenWhoseProviderCannotSayAMomentAfterItsQuickSlicesLeavesThemOutAndAnswersAsAlways() throws Exception {
+        historianType = HistorianType.CORE;
+        // (The permission pass after the quick read answers Bad_NotConnected, a remote provider down a moment.)
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
+            .afterFirstAggregateRead(x -> undecidedReads.set(1));
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "no provisional series, the pen's own answer alone: " + got);
+        assertFalse(got.get(0).has("provisional"));
+        assertFalse(got.get(0).has("error"), "" + got);
+        assertEquals("agg", got.get(0).get("mode").getAsString());
+    }
+
+    @Test
+    void aPenWhoseProviderStillCannotSayAfterItsReadSaysWhy() throws Exception {
+        historianType = HistorianType.CORE;
+        // (Undecided at the read's own check too: refused with why, as before.)
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
+            .afterFirstAggregateRead(x -> undecidedReads.set(1_000));
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "" + got);
+        assertTrue(got.get(0).has("error"), "" + got);
+        assertTrue(got.get(0).toString().contains("could not say"), "" + got);
     }
 
     @Test

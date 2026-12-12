@@ -159,8 +159,14 @@ public final class TagAccess {
      * only, never the provider's own text, which can name another gateway.
      */
     public static String undecided(String path, String quality) {
-        return "The tag provider could not say whether your security levels allow reading this tag (" + quality
-            + "), so it is not read. Try again once the provider is available: " + path;
+        return UNDECIDED + quality + "), so it is not read. Try again once the provider is available: " + path;
+    }
+
+    private static final String UNDECIDED = "The tag provider could not say whether your security levels allow reading this tag (";
+
+    /** Whether a refusal of {@link #unreadable} is {@link #undecided}: its provider could not say. */
+    public static boolean isUndecided(String why) {
+        return why.startsWith(UNDECIDED);
     }
 
     /**

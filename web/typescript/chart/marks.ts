@@ -78,7 +78,8 @@ function usualGap(pts: Array<[number, number]>, range: number): number {
  * Bars as rectangles in time: [from, to, value, still running (1) or not (0), cut by the view]
  * (cut: 1 at the left edge, 2 at the right, 3 both; see barCut). A bar per period spans its
  * period (the gateway's start and end); other bars are centred on their point and 70% of the
- * usual spacing wide, never cut. Drawn by the chart itself, so a bar stays on its time exactly.
+ * usual spacing wide, never cut but at where the values are held to (held) when not live. Drawn by
+ * the chart itself, so a bar stays on its time exactly.
  * now: the clock (a bar holding it is still running); live: the view's end follows the clock.
  */
 export function barRects(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number,
@@ -97,5 +98,8 @@ export function barRects(d: { t: number[]; v: Array<number | string | null>; end
     const m = spacedMarks(d.t, d.v, start, end, held, plotWidth);
     // (Never wider than 24 px.)
     const half = Math.min(m.step * 0.35, (12 * (end - start)) / Math.max(1, plotWidth));
-    return m.data.map(([t, v]) => [t - half, t + half, v, 0, 0]);
+    // (Not past where the values are held to, such as when their read was made, as a line ends there;
+    // live, the last bar is drawn whole as the clock moves on.)
+    const right = live ? Infinity : held;
+    return m.data.map(([t, v]) => [t - half, Math.min(t + half, Math.max(t, right)), v, 0, 0]);
 }

@@ -340,6 +340,10 @@ public final class HistoryRequests {
                         throw e instanceof HistoryService.TimedOut t ? t : new HistoryService.TimedOut();
                     } catch (HistoryService.Stop e) {
                         throw e;
+                    } catch (Errors.Undecided e) {
+                        // (Its provider could not say a moment, a remote one down: the slices are left out, and
+                        // the rest of the read goes on to its own checks, which refuse it if that lasts.)
+                        return;
                     } catch (Errors.Told | SecurityException e) {
                         // (Refused now, as its own data would be after the rest of its read: not read.)
                         throw new HistoryService.Abandoned(e);

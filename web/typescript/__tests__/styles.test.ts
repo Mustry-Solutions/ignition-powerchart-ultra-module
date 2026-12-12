@@ -269,6 +269,23 @@ describe('bars per period', () => {
         expect(barRects({ t: [0, H], v: [1, 2], ends: [H, 2 * H] }, H, 2 * H, Infinity, 800)).toEqual([[H, 2 * H, 2, 0, 0]]);
     });
 
+    test('a bar centred on its point ends where the values are held to, unless live', () => {
+        const { barRects } = require('../chart/marks') as typeof import('../chart/marks');
+        const H = 3_600_000;
+        // (Points every hour over a day, held to 20:10, say when their read was made, the range ending at midnight.)
+        const t = Array.from({ length: 21 }, (_, k) => k * H);
+        const d = { t, v: t.map((_, k) => k) };
+        const r = barRects(d, 0, 24 * H, 20.17 * H, 800, 20.17 * H);
+        const last = r[r.length - 1];
+        expect(last[0]).toBeLessThan(20 * H);
+        expect(last[1]).toBe(20.17 * H);
+        // (The others whole, centred on their point.)
+        expect(r[0][1] - 0).toBeCloseTo(0 - r[0][0]);
+        // Live: drawn whole as the clock moves on.
+        const live = barRects(d, 0, 24 * H, 20.17 * H, 800, 20.17 * H, 20.17 * H, true);
+        expect(live[live.length - 1][1]).toBeGreaterThan(20.17 * H);
+    });
+
     test('a fixed range in the past: its edge bars are cut by the view, left and right alike, none still running', () => {
         const { barRects } = require('../chart/marks') as typeof import('../chart/marks');
         const H = 3_600_000;

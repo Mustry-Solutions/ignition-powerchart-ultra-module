@@ -233,7 +233,7 @@ Perspective session.
 - `gateway`, one line per class; the packages depend one way (`tags` on nothing of ours, `charts`
   on `tags`, `history` on `tags`, `overlays` on `history` and `charts`):
   - `Errors`: what the browser is told of a failure (the module's own refusals as `Errors.Told`,
-    `Errors.Invalid` for a request that is not valid, `Errors.Refused` on security grounds; any
+    `Errors.Invalid` for a request that is not valid, `Errors.Refused` on security grounds, `Errors.Undecided` when a tag's provider could not say; any
     other failure's own text, a platform's `IllegalArgumentException` and `SecurityException` too,
     in the gateway log under a reference).
   - `Committed`: a write's answer once it was made (its acknowledgement, recorded the moment it
@@ -450,7 +450,8 @@ Perspective session.
       read's would (`quickCounts`), on the TimescaleDB historian such a line has none; made once, a
       failed one not again (`quickTried`); never for a raw, discrete or unknown historian's read, nor
       where aggregates are read apart, nor with less than `QUICK_TIME_LEFT_MS` (80 s) of the request left (`quickWanted`); the tag refused after them gives the whole read
-      up (`HistoryService.Abandoned`, `HistoryRequests.readPen`).
+      up (`HistoryService.Abandoned`, `HistoryRequests.readPen`; a provider that could not say, `Errors.Undecided`,
+      only leaves them out).
     - `TallRows`: the tall-row decoding the quiet writers share. `WideWriter`: a line's aggregate
       rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.
       `SliceCount`: the one reading of a slice's Count (known, empty, unusable: one marked bad or

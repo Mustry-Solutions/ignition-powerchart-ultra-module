@@ -421,8 +421,12 @@ export class HistoryLoader {
         // now: the pens that came in it keep their line, not slices over it, until this read's answer.)
         const before = this.host.state().loaded;
         const holds = !!before && before.end > start && !needsQuery(before, start, Math.min(end, before.end), width, false);
+        // (Nor a pen whose answer came in the read this one replaces, of that range at that resolution too.)
+        const prev = this.inFlight;
+        const prevHolds = !!prev && prev.end > start && !needsQuery(prev, start, Math.min(end, prev.end), width, false);
         // (Nor a pen whose slices would not be drawn.)
-        this.noQuick = new Set(pens.filter((p) => p.noQuick || (holds && data[p.id]?.data)).map((p) => p.id));
+        this.noQuick = new Set(pens.filter((p) => p.noQuick || ((holds || (prevHolds && this.received.has(p.id)))
+            && data[p.id]?.data)).map((p) => p.id));
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
         this.received = only ? new Map([...this.received].filter(([k]) => !only.has(k))) : new Map();

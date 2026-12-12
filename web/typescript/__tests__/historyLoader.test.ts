@@ -332,6 +332,28 @@ describe('a pen read aggregated, provisional first', () => {
         h.loader.dispose();
     });
 
+    test('a read replacing one of the same range draws none over a pen whose answer came in it', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        // (p1's answer came, p2's not yet, when a read of the same range at the same width replaces it.)
+        h.loader.onSeries(first.payload.seq, 'p1', agg(5));
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const again = h.ops('history')[1];
+        expect(again.payload.provisional).toBe(true);
+        expect(again.payload.pens.map((p: { noQuick?: boolean }) => p.noQuick)).toEqual([true, undefined]);
+        h.loader.onSeries(again.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        first.resolve({});
+        again.resolve({});
+        await settle();
+        h.loader.dispose();
+    });
+
     test('a pen its slices would not be drawn for (hidden, a calculation\'s input) is asked none', () => {
         const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false, noQuick: true }] });
         h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
