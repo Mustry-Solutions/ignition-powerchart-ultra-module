@@ -172,6 +172,15 @@ public final class TagAccess {
         return UNDECIDED + quality + "), so it is not read. Try again once the provider is available: " + path;
     }
 
+    /**
+     * What the browser is told of a tag whose provider could not say which historian keeps its history
+     * (a remote provider down, say), so its read cannot be checked against the allowed historians.
+     */
+    public static String historianUndecided(String path) {
+        return "The tag provider could not say which historian keeps this tag's history, so it is not read. "
+            + "Try again once the provider is available: " + path;
+    }
+
     private static final String UNDECIDED = "The tag provider could not say whether your security levels allow reading this tag (";
 
     /** Whether a refusal of {@link #unreadable} is {@link #undecided}: its provider could not say. */

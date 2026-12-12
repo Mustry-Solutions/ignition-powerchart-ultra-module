@@ -344,6 +344,10 @@ public final class ReadAuthorization {
             : access.historians(tags, deadline);
         for (TagRef t : tags) {
             String h = historians.get(key(t));
+            if (h == null) {
+                // (Its provider could not say: told as such, as a tag read alone is.)
+                throw new Errors.Undecided(TagAccess.historianUndecided(t.full()));
+            }
             if (!rules.paths().allowsHistorian(h)) {
                 throw new Errors.Refused("This tag's historian is not allowed here: " + t.full());
             }

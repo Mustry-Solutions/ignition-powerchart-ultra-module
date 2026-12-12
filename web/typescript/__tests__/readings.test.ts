@@ -84,6 +84,9 @@ describe('a reading: its value', () => {
         expect(readAt(p, T0 + 25 * MIN, c).future).toBe(true);
         // (An older read of its own: the chart's time.)
         expect(readAt(pen({ ...raw([T0 - 30 * MIN], [1]), readAt: T0 - 10 * MIN }), T0 + 10 * MIN, c).future).toBe(true);
+        // (In a view, whose x is no clock time, its read's time is no limit, as its line is drawn whole.)
+        const view = ctx({ timeOf: (x) => x - 24 * H, now: Number.MAX_SAFE_INTEGER, readAsOf: undefined });
+        expect(readAt(pen({ ...raw([T0 - 30 * MIN], [1]), readAt: T0 - 20 * MIN }), T0 + 10 * MIN, view).future).toBeUndefined();
     });
 
     test('while a read for the range is on its way, a tag pen says loading; a bound pen reads on', () => {

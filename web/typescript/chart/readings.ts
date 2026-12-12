@@ -170,8 +170,9 @@ export function readAt(p: RenderPen, t: number, ctx: ReadingContext, snap = true
     // Later than now, or than the read of a range that is not live: nothing has been read
     // there yet, and the last value is no reading of that time. (Bound pens may hold planned
     // values: they read on.)
-    // (A pen read since the chart's last whole read, as its line is drawn: series.readTo.)
-    const readUntil = chart.live ? ctx.now : Math.min(ctx.now, readTo(p.data, ctx.readAsOf) ?? ctx.now);
+    // (A pen read since the chart's last whole read, as its line is drawn: series.readTo. Not in a view, whose
+    // x is no clock time, as options.heldTo.)
+    const readUntil = chart.live || ctx.timeOf ? ctx.now : Math.min(ctx.now, readTo(p.data, ctx.readAsOf) ?? ctx.now);
     if (t > readUntil + 1000 && !bound) {
         return { s: null, held: false, estimated: false, stored: null, future: true };
     }

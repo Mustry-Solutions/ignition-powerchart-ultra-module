@@ -349,7 +349,7 @@ class HistoryRequestsTest {
         AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
             .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
             .afterFirstAggregateRead(x -> nextHistorianFailure.set(new Errors.Undecided(
-                com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.undecided("[default]Plant/P0", "Bad_NotConnected"))));
+                com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.historianUndecided("[default]Plant/P0"))));
         List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
         HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
             new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));

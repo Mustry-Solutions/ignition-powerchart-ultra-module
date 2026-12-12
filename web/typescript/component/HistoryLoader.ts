@@ -10,7 +10,7 @@
 import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
-import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, settled, sliceData, withLiveTail } from '../chart/series';
+import { appendLive, emptyData, hasDataIn, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, settled, sliceData, withLiveTail } from '../chart/series';
 import { CompareHistory } from '../chart/penData';
 import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { CompareLoader } from './CompareLoader';
@@ -424,10 +424,12 @@ export class HistoryLoader {
         // (Nor a pen whose answer came in the read this one replaces, of that range at that resolution too.)
         const prev = this.inFlight;
         const prevHolds = !!prev && prev.end > start && !needsQuery(prev, start, Math.min(end, prev.end), width, false);
-        // (Nor a pen whose slices would not be drawn. A pen whose line came empty gets them: values may have been
-        // stored since.)
-        this.noQuick = new Set(pens.filter((p) => p.noQuick || ((holds || (prevHolds && this.received.has(p.id)))
-            && !!data[p.id]?.data?.t.length)).map((p) => p.id));
+        // (Nor a pen whose slices would not be drawn. A pen with nothing to show in the range gets them, its line empty
+        // or a gap: values may have been stored since.)
+        this.noQuick = new Set(pens.filter((p) => {
+            const own = data[p.id]?.data;
+            return p.noQuick || ((holds || (prevHolds && this.received.has(p.id))) && !!own && hasDataIn(own, start, end));
+        }).map((p) => p.id));
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
         this.received = only ? new Map([...this.received].filter(([k]) => !only.has(k))) : new Map();

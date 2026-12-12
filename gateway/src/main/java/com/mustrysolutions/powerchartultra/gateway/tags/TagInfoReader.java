@@ -166,11 +166,8 @@ public final class TagInfoReader {
         List<QualifiedValue> v = readAsGateway(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
             .get(waitFor(deadline), TimeUnit.MILLISECONDS);
         QualifiedValue qv = v.isEmpty() ? null : v.get(0);
-        if (qv == null || qv.getQuality() == null) {
-            throw new Errors.Undecided(TagAccess.undecided(tag.full(), "no answer"));
-        }
-        if (TagAccess.unanswered(qv.getQuality())) {
-            throw new Errors.Undecided(TagAccess.undecided(tag.full(), qv.getQuality().getName()));
+        if (unanswered(qv)) {
+            throw new Errors.Undecided(TagAccess.historianUndecided(tag.full()));
         }
         return str(qv);
     }
@@ -311,7 +308,8 @@ public final class TagInfoReader {
 
     /**
      * The history providers of these tags, read from the tags now (never the cache), in one read,
-     * waited for at most until {@code deadline}; by lower-case full path, empty when one cannot be read.
+     * waited for at most until {@code deadline}; by lower-case full path, empty when one cannot be read
+     * (the tag is not there, say), null when its provider could not answer (as {@link #historyProvider}).
      */
     public Map<String, String> historyProviders(List<TagRef> refs, long deadline) throws Exception {
         Map<String, String> out = new LinkedHashMap<>();
@@ -324,7 +322,8 @@ public final class TagInfoReader {
         }
         List<QualifiedValue> v = readAsGateway(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
-            out.put(key(refs.get(i)), i < v.size() ? str(v.get(i)) : "");
+            QualifiedValue qv = i < v.size() ? v.get(i) : null;
+            out.put(key(refs.get(i)), unanswered(qv) ? null : str(qv));
         }
         return out;
     }
@@ -553,6 +552,11 @@ public final class TagInfoReader {
         }
         double d = n.doubleValue();
         return Double.isFinite(d) ? d : null;
+    }
+
+    /** Whether a property read was not answered by its provider: no answer, or {@link TagAccess#unanswered}. */
+    private static boolean unanswered(QualifiedValue qv) {
+        return qv == null || qv.getQuality() == null || TagAccess.unanswered(qv.getQuality());
     }
 
     private static String str(QualifiedValue qv) {
