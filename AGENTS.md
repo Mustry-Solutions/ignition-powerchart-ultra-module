@@ -188,6 +188,10 @@ A change applies without a gateway restart.
   Mustry stacks.
 - Commits follow Conventional Commits. After the initial build, changes reach
   `main` through pull requests.
+- For PowerChart Ultra, follow your pull requests through review and CI and
+  merge them yourself once required checks pass and review findings are
+  resolved. Do not leave the merge to the user. Publishing a release is a
+  separate action.
 - Agent instructions live in this file only; never add `CLAUDE.md`.
 - Never use em dashes or en dashes in prose.
 - The manual in `site/` (Astro Starlight) copies README sections, the changelog, the props
