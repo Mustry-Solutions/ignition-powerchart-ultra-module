@@ -146,13 +146,14 @@ describe('a pen read aggregated, provisional first', () => {
         expect(h.state.data.p1.data!.v).toEqual([3, 3]);
         // (Drawn up to when the read was made, not when they came.)
         expect(h.state.data.p1.data!.readAt).toBe(T0);
-        expect(h.loader.arrived('p1')).toBe(false);
+        expect(h.loader.arrived('p1')).toBeUndefined();
         expect(h.state.loads!.p1.loading).toBe(true);
         expect(h.state.loads!.p1.totalMs).toBeUndefined();
         jest.advanceTimersByTime(300);
         h.loader.onSeries(read.payload.seq, 'p1', { ...agg(5), queryMs: 120 });
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
-        expect(h.loader.arrived('p1')).toBe(true);
+        // (The read's end: its averages reach to it.)
+        expect(h.loader.arrived('p1')).toBe(T0 - MIN);
         expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 330, queryMs: 120 });
         // (One after the pen's answer changes nothing.)
         h.loader.onSeries(read.payload.seq, 'p1', { ...agg(7), provisional: true });
@@ -181,14 +182,15 @@ describe('a pen read aggregated, provisional first', () => {
             const panned = h.ops('history')[1];
             expect(panned.payload.provisional).toBe(true);
             h.loader.onSeries(panned.payload.seq, 'p1', agg(6));
-            expect(h.loader.arrived('p1')).toBe(true);
+            // (The read's end: its averages reach to it.)
+            expect(h.loader.arrived('p1')).toBe(T0 - 21 * MIN);
             return { h, panned };
         };
         // (Panned on: its answer is of the range before until that one's read starts.)
         const on = await opened();
         on.h.state.chart = { start: T0 - 40 * MIN, end: T0 - 31 * MIN, live: false };
         on.h.loader.schedule(false);
-        expect(on.h.loader.arrived('p1')).toBe(false);
+        expect(on.h.loader.arrived('p1')).toBeUndefined();
         on.h.loader.dispose();
         // (Back to the range loaded before, the read still on its way: its slices are not drawn.)
         const back = await opened();
@@ -196,11 +198,34 @@ describe('a pen read aggregated, provisional first', () => {
         back.h.loader.schedule(false);
         jest.advanceTimersByTime(100);
         expect(back.h.ops('history')).toHaveLength(2);
-        expect(back.h.loader.arrived('p1')).toBe(false);
+        expect(back.h.loader.arrived('p1')).toBeUndefined();
         back.h.loader.onSeries(back.panned.payload.seq, 'p2', { ...agg(3), provisional: true });
         expect(back.h.state.data.p2.provisional).toBeUndefined();
         expect(back.h.state.data.p2.data!.v).toEqual([5, 5]);
         back.h.loader.dispose();
+    });
+
+    test('a wider read\'s slices are not of a narrower range gone back to', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', agg(5));
+        first.resolve({});
+        await settle();
+        // (Zoomed out over it, then back while that read is on its way.)
+        h.state.chart = { start: T0 - 100 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(100);
+        const wide = h.ops('history')[1];
+        h.loader.onSeries(wide.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1.provisional).toBeDefined();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(false);
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        h.loader.dispose();
     });
 
     test('slices drawn go once the chart goes back to a range loaded before', async () => {

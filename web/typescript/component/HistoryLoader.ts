@@ -609,23 +609,24 @@ export class HistoryLoader {
     }
 
     /**
-     * Whether the pen's answer of the read on its way came: its data is of that read, a reading of its range
-     * while the others still load (readings.ReadingContext.arrived).
+     * The end of the read on its way when the pen's answer of it came, else undefined: its data is of that
+     * read, a reading of its range while the others still load (readings.ReadingContext.arrived).
      */
-    arrived(key: string): boolean {
-        return this.received.has(key) && this.readShown();
+    arrived(key: string): number | undefined {
+        return this.received.has(key) && this.readShown() ? this.queryEnd : undefined;
     }
 
     /**
-     * Whether the read on its way is of the range on screen: none other asked meanwhile (a pan, a zoom,
+     * Whether the read on its way is of the range on screen, at its resolution: none other asked meanwhile (a pan, a zoom,
      * whose read waits for its debounce, or a range gone back to that was loaded): only then is what it
      * brings, its provisional slices too, of what the chart shows.
      */
     private readShown(): boolean {
         const r = this.inFlight;
         if (!r || this.open === null || this.queryTimer !== undefined) return false;
-        const { chart } = this.host.view();
-        return r.start <= chart.start && r.end >= Math.min(chart.end, this.queryAt);
+        // (At its resolution too: a wider read's coarser slices are not of a narrower range gone back to.)
+        const { chart, width } = this.host.view();
+        return !needsQuery(r, chart.start, Math.min(chart.end, this.queryAt), width, chart.live);
     }
 
     /**

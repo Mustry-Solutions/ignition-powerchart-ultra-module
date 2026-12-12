@@ -46,8 +46,11 @@ export interface ReadingContext {
     liveData?: boolean;
     /** A history read for the range is on its way and the data at hand does not cover it. */
     pending: boolean;
-    /** The pen's answer of that read came: its data is a reading of the range (absent: none came). */
-    arrived?: (id: string) => boolean;
+    /**
+     * The end of the read on its way when the pen's answer of it came (undefined: none came): its data is a
+     * reading of the range, its averages up to that end (see readEndFor).
+     */
+    arrived?: (id: string) => number | undefined;
     pen(id: string): ReadingPen | undefined;
 }
 
@@ -228,7 +231,8 @@ export function sampleNote(p: RenderPen, t: number, ctx: ReadingContext): string
     // capsule or on to its end, is no value stored there.)
     const real = (x: number) => realTime(x, ctx);
     const at = (x: number) => formatLong(real(x), ctx.tz);
-    const what = (x: number, many: boolean) => real(x) > ctx.lastReadEnd && (ctx.liveData ?? ctx.chart.live)
+    const readEnd = readEndFor(p, ctx);
+    const what = (x: number, many: boolean) => real(x) > readEnd && (ctx.liveData ?? ctx.chart.live)
         ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
         : agg ? (many ? `averages of ${bucket} spans` : `the average of the ${bucket} up to`) : (many ? 'stored values' : 'a stored value');
     const drawn = (x: number) => !!p.data!.drawnOnly?.includes(x);
@@ -287,7 +291,12 @@ export function barAt(p: RenderPen, t: number, ctx: ReadingContext): Reading {
  * way and the pen's answer of it not come (`ReadingContext.arrived`), or slices drawn while their quality is read (`RenderPen.preview`), which may yet be bad.
  */
 function pendingFor(p: RenderPen, ctx: ReadingContext): boolean {
-    return ((ctx.pending && !ctx.arrived?.(p.id)) || !!p.preview) && !ctx.pen(p.id)?.bound;
+    return ((ctx.pending && ctx.arrived?.(p.id) === undefined) || !!p.preview) && !ctx.pen(p.id)?.bound;
+}
+
+/** Where a pen's history read ends, its points after it live values: its own read's while the others still load. */
+function readEndFor(p: RenderPen, ctx: ReadingContext): number {
+    return ctx.arrived?.(p.id) ?? ctx.lastReadEnd;
 }
 
 /** A pen's reading at a time, without the limit it may be beyond (see reading). */
@@ -301,7 +310,7 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
     // (A point read from aggregated data is a bucket's average, and says so.)
     // (In a view, the sample's real time against the read's end.)
     const average = !pending && !!s && s.v !== null && fromAverages(p.data, s.between ? { ...s, between: [realTime(s.between[0], ctx), realTime(s.between[1], ctx)] }
-        : { ...s, t: realTime(s.t, ctx) }, ctx.lastReadEnd);
+        : { ...s, t: realTime(s.t, ctx) }, readEndFor(p, ctx));
     const held = held0 && !pending;
     const estimated = est0 && !pending;
     const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data'

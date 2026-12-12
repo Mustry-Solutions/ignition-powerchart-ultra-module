@@ -91,7 +91,7 @@ describe('a reading: its value', () => {
         expect(reading(p, T0 - 20 * MIN, ctx({ pending: true })).text).toBe('loading…');
         expect(reading(p, T0 - 30 * MIN, ctx({ pending: true }, { p1: { bound: true, unit: '' } })).text).toBe('1.0 m³/h');
         // (Its answer of that read came, the others still load: a reading.)
-        expect(reading(p, T0 - 30 * MIN, ctx({ pending: true, arrived: (id) => id === 'p1' })).text).toBe('1.0 m³/h');
+        expect(reading(p, T0 - 30 * MIN, ctx({ pending: true, arrived: (id) => (id === 'p1' ? T0 : undefined) })).text).toBe('1.0 m³/h');
     });
 
     test('a pen with provisional slices and no data of its own: loading, in the phone readout too', () => {
@@ -105,6 +105,8 @@ describe('a reading: its value', () => {
         expect(reading(p, T0 - 30 * MIN, ctx()).text).toBe('5.0 m³/h (avg of 1 minute)');
         // (After the last read, live values are not averages.)
         expect(reading(p, T0 - 30 * MIN, ctx({ lastReadEnd: T0 - 40 * MIN })).text).toBe('5.0 m³/h');
+        // (Its own read came while the others still load: averages up to that read's end.)
+        expect(reading(p, T0 - 30 * MIN, ctx({ lastReadEnd: T0 - 40 * MIN, pending: true, arrived: () => T0 })).text).toBe('5.0 m³/h (avg of 1 minute)');
     });
 
     test('a pen with no sample in the range holds its earlier value, said with its time', () => {
