@@ -204,7 +204,7 @@ export class HistoryLoader {
      * The last whole read, when the gateway refused it (not TRANSIENT): its range and pens. The
      * chart's clock does not ask that again (clockRead); a read that comes through clears it.
      */
-    private refused: { start: number; end: number; key: string } | null = null;
+    private refused: { start: number; end: number; key: string; shown?: { start: number; end: number } } | null = null;
     /** The host was told the history could not be read (failed), and no read came through since. */
     private failedSaid = false;
     /** Pens of the current read whose series did not come through this time (TRANSIENT, or none came). */
@@ -320,6 +320,8 @@ export class HistoryLoader {
         const r = this.inFlight;
         // (A read about to start replaces the one on its way: the range on screen.)
         if (!r || this.queryTimer !== undefined) return { start: chart.start, end: chart.end };
+        // Live values extend the read until the chart is paused.
+        if (this.queryLive) return { start: r.start, end: Math.max(r.end, r.coveredUntil ?? chart.end) };
         // (On to the end of the range it was made for, not of one zoomed into since.)
         return { start: r.start, end: r.end >= this.queryAt ? Math.max(r.end, this.queryChartEnd) : r.end };
     }
@@ -330,15 +332,17 @@ export class HistoryLoader {
      * pan away and back, a forced read) stands until it answers.
      */
     refusedShown(): boolean {
-        return this.inFlight === null && this.queryTimer === undefined && this.refusedOnScreen();
+        return this.inFlight === null && this.queryTimer === undefined && this.refusedOnScreen(true);
     }
 
-    /** Whether the last refusal was of the range and pens on screen, whatever is on its way since. */
-    private refusedOnScreen(): boolean {
+    /** The brush also waits for a read reused by a zoom. The clock skips only the range actually refused. */
+    private refusedOnScreen(includeShown = false): boolean {
         const r = this.refused;
         if (!r) return false;
         const { chart, pens } = this.host.view();
-        return r.start === chart.start && r.end === chart.end && r.key === JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
+        const same = r.start === chart.start && r.end === chart.end;
+        const reused = includeShown && r.shown?.start === chart.start && r.shown.end === chart.end;
+        return (same || reused) && r.key === JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
     }
 
     /**
@@ -378,14 +382,14 @@ export class HistoryLoader {
         }
         // Frequent live batches can move the clock before the debounce ever fires.
         if (liveDelivery === 'responsive' && chart.live && this.queryTimer && !force && !keyChanged) return;
+        const redraw = this.queryTimer === undefined && (this.inFlight !== null || this.refusedShown());
         clearTimeout(this.queryTimer);
         this.queryTimer = setTimeout(() => {
             this.queryTimer = undefined;
             void this.query(key);
         }, force || keyChanged ? 0 : QUERY_DEBOUNCE_MS);
-        // (A range and pens the gateway refused, read again: drawn again now, so the brush table says its pens load
-        // while the read waits to start, not only once it starts: refusedShown.)
-        if (this.refusedOnScreen()) this.host.update(() => ({}));
+        // The first timer replaces the previous read's range or refusal in the brush table at once.
+        if (redraw) this.host.update(() => ({}));
         // (The read on its way is no longer of what is shown: its slices, drawn over another range, go now,
         // not once the debounce fires, which a pan that goes on keeps putting off.)
         this.dropProvisional();
@@ -599,7 +603,9 @@ export class HistoryLoader {
                 // same span of the same pens live; the skipped values this read was to bring back stay
                 // owed to the next read (skippedAsked).
                 const passing = TRANSIENT.includes(codeOf(e));
-                this.refused = passing ? null : { start: chart.start, end: chart.end, key };
+                const shown = this.host.view().chart;
+                this.refused = passing ? null : { start: chart.start, end: chart.end, key,
+                    shown: this.readShown() ? { start: shown.start, end: shown.end } : undefined };
                 if (passing && gen === this.host.generation()) {
                     this.clearRetry();
                     let owed = false;

@@ -737,10 +737,17 @@ Perspective session.
     only when a column shows them; of aggregated slices the sum, standard deviation and limits left
     empty with why; bad quality, gaps and time before the data missing; a
     step lane's or text pen's states at the edges and changes; kept per data and span), the time the
-    data held reaches over (`heldSpan`, `brushHeld`; a read on its way's cover to its end exactly, `heldPart`'s `partial`, for the pens that came in it; the pens apart from that read and the comparisons over `apartHeld`, rows over different parts saying no part of their group, each over less than the brush its own; a pen that waits for it loading also over the range it asks beyond the data held, `asked` (the read's own range through a zoom into it, on to the end of the range it was made for, the range on screen while a read is about to start, `HistoryLoader.askedRange`), none over a brush that read does not reach, never once the gateway refused that read while none of it is on its way or about to start again, `HistoryLoader.refusedShown`), a drag's edges on whole steps (`snapBrush`),
+    data held reaches over (`heldSpan`, `brushHeld`), a drag's edges on whole steps (`snapBrush`),
     the table's groups and rows in the legend's words (`brushGroups`) and its columns
-    (`STAT_COLUMNS`; shown: the chart's `brushColumns`, else the view's prop, else
-    `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
+    (`STAT_COLUMNS`, the chart's `brushColumns`, else the view's prop, else
+    `DEFAULT_STAT_COLUMNS`, `shownColumns`, read by `state.ts` `statColumnsOf`).
+    During a read, rows for pens that arrived use the read's exact coverage (`heldPart`, `partial`).
+    Comparisons and pens read separately use `apartHeld`. When rows cover different parts of the
+    brush, each partial row gives its own times and the group gives none. A waiting pen shows as
+    loading wherever the brush meets `asked`. `HistoryLoader.askedRange` keeps the read's range
+    through a zoom, follows the live edge up to a pause and switches to the range on screen as soon
+    as a replacement is scheduled. A refusal ends that wait even for a zoom that reused the read
+    (`HistoryLoader.refusedShown`).
   - `readings.ts`: the readings the x-trace and the phone readout both say (a pen drawn from slices still read for their quality, `RenderPen.preview`, said as loading, with no x-trace box of its own, never beyond a limit, `pendingFor`), with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
@@ -929,7 +936,7 @@ Perspective session.
     loaded and are read again after the same backoff, live or not, `TRANSIENT`: those pens alone
     while the read still applies, the same pens, range, width and plan, else the whole range,
     `retry`; the component's 5 s clock of a range ending after now reads through `clockRead`,
-    nothing while a failed read waits and never a range and pens the gateway refused).
+    nothing while a failed read waits and never the exact range and pens the gateway refused).
   - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history (a view's
     capsules too, each read over its own range along x less its shift), on the
     same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,

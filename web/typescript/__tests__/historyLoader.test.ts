@@ -1248,6 +1248,45 @@ describe('history reads', () => {
         h.loader.dispose();
     });
 
+    test('a refusal ends the brush wait in a zoom that reused the read, without refusing a fresh read of the zoom', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 60 * MIN, end: T0 - 10 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.state.chart = { start: T0 - 45 * MIN, end: T0 - 10 * MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(QUERY_DEBOUNCE_MS);
+        expect(h.ops('history')).toHaveLength(1);
+        h.ops('history')[0].reject(Object.assign(new Error('Not allowed here.'), { code: 'forbidden' }));
+        await settle();
+        expect(h.loader.refusedShown()).toBe(true);
+        h.loader.schedule(false);
+        expect(h.loader.refusedShown()).toBe(false);
+        jest.advanceTimersByTime(QUERY_DEBOUNCE_MS);
+        expect(h.ops('history')).toHaveLength(2);
+        h.loader.dispose();
+    });
+
+    test('the brush wait follows the live edge through a pause, then stays at the paused end', () => {
+        const h = harness();
+        const start = h.state.chart.start;
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(5000);
+        const end = T0 + 5000;
+        h.state.chart = { start: start + 5000, end, live: true };
+        h.loader.schedule(false);
+        expect(h.loader.askedRange()).toEqual({ start, end });
+        h.state.chart = { ...h.state.chart, live: false };
+        h.loader.paused(end);
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(1000);
+        h.state.chart = { ...h.state.chart, end: T0 - MIN };
+        h.loader.schedule(false);
+        expect(h.ops('history')).toHaveLength(1);
+        expect(h.loader.askedRange()).toEqual({ start, end });
+        h.loader.dispose();
+    });
+
     test('the range a read on its way asks stays its own through a zoom into it, on to the range\'s end when it reads to now', async () => {
         const h = harness();
         h.state.chart = { start: T0 - 60 * MIN, end: T0 - 10 * MIN, live: false };
@@ -1277,7 +1316,9 @@ describe('history reads', () => {
         expect(h.loader.askedRange()).toEqual({ start: T0 - 60 * MIN, end: T0 + 60 * MIN });
         // (Panned on beyond it while it is on its way: the read about to start replaces it, so the range on screen.)
         h.state.chart = { start: T0 - 200 * MIN, end: T0 - 150 * MIN, live: false };
+        const updates = h.said.updates;
         h.loader.schedule(false);
+        expect(h.said.updates).toBeGreaterThan(updates);
         expect(h.loader.askedRange()).toEqual({ start: T0 - 200 * MIN, end: T0 - 150 * MIN });
         h.loader.dispose();
     });
