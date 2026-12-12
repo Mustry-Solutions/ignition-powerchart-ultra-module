@@ -210,26 +210,26 @@ describe('a pen read aggregated, provisional first', () => {
         back.h.loader.dispose();
     });
 
-    test('on a live chart, what a read on its way covers is not held on to now, and only the pens it asks wait for it', async () => {
+    test('on a live chart, what a read on its way covers is not held on to now, but reaches the live values drawn since', async () => {
         const two = [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }];
         const h = harness({ pens: two });
         h.state.chart = { start: T0 - 10 * MIN, end: T0, live: true };
+        h.loader.syncLive();
         h.loader.schedule(true);
         jest.advanceTimersByTime(0);
         const read = h.ops('history')[0];
-        expect(h.loader.waitsFor('p1')).toBe(true);
         h.loader.onSeries(read.payload.seq, 'p1', agg(5));
-        expect(h.loader.waitsFor('p1')).toBe(false);
-        expect(h.loader.waitsFor('p2')).toBe(true);
-        // (A pen it does not read, a calculated one, waits for none.)
-        expect(h.loader.waitsFor('c3')).toBe(false);
-        // (Live values come once the read is whole: until then its cover ends where the pens that came end.)
+        // (No live value yet: its cover ends where the pens that came end, never at now.)
         expect(h.loader.arrivedCover()!.live).toBeUndefined();
         expect(h.loader.arrivedCover()!.end).toBe(T0);
+        // (A live value drawn on p1 while p2 still loads: the cover reaches it. One held for p2 does not count.)
+        const gen = h.ops('live')[0]?.payload.gen;
+        expect(gen).toBeDefined();
+        h.loader.onLive({ p1: raw([T0 + 4000], [7]), p2: raw([T0 + 9000], [8]) }, gen, []);
+        expect(h.loader.arrivedCover()!.end).toBe(T0 + 4000);
         h.loader.onSeries(read.payload.seq, 'p2', agg(5));
         read.resolve({});
         await settle();
-        expect(h.loader.waitsFor('p2')).toBe(false);
         h.loader.dispose();
     });
 

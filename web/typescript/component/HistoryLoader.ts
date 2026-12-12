@@ -163,8 +163,8 @@ export class HistoryLoader {
     private drops = 0;
     /** The pens whose answer came, each with the end of the read it came in (a read of some pens keeps the others'). */
     private received = new Map<string, number>();
-    /** The pens the read on its way asks (waitsFor). */
-    private asked = new Set<string>();
+    /** The newest live value drawn for a pen whose answer of the read on its way came (arrivedCover). */
+    private liveTo = -Infinity;
     /**
      * The pens of the read on its way that are asked no provisional slices: those they would not be drawn
      * for (`LoaderPen.noQuick`), and those that hold their own line of its range already (a refresh of a range
@@ -250,7 +250,7 @@ export class HistoryLoader {
         this.queryKey = '';
         this.liveBuffer = {};
         this.received = new Map();
-        this.asked = new Set();
+        this.liveTo = -Infinity;
         this.drawn = new Set();
         this.live.reset();
         this.failure = null;
@@ -439,7 +439,7 @@ export class HistoryLoader {
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
         this.received = only ? new Map([...this.received].filter(([k]) => !only.has(k))) : new Map();
-        this.asked = new Set(pens.map((p) => p.id));
+        this.liveTo = -Infinity;
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
@@ -646,10 +646,10 @@ export class HistoryLoader {
 
     /**
      * What the read on its way covers so far, for the pens whose answer came in it (`arrived`): its range up to
-     * the latest of their ends; undefined while none came or it is not of the range on screen. (The brush table's
-     * rows of those pens, as their readings are.) Never held on to now as a whole read is (no `asOf`, not
-     * `live`, brushStats.heldSpan): what was stored since it was made, or came live meanwhile, comes with the
-     * pens still on their way.
+     * the latest of their ends, or of the live values drawn on them since; undefined while none came or it is not of
+     * the range on screen. (The brush table's rows of those pens, as their readings are.) Never held on to now as a
+     * whole read is (no `asOf`, not `live`, brushStats.heldSpan): what was stored since it was made comes with the
+     * pens still on their way, and live values as they come.
      */
     arrivedCover(): Loaded | undefined {
         const ends = this.arrivedEnds();
@@ -657,15 +657,7 @@ export class HistoryLoader {
         const { asOf, live, ...read } = this.inFlight;
         void asOf;
         void live;
-        return { ...read, end: Math.max(...ends.values()) };
-    }
-
-    /**
-     * Whether the read on its way is of the range shown (readShown) and asks the pen, whose answer has not come in it:
-     * a pen it does not read (a read of some others, bars, a bound or calculated pen) waits for none.
-     */
-    waitsFor(key: string): boolean {
-        return this.asked.has(key) && !this.received.has(key) && this.readShown();
+        return { ...read, end: Math.max(...ends.values(), this.liveTo) };
     }
 
     /**
@@ -937,7 +929,12 @@ export class HistoryLoader {
             held.points += d.t.length;
         }
         this.boundHeld();
-        // (What the update finds, acted on once it applied: the update itself changes nothing here.)
+        // (Drawn now on a pen whose answer of the read on its way came: the cover of that read reaches them.)
+        if (this.inFlight) {
+            for (const [key, d] of Object.entries(incoming)) {
+                if (this.received.has(key) && d.t.length) this.liveTo = Math.max(this.liveTo, d.t[d.t.length - 1]);
+            }
+        }
         let working = false;
         this.host.update((s) => {
             working = false;

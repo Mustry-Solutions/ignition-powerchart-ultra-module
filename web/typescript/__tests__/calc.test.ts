@@ -1,4 +1,4 @@
-import { arrivedWithDerived, derived, inputIds, penDependencies, penReads, usedBy, wouldCycle } from '../chart/calc';
+import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
 
 const inp = (...ids: string[]) => ids.map((pen, i) => ({ pen, name: `N${i}` }));
 
@@ -43,31 +43,6 @@ describe('the pens a chart needs', () => {
 
     test('a hidden condition a view shows is read, with its inputs', () => {
         expect([...penDependencies(pens, ['k6'])].sort()).toEqual(['c3', 'c4', 'k6', 'p1', 'p2', 'p5', 'p7']);
-    });
-
-    test('the pens one pen uses, at any depth, hidden or not', () => {
-        expect([...usedBy(pens, 'c4')].sort()).toEqual(['c3', 'c4', 'p1', 'p2']);
-        expect([...usedBy(pens, 'p5')]).toEqual(['p5']);
-    });
-
-    test('a calculation is a reading of a read on its way once the pens it uses came, whatever the others do', () => {
-        // (p1 came, p2 and p7 are on their way: c3 over p1 is a reading, c4 over c3 and p2 is not, nor k6 over p7.)
-        const waiting = new Set(['p2', 'p7']);
-        const ends = new Map([['p1', 100], ['p5', 200]]);
-        const out = arrivedWithDerived(pens, ends, (id) => waiting.has(id));
-        expect(out.get('c3')).toBe(100);
-        expect(out.has('c4')).toBe(false);
-        expect(out.has('k6')).toBe(false);
-        // (Its inputs came at different ends: it covers the earliest.)
-        waiting.delete('p2');
-        const both = arrivedWithDerived(pens, new Map([...ends, ['p2', 50]]), (id) => waiting.has(id));
-        expect(both.get('c4')).toBe(50);
-        // (Of no pen that read asks, say a calculation over bars: what the read covers so far.)
-        const bars = arrivedWithDerived([{ id: 'b1', kind: 'tag', visible: false }, { id: 'c1', kind: 'calc', visible: true, inputs: inp('b1') }],
-            ends, () => false);
-        expect(bars.get('c1')).toBe(200);
-        // (No answer came yet: nothing is a reading.)
-        expect(arrivedWithDerived(pens, new Map(), () => true).size).toBe(0);
     });
 
     test('a calculation that uses itself ends', () => {

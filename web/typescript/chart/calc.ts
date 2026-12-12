@@ -44,32 +44,6 @@ export function penDependencies<P extends DerivedPen>(pens: readonly P[], also: 
     return out;
 }
 
-/** The pens one pen uses, at any depth, itself included (penDependencies of that pen alone). */
-export function usedBy<P extends DerivedPen>(pens: readonly P[], id: string): Set<string> {
-    return penDependencies(pens.map((p) => ({ ...p, visible: false })), [id]);
-}
-
-/**
- * The ends of a history read on its way for the pens whose answer came (HistoryLoader.arrivedEnds) with the
- * calculated pens and conditions: each once no pen it uses (at any depth) still waits for that read (`waits`,
- * HistoryLoader.waitsFor), at the earliest end of those that came (none: the latest end that came), so a
- * calculation whose inputs came is a reading of what they cover while unrelated pens still load.
- */
-export function arrivedWithDerived<P extends DerivedPen>(pens: readonly P[], ends: ReadonlyMap<string, number>,
-    waits: (id: string) => boolean): ReadonlyMap<string, number> {
-    if (!ends.size || !pens.some(derived)) return ends;
-    const out = new Map(ends);
-    const latest = Math.max(...ends.values());
-    for (const p of pens) {
-        if (!derived(p)) continue;
-        const used = [...usedBy(pens, p.id)].filter((id) => id !== p.id);
-        if (used.some(waits)) continue;
-        const came = used.flatMap((id) => ends.get(id) ?? []);
-        out.set(p.id, came.length ? Math.min(...came) : latest);
-    }
-    return out;
-}
-
 /**
  * What a chart reads for the pens it needs (penDependencies): ordinary history, and each
  * comparison's, for the pens not drawn as bars per period; bars for those that are. A pen drawn
