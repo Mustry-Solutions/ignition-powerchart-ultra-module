@@ -56,6 +56,31 @@ test.describe('a pen\'s settings', () => {
         await expect(row(page, 'Line1/Pressure').getByTestId('pcu-pen-edit')).toBeFocused();
     });
 
+    test('typed axis ends apply on a keyboard step or Escape, and an invalid scale says why', async ({ page }) => {
+        await openChart(page);
+        await openTab(page, 'pens');
+        const edit = row(page, 'Line1/Flow').getByTestId('pcu-pen-edit');
+        await edit.click();
+        const editor = page.getByTestId('pcu-pen-editor');
+        const min = editor.getByTestId('pcu-pen-scale-min');
+        const max = editor.getByTestId('pcu-pen-scale-max');
+        await min.fill('0');
+        await max.fill('150');
+        await max.press('Alt+ArrowDown');
+        await expect(editor.getByTestId('pcu-pen-editor-name')).toContainText('Line1/Pressure');
+        await page.keyboard.press('Alt+ArrowUp');
+        await expect(min).toHaveValue('0');
+        await expect(max).toHaveValue('150');
+        await max.fill('160');
+        await max.press('Escape');
+        await edit.click();
+        await expect(max).toHaveValue('160');
+        await min.fill('200');
+        await min.press('Escape');
+        await expect(editor).toHaveCount(0);
+        await expect(page.getByTestId('pcu-toast')).toContainText('Min must be below Max.');
+    });
+
     test('the focus stays in the editor, and the toolbar waits', async ({ page }) => {
         await openChart(page);
         await openTab(page, 'pens');

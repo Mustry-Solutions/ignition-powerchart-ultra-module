@@ -183,9 +183,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   dashed or dotted; Automatic as before), drawn on the chart and its legend swatch, kept in the link
   and a saved chart; a view's `initial.pens` take `width` and `dash` too.
 - **Type an axis's Min and Max.** A pen's settings (Place) have **Axis min** and **Axis max** for
-  the axis the pen is on, applied once the focus leaves both fields or you press Enter (an end left empty stays where
-  it is; Min above Max is refused with why), and **Automatic** to go back. It is the same manual
-  scale a drag or a scroll on the axis sets, kept in the link and a saved chart.
+  the pen's axis. The scale applies when you leave both fields, press Enter, close the editor
+  (including Escape) or switch pens. An empty field keeps its current value. If the range is invalid,
+  the editor explains why. Links and saved charts keep the scale. Choose **Automatic** to reset it.
 - **Count in the range brush.** The table's **Columns** menu offers **Count**: how many values are
   stored in the brush, bad ones too (`count` in the `brushColumns` prop). Of aggregated data it is
   left empty with why, as Sum is.

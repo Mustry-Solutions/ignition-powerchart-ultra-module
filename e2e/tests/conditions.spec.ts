@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, openChart, openTab, test } from './helpers';
+import { expect, openChart, openTab, setRange, test } from './helpers';
 
 /** Adds the condition "Running" on the line 2 pump's status from the Pens tab of /pump. */
 async function addRunning(page: Page): Promise<void> {
@@ -128,7 +128,11 @@ test('Capsule Time: a period pinned as a reference, named, in the legend and the
     await page.getByTestId('pcu-capsules-last').selectOption('3');
     await expect(ref).toHaveCount(1);
     await expect(page.getByTestId('pcu-legend-compare').filter({ hasText: 'Golden, product A' })).toBeVisible();
-    await ref.getByTestId('pcu-ref-remove').click();
+    // Outside the demo history there is no pin to take focus when the last reference goes.
+    await setRange(page, 'now-400d', 'now-399d');
+    await expect(page.getByTestId('pcu-capsule-pin')).toHaveCount(0);
+    await ref.getByTestId('pcu-ref-remove').press('Enter');
+    await expect(page.getByTestId('pcu-capsules-last')).toBeFocused();
     await expect(ref).toHaveCount(0);
     await expect.poll(refsInLink).toEqual([]);
 });

@@ -43,13 +43,13 @@ interface CompareRead {
     transient: Set<string>;
 }
 
+/** How often a period read only up to now is read again (tick), as a range ending later than now is (PowerChartUltra's clock). */
+const TICK_MS = 30_000;
+
 /**
  * A comparison's place on the chart: its read on its way kept apart from what the last read that
  * answered covers, so a read that fails covers nothing it did not bring.
  */
-/** How often a period read only up to now is read again (tick), as a range ending later than now is (PowerChartUltra's clock). */
-const TICK_MS = 30_000;
-
 interface CompareSlot {
     reading: CompareRead | null;
     cover: CompareCover | null;
@@ -138,8 +138,9 @@ export class CompareLoader {
         comparisons.forEach((cmp, slot) => {
             const readKey = this.keyOf(key, cmp);
             const at = this.placeOf(cmp, end);
+            // A period's full range is in readKey. Only tick extends a matching read capped at now.
             const fits = (c: CompareCover | null | undefined) => !!c && c.readKey === readKey && at.start >= c.start - 1
-                && at.end <= c.end + slack && !compareTooCoarse(c, at.start, at.end, at.width);
+                && (cmp.range !== undefined || at.end <= c.end + slack) && !compareTooCoarse(c, at.start, at.end, at.width);
             const s = this.slots[slot];
             // A read on its way for the range: nothing more. Another range: read anew.
             if (s?.reading) {

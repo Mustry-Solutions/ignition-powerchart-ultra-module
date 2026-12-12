@@ -1775,6 +1775,35 @@ describe('a capsule of a view', () => {
         h.loader.dispose();
     });
 
+    test('live updates leave an unfinished reference read and its next refresh to the comparison clock', async () => {
+        const ref: Comparison = { key: 'ref:1', index: 0, shift: 0, label: 'Golden', tag: 'Golden', source: 'capsule', ref: true,
+            range: { start: T0 - MIN, end: T0 + MIN }, width: 800 };
+        const h = harness({ comparisons: [ref] });
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const compares = () => h.ops('history').filter((x) => x.payload.stream === 'compare0');
+        const first = compares()[0];
+        jest.advanceTimersByTime(5000);
+        h.loader.followComparisons();
+        h.loader.schedule(false);
+        expect(compares()).toHaveLength(1);
+        h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - MIN], [42]));
+        first.resolve({});
+        await settle();
+        expect(h.state.compare[ref.key].pens.p1.v).toEqual([42]);
+        h.loader.followComparisons();
+        expect(compares()).toHaveLength(1);
+        jest.advanceTimersByTime(25_000);
+        h.loader.tickComparisons(Date.now());
+        expect(compares()).toHaveLength(2);
+        h.loader.followComparisons();
+        expect(compares()).toHaveLength(2);
+        h.setComparisons([{ ...ref, range: { start: T0 - MIN, end: T0 + 2 * MIN } }]);
+        h.loader.followComparisons();
+        expect(compares()).toHaveLength(3);
+        h.loader.dispose();
+    });
+
     test('a reference period ending after now, read up to now, is read again every 30 s as its time comes', async () => {
         // (On x two hours on: in real time from an hour ago to 15 minutes from now.)
         const shift = 2 * 60 * MIN;

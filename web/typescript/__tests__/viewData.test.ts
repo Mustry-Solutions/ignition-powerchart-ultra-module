@@ -1,7 +1,7 @@
 import { layoutAxes } from '../chart/axes';
 import { CONDITION_GAP, CONDITION_ROW, geometry, TOP } from '../chart/layout';
 import type { RenderPen } from '../chart/options';
-import { PenData, settledAll } from '../chart/series';
+import { GOOD, PenData, sampleAt, settledAll, UNCERTAIN } from '../chart/series';
 import { ChartView, MAX_CAPSULE_COLORS, PALETTE } from '../chart/state';
 import {
     brushTimes, capsuleColorRows, capsuleKey, chosenColor, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens,
@@ -106,6 +106,18 @@ describe('the pens as a view draws them', () => {
         expect(known.heldUntil).toBe(T0 + 11.5 * H);
     });
 
+    test.each([1.5, 2, 4])('a linear pen known through one hour keeps its slope and quality towards a row at %s h', (next) => {
+        const a = plan.scale.segments[0].x0;
+        const data: PenData = { mode: 'raw', t: [a, a + next * H], v: [0, next], q: [GOOD, UNCERTAIN], heldUntil: a + H };
+        const compare = [{ ...curves[0], data }, curves[1]];
+        const [p] = viewPens([pen({ compare })], plan, main);
+        expect(sampleAt(p.data!, a + H / 2, true)).toMatchObject({ v: 0.5, q: UNCERTAIN });
+        expect(p.data!.drawnOnly).toContain(a + H);
+        expect(p.data!.t.slice(0, 3)).toEqual([a, a + H, a + H + 1]);
+        const [step] = viewPens([pen({ compare, line: 'step' })], plan, main);
+        expect(sampleAt(step.data!, a + H / 2, false)).toMatchObject({ v: 0, q: GOOD });
+    });
+
     test('parts joined with a gap where one ends', () => {
         const a: PenData = { mode: 'raw', t: [0, 10], v: [1, 1] };
         const b: PenData = { mode: 'raw', t: [20, 30], v: [2, 2] };
@@ -126,7 +138,8 @@ describe('the pens as a view draws them', () => {
         expect(at.v).toEqual([10, 90, null, 2, 2]);
         // (A line straight to its next value, known to 40 of the way from 0 at 0 to 80 at 80: it reaches 40 there, a point
         // drawn only, then the gap.)
-        const straight = joinParts([{ data: { mode: 'raw', t: [0, 80], v: [0, 80], heldUntil: 40 }, end: 90 }, { data: b, end: 30 }], true)!;
+        const part = clipTo({ mode: 'raw', t: [0, 80], v: [0, 80], heldUntil: 40 }, 0, 90, 0, true);
+        const straight = joinParts([{ data: part, end: 90 }, { data: { ...b, t: [100, 110] }, end: 110 }])!;
         expect(straight.t.slice(0, 3)).toEqual([0, 40, 41]);
         expect(straight.v.slice(0, 3)).toEqual([0, 40, null]);
         expect(straight.drawnOnly).toEqual([40]);

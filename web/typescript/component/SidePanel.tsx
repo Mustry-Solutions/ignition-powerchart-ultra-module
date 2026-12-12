@@ -814,14 +814,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 {durationText(r.end - r.start)}{r.end - r.start > (p.maxRefSpan ?? Infinity) ? ', not drawn: longer than the maximum range' : ''}</span>
                             <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={`Remove the reference period ${r.name}`}
                                 onClick={(e) => {
-                                    // (Its row goes: the focus to the next reference's ×, else the one before, else the capsules' list.)
+                                    // (Focus the adjacent name, a pin, or the period selector when there are no pins.)
                                     const list = e.currentTarget.closest('[data-testid=pcu-capsules]');
                                     const left = refs.filter((_, k) => k !== i);
                                     const next = left[Math.min(i, left.length - 1)];
                                     p.onRefs!(left);
-                                    requestAnimationFrame(() => (next
-                                        ? list?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${next.start}:${next.end}"]`)
-                                        : list?.querySelector<HTMLElement>('[data-testid=pcu-capsule-pin]:not(:disabled)'))?.focus());
+                                    requestAnimationFrame(() => {
+                                        const name = next && list?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${next.start}:${next.end}"]`);
+                                        (name ?? list?.querySelector<HTMLElement>('[data-testid=pcu-capsule-pin]')
+                                            ?? list?.querySelector<HTMLElement>('[data-testid=pcu-capsules-last]'))?.focus();
+                                    });
                                 }}>×</button>
                         </li>
                     ))}

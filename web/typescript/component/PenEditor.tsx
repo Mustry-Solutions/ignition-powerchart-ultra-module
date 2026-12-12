@@ -38,8 +38,8 @@ export interface PenEditorProps {
     limitPens?: LimitPen[];
     /** The chart's own drag scope (penDrag.ts). */
     dragScope?: string;
-    /** Limits typed out of order were dropped as the editor closed: says so. */
-    onLimitsDiscarded?(text: string): void;
+    /** A limit or an axis range could not be applied before leaving this pen. */
+    onDiscarded?(text: string): void;
     /**
      * The axis the pen is drawn on (none for a step lane, a hidden pen or bars of a count or sum): its
      * range now, whether it was set by hand, its unit and how many pens it shows.
@@ -96,7 +96,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
     }
 
     /** The scale fields as typed: applied as the focus leaves the two of them or Enter is pressed, refused with why. */
-    private applyScale() {
+    private applyScale(leaving = false) {
         const p = this.props;
         const draft = this.state.scaleDraft;
         if (!draft || !p.axis) return;
@@ -114,7 +114,8 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         // (An end not typed is the axis's own, not its six digits in the field.)
         const r = typedScale(draft.min ?? '', draft.max ?? '', p.axis);
         if ('refusal' in r) {
-            this.setState({ scaleRefusal: r.refusal });
+            if (leaving) p.onDiscarded?.(`Axis of ${p.row.name} unchanged. ${r.refusal}`);
+            else this.setState({ scaleRefusal: r.refusal });
             return;
         }
         this.setState({ scaleDraft: null, scaleRefusal: null });
@@ -151,9 +152,15 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
             </div>
         );
         const limits = this.renderLimits();
+        // Keyboard navigation can close or switch the editor without a blur on the scale fields.
+        const leave = (dir?: -1 | 1) => {
+            this.applyScale(true);
+            if (dir) p.onStep(dir);
+            else p.onClose();
+        };
         return (
-            <EditorSheet title="Pen settings" box={p.box} onClose={p.onClose} testId="pcu-pen-editor" head={head}
-                nav={{ index: p.index, count: p.count, noun: 'pen', onPrev: () => p.onStep(-1), onNext: () => p.onStep(1) }}
+            <EditorSheet title="Pen settings" box={p.box} onClose={() => leave()} testId="pcu-pen-editor" head={head}
+                nav={{ index: p.index, count: p.count, noun: 'pen', onPrev: () => leave(-1), onNext: () => leave(1) }}
                 returnFocus={(opener) => {
                     // Back to the pen now edited, where the editor was opened from: its row or legend entry.
                     const root = opener?.closest('.pcu');
@@ -166,7 +173,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                     <button type="button" className="pcu-btn pcu-btn--quiet-danger" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>Remove from chart</button>
                     <span className="pcu-spacer" />
                     <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">Changes show on the chart at once.</span>
-                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={p.onClose}>Done</button>
+                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={() => leave()}>Done</button>
                 </>}>
                 <SheetSection title="Appearance">
                     <div className="pcu-pened__pair">
@@ -343,7 +350,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
             unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} inPast={p.limitsInPast}
-            onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} pens={p.limitPens} dragScope={p.dragScope} />;
+            onDiscarded={(why) => p.onDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} pens={p.limitPens} dragScope={p.dragScope} />;
     }
 
     /**

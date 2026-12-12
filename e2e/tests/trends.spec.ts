@@ -597,6 +597,12 @@ test('an unsaved chart built before signing in is still there after it', async (
     await expect(page.getByTestId('pcu-save')).toHaveClass(/pcu-btn--primary/);
 });
 
+/** The chart writes its link after editing pauses. The initial link already contains pcu. */
+function linkedSettings(url: string): { axes?: Record<string, { min: number; max: number }>; pens?: { width?: number; dash?: string }[] } {
+    const m = /pcu=1\.([A-Za-z0-9_-]+)/.exec(decodeURIComponent(new URL(url).hash));
+    return m ? JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')) : {};
+}
+
 test('an axis scaled by typing its Min and Max in the pen\'s settings, kept in the link, and back to automatic', async ({ page }) => {
     await openChart(page);
     await openTab(page, 'pens');
@@ -620,7 +626,7 @@ test('an axis scaled by typing its Min and Max in the pen\'s settings, kept in t
     await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(1);
     await expect(flow.getByTestId('pcu-pen-scale-max')).toHaveValue('300');
     // A link opens with the same scale.
-    await expect.poll(() => page.evaluate(() => location.hash)).toContain('pcu=');
+    await expect.poll(() => Object.values(linkedSettings(page.url()).axes ?? {})).toContainEqual({ min: 0, max: 300 });
     const url = page.url();
     await page.goto('about:blank');
     await openChart(page, `/trends${new URL(url).hash}`);
@@ -646,7 +652,7 @@ test('a pen\'s line width and dash, set in its settings, drawn in the legend and
     await expect(swatch).toHaveAttribute('stroke-width', '5');
     await expect(swatch).toHaveAttribute('stroke-dasharray', /\S/);
     // A setting: the chart is changed, and a link opens with it.
-    await expect.poll(() => page.evaluate(() => location.hash)).toContain('pcu=');
+    await expect.poll(() => linkedSettings(page.url()).pens?.[0]).toMatchObject({ width: 4, dash: 'dotted' });
     const url = page.url();
     await page.goto('about:blank');
     await openChart(page, `/trends${new URL(url).hash}`);

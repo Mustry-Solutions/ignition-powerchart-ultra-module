@@ -651,7 +651,8 @@ Perspective session.
     `KEPT_ABSOLUTE`, else as the instant it read as; what a Time Range writes for its bindings,
     `valueText`: a live span to the second, fixed edges to the millisecond in the form a link keeps).
   - `aggregation.ts`: aggregation sizing.
-  - `series.ts`: series and live appends, a text value cut for the chart by the gateway's
+  - `series.ts`: series and live appends, the flags for incomplete counts kept through
+    `sliceData` and `sliceBracketed` by `sliceRows`, a text value cut for the chart by the gateway's
     rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`), and what a pen holds as its own
     under provisional slices drawn over it (`settled`; `settledAll`, the one boundary: the component's
     `penData` is made from it, so nothing that says or works out a value sees the slices), the slices apart
@@ -704,8 +705,9 @@ Perspective session.
     one the chart's own live data moved onto x), its zoom (`clampWindow`) and Back through its
     zooms on the same axis (`pushZoom`, `popZoom`, `viewAxisKey`), a capsule's part of a pen
     (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
-    past what the pen is known to, that row and one held in from before `drawnOnly` so statistics
-    leave them out), the pens as
+    past what the pen is known to. A linear pen cut short by its binding takes its endpoint and
+    quality from `sampleAt` on the original series. That row and one held in from before are
+    `drawnOnly` so statistics leave them out), the pens as
     drawn (`viewPens`: Chain View one line through the capsules, broken in each cut and right after where a capsule's part is known to, a straight line drawn on to there, `joinParts`; Capsule Time the
     newest as the line in each pen's own colour and the older ones as solid curves by age, each capsule
     in its colour on every pen, `compare.capsuleColor`: one chosen in the chart's `capsuleColors` by
@@ -958,7 +960,8 @@ Perspective session.
     nothing while a failed read waits and never a range and pens the gateway refused).
   - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history (a view's
     capsules too, each read over its own range along x less its shift, one ending after now read again every 30 s by the
-    chart's clock until whole, `tick`), on the
+    chart's clock until whole, `HistoryLoader.tickComparisons`, `tick`. The full period is part of
+    `readKey`, so live updates keep a matching read even when its coverage stops at now), on the
     same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,
     whether or not that read succeeds, `readAll`; read again when the chart's range leaves what it
     covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or
@@ -1081,7 +1084,9 @@ Perspective session.
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
     **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
-    one is on, its capsules to pick, each closed one with its own edges (neither cut by the range nor `rough`) pinned as a Capsule Time reference, `renderPin`, `renderRefs`) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
+    one is on, its capsules to pick, up to `MAX_REFS` closed periods pinned as Capsule Time
+    references (`renderPin` excludes periods cut by the range, `rough`, `unsure` or longer than
+    `MAX_REF_SPAN`). Removing the last reference in `renderRefs` focuses a pin or the period selector) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
     tag chips, rows in two lines (visibility, title, star and ⋯; then owner, tags fitted with "+n" and opens),
     the row's ⋯ on every device (Copy link to chart, Usage, and for who may change it Rename, Share and Delete
     last); grouped by person each heading a disclosure with a ⋯ to hide or show that person, **Hidden people**
@@ -1127,7 +1132,9 @@ Perspective session.
     data now, and a condition's minimum and bridge).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why; its axis's Min
-    and Max typed, applied once the focus leaves both or on Enter, by `axes.typedScale`, and Automatic).
+    and Max typed, applied on leaving both fields, Enter, closing or stepping to another pen by
+    `axes.typedScale`, and Automatic. `PowerChartUltra` shows why a scale or limits could not be
+    applied on leaving the pen (`onDiscarded`)).
   - `LimitsEditor.tsx`: a pen's limits section in it, with **From a pen**: the chart's other numeric
     pens dragged onto a level (as inputs into an expression) or picked for one (`follow`, `unfollow`;
     the component hides a pen as it starts to give a level).
