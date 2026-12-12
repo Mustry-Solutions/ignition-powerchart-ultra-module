@@ -63,6 +63,9 @@ async function openLink(page: Page, seen: Seen, only = false): Promise<void> {
     await page.reload();
     await expect.poll(() => seen.socket).toBeGreaterThan(before);
     await expect(page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
+    // The desktop panel starts open. Its tabs appear only once the chart is ready.
+    // Toggling it while the root is still starting would close it.
+    await page.getByTestId('pcu-tab-pens').click({ timeout: 30_000 });
 }
 
 /** Live batches that carry values of this pen. */
@@ -82,7 +85,6 @@ test('a tag the user may not read by its Ignition read permissions shows nothing
 
     // A link with it: refused with why, the other pen read; no history, bars, tag info, notes or live values of it.
     await openLink(page, seen);
-    await openTab(page, 'pens');
     const dose = page.getByTestId('pcu-pen').filter({ hasText: 'Secure/Dose' });
     // (The line and the bars of it, both refused.)
     await expect(dose).toHaveCount(2);
@@ -116,7 +118,6 @@ test('a user whose security levels meet a tag\'s read permissions gets all of it
     await expect(page.locator(`[data-testid=pcu-tag][data-path="${DOSE}"]`)).toBeVisible({ timeout: 30_000 });
 
     await openLink(page, seen);
-    await openTab(page, 'pens');
     const dose = page.getByTestId('pcu-pen').filter({ hasText: 'Secure/Dose' });
     await expect(dose).toHaveCount(2);
     await expect(dose.nth(0)).toContainText(/\d+ points?/, { timeout: 30_000 });
@@ -135,7 +136,6 @@ test('a live chart whose every pen the gateway refuses expects no live messages:
     const { context, page, seen } = await recorded(browser, 'bob');
     await page.clock.install();
     await openLink(page, seen, true);
-    await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Secure/Dose' })).toContainText('security levels do not allow reading this tag',
         { timeout: 30_000 });
     await expect.poll(() => seen.ops.filter((o) => o === 'live').length, { timeout: 30_000 }).toBeGreaterThan(0);
