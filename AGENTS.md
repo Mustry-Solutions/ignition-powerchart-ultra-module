@@ -689,6 +689,11 @@ Perspective session.
     start), a time to x and back (`toX`, `toTime`, near a cut the edge asked for, `timeNear`,
     `xNear`), its ticks with each capsule's start in full (`scaleTicks`) and the x-trace's time
     (`scaleTimeText`).
+  - `viewProp.ts`: the `view` prop (`viewPropOf`, read leniently) put on a chart (`withViewProp`: its
+    condition by name or id ignoring case, else added from its definition with its inputs' tags, hidden
+    where the chart has none; its periods picked by their middles, the range covering them with
+    `PERIODS_MARGIN`, not live; its references), on the view's own chart and on each change of its text
+    (`viewPropKey`, `PowerChartUltra.applyViewProp`), a condition it names and the chart has not said why.
   - `viewData.ts`: what a view reads and draws (`viewPlan`: of the capsules it may show, none true
     since before the range, `conditions.viewable`, each closed capsule read as a
     comparison of its own, `source: 'capsule'`, with its range along x and its own width; Capsule

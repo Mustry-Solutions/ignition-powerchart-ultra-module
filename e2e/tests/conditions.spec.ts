@@ -132,3 +132,23 @@ test('Capsule Time: a period pinned as a reference, named, in the legend and the
     await expect(ref).toHaveCount(0);
     await expect.poll(refsInLink).toEqual([]);
 });
+
+test('the view prop opens the latest run in Capsule Time against a golden run, then the last runs in Chain View', async ({ page }) => {
+    // The runs page's buttons set the chart's view prop, as an event list would (pcudemo.runView).
+    const root = await openChart(page, '/runs');
+    await page.getByRole('button', { name: 'Latest run against the golden run' }).click();
+    await expect(root).toHaveAttribute('data-view', 'capsule');
+    await expect(page.getByTestId('pcu-legend-compare').filter({ hasText: 'Golden run' })).toBeVisible();
+    // The condition the prop defines is added, its status tag hidden, and only that run is picked.
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Running' })).toBeVisible();
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'PumpStatus' })).toContainText(/Hidden/);
+    await expect(page.getByTestId('pcu-capsule').locator('input[type="checkbox"]:checked')).toHaveCount(1);
+    await expect(page.getByTestId('pcu-ref')).toHaveCount(1);
+    // A fixed range around that run, not live.
+    await expect(root).toHaveAttribute('data-live', 'false');
+    await page.getByRole('button', { name: 'Last 5 runs end to end' }).click();
+    await expect(root).toHaveAttribute('data-view', 'chain');
+    // (The condition of that name taken again, not added twice.)
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Running' })).toHaveCount(1);
+});

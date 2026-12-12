@@ -199,6 +199,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   (a golden batch), kept by its name whatever range the chart shows later, and drawn from the same
   start as a thicker dashed line in each pen's colour. Up to three per view, kept in the chart state
   (`view.refs`).
+- **Chain View and Capsule Time from the view's props.** The `view` prop opens a view of a
+  condition from the page (a click in a list of batches): its condition by name or defined there with
+  its tags, the periods to show (the range moves to cover them) or the latest so many, and the
+  reference periods. The sample project's `/runs` page shows it.
 - **Time beyond limits in the range brush.** The **Columns** menu offers **Beyond**: how long the
   line is past a limit in the brush, its share of it and the outermost level passed (`beyond` in the
   `brushColumns` prop).

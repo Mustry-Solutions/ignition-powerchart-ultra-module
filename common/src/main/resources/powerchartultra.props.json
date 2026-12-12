@@ -213,6 +213,48 @@
             },
             "default": []
         },
+        "view": {
+            "type": "object",
+            "description": "Chain View or Capsule Time of a condition, set by the view (a click in an event list that opens this batch against a golden one). Applied to the view's own chart and on each change; empty: the chart's own view stays as it is.",
+            "default": {},
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["", "chain", "capsule"],
+                    "description": "chain: the periods end to end. capsule: the periods over each other from their start."
+                },
+                "condition": {
+                    "description": "The name of a condition on the chart (ignoring case), or one to add when the chart has none of that name: {name, expression, inputs: {Name: tag path}, minimum, bridge} (minimum and bridge in milliseconds; a tag not on the chart is added hidden)."
+                },
+                "last": {
+                    "type": "number",
+                    "description": "Without periods: the latest so many periods (1 to 20)."
+                },
+                "periods": {
+                    "type": "array",
+                    "description": "The periods to show, {start, end} in epoch milliseconds, each picking the condition's period its middle falls in (at most 20). The chart's range moves to cover them, with 5% on each side.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "start": { "type": "number" },
+                            "end": { "type": "number" }
+                        }
+                    }
+                },
+                "refs": {
+                    "type": "array",
+                    "description": "Capsule Time: reference periods drawn from the same start as a dashed line, {name, start, end} in epoch milliseconds, wherever they are (at most 3, each at most a year).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "start": { "type": "number" },
+                            "end": { "type": "number" }
+                        }
+                    }
+                }
+            }
+        },
         "panel": {
             "type": "object",
             "description": "The side panel with the tag browser and pen list.",

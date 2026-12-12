@@ -41,6 +41,7 @@ import {
     AxisScale, ChartState, HOUR, inputName, keptView, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
     Note, penLimit, PenLimitSource, PenState, sameChart, viewPen,
 } from '../chart/state';
+import { viewPropKey, viewPropOf, withViewProp } from '../chart/viewProp';
 import {
     adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
     pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, viewBlank, zoom, zoomOut
@@ -559,6 +560,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prevState.phase === 'ready') this.sync.reflect(prevState.chart);
         const chart = this.state.chart;
         if (JSON.stringify(was.compareTo ?? null) !== JSON.stringify(p.compareTo ?? null)) this.applyCompareTo(chart);
+        if (viewPropKey(was.view) !== viewPropKey(p.view)) this.applyViewProp();
         const keys = new Set(this.comparisons().map((c) => c.key));
         if (Object.keys(this.state.compare).some((k) => !keys.has(k)) || Object.keys(this.state.compareBars).some((k) => !keys.has(k))) {
             // Earlier values of a comparison that was removed are not shown under another one's label.
@@ -795,7 +797,31 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     axis: 'auto', line: b.discrete ? 'step' : 'linear' });
             }
         }
-        return { ...emptyChart(this.props.props.initial, now), pens };
+        const chart: ChartState = { ...emptyChart(this.props.props.initial, now), pens };
+        // (The view's Chain View or Capsule Time, with its periods, part of the view's own chart.)
+        const prop = viewPropOf(this.props.props.view);
+        return prop ? withViewProp(chart, prop).chart : chart;
+    }
+
+    /**
+     * A change of the view prop: its Chain View or Capsule Time put on the chart on screen (its condition
+     * added when the prop defines one the chart has not, its periods picked and covered by the range), or
+     * why it cannot be; an empty prop leaves the chart's view as it is.
+     */
+    private applyViewProp(): void {
+        const prop = viewPropOf(this.props.props.view);
+        if (!prop) return;
+        const { chart, problem } = withViewProp(this.state.chart, prop);
+        if (problem) {
+            this.setState({ notice: { kind: 'info', text: problem } });
+            return;
+        }
+        // (Within the configuration's pen limit and maximum range, as a link opens.)
+        const { chart: fitted, notice } = this.adapted(chart, 'link');
+        if (notice) this.setState({ notice });
+        this.setState({ viewWindow: null });
+        this.setChart(fitted);
+        this.refreshTagInfo(fitted);
     }
 
     /**

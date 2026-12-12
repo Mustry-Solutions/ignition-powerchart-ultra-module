@@ -1062,6 +1062,7 @@ times… or from Chart settings.
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name), else the default. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO 8601 text (a date, midnight UTC, or a date and time with `Z` or an offset such as `+01:00`, `+0100` or `+01`; a date and time without one, and other text, is ignored). Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
+| `view` | `{}` | Chain View or Capsule Time of a condition, set by the view: `mode`, `condition` (a name, or a definition to add), `periods` or `last`, `refs` (see *Chain View and Capsule Time*). Applied to the view's own chart and on each change. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `hideTagsWithoutHistory` | `null` | Whether this chart's tag browser and search leave out tags that store no history. `true` or `false` overrides the configuration's *Hide tags without history* for this chart, either way, so a view of realtime tags can list them where the configuration hides them. Like the setting it changes only what is listed, not what the chart may read: the browse roots, excluded paths and allowed historians still decide, and a tag on the chart, in a saved chart or a link stays. Any other value (`null`, the default, also a view from before this prop, text such as `"true"`, or a number such as `0` or `1` from an integer binding) follows the configuration. The gateway reads the prop as it reads `configuration`: set it in the view or by a binding or script, as a write from the browser is ignored. A bidirectional binding lets such a write through (it writes the binding's source, which then sets the prop on the gateway), as for `configuration`. A change starts the tag tree again and searches the query typed again. |
@@ -1788,6 +1789,29 @@ range starts is left out of both views, since its real start is not in the range
 
 The view, its condition, the periods picked and the reference periods are part of the chart's
 state: its link and its saved chart open on the same view. An export always has the real timestamps.
+
+**From the view's props.** The `view` prop opens a view of a condition from the page, for example
+from a click in a list of batches that shows this batch against a golden one. It applies to the
+view's own chart and again on each change; empty, the chart's own view stays as it is. `condition`
+names a condition on the chart (ignoring case), or defines one to add when the chart has none of
+that name: its `name`, its `expression` with its `inputs` by name as tag paths (a tag not on the
+chart is added hidden), and optionally `minimum` and `bridge` in milliseconds. `periods` picks the
+condition's periods (each the one its middle falls in, so a list's times a few seconds off still
+pick it) and moves the chart's range to cover them, 5% on each side, not live; without them
+`last` shows the latest so many. `refs` are the reference periods.
+
+```json
+"view": {
+  "mode": "capsule",
+  "condition": {"name": "Running", "expression": "{Status} = \"Running\"",
+                "inputs": {"Status": "[default]Line2/PumpStatus"}},
+  "periods": [{"start": 1796018400000, "end": 1796032800000}],
+  "refs": [{"name": "Golden, product A", "start": 1795413600000, "end": 1795435200000}]
+}
+```
+
+A condition named that the chart does not have, with no definition, leaves the chart as it is and
+says why. The sample project's `/runs` page sets the prop from two buttons (`pcudemo.runView`).
 
 ## URL state
 
