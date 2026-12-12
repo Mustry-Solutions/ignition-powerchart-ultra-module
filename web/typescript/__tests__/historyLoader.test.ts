@@ -151,6 +151,18 @@ describe('a pen read aggregated, provisional first', () => {
         expect(h.state.answered!.p1).toBe(read.payload.seq);
         expect(h.loader.arrived('p1')).toBe(T0 - MIN);
         expect(h.loader.arrivedCover()).toMatchObject({ end: T0 - MIN });
+        // (A pen taken off leaves no answer behind: kept only for the pens the data holds.)
+        h.loader.onSeries(read.payload.seq, 'p2', agg(6));
+        h.commit();
+        h.setPens([{ id: 'p2', path: '[default]B', discrete: false }]);
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const next = h.ops('history')[1];
+        h.loader.onSeries(next.payload.seq, 'p2', agg(7));
+        h.commit();
+        expect(Object.keys(h.state.data)).toEqual(['p2']);
+        expect(h.state.answered).toEqual({ p2: next.payload.seq });
     });
 
     test('on a fixed range it is asked for, drawn at once while the pen still loads, and replaced by the pen\'s answer', async () => {

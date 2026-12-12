@@ -366,6 +366,9 @@ export class HistoryLoader {
             this.queryTimer = undefined;
             void this.query(key);
         }, force || keyChanged ? 0 : QUERY_DEBOUNCE_MS);
+        // (A range and pens the gateway refused, read again: drawn again now, so the brush table says its pens load
+        // while the read waits to start, not only once it starts: refusedShown.)
+        if (this.refusedOnScreen()) this.host.update(() => ({}));
         // (The read on its way is no longer of what is shown: its slices, drawn over another range, go now,
         // not once the debounce fires, which a pan that goes on keeps putting off.)
         this.dropProvisional();
@@ -799,7 +802,12 @@ export class HistoryLoader {
             }
             // (Its line reaches when it was read, not the read before's time the chart keeps until every pen came.)
             if (result.data && !this.queryLive && !s.chart.live) result = { ...result, data: { ...result.data, readAt } };
-            return { data: { ...s.data, [key]: result }, answered: { ...s.answered, [key]: seq } };
+            // (Kept only for the pens the data still holds: a pen taken off leaves none behind.)
+            const data = { ...s.data, [key]: result };
+            const answered: Record<string, number> = {};
+            for (const k of Object.keys(s.answered ?? {})) if (k in data) answered[k] = s.answered![k];
+            answered[key] = seq;
+            return { data, answered };
         }, () => {
             if (archive) this.liveArchive[key] = archive.data;
         });

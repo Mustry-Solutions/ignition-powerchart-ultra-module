@@ -302,6 +302,11 @@ describe('brushGroups', () => {
             brushes: [{ start: T0 + 70 * M, end: T0 + 80 * M }, { start: T0 + 200 * M, end: T0 + 210 * M }], pens: [pen({ id: 'waits', loading: true })] });
         expect([loads.outside, loads.part, loads.rows.map((r) => r.message)]).toEqual([false, undefined, ['Loading: its values come with their quality in a moment']]);
         expect(away.outside).toBe(true);
+        // (A pan of a range read before, its brush partly over the data held then: every row loading, over the whole brush the
+        // read asks, so the group says no part of the range before.)
+        const [panned] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, asked: { start: T0 - 30 * M, end: T0 + 30 * M },
+            brushes: [{ start: T0 - 15 * M, end: T0 + 15 * M }], pens: [pen({ id: 'waits', loading: true, data: raw([T0 - 20 * M, T0 - M], [1, 2]) })] });
+        expect([panned.outside, panned.part, panned.rows.map((r) => r.message)]).toEqual([false, undefined, ['Loading: its values come with their quality in a moment']]);
         // (Without a partial cover nothing changes: apartHeld is not asked.)
         expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
             pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);

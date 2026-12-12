@@ -584,7 +584,9 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         const made: Array<{ make: (within?: string) => BrushRow; part: Brush; judges: boolean }> = [];
         const agg = new Set<string>();
         for (const pen of pens) {
-            const ownPart = pen.apart ? apartPart : pen.loading ? labelPart ?? askedPart : covered;
+            // (A pen that waits for the read on its way: over what that read asks, which its answer replaces the data
+            // held with, not over what the chart held before it.)
+            const ownPart = pen.apart ? apartPart : pen.loading ? (asked ? askedPart : labelPart) : covered;
             const d = pen.data;
             const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
             if (ownPart) {
@@ -613,8 +615,10 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             const row = make(words(part));
             return row.message ? row : { ...row, flags: [...row.flags, `over ${words(part)}`] };
         });
-        // (Rows only of pens that load, over a part the data held does not reach: no part said, they say they load.)
-        const groupPart = mixed ? brush : judging[0]?.part ?? labelPart ?? (made.length ? brush : null);
+        // (No row that judges its part (rows only of pens that load, say): the part their rows share, or none said when
+        // they cover different ones.)
+        const others = made.length && made.every((m) => same(m.part, made[0].part)) ? made[0].part : made.length ? brush : null;
+        const groupPart = mixed ? brush : judging[0]?.part ?? others ?? labelPart;
         // (Beyond the cover with no row to give: outside, as it is once the read is whole.)
         const shown = covered || rows.length ? groupPart : null;
         const whole = !!shown && same(shown, brush);
