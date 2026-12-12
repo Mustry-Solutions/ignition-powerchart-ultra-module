@@ -936,8 +936,7 @@ Perspective session.
     covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or
     on its way; an earlier range wholly after now empty until it starts; a comparison's read on its
     way kept apart from what the last one that answered covers, its pens that did not come through
-    owed and read again alone over that cover after the same backoff, `CompareSlot`; a read of another range on its
-    way said with what the last answer covers, `pending`, where the brush table's rows of a comparison wait for it).
+    owed and read again alone over that cover after the same backoff, `CompareSlot`).
   - `LiveSubscription.ts`: a plain class for the live subscription that `HistoryLoader` hands
     the pens to subscribe: its generations and the pens a batch is for (`owns`), the numbered
     messages and their heartbeat (a number skipped or a silence past `LIVE_LATE_MS`: the history

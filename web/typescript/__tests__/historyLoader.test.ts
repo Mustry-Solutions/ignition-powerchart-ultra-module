@@ -1566,31 +1566,6 @@ describe('comparisons', () => {
         expect(h.state.compare.day.shift).toBe(day.shift);
     });
 
-    test('a comparison\'s read on its way is said with what its last answer covers (the brush table\'s rows wait for it)', async () => {
-        const h = harness({ comparisons: [day] });
-        h.loader.schedule(true);
-        jest.advanceTimersByTime(0);
-        h.ops('history')[0].resolve({});
-        await settle();
-        // (Its first read: nothing of it held.)
-        expect(h.loader.comparesPending().get('day')).toBeNull();
-        const cmp = h.ops('history')[1];
-        h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
-        cmp.resolve({});
-        await settle();
-        expect(h.loader.comparesPending().size).toBe(0);
-        // (Another range: what the last answer holds, on the chart's time, until this read comes.)
-        const n = h.ops('history').length;
-        h.state.chart = { ...h.state.chart, start: T0 - 20 * MIN };
-        h.loader.schedule(true);
-        jest.advanceTimersByTime(0);
-        h.ops('history')[n].resolve({});
-        await settle();
-        expect(h.ops('history')[n + 1].payload.stream).toBe('compare0');
-        expect(h.loader.comparesPending().get('day')).toMatchObject({ start: T0 - 10 * MIN });
-        h.loader.dispose();
-    });
-
     test('the chart\'s history and its comparisons share one count; another chart drops a comparison\'s reply on its way', async () => {
         const h = harness({ comparisons: [day] });
         h.state.chart = { ...h.state.chart, live: false };

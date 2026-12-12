@@ -2059,16 +2059,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const arrived = reading ? this.loader.arrivedEnds() : undefined;
         const cover = reading ? this.loader.arrivedCover() : undefined;
         const facts = new Map(this.state.chart.pens.map((p) => [p.id, p]));
-        // (A comparison's read of another range on its way: its rows of a brush outside what it holds wait for it.)
-        const comparing = plan ? undefined : this.loader.comparesPending();
         const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
             const row = rows.find((r) => r.pen.id === x.id);
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
                 line: x.line, data: x.data, bars: !!x.data?.ends,
                 loading: !!x.preview || (!!cover && facts.get(x.id)?.kind !== 'bound' && !arrived?.has(x.id)), calculated: !!row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
-                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift,
-                    ...(c.key !== undefined && comparing?.has(c.key) ? { waits: comparing.get(c.key)! } : {}) })) };
+                compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
         // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)
         const real = plan ? (b: { start: number; end: number }, index: number) => viewBrushReal(plan, b, this.state.chart.brushes?.[index]) : undefined;

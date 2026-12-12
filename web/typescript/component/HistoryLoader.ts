@@ -654,11 +654,6 @@ export class HistoryLoader {
         return { ...read, end: Math.max(...ends.values()) };
     }
 
-    /** The comparisons whose read of another range is on its way, with what their last answer covers (CompareLoader.pending). */
-    comparesPending(): ReadonlyMap<string, { start: number; end: number } | null> {
-        return this.compare.pending();
-    }
-
     /**
      * Whether the read on its way is of the range on screen, at its resolution: none other asked meanwhile (a pan, a zoom,
      * whose read waits for its debounce, or a range gone back to that was loaded): only then is what it

@@ -375,11 +375,9 @@ export interface BrushPen {
     loading?: boolean;
     /**
      * Its comparisons: their words ("1 week earlier"), colour and data, already on the chart's time,
-     * and how far back each reads (its values reach to now plus that, as drawn). `waits`: a read of
-     * another range is on its way, and what its data covers on the chart's time (null: nothing of these
-     * pens), so a brush outside it waits for that read.
+     * and how far back each reads (its values reach to now plus that, as drawn).
      */
-    compare?: Array<{ label: string; color: string; data: PenData; shift?: number; waits?: Brush | null }>;
+    compare?: Array<{ label: string; color: string; data: PenData; shift?: number }>;
     /** Shown as one bar per period. */
     bars: boolean;
     /** A calculated pen (its aggregated data is calculated from aggregated inputs). */
@@ -483,14 +481,12 @@ const TIPS = {
 const VALUE_KEYS: StatKey[] = ['median', 'sum', 'stddev', 'lcl', 'ucl'];
 
 function rowOf(id: string, name: string, color: string, d: PenData | undefined, pen: BrushPen, brush: Brush, now: number,
-    aggregated: boolean, compare: boolean, ofValues = true, cuts?: SpanOptions['cuts'], waits = false): BrushRow {
+    aggregated: boolean, compare: boolean, ofValues = true, cuts?: SpanOptions['cuts']): BrushRow {
     const reduced = !!d?.reduced;
     const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
     if (pen.bars) return { ...base, cells: EMPTY, message: 'Shown as bars per period: hover a bar for its value', aggregated: false };
     // (A long range's quick line has no quality yet, and what it replaced on screen is no longer drawn, if anything: no statistics.)
     if (pen.loading && !compare) return { ...base, cells: EMPTY, message: 'Loading: its values come with their quality in a moment', aggregated: false };
-    // (An earlier period read for another range: what it holds is not of this brush yet.)
-    if (waits) return { ...base, cells: EMPTY, message: 'Loading: its earlier values are on their way', aggregated: false };
     if (!d) return { ...base, cells: EMPTY, message: pen.error ?? 'Not read yet', aggregated: false };
     const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now, ofValues, cuts });
     if (s.span <= 0) return { ...base, cells: EMPTY, message: compare ? 'No earlier values here yet' : 'Not yet: the brush starts after now',
@@ -558,11 +554,10 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
                 if (aggregated && d && !pen.loading) agg.add(how(d, pen));
                 rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false, ofValues, input.cuts));
                 (pen.compare ?? []).forEach((c, k) => {
-                    const waits = c.waits !== undefined && (!c.waits || part.start < c.waits.start - 1000 || part.end > c.waits.end + 1000);
-                    const ca = !pen.bars && !waits && (c.data.mode === 'agg' || !!c.data.reduced);
+                    const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                     if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
                     // (An earlier period's values are drawn up to now plus how far back it reads.)
-                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, part, now + (c.shift ?? 0), ca, true, ofValues, undefined, waits));
+                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, part, now + (c.shift ?? 0), ca, true, ofValues));
                 });
             }
         }

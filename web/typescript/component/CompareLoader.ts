@@ -102,22 +102,6 @@ export class CompareLoader {
         return cmp.range ? { start: cmp.range.start, end: cmp.range.end, width: cmp.width ?? v.width } : { start: v.chart.start, end, width: v.width };
     }
 
-    /**
-     * The comparisons whose read of a range is on its way (not a read again of some pens over what they cover), by
-     * key, with the range along the chart their last answer covers for the same pens, or null: their rows of a brush
-     * outside it wait for that read, as a pen's do.
-     */
-    pending(): Map<string, { start: number; end: number } | null> {
-        const out = new Map<string, { start: number; end: number } | null>();
-        for (const s of Object.values(this.slots)) {
-            const r = s.reading;
-            if (!r || r.only) continue;
-            const c = s.cover;
-            out.set(r.key, c && c.readKey === r.cover.readKey ? { start: c.start, end: c.end } : null);
-        }
-        return out;
-    }
-
     /** Every comparison's earlier history, each its own read (and stream on the gateway). */
     readAll(): void {
         const list = this.host.view().comparisons;
