@@ -263,6 +263,13 @@ describe('brushGroups', () => {
         expect(out.rows).toEqual([]);
     });
 
+    test('a long range\'s quick line, without its quality yet, gives no statistics', () => {
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4], provisional: true };
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }], pens: [pen({ data: d })] });
+        expect(g.rows[0].message).toBe('Loading: its values come with their quality in a moment');
+        expect(g.rows[0].cells.avg).toBe('');
+    });
+
     test('in a view, a brush it does not show is said by its own times, hidden, without rows', () => {
         const own = { start: T0 - 30 * M, end: T0 - 20 * M };
         const [g] = brushGroups({ ...base, brushes: [{ start: T0 - 2, end: T0 - 1 }], pens: [pen({ data: raw([T0], [1]) })],

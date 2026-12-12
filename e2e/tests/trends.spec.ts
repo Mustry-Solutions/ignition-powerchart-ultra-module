@@ -385,6 +385,12 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
     await expect.poll(() => bad.length).toBeGreaterThan(0);
 });
 
+/** Whether the gateway under test reads each aggregate of a wide read on its own (before 8.3.3, `HistoryService.aggregatesApart`). */
+function aggregatesApart(): boolean {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(process.env.IGNITION_VERSION ?? '8.3.6');
+    return !!m && +m[1] === 8 && +m[2] === 3 && +m[3] < 3;
+}
+
 test('a long fixed range draws a quick line first, then the line with its quality', async ({ page }) => {
     // The pen's own answer to the read its quick line came for (the same load, read and pen) held
     // back, with everything after it, until the quick line has been looked at.
@@ -418,6 +424,14 @@ test('a long fixed range draws a quick line first, then the line with its qualit
     // Line 2's two-hour fault three days ago (demo data), on a range that is not live.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
     await setRange(page, 'now-30d', 'now-1d');
+    if (aggregatesApart()) {
+        // A gateway before 8.3.3 reads each aggregate on its own: no quick line, the line in one step.
+        await openTab(page, 'pens');
+        await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
+        expect(gate.quick).toBeNull();
+        await expect(page.getByTestId('pcu-plot')).not.toHaveAttribute('data-provisional', /.*/);
+        return;
+    }
     await expect.poll(() => gate.holding, { timeout: 30_000 }).toBe(true);
     // Drawn lighter at once while the pen still loads.
     const plot = page.getByTestId('pcu-plot');

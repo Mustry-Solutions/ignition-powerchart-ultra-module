@@ -269,6 +269,23 @@ describe('a pen read aggregated, provisional first', () => {
         h.loader.dispose();
     });
 
+    test.each([false, true])('slices and the pen\'s answer applied together leave the answer (updates committed later: %s)', async (deferred) => {
+        const h = harness({ deferred });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true });
+        h.loader.onSeries(read.payload.seq, 'p1', agg(5));
+        h.commit();
+        // (Each update worked out again over the same state gives the same: the answer last.)
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        h.loader.dispose();
+    });
+
     test('slices that come once their read has failed are not drawn', async () => {
         const h = harness();
         h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };

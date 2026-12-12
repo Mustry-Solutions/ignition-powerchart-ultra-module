@@ -484,6 +484,8 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
     if (pen.bars) return { ...base, cells: EMPTY, message: 'Shown as bars per period: hover a bar for its value', aggregated: false };
     if (!d) return { ...base, cells: EMPTY, message: pen.error ?? 'Not read yet', aggregated: false };
+    // (A long range's quick line has no quality yet: no statistics from it.)
+    if (d.provisional) return { ...base, cells: EMPTY, message: 'Loading: its values come with their quality in a moment', aggregated: false };
     const s = spanStats(d, brush.start, brush.end, { linear: pen.line === 'linear' && !pen.discrete, discrete: pen.discrete, until: now, ofValues, cuts });
     if (s.span <= 0) return { ...base, cells: EMPTY, message: compare ? 'No earlier values here yet' : 'Not yet: the brush starts after now',
         aggregated: false };

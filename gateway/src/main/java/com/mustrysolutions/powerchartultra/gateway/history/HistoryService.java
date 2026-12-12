@@ -60,6 +60,9 @@ public final class HistoryService {
      */
     static final long TIMEOUT_S = 90;
 
+    /** Provisional slices are read only while this much is left of their request (see {@link #provisional}): two thirds of a history request's. */
+    static final long QUICK_TIME_LEFT_MS = 80_000;
+
     private final TagHistoryManager history;
     private final BooleanSupplier cancelled;
     /** No platform read starts after this time (ms); a running one gives up its rows. */
@@ -71,6 +74,8 @@ public final class HistoryService {
     private boolean apart;
     /** Where a line's provisional slices go before its whole read (null: none, see {@link #provisional}). */
     private Consumer<Series> provisional;
+    /** The time that must be left before the deadline for provisional slices to be read (see {@link #provisional}). */
+    private long quickTimeLeft = QUICK_TIME_LEFT_MS;
     /** Its provisional slices were handed over. */
     private boolean offered;
 
@@ -350,7 +355,7 @@ public final class HistoryService {
             try {
                 if (!aggRead) {
                     if (!offered && quickWanted(type)) {
-                        offer(quick != null || quickTried ? quick : quick(tag, start, end, buckets, type, null), start, end, buckets,
+                        offer(quickTried ? quick : quick(tag, start, end, buckets, type, null), start, end, buckets,
                             type, gapAfter, lastStored);
                     }
                     agg = readAggregated(tag, start, end, buckets, type);
@@ -769,7 +774,8 @@ public final class HistoryService {
      * reads of their own).
      */
     private boolean quickWanted(HistorianType type) {
-        return provisional != null && type != HistorianType.UNKNOWN && !apart;
+        return provisional != null && type != HistorianType.UNKNOWN && !apart
+            && (deadline == Long.MAX_VALUE || deadline - System.currentTimeMillis() >= quickTimeLeft);
     }
 
     /** Whether a line's provisional read carries the Count: where a slice with nothing stored has a row. */
@@ -832,7 +838,14 @@ public final class HistoryService {
         }
         offered = true;
         long width = type.lineSlices(start, end, buckets).slice();
-        provisional.accept(Gaps.mark(quick, gapAfter, width, end, lastStored == null ? null : lastStored.t(), true));
+        try {
+            provisional.accept(Gaps.mark(quick, gapAfter, width, end, lastStored == null ? null : lastStored.t(), true));
+        } catch (Stop e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // (Slices that could not be handed over change nothing of the read: it goes on as without them.)
+            log.debug("Provisional slices not handed over", e);
+        }
     }
 
     /** A line's wide read of its slices, before what its aggregates leave unsure is told ({@link #refined}). */
@@ -1130,10 +1143,18 @@ public final class HistoryService {
      * measured). What {@link #read} answers is the same with or without them. Only on a historian of a
      * known type whose aggregates are read as one read ({@link #aggregatesApart}), never for a discrete
      * pen or a raw read. A provisional read that fails hands over nothing, is not made again, and the
-     * line is read as before. {@code to} may throw {@link Abandoned} to give the whole read up.
+     * line is read as before. {@code to} may throw a {@link Stop} ({@link Abandoned}) to give the whole read
+     * up; anything else it throws is logged and changes nothing. Read only while at least
+     * {@link #QUICK_TIME_LEFT_MS} is left before the deadline: a read that waited long is read in one step.
      */
     public HistoryService provisional(Consumer<Series> to) {
         this.provisional = to;
+        return this;
+    }
+
+    /** Provisional slices read only while {@code ms} is left before the deadline ({@link #QUICK_TIME_LEFT_MS} unless set: tests). */
+    HistoryService quickTimeLeft(long ms) {
+        this.quickTimeLeft = ms;
         return this;
     }
 

@@ -10,7 +10,7 @@
 import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
-import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
+import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, settled, sliceData, withLiveTail } from '../chart/series';
 import { CompareHistory } from '../chart/penData';
 import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { CompareLoader } from './CompareLoader';
@@ -386,7 +386,7 @@ export class HistoryLoader {
         const data: Record<string, PenResult> = {};
         // (Provisional slices of a read given up go with it: what the pen showed under them stays.)
         Object.entries(this.host.state().data).forEach(([k, v]) => {
-            const u = underneath(v);
+            const u = settled(v);
             if (keep.has(k) && u) data[k] = u;
         });
         this.dataPath = Object.fromEntries(all.map((p) => [p.id, p.path]));
@@ -572,7 +572,7 @@ export class HistoryLoader {
         if (seq !== this.querySeq) return;
         if ((raw as { provisional?: unknown } | null)?.provisional === true) {
             // (Slices that come once their read has answered or failed would stay: dropped.)
-            if (seq === this.open) this.onProvisional(key, raw);
+            if (seq === this.open) this.onProvisional(seq, key, raw);
             return;
         }
         const r = readSeries(raw);
@@ -617,7 +617,7 @@ export class HistoryLoader {
                 const liveRead = s.chart.live || this.queryLive;
                 // Live values the historian has not stored yet are also kept aside, so a read of
                 // another range (a zoom while paused) does not lose the only copy of them.
-                const cur = underneath(s.data[key])?.data;
+                const cur = settled(s.data[key])?.data;
                 const kept = this.liveArchive[key];
                 const source = kept ? (cur ? mergePoints(cur, kept) : kept) : cur;
                 let d = since === undefined ? r.data
@@ -669,12 +669,15 @@ export class HistoryLoader {
      * read taken from them; its answer replaces them, with the live values it keeps from what the
      * pen showed before (`PenResult.provisional`, never from the slices). Only on a chart that is not live.
      */
-    private onProvisional(key: string, raw: unknown): void {
+    private onProvisional(seq: number, key: string, raw: unknown): void {
         const r = readSeries(raw);
         if (!r.data || this.received.has(key) || this.queryLive || this.liveBuffer[key]) return;
         const data: PenData = { ...r.data, provisional: true };
-        this.host.update((s) => (s.chart.live || this.received.has(key) ? null
-            : { data: { ...s.data, [key]: { data, provisional: { was: underneath(s.data[key]) } } } }));
+        // (Only while the pen still waits for this read, as the state says: the pen's answer, which comes
+        // after, replaces them in its own update.)
+        const by = `h${seq}`;
+        this.host.update((s) => (s.chart.live || s.loads?.[key]?.by !== by || !s.loads[key].loading ? null
+            : { data: { ...s.data, [key]: { data, provisional: { was: settled(s.data[key]) } } } }));
     }
 
     // ----- live -----
@@ -846,7 +849,7 @@ export class HistoryLoader {
             }
             // A pen that started folding live values is no longer raw: zooming in reads again.
             // (Against what the pen showed under provisional slices: those were never its own.)
-            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && underneath(s.data[k])?.data?.mode !== 'agg');
+            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && settled(s.data[k])?.data?.mode !== 'agg');
             let loaded = s.loaded;
             if (loaded && folded && !loaded.aggregated) loaded = { ...loaded, aggregated: true };
             // Points before keepFrom are dropped: what is loaded starts there now, so panning
@@ -935,7 +938,3 @@ export function wasAggregatedFor(reads: Map<string, { span: number; rawLimit: nu
     return !!r && span >= r.span && rawLimit <= r.rawLimit;
 }
 
-/** What a pen shows under provisional slices drawn over it, else what it shows. */
-function underneath(r: PenResult | undefined): PenResult | undefined {
-    return r?.provisional ? r.provisional.was : r;
-}

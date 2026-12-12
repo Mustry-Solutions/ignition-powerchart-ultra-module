@@ -196,7 +196,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   The Core historian's quick read carries the Count, which tells a slice with nothing stored and
   decides whether a long range is read aggregated at all; the TimescaleDB historian's needs none, so
   a line it is likely to aggregate is read in one step as before. A historian of no known type, and a
-  gateway before 8.3.3 (which reads each aggregate on its own), read as before.
+  gateway before 8.3.3 (which reads each aggregate on its own), read as before, as does a read that
+  waited long for its turn.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

@@ -11,7 +11,7 @@ import { capsulesOf, capsuleSteps } from './conditions';
 import { calculate, evaluationOrder, ExprError } from './expr';
 import { CompareCurve, Comparison, shiftForward } from './compare';
 import { PenFacts } from './penFacts';
-import { PenData, PenResult, sliceBracketed, sliceData } from './series';
+import { PenData, PenResult, settled, sliceBracketed, sliceData } from './series';
 import { ChartState, PenState } from './state';
 import { EARLIEST, LATEST } from './timeModel';
 
@@ -223,7 +223,7 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
         const pen = byId.get(id)!;
         const ids = inputIds(pen);
         if (opts.maxValues !== undefined) {
-            const most = made + ids.reduce((n, r) => n + (own(result[r] ?? inputs[r])?.data?.t.length ?? 0), 0);
+            const most = made + ids.reduce((n, r) => n + (settled(result[r] ?? inputs[r])?.data?.t.length ?? 0), 0);
             if (most > opts.maxValues) throw new CalcTooLarge(id, most);
         }
         // With a limit, what is left of it bounds every series the expression aligns too: no longer
@@ -242,7 +242,7 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                     : (pen.inputs ?? []).find((i) => i.name.toLowerCase() === want);
                 if (!input) throw new ExprError(`No input is called {${ref}}: add it under Inputs, or correct the name.`);
                 if (!byId.has(input.pen)) throw new ExprError(`The pen of {${input.name}} is no longer on this chart: choose another for it.`);
-                const r = own(result[input.pen] ?? inputs[input.pen]);
+                const r = settled(result[input.pen] ?? inputs[input.pen]);
                 if (!r || !r.data) throw new ExprError(r?.error ? `{${input.name}}: ${r.error.message}` : `{${input.name}} has no data yet.`);
                 if (r.data.heldUntil !== undefined) cut = Math.min(cut, r.data.heldUntil);
                 return r.data;
@@ -276,14 +276,6 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
     return result;
 }
 
-/**
- * What a pen gives a calculation: under provisional slices still drawn (see PenResult.provisional),
- * what it showed before them, as before its read; a calculation, a condition and its capsules are
- * never worked out from slices its read has not answered for yet.
- */
-function own(r: PenResult | undefined): PenResult | undefined {
-    return r?.provisional ? r.provisional.was : r;
-}
 
 /** Whether two keys hold the same inputs (each by identity). */
 function sameKey(a: unknown[], b: unknown[]): boolean {

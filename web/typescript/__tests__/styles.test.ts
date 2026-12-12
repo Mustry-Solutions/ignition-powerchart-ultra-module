@@ -156,6 +156,10 @@ describe('ways to show a pen', () => {
         expect(optionOf(true).band.areaStyle.color).not.toBe(optionOf(false).band.areaStyle.color);
         expect(optionOf(true, 'points').line.itemStyle.opacity).toBe(PROVISIONAL_OPACITY);
         expect(optionOf(false, 'points').line.itemStyle.opacity).toBe(1);
+        expect(optionOf(true, 'area').line.areaStyle.color).not.toBe(optionOf(false, 'area').line.areaStyle.color);
+        // (Said for checks from outside, which cannot read the canvas.)
+        expect(optionOf(true).line.pcuProvisional).toBe(true);
+        expect(optionOf(false).line.pcuProvisional).toBeUndefined();
     });
 });
 

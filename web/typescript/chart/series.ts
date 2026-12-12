@@ -175,6 +175,15 @@ export interface LiveFold {
     rawBudget: number;
 }
 
+/**
+ * What a pen shows under provisional slices still drawn over it (see PenResult.provisional), else what it
+ * shows: the one rule for whatever must not be taken from slices whose read has not answered for them
+ * (a calculation, a condition and its capsules, live values, the next read).
+ */
+export function settled(r: PenResult | undefined): PenResult | undefined {
+    return r?.provisional ? r.provisional.was : r;
+}
+
 export interface PenResult {
     data?: PenData;
     error?: { code: string; message: string };

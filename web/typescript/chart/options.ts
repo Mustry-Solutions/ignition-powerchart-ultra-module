@@ -557,7 +557,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         connectNulls: false, sampling: undefined, lineStyle: { ...own, width: 2, type: pen.dash, opacity: light },
                         itemStyle: { ...own, borderColor: ink.surface, borderWidth: 1, opacity: light },
                         // An area fills down to the bottom of the plot, lightly, so lines over it still read.
-                        ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
+                        ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22 * light), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
             ...(light < 1 ? { pcuProvisional: true } : {}),

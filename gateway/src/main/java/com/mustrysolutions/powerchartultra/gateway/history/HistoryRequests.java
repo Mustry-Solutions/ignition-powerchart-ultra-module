@@ -265,10 +265,15 @@ public final class HistoryRequests {
             });
             answers.add(a);
             Consumer<Result> early = !provisional ? null : r -> a.offer(() -> {
-                JsonObject json = publishable(access, start, until, r);
-                if (!json.has("error") && !superseded.getAsBoolean() && !stopped.getAsBoolean()) {
-                    sink.series(loadId, seq, pen.key(), json);
+                if (superseded.getAsBoolean() || stopped.getAsBoolean() || System.currentTimeMillis() >= deadline) {
+                    return;
                 }
+                JsonObject json = publishable(access, start, until, r);
+                if (json.has("error")) {
+                    // (Refused at the last check, as its own data would be: not read further.)
+                    throw new Refused(json);
+                }
+                sink.series(loadId, seq, pen.key(), json);
             });
             reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline, early)),
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")), gone,
@@ -337,6 +342,8 @@ public final class HistoryRequests {
             return new Result(series, afterRead(access, start, end, before, deadline), null);
         } catch (HistoryService.Abandoned e) {
             return Result.of(errorOf(e.why()));
+        } catch (Refused e) {
+            return Result.of(e.answer);
         } catch (Exception e) {
             return Result.of(errorOf(e));
         }
@@ -618,10 +625,8 @@ public final class HistoryRequests {
 
         /** {@code first} runs before the answer counts as given (and the request may end). */
         void give(Result r, Runnable first) {
-            synchronized (this) {
-                if (!given.compareAndSet(false, true)) {
-                    return;
-                }
+            if (!given.compareAndSet(false, true)) {
+                return;
             }
             try {
                 first.run();
@@ -631,11 +636,26 @@ public final class HistoryRequests {
             }
         }
 
-        /** {@code send} runs only while the answer is not given, and the answer waits until it has. */
-        synchronized void offer(Runnable send) {
+        /**
+         * {@code send} runs only while the answer is not given. It runs on the pen's own read, which
+         * gives the answer only after it, so it always goes first; the deadline, on another thread, never
+         * waits for it: an answer given meanwhile may go out before it, and the browser drops slices
+         * that come after their pen's answer.
+         */
+        void offer(Runnable send) {
             if (!given.get()) {
                 send.run();
             }
+        }
+    }
+
+    /** A pen's provisional slices refused at the last check before they go: its read is given up with that answer. */
+    private static final class Refused extends HistoryService.Stop {
+        final JsonObject answer;
+
+        Refused(JsonObject answer) {
+            super("Refused at the last check.");
+            this.answer = answer;
         }
     }
 

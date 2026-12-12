@@ -449,7 +449,7 @@ Perspective session.
       without them; on the Core historian their counts decide a line likely aggregated as the wide
       read's would (`quickCounts`), on the TimescaleDB historian such a line has none; made once, a
       failed one not again (`quickTried`); never for a raw, discrete or unknown historian's read, nor
-      where aggregates are read apart (`quickWanted`); the tag refused after them gives the whole read
+      where aggregates are read apart, nor with less than `QUICK_TIME_LEFT_MS` (80 s) of the request left (`quickWanted`); the tag refused after them gives the whole read
       up (`HistoryService.Abandoned`, `HistoryRequests.readPen`).
     - `TallRows`: the tall-row decoding the quiet writers share. `WideWriter`: a line's aggregate
       rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.

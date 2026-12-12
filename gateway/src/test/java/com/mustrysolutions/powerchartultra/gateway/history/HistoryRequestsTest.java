@@ -219,7 +219,7 @@ class HistoryRequestsTest {
         List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
         HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
             new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
-        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000, true)
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
             .get(10, TimeUnit.SECONDS);
         assertEquals(2, got.size(), "provisional, then the pen's own answer: " + got);
         assertTrue(got.get(0).get("provisional").getAsBoolean());
@@ -228,14 +228,14 @@ class HistoryRequestsTest {
         assertFalse(got.get(1).has("provisional"));
         assertEquals("agg", got.get(1).get("mode").getAsString());
         got.clear();
-        r.history(access, "", 2, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000)
+        r.history(access, "", 2, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000)
             .get(10, TimeUnit.SECONDS);
         assertEquals(1, got.size(), "not asked: the pen's own answer alone");
         assertFalse(got.get(0).has("provisional"));
         // (A pen the session may not read gets no provisional series either: its answer says why.)
         got.clear();
         denied.add("[default]line1/flow0");
-        r.history(access, "", 3, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000, true)
+        r.history(access, "", 3, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
             .get(10, TimeUnit.SECONDS);
         assertEquals(1, got.size(), "" + got);
         assertTrue(got.get(0).has("error"));
@@ -251,11 +251,27 @@ class HistoryRequestsTest {
         List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
         HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
             new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
-        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000, true)
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
             .get(10, TimeUnit.SECONDS);
         assertEquals(1, got.size(), "no provisional series, the pen's answer alone: " + got);
         assertEquals("forbidden", got.get(0).get("error").getAsString(), "" + got);
         assertEquals(1, h.aliasReads.size(), "the quick read alone: " + h.aliasReads);
+    }
+
+    @Test
+    void aReadWithLittleTimeLeftIsMadeInOneStep() throws Exception {
+        historianType = HistorianType.CORE;
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD);
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
+        // (A request that waited: less than QUICK_TIME_LEFT_MS of its time left.)
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 20_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "" + got);
+        assertFalse(got.get(0).has("provisional"));
+        assertEquals(1, h.aliasReads.size(), "the whole read alone: " + h.aliasReads);
     }
 
     @Test
@@ -273,7 +289,7 @@ class HistoryRequestsTest {
                     Thread.currentThread().interrupt();
                 }
             });
-        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline).quickTimeLeft(0),
             new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> {
                 got.add(series);
                 answered.countDown();
