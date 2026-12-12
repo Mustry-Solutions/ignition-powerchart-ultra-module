@@ -290,9 +290,12 @@ export function heldSpan(loaded: Loaded | null, chart: { start: number; end: num
 
 /**
  * The part of a brush the data held reaches over (a second's leeway at each edge; a part beyond
- * now counts, as nothing is stored there yet), or null when none of it is held.
+ * now counts, as nothing is stored there yet), or null when none of it is held: the leeway widens a
+ * brush that reaches into the data, never one wholly before or after it (as one in the second after a
+ * read on its way ends, HistoryLoader.arrivedCover).
  */
 export function heldPart(brush: Brush, held: Brush, now: number): Brush | null {
+    if (brush.end < held.start || Math.min(brush.start, now) > held.end) return null;
     const start = brush.start >= held.start - 1000 ? brush.start : held.start;
     const end = Math.min(brush.end, now) <= held.end + 1000 ? brush.end : held.end;
     return end > start ? { start, end } : null;

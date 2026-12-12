@@ -134,6 +134,23 @@ describe('a pen whose last read came aggregated', () => {
 describe('a pen read aggregated, provisional first', () => {
     const agg = (v: number) => ({ mode: 'agg', t: [T0 - 2 * MIN, T0 - MIN], v: [v, v], min: [v, v], max: [v, v] });
 
+    test('a pen\'s answer is a reading of the read on its way only once its update applied, never over the data before', () => {
+        const h = harness({ deferred: true, pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', agg(5));
+        // (Queued, not applied: a render now draws the data before, so the read's cover is none of it.)
+        expect(h.loader.arrived('p1')).toBeUndefined();
+        expect(h.loader.arrivedCover()).toBeUndefined();
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        expect(h.loader.arrived('p1')).toBe(T0 - MIN);
+        expect(h.loader.arrivedCover()).toMatchObject({ end: T0 - MIN });
+    });
+
     test('on a fixed range it is asked for, drawn at once while the pen still loads, and replaced by the pen\'s answer', async () => {
         const h = harness();
         h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };

@@ -164,6 +164,11 @@ export class HistoryLoader {
     /** The pens whose answer came, each with the end of the read it came in (a read of some pens keeps the others'). */
     private received = new Map<string, number>();
     /**
+     * `received` as the chart shows it: a pen's entry only once the update with its answer applied (a render
+     * between the two would read the read's cover over the data of the read before, `arrivedEnds`).
+     */
+    private shownEnds = new Map<string, number>();
+    /**
      * The pens of the read on its way that are asked no provisional slices: those they would not be drawn
      * for (`LoaderPen.noQuick`), and those that hold their own line of its range already (a refresh of a range
      * read before, at the same resolution), over which none are drawn.
@@ -248,6 +253,7 @@ export class HistoryLoader {
         this.queryKey = '';
         this.liveBuffer = {};
         this.received = new Map();
+        this.shownEnds = new Map();
         this.drawn = new Set();
         this.live.reset();
         this.failure = null;
@@ -436,6 +442,7 @@ export class HistoryLoader {
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
         this.received = only ? new Map([...this.received].filter(([k]) => !only.has(k))) : new Map();
+        this.shownEnds = only ? new Map([...this.shownEnds].filter(([k]) => !only.has(k))) : new Map();
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
@@ -637,7 +644,7 @@ export class HistoryLoader {
 
     /** arrived for every pen at once, asked once for many readings (the range shown is read once). */
     arrivedEnds(): ReadonlyMap<string, number> | undefined {
-        return this.readShown() ? this.received : undefined;
+        return this.readShown() ? this.shownEnds : undefined;
     }
 
     /**
@@ -773,6 +780,8 @@ export class HistoryLoader {
             return { data: { ...s.data, [key]: result } };
         }, () => {
             if (archive) this.liveArchive[key] = archive.data;
+            // (Its data is on screen now: a reading of the range, see shownEnds.)
+            if (seq === this.querySeq) this.shownEnds.set(key, readEnd);
         });
     }
 
@@ -927,6 +936,7 @@ export class HistoryLoader {
             held.points += d.t.length;
         }
         this.boundHeld();
+        // (What the update finds, acted on once it applied: the update itself changes nothing here.)
         let working = false;
         this.host.update((s) => {
             working = false;
