@@ -35,6 +35,46 @@ export interface ChartView {
     cond: string;
     /** Which of its capsules are shown. */
     pick: CapsulePick;
+    /**
+     * Capsule Time: fixed periods drawn from the same start as references, wherever they are (a
+     * golden batch from months ago), each by its name.
+     */
+    refs?: RefPeriod[];
+}
+
+/** A reference period of a view: its name and its own times. */
+export interface RefPeriod {
+    name: string;
+    start: number;
+    end: number;
+}
+
+/** Most reference periods a view keeps. */
+export const MAX_REFS = 3;
+/** The longest name of a reference period, in characters. */
+export const MAX_REF_NAME = 60;
+/** The longest reference period: a year. */
+export const MAX_REF_SPAN = 366 * 86_400_000;
+
+/**
+ * Reference periods as kept: a name (white space squeezed, cut to MAX_REF_NAME), a start and a later
+ * end within the times any chart shows (as timeModel's EARLIEST and LATEST) and at most MAX_REF_SPAN
+ * apart, each period once, at most MAX_REFS; else none.
+ */
+export function refsOf(raw: unknown): RefPeriod[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const out: RefPeriod[] = [];
+    for (const r of raw) {
+        if (out.length >= MAX_REFS) break;
+        if (!isObj(r) || typeof r.name !== 'string' || typeof r.start !== 'number' || typeof r.end !== 'number') continue;
+        const name = r.name.replace(/\s+/g, ' ').trim().slice(0, MAX_REF_NAME).trim();
+        const start = Math.round(r.start);
+        const end = Math.round(r.end);
+        if (!name || !(start >= Date.UTC(1970, 1, 1)) || !(end <= Date.UTC(9999, 11, 31)) || end <= start || end - start > MAX_REF_SPAN) continue;
+        if (out.some((o) => o.start === start && o.end === end)) continue;
+        out.push({ name, start, end });
+    }
+    return out.length ? out : undefined;
 }
 
 /** Most capsule colours a chart keeps. */
@@ -605,7 +645,8 @@ function legacyName(p: PenState): string | undefined {
 function viewOf(raw: unknown, pens: PenState[]): ChartView | undefined {
     if (!isObj(raw) || (raw.mode !== 'chain' && raw.mode !== 'capsule') || typeof raw.cond !== 'string') return undefined;
     const cond = pens.find((p) => p.id === raw.cond && p.kind === 'cond');
-    return cond ? { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick) } : undefined;
+    const refs = refsOf(raw.refs);
+    return cond ? { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick), ...(refs ? { refs } : {}) } : undefined;
 }
 
 /** Capsule colours as kept: a start in ms (as text) to a colour, at most MAX_CAPSULE_COLORS; else none. */

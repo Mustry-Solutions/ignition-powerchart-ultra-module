@@ -1778,9 +1778,16 @@ range starts is left out of both views, since its real start is not in the range
   same place. The legend's head lists the older periods by their start, as it lists comparisons. Picking a period
   comparison (a day, a week, other times) ends it, and the regular comparisons are not drawn in
   either view.
+- **Reference periods** (Capsule Time): **☆** beside a period in the Pens tab pins it as a
+  reference, such as a golden batch, kept whatever range the chart shows afterwards. Up to three,
+  each with a name you type (`Golden, product A`), are drawn from the same start as a thicker
+  dashed line in each pen's own colour, named in the legend's head and the x-trace, and the axis
+  reaches as far as the longest of them. **×** removes one. With references, the periods shown
+  leave room for them (20 reads in all, the newest periods kept). Chain View shows the chart's own
+  periods only.
 
-The view, its condition and the periods picked are part of the chart's state: its link and its
-saved chart open on the same view. An export always has the real timestamps.
+The view, its condition, the periods picked and the reference periods are part of the chart's
+state: its link and its saved chart open on the same view. An export always has the real timestamps.
 
 ## URL state
 

@@ -691,7 +691,9 @@ Perspective session.
     (`scaleTimeText`).
   - `viewData.ts`: what a view reads and draws (`viewPlan`: of the capsules it may show, none true
     since before the range, `conditions.viewable`, each closed capsule read as a
-    comparison of its own, `source: 'capsule'`, with its range along x and its own width; the open
+    comparison of its own, `source: 'capsule'`, with its range along x and its own width; Capsule
+    Time's reference periods (`state.ts` `RefPeriod`, `refsOf`, at most `MAX_REFS`) read the same way,
+    `ref: true`, `refKey`, the axis as long as the longest, the periods shown at most `MAX_PICKED` with them; the open
     one the chart's own live data moved onto x), its zoom (`clampWindow`) and Back through its
     zooms on the same axis (`pushZoom`, `popZoom`, `viewAxisKey`), a capsule's part of a pen
     (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
@@ -1062,7 +1064,7 @@ Perspective session.
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
     **+ Add…** for a calculated pen or a condition, a condition's two views on its row and, while
-    one is on, its capsules to pick) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
+    one is on, its capsules to pick, each closed one pinned as a Capsule Time reference, `renderPin`, `renderRefs`) and Charts tabs (grouped, sorted and filtered by `chart/chartList.ts`,
     tag chips, rows in two lines (visibility, title, star and ⋯; then owner, tags fitted with "+n" and opens),
     the row's ⋯ on every device (Copy link to chart, Usage, and for who may change it Rename, Share and Delete
     last); grouped by person each heading a disclosure with a ⋯ to hide or show that person, **Hidden people**

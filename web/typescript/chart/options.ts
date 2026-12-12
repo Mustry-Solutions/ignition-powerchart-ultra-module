@@ -4,7 +4,7 @@
  * Built from plain data so it can be checked without a browser.
  */
 import { AxisLayout } from './axes';
-import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
+import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips, REF_DASH } from './compare';
 import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
 import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, limitTimePieces, layoutLimitLabels, ResolvedLimits, stepped } from './limits';
@@ -647,11 +647,12 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 series.push(compareBar(c));
                 continue;
             }
-            // Capsule Time: each older period a solid line in its own colour (the capsule's, the same on every pen).
+            // Capsule Time: each older period a solid line in its own colour (the capsule's, the same on every pen);
+            // a reference period thicker and dashed, in the pen's own colour.
             const capsule = c.source === 'capsule';
             series.push({
                 // (The first keeps the id it always had.)
-                id: capsule ? `cap${c.index}:${pen.id}` : c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
+                id: c.ref ? `ref${c.index}:${pen.id}` : capsule ? `cap${c.index}:${pen.id}` : c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
                 name: `${pen.name} (${c.label})`,
                 type: 'line',
                 xAxisIndex: axis.plot,
@@ -665,7 +666,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 animation: false,
                 silent: true,
                 // Each comparison its own dash and a lighter shade of the pen's colour.
-                lineStyle: capsule ? { color: c.color ?? pen.color, width: 1.5, type: 'solid', opacity: 1 }
+                lineStyle: c.ref ? { color: pen.color, width: (pen.width ?? 1.5) + 1.5, type: REF_DASH, opacity: 0.85 }
+                    : capsule ? { color: c.color ?? pen.color, width: 1.5, type: 'solid', opacity: 1 }
                     : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
                 emphasis: EMPHASIS,
                 blur: BLUR,

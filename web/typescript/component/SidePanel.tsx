@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ChartView, MAX_PLOTS, PenState } from '../chart/state';
+import { ChartView, MAX_PLOTS, MAX_REF_NAME, MAX_REFS, PenState, RefPeriod } from '../chart/state';
 import { Capsule, CapsulePick, durationText, LAST_CHOICES, MAX_PICKED, pickedCapsules, togglePick } from '../chart/conditions';
 import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
@@ -143,6 +143,8 @@ export interface SidePanelProps {
     penColors?: string[];
     /** Capsule Time: a colour chosen for a capsule (null: back to its default). */
     onCapsuleColor?(start: number, color: string | null): void;
+    /** Capsule Time: its reference periods changed (pinned, renamed, removed). */
+    onRefs?(refs: RefPeriod[]): void;
     /** Opens a pen's settings. */
     onPenEdit(id: string): void;
     /** The pen whose settings are open, marked in the list. */
@@ -688,10 +690,61 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                     <span className="pcu-capsules__start">{formatLong(c.start, p.tz)}</span>
                                     <span className="pcu-capsules__dur">{durationText(c.end - c.start)}{c.open ? ', still open' : ''}</span>
                                 </label>
+                                {this.renderPin(c)}
                             </li>
                         ))}
                     </ul>
                 )}
+                {this.renderRefs()}
+            </div>
+        );
+    }
+
+    /** Capsule Time: a closed period pinned as a reference, kept whatever range the chart shows. */
+    private renderPin(c: Capsule) {
+        const p = this.props;
+        const v = p.view;
+        if (v?.mode !== 'capsule' || !p.onRefs || c.open) return null;
+        const refs = v.refs ?? [];
+        const when = formatLong(c.start, p.tz);
+        if (refs.some((r) => r.start === c.start && r.end === c.end)) {
+            return <span className="pcu-capsules__pinned" title="A reference period" aria-label={`The period from ${when} is a reference`}>★</span>;
+        }
+        const full = refs.length >= MAX_REFS;
+        return (
+            <button type="button" className="pcu-icon pcu-capsules__pin" data-testid="pcu-capsule-pin" disabled={full}
+                aria-label={`Pin the period from ${when} as a reference`}
+                title={full ? `At most ${MAX_REFS} reference periods` : 'Pin as a reference: kept, by its name, whatever range the chart shows'}
+                onClick={() => p.onRefs!([...refs, { name: `Reference ${when}`.slice(0, MAX_REF_NAME), start: c.start, end: c.end }])}>☆</button>
+        );
+    }
+
+    /** Capsule Time: its reference periods, each renamed or removed here. */
+    private renderRefs() {
+        const p = this.props;
+        const v = p.view;
+        const refs = v?.mode === 'capsule' ? v.refs ?? [] : [];
+        if (!refs.length || !p.onRefs) return null;
+        const rename = (i: number, name: string) => {
+            const clean = name.replace(/\s+/g, ' ').trim().slice(0, MAX_REF_NAME);
+            if (clean && clean !== refs[i].name) p.onRefs!(refs.map((r, k) => (k === i ? { ...r, name: clean } : r)));
+        };
+        return (
+            <div className="pcu-capsules__refs" data-testid="pcu-refs">
+                <span className="pcu-small pcu-capsules__refshead">Reference periods, drawn thick and dashed</span>
+                <ul className="pcu-capsules__list">
+                    {refs.map((r, i) => (
+                        <li key={`${r.start}:${r.end}`} className="pcu-capsules__row" data-testid="pcu-ref">
+                            <input className="pcu-input pcu-input--small pcu-capsules__refname" defaultValue={r.name} maxLength={MAX_REF_NAME}
+                                aria-label={`Name of the reference period from ${formatLong(r.start, p.tz)}`} data-testid="pcu-ref-name"
+                                onBlur={(e) => rename(i, e.target.value)}
+                                onKeyDown={(e) => { if (e.key === 'Enter') rename(i, (e.target as HTMLInputElement).value); }} />
+                            <span className="pcu-capsules__dur" title={`From ${formatLong(r.start, p.tz)}`}>{durationText(r.end - r.start)}</span>
+                            <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={`Remove the reference period ${r.name}`}
+                                onClick={() => p.onRefs!(refs.filter((_, k) => k !== i))}>×</button>
+                        </li>
+                    ))}
+                </ul>
             </div>
         );
     }

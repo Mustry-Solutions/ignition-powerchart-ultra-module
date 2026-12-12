@@ -2970,6 +2970,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onAddDerived={(penKind) => this.setState({ dialog: { kind: 'calc', penKind, editId: null, gen: this.gens.shown } })}
                             view={real.view ?? null} viewCapsules={real.view ? viewable(this.penData()[real.view.cond]?.capsules ?? []) : undefined}
                             onView={this.onView} onPick={(pick) => real.view && this.setState({ chart: { ...real, view: { ...real.view, pick } } })}
+                            onRefs={(refs) => {
+                                if (!real.view) return;
+                                const { refs: _old, ...rest } = real.view;
+                                void _old;
+                                this.setState({ chart: { ...real, view: refs.length ? { ...rest, refs } : rest } });
+                            }}
                             capsuleColors={this.viewPlan() ? capsuleColorRows(this.viewPlan()!, real.capsuleColors) : undefined} onCapsuleColor={this.onCapsuleColor}
                             penColors={real.pens.filter((x) => x.kind !== 'cond' && x.visible).map((x) => x.color)}
                             onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null}

@@ -195,6 +195,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   tag's setpoint now. The pen it follows is hidden, so the chart does not show it twice. The colour
   beyond a limit, the x-trace's `▲ Hi`, bars and the range brush check against the level at that
   moment. Kept in the chart state as `limits.pens`.
+- **Reference periods in Capsule Time.** A period of the condition can be pinned as a reference
+  (a golden batch), kept by its name whatever range the chart shows later, and drawn from the same
+  start as a thicker dashed line in each pen's colour. Up to three per view, kept in the chart state
+  (`view.refs`).
 - **Time beyond limits in the range brush.** The **Columns** menu offers **Beyond**: how long the
   line is past a limit in the brush, its share of it and the outermost level passed (`beyond` in the
   `brushColumns` prop).

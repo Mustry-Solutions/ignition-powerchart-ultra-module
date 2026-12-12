@@ -101,3 +101,34 @@ test('a hidden input is still read: the condition keeps its periods', async ({ p
     const row = page.getByTestId('pcu-pen').filter({ hasText: 'Running' });
     await expect(row).toContainText(/\d+ periods in this range/);
 });
+
+test('Capsule Time: a period pinned as a reference, named, in the legend and the link, and removed', async ({ page }) => {
+    await addRunning(page);
+    const row = page.getByTestId('pcu-pen').filter({ hasText: 'Running' });
+    await row.getByTestId('pcu-cond-capsule').click();
+    const root = page.getByTestId('pcu-root');
+    await expect(root).toHaveAttribute('data-view', 'capsule');
+    // The oldest closed period listed, pinned.
+    await page.getByTestId('pcu-capsule-pin').last().click();
+    const ref = page.getByTestId('pcu-ref');
+    await expect(ref).toHaveCount(1);
+    await ref.getByTestId('pcu-ref-name').fill('Golden, product A');
+    await ref.getByTestId('pcu-ref-name').press('Enter');
+    await expect(page.getByTestId('pcu-legend-compare').filter({ hasText: 'Golden, product A' })).toBeVisible();
+    const refsInLink = () => page.evaluate(() => {
+        // (The pump page's chart keeps its state under its urlKey, "pump".)
+        const m = /pump=1\.([A-Za-z0-9_-]+)/.exec(location.hash);
+        if (!m) return null;
+        const json = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+        const state = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0))));
+        return (state.view?.refs ?? []).map((r: { name: string; start: number; end: number }) => [r.name, r.end > r.start]);
+    });
+    await expect.poll(refsInLink).toEqual([['Golden, product A', true]]);
+    // Kept while fewer periods are shown.
+    await page.getByTestId('pcu-capsules-last').selectOption('3');
+    await expect(ref).toHaveCount(1);
+    await expect(page.getByTestId('pcu-legend-compare').filter({ hasText: 'Golden, product A' })).toBeVisible();
+    await ref.getByTestId('pcu-ref-remove').click();
+    await expect(ref).toHaveCount(0);
+    await expect.poll(refsInLink).toEqual([]);
+});

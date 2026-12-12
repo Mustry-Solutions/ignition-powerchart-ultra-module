@@ -6,7 +6,7 @@
  * alarms, traces and brushes are then laid on the scale (timeScale.ts), so the canvas, the axis and
  * the x-trace work in x as they work in time. Pure.
  */
-import { Capsule, movedStart, pickedCapsules, viewable } from './conditions';
+import { Capsule, MAX_PICKED, movedStart, pickedCapsules, viewable } from './conditions';
 import { capsuleColor, CompareCurve, Comparison, shiftForward } from './compare';
 import type { AlarmEvent, RenderPen } from './options';
 import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
@@ -36,6 +36,8 @@ export interface ViewWindow {
 
 /** The key of a capsule's read. */
 export const capsuleKey = (start: number) => `cap:${start}`;
+/** The key of a reference period's read. */
+export const refKey = (r: { start: number; end: number }) => `ref:${r.start}:${r.end}`;
 
 /**
  * The plan of a view of a condition whose capsules are `all`: those it picks, laid on its scale, and
@@ -45,9 +47,16 @@ export const capsuleKey = (start: number) => `cap:${start}`;
 export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth: number, tz: string,
     shown?: ViewWindow | null, colors?: Record<string, string>): ViewPlan | null {
     const among = viewable(all);
-    const caps = pickedCapsules(among, view.pick);
+    const since = view.mode === 'capsule';
+    const refs = since ? view.refs ?? [] : [];
+    // (Each period shown is a read of its own, at most MAX_PICKED with the references: the newest kept.)
+    const picked = pickedCapsules(among, view.pick);
+    const caps = refs.length ? picked.slice(-(MAX_PICKED - refs.length)) : picked;
     if (!caps.length) return null;
-    const scale = view.mode === 'chain' ? chainScale(caps, now) : sinceScale(caps, now);
+    const base = since ? sinceScale(caps, now) : chainScale(caps, now);
+    // (Capsule Time's axis reaches as far as its longest period, a reference's too.)
+    const longest = refs.reduce((m, r) => Math.max(m, r.end - r.start), 0);
+    const scale = base.min + longest > base.max ? { ...base, max: base.min + longest } : base;
     const span = shown ? Math.max(1, shown.x1 - shown.x0) : Math.max(1, scale.max - scale.min);
     const windows: Comparison[] = [];
     const n = scale.segments.length;
@@ -64,18 +73,27 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
             range: { start: x0, end: x0 + dur }, width,
             ...(view.mode === 'capsule' ? { color: capsuleColor(age, chosenColor(colors, among, caps[k])) } : {}) });
     });
+    // (Each reference period read on its own as a capsule is, from the same start, after them in the head.)
+    refs.forEach((r, i) => {
+        const dur = r.end - r.start;
+        const width = Math.round(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, (plotWidth * dur) / span)));
+        windows.push({ key: refKey(r), shift: scale.min - r.start, label: r.name, tag: r.name, index: MAX_PICKED + i, source: 'capsule',
+            range: { start: scale.min, end: scale.min + dur }, width, ref: true });
+    });
     return { view, scale, caps, among, windows };
 }
 
 /**
  * The capsules the legend's head lists as it lists comparisons: none in Chain View (one line runs
- * through them all); in Capsule Time each older one, newest first (the newest is the pens' own line).
+ * through them all); in Capsule Time the reference periods, then each older one, newest first (the
+ * newest is the pens' own line).
  */
 export function headWindows(plan: ViewPlan): Comparison[] {
     if (plan.view.mode === 'chain') return [];
     const segs = plan.scale.segments;
     const newest = segs.length ? capsuleKey(segs[segs.length - 1].start) : null;
-    return plan.windows.filter((w) => w.key !== newest).sort((a, b) => a.index - b.index);
+    // (References first: they are what the others are held against.)
+    return plan.windows.filter((w) => w.key !== newest).sort((a, b) => Number(!!b.ref) - Number(!!a.ref) || a.index - b.index);
 }
 
 /** The key a capsule's chosen colour is kept under: its start in whole ms. */
@@ -361,6 +379,13 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
             const c = curves.get(capsuleKey(seg.start));
             const w = plan.windows.find((x) => x.key === capsuleKey(seg.start));
             if (d && c) older.push({ ...c, index: age, data: d, color: w?.color });
+        }
+        // (Each reference period from the same start, ending with it, after the capsules.)
+        for (const w of plan.windows) {
+            const c = w.ref ? curves.get(w.key) : undefined;
+            if (!c || !w.range) continue;
+            const d = clipTo(c.data, w.range.start, w.range.end);
+            older.push({ ...c, index: w.index, data: { ...d, heldUntil: Math.min(d.heldUntil ?? Infinity, w.range.end) }, ref: true });
         }
         return { ...p, data, compare: older.length ? older : undefined };
     });

@@ -24,11 +24,12 @@ export interface CompareFocus {
 
 /** How a comparison is drawn, in a tooltip's words. */
 function drawnAs(c: Comparison): string {
-    return c.source === 'capsule' ? 'drawn from the same start in this colour' : 'drawn in a lighter shade on the same axes, in this dash';
+    return c.ref ? 'a reference period, drawn from the same start, thicker and dashed in each pen\'s colour'
+        : c.source === 'capsule' ? 'drawn from the same start in this colour' : 'drawn in a lighter shade on the same axes, in this dash';
 }
 
 function CompareSwatch(props: { c: Comparison }) {
-    return <Swatch pen={{ color: props.c.color ?? compareInkCss(props.c.index), dash: 'solid', style: 'line' }}
+    return <Swatch pen={{ color: props.c.ref ? 'var(--pcu-ink)' : props.c.color ?? compareInkCss(props.c.index), dash: 'solid', style: 'line' }}
         compareDash={compareDash(props.c)} />;
 }
 
