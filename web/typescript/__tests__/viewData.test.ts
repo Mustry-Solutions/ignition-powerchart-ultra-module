@@ -124,6 +124,14 @@ describe('the pens as a view draws them', () => {
         const at = joinParts([{ data: { mode: 'raw', t: [0, 5], v: [10, 90], heldUntil: 5 }, end: 15 }, { data: b, end: 30 }])!;
         expect(at.t).toEqual([0, 5, 6, 20, 30]);
         expect(at.v).toEqual([10, 90, null, 2, 2]);
+        // (A line straight to its next value, known to 40 of the way from 0 at 0 to 80 at 80: it reaches 40 there, a point
+        // drawn only, then the gap.)
+        const straight = joinParts([{ data: { mode: 'raw', t: [0, 80], v: [0, 80], heldUntil: 40 }, end: 90 }, { data: b, end: 30 }], true)!;
+        expect(straight.t.slice(0, 3)).toEqual([0, 40, 41]);
+        expect(straight.v.slice(0, 3)).toEqual([0, 40, null]);
+        expect(straight.drawnOnly).toEqual([40]);
+        // (Held, not straight: the last row, as before.)
+        expect(joinParts([{ data: { mode: 'raw', t: [0, 80], v: [0, 80], heldUntil: 40 }, end: 90 }, { data: b, end: 30 }])!.v.slice(0, 2)).toEqual([0, null]);
     });
 
     test('Chain View: one line over every capsule, broken at each cut, and no comparison', () => {

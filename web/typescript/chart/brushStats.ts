@@ -338,10 +338,12 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
             const len = hi < lo ? x1 - x0 : part((y) => y > hi, hi) + part((y) => y < lo, lo);
             if (len <= 0) continue;
             ms += Math.max(0, len - cutIn(cuts, x0, x1) * (len / (x1 - x0)));
-            for (const [side, y] of [[highs, Math.max(y0, y1)], [lows, Math.min(y0, y1)]] as const) {
-                const l = limitBreach(y, side);
+            // (Each extreme of the piece named as the x-trace names its value, over every level held (a high one first, as
+            // limitBreach has it where levels cross).)
+            for (const y of [Math.max(y0, y1), Math.min(y0, y1)]) {
+                const l = limitBreach(y, held);
                 if (!l) continue;
-                const rank = side.filter((x) => (isHigh(x.level) ? y > x.value : y < x.value)).length;
+                const rank = held.filter((x) => isHigh(x.level) === isHigh(l.level) && (isHigh(x.level) ? y > x.value : y < x.value)).length;
                 if (worst === null || rank > worstRank || (rank === worstRank && order[l.level] > order[worst.level])) {
                     worst = l;
                     worstRank = rank;
@@ -650,8 +652,9 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
             : s.gap ? `nothing stored for ${part(s.missing)}` : `no data for ${part(s.missing)}`);
     }
     if (s.uncertain) flags.push('includes uncertain values');
-    // (Raw values cut short, or live values skipped: the rows held are at least as many as stored.)
-    const partial = !!d.truncated || !!d.overrun;
+    // (Raw values cut short, live values skipped, or changes reduced (a calculation over a lane so held): the rows
+    // held are at least as many as stored.)
+    const partial = !!d.truncated || !!d.overrun || !!d.reduced;
     const counted = (n: number) => `${partial ? 'at least ' : ''}${countText(n)}`;
     // (Values stored there, all of bad quality: how many, as the Count column says of raw values.)
     const stored = s.points > 0 && d.mode !== 'agg' && !aggregated && !reduced

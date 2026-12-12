@@ -239,6 +239,11 @@ export class HistoryLoader {
      * The comparisons changed without the chart (a view's capsules, known once its condition's
      * data is there, or another part of its axis shown): each is read that is not there yet.
      */
+    /** The comparisons' clock: a period of their own read only up to now is read again (CompareLoader.tick). */
+    tickComparisons(now: number): void {
+        this.compare.tick(now);
+    }
+
     followComparisons(): void {
         if (!this.queryKey) return;
         this.compare.follow(this.host.view().chart.end);

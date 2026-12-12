@@ -42,4 +42,3 @@ describe('the pen editor\'s line', () => {
         expect(html).toMatch(/<option selected="" value="auto">Automatic<\/option>/);
     });
 });
-

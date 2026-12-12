@@ -338,6 +338,9 @@ describe('brushGroups', () => {
         const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ data: d })] });
         expect(g.rows[0].cells.count).toBe('at least 3');
         expect(g.rows[0].tips?.count).toMatch(/Not every value stored was read/);
+        // (A calculation over a lane whose changes were reduced: at least as many too.)
+        const [c] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ data: { ...raw([T0, T0 + M, T0 + 2 * M], [1, 2, 3]), reduced: true } })] });
+        expect(c.rows[0].cells.count).toBe('at least 3');
     });
 
     test('missing time and uncertain values are said with the row', () => {

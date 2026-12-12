@@ -197,7 +197,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   moment. Kept in the chart state as `limits.pens`.
 - **Reference periods in Capsule Time.** A period of the condition can be pinned as a reference
   (a golden batch), kept by its name whatever range the chart shows later, and drawn from the same
-  start as a thicker dashed line in each pen's colour. Up to three per view, kept in the chart state
+  start as a thicker dashed line in each pen's colour. Only a period with its own start and end is
+  pinned: not one the range cuts, one that starts or ends where the condition has no value, or one
+  known only roughly from aggregated data. Up to three per view, kept in the chart state
   (`view.refs`).
 - **Chain View and Capsule Time from the view's props.** The `view` prop opens a view of a
   condition from the page (a click in a list of batches): its condition by name or defined there with

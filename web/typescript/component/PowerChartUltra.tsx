@@ -324,6 +324,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A saved chart left on screen in a visible tab, a display that stays open, counts as opened once
             // a day; a hidden tab sends none, SavedCharts.daily.)
             this.savedCharts.daily();
+            // (A capsule or reference period ending after now, read up to now: read again as its time comes, also on a
+            // range of the past, which reads nothing else.)
+            if (!c.live) this.loader.tickComparisons(now);
             if (c.live || this.state.loading > 0) return;
             const loaded = this.state.loaded;
             // (Not while a read that did not come through waits to be made again, nor for one the
@@ -803,8 +806,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             void _all;
             pens[i] = { ...pens[i], limits: follows.length ? { ...rest, pens: Object.fromEntries(follows) } : rest };
         }
-        // (A pen a level follows starts hidden, as in the editor: the chart would show it twice.)
-        const followed = new Set(limited.flatMap(([i]) => limitPenIds(pens[i])));
+        // (A pen a level follows starts hidden, as in the editor: the chart would show it twice. Not one it cannot follow, as
+        // far as is known now: a condition, or a unit given of its own other than the pen's (limits.unitsAgree).)
+        const followed = new Set(limited.flatMap(([i]) => limitPenIds(pens[i]).filter((id) => {
+            const q = pens.find((x) => x.id === id);
+            return !!q && q.kind !== 'cond' && unitsAgree(pens[i].unit, q.unit);
+        })));
         for (let i = 0; i < pens.length; i++) if (followed.has(pens[i].id)) pens[i] = { ...pens[i], visible: false };
         // Bound pens marked visible start on the chart (and ones whose binding answers later
         // join it then, see componentDidUpdate).
@@ -2558,15 +2565,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const real = new Map(this.state.chart.pens.map((x) => [x.id, x]));
         const pending = this.pendingRead();
         const arrived = pending ? this.loader.arrivedEnds() : undefined;
-        // (Off a live chart and a view's axis, a pen read from the historian is known up to when it was read, as its readings
-        // say: a level that follows it ends there too, so nothing later is judged against it.)
+        // (Off a live chart and a view's axis, a pen but a bound one is known up to when it was read, as its readings say: a
+        // level that follows it ends there too, so nothing later is judged against it.)
         const timed = !this.state.chart.live && !this.viewPlan();
         const asOf = this.state.loaded?.asOf;
         const of = (id: string): LevelPen | undefined => {
             const q = byId.get(id);
             if (!q?.data || q.discrete || q.condition || q.data.ends || q.preview) return undefined;
             if (pending && this.waitsForRead(real.get(id)) && !arrived?.has(id)) return undefined;
-            const to = timed ? readTo(q.data, asOf) : undefined;
+            // (A bound pen reads on past it, planned values too, as its readings do.)
+            const to = timed && real.get(id)?.kind !== 'bound' ? readTo(q.data, asOf) : undefined;
             let kept = this.limitSteps.get(q.data);
             if (!kept || kept.to !== to) {
                 kept = { to, steps: stepsOf(q.data, to) };

@@ -173,6 +173,11 @@ describe('the time beyond a limit that follows a pen', () => {
         expect(beyondTime({ mode: 'raw', t: [0], v: [90] }, 0, 60_000, swapped, false).worst).toBe('hi');
         expect(beyondTime({ mode: 'raw', t: [0], v: [60] }, 0, 60_000, swapped, false).worst).toBe('hihi');
         expect(beyondTime({ mode: 'raw', t: [0, 30_000], v: [60, 90] }, 0, 60_000, swapped, false).worst).toBe('hi');
+        // (Levels that cross, a Hi of 50 under a Lo of 80 and a LoLo of 70: 60 is above the Hi as the x-trace names it.)
+        const across: Limit[] = [{ level: 'hi', value: 50, typed: false, steps: [[0, 50]] }, { level: 'lo', value: 80, typed: true },
+            { level: 'lolo', value: 70, typed: true }];
+        expect(limitBreach(60, across)?.level).toBe('hi');
+        expect(beyondTime({ mode: 'raw', t: [0], v: [60] }, 0, 60_000, across, false).worst).toBe('hi');
         // (The tag's setpoint now, over a range reaching further back: said so.)
         const now: Limit[] = [{ level: 'hi', value: 10, typed: false, current: true }];
         expect(beyondTime({ mode: 'raw', t: [0], v: [18] }, 0, 100, now, false)).toEqual({ ms: 100, worst: 'hi', worstCurrent: true, current: true, unknown: 0, judged: 100 });

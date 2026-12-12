@@ -706,7 +706,7 @@ Perspective session.
     (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
     past what the pen is known to, that row and one held in from before `drawnOnly` so statistics
     leave them out), the pens as
-    drawn (`viewPens`: Chain View one line through the capsules, broken in each cut and right after where a capsule's part is known to, `joinParts`; Capsule Time the
+    drawn (`viewPens`: Chain View one line through the capsules, broken in each cut and right after where a capsule's part is known to, a straight line drawn on to there, `joinParts`; Capsule Time the
     newest as the line in each pen's own colour and the older ones as solid curves by age, each capsule
     in its colour on every pen, `compare.capsuleColor`: one chosen in the chart's `capsuleColors` by
     its start, found again within its `rough` or after the capsule before it, `chosenColor`, else `CAPSULE_COLORS`, none a pen's; no
@@ -726,7 +726,7 @@ Perspective session.
   - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
     they are drawn; a level that follows a pen of the chart (`PenLimits.pens`, `limitPenIds`), its
-    values as steps held to the next (`stepsOf`, a bad value or gap none, nothing past `heldUntil` nor, read from a historian, past when it was read, a value stored there known there), only of a
+    values as steps held to the next (`stepsOf`, a bad value or gap none, nothing past `heldUntil` nor, but a bound pen's, past when it was read, a value stored there known there), only of a
     pen of the same unit or one without (`unitsAgree`), laid on as the level
     (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
     (`limitTimePieces`, on time, at most `MAX_TIME_PIECES`, past which the line keeps its colour and its excursions their shading; points and bars each at its own time, `marks.BarRect`, a bar per period at its
@@ -957,7 +957,8 @@ Perspective session.
     `retry`; the component's 5 s clock of a range ending after now reads through `clockRead`,
     nothing while a failed read waits and never a range and pens the gateway refused).
   - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history (a view's
-    capsules too, each read over its own range along x less its shift), on the
+    capsules too, each read over its own range along x less its shift, one ending after now read again every 30 s by the
+    chart's clock until whole, `tick`), on the
     same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,
     whether or not that read succeeds, `readAll`; read again when the chart's range leaves what it
     covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or

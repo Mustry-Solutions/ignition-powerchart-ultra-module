@@ -116,4 +116,3 @@ function titles(layout: AxisLayout, g: Geometry, pens: RenderPen[], input: Chart
     }
     return out;
 }
-

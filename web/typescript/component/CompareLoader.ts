@@ -47,6 +47,9 @@ interface CompareRead {
  * A comparison's place on the chart: its read on its way kept apart from what the last read that
  * answered covers, so a read that fails covers nothing it did not bring.
  */
+/** How often a period read only up to now is read again (tick), as a range ending later than now is (PowerChartUltra's clock). */
+const TICK_MS = 30_000;
+
 interface CompareSlot {
     reading: CompareRead | null;
     cover: CompareCover | null;
@@ -55,6 +58,8 @@ interface CompareSlot {
     retry: ReturnType<typeof setTimeout> | null;
     /** Reads in a row with pens that did not come through, for the backoff. */
     failures: number;
+    /** When its last read started (Date.now()): a period read only up to now is read again a while after (tick). */
+    readAt?: number;
 }
 
 export interface CompareHost {
@@ -100,6 +105,15 @@ export class CompareLoader {
     private placeOf(cmp: Comparison, end: number): { start: number; end: number; width: number } {
         const v = this.host.view();
         return cmp.range ? { start: cmp.range.start, end: cmp.range.end, width: cmp.width ?? v.width } : { start: v.chart.start, end, width: v.width };
+    }
+
+    /** Every 30 s at most, a period of its own (a capsule, a reference period) read only up to now, ending later: read again, so it fills in as its time comes, whatever the chart's own range does (the chart's clock, PowerChartUltra). */
+    tick(now: number): void {
+        this.host.view().comparisons.forEach((cmp, slot) => {
+            const s = this.slots[slot];
+            if (!cmp.range || !s || s.reading || s.retry || !s.cover || s.cover.end >= cmp.range.end) return;
+            if (now - (s.readAt ?? 0) >= TICK_MS) this.read(cmp, slot);
+        });
     }
 
     /** Every comparison's earlier history, each its own read (and stream on the gateway). */
@@ -163,6 +177,7 @@ export class CompareLoader {
         const { chart, pens: all, width, maxRange } = this.host.view();
         const gen = this.host.generation();
         const s = (this.slots[slot] ||= { reading: null, cover: null, owed: [], retry: null, failures: 0 });
+        s.readAt = Date.now();
         // (This read is the read again owed, if one was.)
         if (s.retry) clearTimeout(s.retry);
         s.retry = null;

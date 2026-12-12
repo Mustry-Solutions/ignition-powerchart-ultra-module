@@ -9,7 +9,7 @@
 import { Capsule, MAX_PICKED, movedStart, pickedCapsules, viewable } from './conditions';
 import { capsuleColor, CompareCurve, Comparison, shiftForward } from './compare';
 import type { AlarmEvent, RenderPen } from './options';
-import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
+import { BAD, GAP, GOOD, PenData, PenResult, sliceData } from './series';
 import { Brush, ChartView, MAX_CAPSULE_COLORS, Note } from './state';
 import { capsuleStartLabel, chainScale, Segment, sinceScale, TimeScale, timeNear, xNear } from './timeScale';
 
@@ -296,8 +296,11 @@ function cutLast(d: PenData): PenData {
     return out;
 }
 
-/** Parts laid one after another along x, a gap point between one's end and the next one's start. */
-export function joinParts(parts: Array<{ data: PenData | undefined; end: number }>): PenData | undefined {
+/**
+ * Parts laid one after another along x, a gap point between one's end and the next one's start. `linear`: a line drawn
+ * straight between values, so a part known only to a time inside it ends there on its line, not at its last row.
+ */
+export function joinParts(parts: Array<{ data: PenData | undefined; end: number }>, linear = false): PenData | undefined {
     const shown = parts.filter((p) => p.data && p.data.t.length);
     if (!shown.length) return undefined;
     const agg = shown.some((p) => p.data!.mode === 'agg' && p.data!.min);
@@ -314,8 +317,29 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
         // (A part before the last known only up to a time inside it (a binding's rows): its line breaks there, as the
         // last part's ends at its heldUntil below; nothing it holds is carried on.)
         const knownTo = k < shown.length - 1 && d.heldUntil !== undefined && d.heldUntil < p.end ? d.heldUntil : Infinity;
+        let lastI = -1;
         for (let i = 0; i < d.t.length; i++) {
-            if (d.t[i] > knownTo) break;
+            if (d.t[i] > knownTo) {
+                // (A line straight to the next value reaches the time it is known to on its way there: drawn to that point,
+                // never a value stored, so statistics leave it out.)
+                const v0 = lastI >= 0 ? d.v[lastI] : null;
+                const v1 = d.v[i];
+                const good = (j: number) => !d.q || (d.q[j] !== BAD && d.q[j] !== GAP);
+                if (linear && lastI >= 0 && d.t[lastI] < knownTo && typeof v0 === 'number' && typeof v1 === 'number' && good(lastI) && good(i)
+                    && out.t[out.t.length - 1] === d.t[lastI]) {
+                    const at = v0 + (v1 - v0) * ((knownTo - d.t[lastI]) / (d.t[i] - d.t[lastI]));
+                    out.t.push(knownTo);
+                    out.v.push(at);
+                    out.q!.push(d.q ? d.q[lastI] : GOOD);
+                    if (agg) {
+                        min.push(at);
+                        max.push(at);
+                    }
+                    drawnOnly.push(knownTo);
+                }
+                break;
+            }
+            lastI = i;
             if (out.t.length && d.t[i] <= out.t[out.t.length - 1]) continue;
             out.t.push(d.t[i]);
             out.v.push(d.v[i]);
@@ -403,7 +427,7 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
             return c ? clipTo(c.data, at, end) : live ? clipTo(live, at, end, at - seg.start) : undefined;
         };
         if (view.mode === 'chain') {
-            const data = joinParts(scale.segments.map((seg) => ({ data: partOf(seg, seg.x0), end: segEnd(seg) })));
+            const data = joinParts(scale.segments.map((seg) => ({ data: partOf(seg, seg.x0), end: segEnd(seg) })), p.line === 'linear' && !p.discrete);
             return { ...p, data, compare: undefined };
         }
         // (Each capsule's line ends with it: its last value is not held on to the axis's end.)

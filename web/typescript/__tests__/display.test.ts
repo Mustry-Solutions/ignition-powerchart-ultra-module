@@ -239,6 +239,9 @@ describe('axes', () => {
         expect(typedScale('0', '1e-30', now)).toEqual({ refusal: close });
         expect(typedScale('1e12', '1000000000000.5', now)).toEqual({ refusal: close });
         expect(typedScale('0', '0.000001', now)).toEqual({ scale: { min: 0, max: 0.000001 } });
+        // (A decimal comma, as the limit fields below read it; with a dot, commas group.)
+        expect(typedScale('1,5', '5', now)).toEqual({ scale: { min: 1.5, max: 5 } });
+        expect(typedScale('0', '1,000.5', now)).toEqual({ scale: { min: 0, max: 1000.5 } });
         // (Six significant digits, no trailing zeros, as the fields show an axis's ends.)
         expect([scaleText(97.5), scaleText(1 / 3), scaleText(1234567), scaleText(-0.000012345678)]).toEqual(['97.5', '0.333333', '1234570', '-0.0000123457']);
     });

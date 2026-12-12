@@ -284,8 +284,10 @@ export const MIN_SCALE_SPAN = 1e-6;
  */
 export function typedScale(minText: string, maxText: string, now: AxisScale): { scale: AxisScale } | { refusal: string } {
     const read = (text: string, own: number): number | null => {
-        const t = text.trim().replace(/\s+/g, '');
-        if (t === '') return own;
+        const s = text.trim().replace(/\s+/g, '');
+        if (s === '') return own;
+        // (A decimal comma reads as a dot, as the limit fields read it (limits.readLimitInput); with a dot, commas group.)
+        const t = s.includes('.') ? s.replace(/,/g, '') : /^[-+]?\d*,\d+([eE][-+]?\d+)?$/.test(s) ? s.replace(',', '.') : s;
         if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return null;
         const v = Number(t);
         return Number.isFinite(v) ? v : null;

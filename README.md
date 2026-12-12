@@ -123,7 +123,8 @@ activation, no fee per gateway.
   and max: zoom in for raw values"); Sum, Std dev, LCL, UCL and Count are left empty there with why (a
   total of averages is no total of the values, averages hide the spread within each slice, and a slice
   does not say how many values it holds). Bad quality
-  and gaps are left out of every number but Count, and the row says for how long; uncertain values count
+  and gaps are left out of every number but Count (which counts a bad value stored, never a gap), and the
+  row says for how long; uncertain values count
   and the row says so. A step lane gives its state at each edge and how often it changed, a pen
   shown as bars per period says to hover a bar. A brush keeps its times while you pan, zoom or go
   Live; one outside the data the chart holds says so, with **Show it**, and one only partly inside
@@ -1786,8 +1787,8 @@ range starts is left out of both views, since its real start is not in the range
   either view.
 - **Reference periods** (Capsule Time): **☆** beside a period in the Pens tab pins it as a
   reference, such as a golden batch, kept whatever range the chart shows afterwards: a period with
-  its own start and end only (not one the range cuts, nor one known only roughly from aggregated
-  data: zoom in to pin it). Up to three,
+  its own start and end only (not one the range cuts, one that starts or ends where the condition has
+  no value (bad quality or a gap), nor one known only roughly from aggregated data: zoom in to pin it). Up to three,
   each with a name you type (`Golden, product A`), are drawn from the same start as a thicker
   dashed line in each pen's own colour, named in the legend's head and the x-trace, and the axis
   reaches as far as the longest of them. **×** removes one. With references, the periods shown
