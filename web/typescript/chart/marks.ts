@@ -1,4 +1,5 @@
 import { barCut } from './bars';
+import { BAD, GAP } from './series';
 /**
  * Bars and points as a pen's stored values, at one spacing across the range. Live values come
  * far closer together than the history they follow (every change, against a minute or a bucket
@@ -63,16 +64,19 @@ export function marksPerPx(t: number[], v: Array<number | string | null>, start:
 }
 
 /**
- * A pen's stored values without the rows a view only draws (held in from before a capsule or on to its end,
- * `PenData.drawnOnly`): what its points and centred bars are drawn from.
+ * A pen's good and uncertain stored values: without the rows a view only draws (held in from before a capsule or on
+ * to its end, `PenData.drawnOnly`), and without a value of bad quality or a gap, which is no reading of the pen and
+ * is never averaged into a mark. What its points and centred bars are drawn from.
  */
-export function storedOnly(d: { t: number[]; v: Array<number | string | null>; drawnOnly?: number[] }): [number[], Array<number | string | null>] {
-    if (!d.drawnOnly?.length) return [d.t, d.v];
-    const skip = new Set(d.drawnOnly);
+export function storedOnly(d: { t: number[]; v: Array<number | string | null>; q?: number[]; drawnOnly?: number[] }):
+    [number[], Array<number | string | null>] {
+    const bad = (i: number) => d.q !== undefined && (d.q[i] === BAD || d.q[i] === GAP);
+    if (!d.drawnOnly?.length && !d.q?.some((_, i) => bad(i))) return [d.t, d.v];
+    const skip = new Set(d.drawnOnly ?? []);
     const t: number[] = [];
     const v: Array<number | string | null> = [];
     d.t.forEach((x, i) => {
-        if (!skip.has(x)) { t.push(x); v.push(d.v[i]); }
+        if (!skip.has(x) && !bad(i)) { t.push(x); v.push(d.v[i]); }
     });
     return [t, v];
 }
@@ -115,7 +119,7 @@ function usualGap(pts: Array<[number, number]>, range: number): number {
  */
 export type BarRect = [number, number, number, number, number, number?];
 
-export function barRects(d: { t: number[]; v: Array<number | string | null>; ends?: number[]; drawnOnly?: number[] }, start: number, end: number,
+export function barRects(d: { t: number[]; v: Array<number | string | null>; q?: number[]; ends?: number[]; drawnOnly?: number[] }, start: number, end: number,
     until: number, plotWidth: number, held = Infinity, now = until, live = false): BarRect[] {
     if (d.ends) {
         const out: BarRect[] = [];

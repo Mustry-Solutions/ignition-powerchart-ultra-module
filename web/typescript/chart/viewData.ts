@@ -347,9 +347,10 @@ const segEnd = (s: Segment) => s.x0 + (s.end - s.start);
  * newest capsule as the pen's line, each older one a solid curve from the same start in its own
  * colour (the capsule's, on every pen), newest first. A
  * condition keeps its lane, its capsules laid on the scale (in Capsule Time only the viewed one's,
- * each from the common start), and bars per period are not laid on a view.
+ * each from the common start), and bars per period (`periodBars`) are not laid on a view.
  */
-export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string, PenResult>): RenderPen[] {
+export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string, PenResult>,
+    periodBars: (id: string) => boolean = () => false): RenderPen[] {
     const { scale, view } = plan;
     return pens.map((p) => {
         // (In Capsule Time no condition has a row: every capsule starts at the same place.)
@@ -358,7 +359,8 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
                 capsules: capsulesOn(p.id === view.cond ? plan.caps : p.condition.capsules, plan, p.id === view.cond),
                 ...(view.mode === 'capsule' ? { row: false as const } : {}) } };
         }
-        if (p.style === 'bar') return { ...p, data: undefined, compare: undefined };
+        // (Bars per period only: a pen drawn as bars on its stored points is laid as any line is.)
+        if (periodBars(p.id)) return { ...p, data: undefined, compare: undefined };
         const curves = new Map((p.compare ?? []).filter((c) => c.source === 'capsule' && c.key).map((c) => [c.key!, c]));
         const live = main[p.id]?.data;
         const partOf = (seg: Segment, at: number): PenData | undefined => {

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { PEN_DRAG, penDropped, setPenDrag } from './penDrag';
 import { ChartView, MAX_PLOTS, MAX_REF_NAME, MAX_REF_SPAN, MAX_REFS, PenState, RefPeriod } from '../chart/state';
 import { Capsule, CapsulePick, durationText, LAST_CHOICES, MAX_PICKED, pickedCapsules, togglePick } from '../chart/conditions';
 import type { TagNodeInfo } from '../chart/penFacts';
@@ -42,6 +43,8 @@ export interface BoundRow {
 export type Tab = 'tags' | 'pens' | 'charts';
 
 export interface SidePanelProps {
+    /** The chart's own drag scope: a pen dragged from it carries it (penDrag.ts). */
+    dragScope?: string;
     tab: Tab;
     width: number;
     readOnly: boolean;
@@ -220,7 +223,7 @@ const VIS_ICON: Record<string, React.ReactElement> = {
  * A reference period's name as typed: renamed as the focus leaves it or on Enter, the focus kept; a name the view prop
  * or a link gives it shown while it is not being typed in.
  */
-class RefName extends React.Component<{ name: string; label: string; dataRef: string; onRename: (name: string) => void }> {
+class RefName extends React.Component<{ name: string; label: string; dataRef: string; onRename: (name: string) => string }> {
     private input = React.createRef<HTMLInputElement>();
 
     componentDidUpdate(prev: { name: string }): void {
@@ -228,12 +231,18 @@ class RefName extends React.Component<{ name: string; label: string; dataRef: st
         if (el && prev.name !== this.props.name && el.value !== this.props.name && el.ownerDocument.activeElement !== el) el.value = this.props.name;
     }
 
+    /** The name typed, as kept: a blank one refused gives the field its name back, white space squeezed shows so. */
+    private take(el: HTMLInputElement): void {
+        const kept = this.props.onRename(el.value);
+        if (el.value !== kept) el.value = kept;
+    }
+
     render(): React.ReactNode {
         return (
             <input ref={this.input} className="pcu-input pcu-input--small pcu-capsules__refname" defaultValue={this.props.name} maxLength={MAX_REF_NAME}
                 aria-label={this.props.label} data-testid="pcu-ref-name" data-ref={this.props.dataRef}
-                onBlur={(e) => this.props.onRename(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') this.props.onRename(e.currentTarget.value); }} />
+                onBlur={(e) => this.take(e.currentTarget)}
+                onKeyDown={(e) => { if (e.key === 'Enter') this.take(e.currentTarget); }} />
         );
     }
 }
@@ -615,7 +624,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <li key={r.pen.id} className={`pcu-pen${open ? ' pcu-pen--editing' : ''}`} data-testid="pcu-pen" data-id={r.pen.id} data-plot={r.plot}
                 draggable={!p.readOnly}
                 onDragStart={(e) => {
-                    e.dataTransfer.setData('application/x-pcu-pen', r.pen.id);
+                    setPenDrag(e, p.dragScope ?? '', r.pen.id);
                     // (Dropped into a calculation's expression: that pen, made one of its inputs there.)
                     e.dataTransfer.setData('text/plain', `{#${r.pen.id}}`);
                     e.dataTransfer.effectAllowed = 'copyMove';
@@ -732,7 +741,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const refs = v.refs ?? [];
         const when = formatLong(c.start, p.tz);
         if (refs.some((r) => r.start === c.start && r.end === c.end)) {
-            return <span className="pcu-capsules__pinned" title="A reference period" aria-label={`The period from ${when} is a reference`}>★</span>;
+            return <span className="pcu-capsules__pinned" role="img" title="A reference period" aria-label={`The period from ${when} is a reference`}>★</span>;
         }
         const full = refs.length >= MAX_REFS;
         // (A chart keeps no longer one: refsOf.)
@@ -757,9 +766,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const v = p.view;
         const refs = v?.mode === 'capsule' ? v.refs ?? [] : [];
         if (!refs.length || !p.onRefs) return null;
-        const rename = (i: number, name: string) => {
+        // (The name kept: a blank one keeps the name it had.)
+        const rename = (i: number, name: string): string => {
             const clean = name.replace(/\s+/g, ' ').trim().slice(0, MAX_REF_NAME);
-            if (clean && clean !== refs[i].name) p.onRefs!(refs.map((r, k) => (k === i ? { ...r, name: clean } : r)));
+            if (!clean) return refs[i].name;
+            if (clean !== refs[i].name) p.onRefs!(refs.map((r, k) => (k === i ? { ...r, name: clean } : r)));
+            return clean;
         };
         return (
             <div className="pcu-capsules__refs" data-testid="pcu-refs">
@@ -869,12 +881,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const grouped = showGroups(p.plotCount, groups.length);
         const notesHere = p.notes.length;
         const drop = (plot: number) => !p.readOnly && plot > 0 ? {
-            onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('application/x-pcu-pen')) e.preventDefault(); },
+            onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(PEN_DRAG)) e.preventDefault(); },
             onDrop: (e: React.DragEvent) => {
-                const id = e.dataTransfer.getData('application/x-pcu-pen');
+                const id = penDropped(e, p.dragScope ?? '');
                 // (A step lane or a condition is in no plot: dragged, it is only for an expression.)
                 const row = p.pens.find((r) => r.pen.id === id);
-                if (row && !row.discrete && !row.condition) { e.preventDefault(); p.onPenPlot(id, plot); }
+                if (row && !row.discrete && !row.condition) { e.preventDefault(); p.onPenPlot(row.pen.id, plot); }
             }
         } : {};
         return (

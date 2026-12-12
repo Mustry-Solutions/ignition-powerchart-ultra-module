@@ -225,6 +225,17 @@ describe('a reading: its value', () => {
         // (A gap between the pointer and the dot: the gap is said, not the dot.)
         const gapped = pen(raw([T0 - 30 * MIN, T0 - 30 * MIN + 2000], [5, null], [0, GAP]), { style: 'points' });
         expect(reading(gapped, T0 - 30 * MIN + 5000, ctx()).s?.v ?? null).toBeNull();
+        // (A bad value among close ones: never in their average, and at the pointer it is said as bad, not a dot beside it.)
+        const q = t.map((_, i) => (i === 5 ? BAD : 0));
+        const withBad = pen(raw(t, t.map((_, i) => (i === 5 ? 1000 : i)), q), { style: 'points' });
+        const good = t.filter((_, i) => i !== 5);
+        const gm = spacedMarks(good, good.map((x) => t.indexOf(x)), T0 - H, T0, T0, 1000);
+        const gi = gm.data.findIndex(([x]) => x <= T0 - 30 * MIN + 2000 && T0 - 30 * MIN + 2000 - x < gm.step);
+        expect(reading(withBad, T0 - 30 * MIN + 2000, ctx()).s?.v).toBe(gm.data[gi][1]);
+        expect(reading(withBad, T0 - 30 * MIN + 5000, ctx()).text).toContain('bad quality');
+        // (Not past what the pen is known to, as its dots are drawn: a binding's cover ends before the second value.)
+        const covered = pen({ ...raw([T0 - 30 * MIN, T0 - 10 * MIN], [60, 40]), heldUntil: T0 - 20 * MIN } as never, { style: 'points' });
+        expect(reading(covered, T0 - 10 * MIN - 2000, ctx()).s?.v).not.toBe(40);
     });
 });
 

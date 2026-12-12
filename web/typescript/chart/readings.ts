@@ -93,8 +93,9 @@ function markNear(d: PenData, t: number, ctx: ReadingContext, until: number): { 
     if (Math.abs(mt - t) > Math.max(m.step, 6 * ctx.perPx)) return null;
     const from = Math.min(mt, t);
     const to = Math.max(mt, t);
+    // (A bad value or a gap between them, or at the pointer itself, is said as it is: never a mark beside it.)
     for (let k = Math.max(0, indexAtOrBefore(d.t, from)); k < d.t.length && d.t[k] <= to; k++) {
-        if (d.t[k] > from && d.t[k] < to && (d.v[k] === null || d.q?.[k] === GAP || d.q?.[k] === BAD)) return null;
+        if (d.t[k] !== mt && d.t[k] >= from && (d.v[k] === null || d.q?.[k] === GAP || d.q?.[k] === BAD)) return null;
     }
     // (The stored values it averages: those of its slot, as marksPerPx groups them.)
     const slotEnd = (Math.floor(mt / m.step) + 1) * m.step;
@@ -234,7 +235,8 @@ export function readAt(p: RenderPen, t: number, ctx: ReadingContext, snap = true
     // limits at its own time. Away from every mark it reads as held at its stored values, never interpolated.)
     const marks = !p.discrete && !p.data.ends && (p.style === 'points' || p.style === 'bar');
     if (marks) {
-        const k = markNear(p.data, t, ctx, readUntil);
+        // (Not past what the pen is known to, as its marks are drawn: a binding's cover, `heldUntil`.)
+        const k = markNear(p.data, t, ctx, Math.min(readUntil, p.data.heldUntil ?? Infinity));
         if (k) return { s: { t: k.t, v: k.v, q: k.q, interpolated: false }, held: false, estimated: false, stored: k.t, ...(k.n > 1 ? { averaged: k.n } : {}) };
     }
     let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete && !marks);

@@ -363,6 +363,14 @@ describe('brushes at the edges of the data held', () => {
         expect(g.aggregated).toContain('reduced');
     });
 
+    test('a step lane over aggregated slices counts no stored values, and says why', () => {
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [0, 1, 0], min: [0, 1, 0], max: [0, 1, 0] };
+        const [g] = brushGroups({ held: { start: T0, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
+            brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ discrete: true, line: 'step', data: d })] });
+        expect(g.rows[0].cells.count).toBe('');
+        expect(g.rows[0].tips?.count).toMatch(/aggregated/);
+    });
+
     test('past where a pen\'s data holds its value nothing is known: missing time', () => {
         const d: PenData = { ...raw([T0], [4]), heldUntil: T0 + 10 * M };
         const s = spanStats(d, T0, T0 + 20 * M, step);

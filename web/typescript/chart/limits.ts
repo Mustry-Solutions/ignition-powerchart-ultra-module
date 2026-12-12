@@ -791,6 +791,12 @@ function withCorners(line: Array<[number, number | null]>, times: number[]): Arr
 }
 
 /**
+ * The most pieces a line is coloured by over time (limitTimePieces): past it the visual map costs ECharts
+ * more than a frame on every draw, so the line keeps its own colour and its excursions their shading only.
+ */
+export const MAX_TIME_PIECES = 500;
+
+/**
  * Pieces for an ECharts piecewise visual map on a line's times, for limits that change over time
  * (a level that follows a pen): each stretch of time the line is beyond a limit, in the colour of the
  * outermost limit it is beyond then, as limitBreach says against the levels at that moment. Times

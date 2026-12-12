@@ -6,7 +6,7 @@ import { geometry } from '../chart/layout';
 import {
     boundLimitsOf, breachWords, checkLimitChange, conflictMarks, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
     conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach, limitExcursions as excursionsOf,
-    limitConflicts, limitPieces, limitsApply, limitsInView, limitsOf, limitValue,
+    limitConflicts, limitPieces, limitsApply, MAX_TIME_PIECES, limitsInView, limitsOf, limitValue,
     resolveLimits, typedConflicts
 } from '../chart/limits';
 import { buildOption, RenderPen } from '../chart/options';
@@ -193,6 +193,24 @@ describe('limits on the chart', () => {
         expect(quick.visualMap).toBeUndefined();
         expect(quick.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBeDefined();
         expect(quick.series.some((s: any) => /^excursion/.test(String(s.id)))).toBe(false);
+    });
+
+    test('a limit that follows a pen colours the line by its times, up to MAX_TIME_PIECES pieces; past them the excursions only', () => {
+        const stepped = (n: number) => {
+            // (A line across a level that steps every point: one piece per crossing.)
+            const t = Array.from({ length: n }, (_, i) => i * 10 / n);
+            const v = t.map((_, i) => (i % 2 ? 90 : 10));
+            const steps = t.map((x): [number, number] => [x, 50]);
+            const limits = { levels: [{ level: 'hi' as const, value: 50, typed: false, pen: 'p2', penName: 'Setpoint', steps }], draw: 'line' as const, outside: true };
+            return build({ data: { mode: 'raw', t, v } as never, limits }).option;
+        };
+        const few = stepped(40);
+        expect(few.visualMap).toEqual([expect.objectContaining({ dimension: 0 })]);
+        expect(few.visualMap[0].pieces.length).toBeLessThanOrEqual(MAX_TIME_PIECES);
+        const many = stepped(MAX_TIME_PIECES * 3);
+        expect(many.visualMap).toBeUndefined();
+        expect(many.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBe('#2a78d6');
+        expect(many.series.some((s: any) => /^excursion/.test(String(s.id)))).toBe(true);
     });
 
     test('band: shading beyond the limits and no lines; plain keeps the pen\'s colour', () => {

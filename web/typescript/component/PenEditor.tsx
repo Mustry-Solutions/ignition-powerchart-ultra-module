@@ -36,6 +36,8 @@ export interface PenEditorProps {
     limitsInPast?: boolean;
     /** The chart's other pens a level of its limits may follow. */
     limitPens?: LimitPen[];
+    /** The chart's own drag scope (penDrag.ts). */
+    dragScope?: string;
     /** Limits typed out of order were dropped as the editor closed: says so. */
     onLimitsDiscarded?(text: string): void;
     /**
@@ -332,7 +334,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
             unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} inPast={p.limitsInPast}
-            onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} pens={p.limitPens} />;
+            onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} pens={p.limitPens} dragScope={p.dragScope} />;
     }
 
     /**

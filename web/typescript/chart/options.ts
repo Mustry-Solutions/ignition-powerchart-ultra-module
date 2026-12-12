@@ -7,7 +7,7 @@ import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips, REF_DASH } from './compare';
 import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
-import { levelsAt, LIMIT_FLAG_ROOM, limitBreach, limitExcursions, limitInk, limitPieces, limitTimePieces, layoutLimitLabels, ResolvedLimits, stepped } from './limits';
+import { levelsAt, LIMIT_FLAG_ROOM, limitBreach, limitExcursions, limitInk, limitPieces, limitTimePieces, layoutLimitLabels, MAX_TIME_PIECES, ResolvedLimits, stepped } from './limits';
 import { barOverflows } from './bars';
 import { barSeries, capSeries, compareBarSeries } from './barSeries';
 import { alpha, BLUR, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
@@ -594,9 +594,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             series.push(shade);
             stitch = over;
         }
-        const mapped = (pieces.length && !whole) || timePieces.length > 0;
+        // (Past MAX_TIME_PIECES the line keeps its own colour: its excursions are shaded still.)
+        const byTime = timePieces.length > 0 && timePieces.length <= MAX_TIME_PIECES;
+        const mapped = (pieces.length && !whole) || byTime;
         const own = mapped ? {} : { color: whole ? pieces[0].color : pen.color };
-        if (timePieces.length) {
+        if (byTime) {
             visualMaps.push({ type: 'piecewise', show: false, seriesIndex: series.length, dimension: 0, pieces: timePieces,
                 outOfRange: { color: pen.color } });
         } else if (pieces.length && !whole) {

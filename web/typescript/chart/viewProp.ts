@@ -1,6 +1,6 @@
 import { CapsulePick, DEFAULT_PICK, MAX_PICKED } from './conditions';
 import { ChartState, inputNameOk, MAX_CONDITION_MS, newPenId, nextColor, RefPeriod, refsOf, tagPath } from './state';
-import { MAX_EXPR } from './expr';
+import { MAX_EXPR, renameReference } from './expr';
 import { EARLIEST, LATEST, MAX_SPAN } from './timeModel';
 
 /**
@@ -89,15 +89,20 @@ export function withViewProp(chart: ChartState, prop: ViewProp): { chart: ChartS
         return { chart, problem: `The view asks for the condition "${c}", which this chart does not have.` };
     }
     if (!cond && typeof c !== 'string') {
-        const inputs = c.inputs.map((i) => {
+        // (A chart keeps one input per pen: a second name for a tag already named is written as the first in the expression.)
+        let expr = c.expr;
+        const inputs: Array<{ pen: string; name: string }> = [];
+        for (const i of c.inputs) {
             let pen = pens.find((p) => p.kind === 'tag' && p.path?.toLowerCase() === i.path.toLowerCase());
             if (!pen) {
                 pen = { id: newPenId(pens), kind: 'tag', path: i.path, color: nextColor(pens), visible: false, axis: 'auto', line: 'linear' };
                 pens.push(pen);
             }
-            return { pen: pen.id, name: i.name };
-        });
-        cond = { id: newPenId(pens, 'k'), kind: 'cond', expr: c.expr, name: c.name, inputs, color: nextColor(pens), visible: true,
+            const named = inputs.find((x) => x.pen === pen!.id);
+            if (named) expr = renameReference(expr, i.name, named.name);
+            else inputs.push({ pen: pen.id, name: i.name });
+        }
+        cond = { id: newPenId(pens, 'k'), kind: 'cond', expr, name: c.name, inputs, color: nextColor(pens), visible: true,
             axis: 'auto', line: 'step', ...(c.minMs ? { minMs: c.minMs } : {}), ...(c.bridgeMs ? { bridgeMs: c.bridgeMs } : {}) };
         pens.push(cond);
     }

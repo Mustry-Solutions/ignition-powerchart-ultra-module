@@ -626,9 +626,12 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
         const changes = s.changes === 1 ? '1 change' : `${s.changes} changes`;
         const tips: Partial<Record<StatKey, string>> = {};
         for (const k of ['min', 'max', 'avg', 'beyond', ...VALUE_KEYS] as StatKey[]) tips[k] = TIPS.states;
+        // (Aggregated slices say no count of what each holds, as on a line: none, with why.)
+        const sliced = d.mode === 'agg' || aggregated;
         if (reduced) tips.count = TIPS.reduced;
+        else if (sliced) tips.count = TIPS.count;
         else if (partial) tips.count = TIPS.partial;
-        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last), count: reduced ? '' : counted(s.points),
+        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last), count: reduced || sliced ? '' : counted(s.points),
             delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, tips, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {

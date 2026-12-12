@@ -1,4 +1,4 @@
-import { PenState } from '../chart/state';
+import { normalizeState, PenState } from '../chart/state';
 import { emptyChart } from '../chart/timeModel';
 import { PERIODS_MARGIN, viewPropOf, withViewProp } from '../chart/viewProp';
 
@@ -45,6 +45,16 @@ describe('the view prop', () => {
             viewPropOf({ mode: 'capsule', condition: running })!);
         expect(onChart.chart.pens.filter((p) => p.kind === 'tag')).toHaveLength(2);
         expect(onChart.chart.pens.find((p) => p.kind === 'cond')!.inputs).toEqual([{ pen: 'p2', name: 'Status' }]);
+    });
+
+    test('two names for one tag: one input, the second name written as the first, so a link or a save keeps it', () => {
+        const both = { name: 'Both', expression: '{A} > 1 && {B} > 2', inputs: { A: '[default]X', B: '[default]x' } };
+        const r = withViewProp(base(), viewPropOf({ mode: 'capsule', condition: both })!);
+        const cond = r.chart.pens.find((p) => p.kind === 'cond')!;
+        expect(cond.inputs).toHaveLength(1);
+        expect(cond.expr).toBe('{A} > 1 && {A} > 2');
+        // (Through the state a link and a save keep: the same.)
+        expect(normalizeState(JSON.parse(JSON.stringify(r.chart)), 0).pens.find((p) => p.kind === 'cond')).toMatchObject({ expr: cond.expr, inputs: cond.inputs });
     });
 
     test('a condition by name, in any letters, or why the chart cannot show it', () => {

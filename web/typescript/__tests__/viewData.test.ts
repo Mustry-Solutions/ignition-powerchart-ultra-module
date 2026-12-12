@@ -155,10 +155,13 @@ describe('the pens as a view draws them', () => {
     });
 
     test('a condition keeps its lane on the view\'s axis; bars per period draw nothing in a view', () => {
-        const [c, b] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'b', style: 'bar', data: main.p1.data })], plan, main);
+        const [c, b, centred] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'b', style: 'bar', data: main.p1.data }),
+            pen({ id: 'p1', style: 'bar', data: main.p1.data })], plan, main, (id) => id === 'b');
         expect(c.condition!.capsules.map((x) => [x.start, x.end])).toEqual(plan.scale.segments.map((g) => [g.x0, g.x0 + g.end - g.start]));
         expect(c.data).toBeUndefined();
         expect(b.data).toBeUndefined();
+        // (Bars on a pen's stored points are laid as its line is.)
+        expect(centred.data?.t.length).toBeGreaterThan(0);
         // (Capsule Time: the viewed condition's capsules from the common start; another condition's none.)
         const since = viewPlan({ ...chain, mode: 'capsule' }, caps, NOW, 1000, 'UTC')!;
         const [v, other] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'k2', condition: { capsules: caps } })], since, main);

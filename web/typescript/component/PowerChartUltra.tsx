@@ -495,6 +495,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The capsule reads of the view last asked for (componentDidUpdate). */
     private followedWindows = '';
+    /** This chart's own, for a pen dragged within it (penDrag.ts): another chart on the page has its own pen ids. */
+    private readonly dragScope = `pcu${Math.random().toString(36).slice(2)}`;
 
     /** The props before an update that switched configuration, for the update the switch makes (componentDidUpdate). */
     private propsBefore: PowerChartProps | null = null;
@@ -2545,11 +2547,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.viewPenCache.clear();
             return pens;
         }
+        const real = new Map(this.state.chart.pens.map((x) => [x.id, x]));
+        const periodBars = (id: string) => { const x = real.get(id); return !!x && this.facts().barsKey(x) !== null; };
         return pens.map((p) => {
-            const key = [p.data, p.compare, p.condition, p.style, plan, data[p.id]];
+            const key = [p.data, p.compare, p.condition, p.style, plan, data[p.id], periodBars(p.id)];
             const kept = this.viewPenCache.get(p.id);
             if (kept && key.every((k, i) => k === kept.key[i])) return { ...p, ...kept.pen };
-            const [drawn] = viewPens([p], plan, data);
+            const [drawn] = viewPens([p], plan, data, periodBars);
             const pen = { data: drawn.data, compare: drawn.compare, condition: drawn.condition };
             this.viewPenCache.set(p.id, { key, pen });
             return { ...p, ...pen };
@@ -2986,7 +2990,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 <div className={`pcu-main${narrow ? ` pcu-main--narrow${phone ? '' : ' pcu-main--split'}` : editor && box.placement === 'below' ? ' pcu-main--split' : ''}`}>
                     {editor && box.placement !== 'takeover' && editor}
                     {s.panelOpen && s.phase === 'ready' && !clean && (
-                        <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly}
+                        <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly} dragScope={this.dragScope}
                             onPaths={onPaths} onBound={onBound} pens={penRows} bound={boundRows} notes={rowsOfNotes} tz={this.tz}
                             notesError={s.showNotes ? s.notesError : null} canNote={this.canNote()} plotCount={layout?.plots ?? 1}
                             charts={s.config?.savesCharts ? s.charts : []} chartsError={s.config?.savesCharts ? s.chartsError
@@ -3215,7 +3219,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
                 newPlotRefusal={newPlotRefusal(chart.pens, this.optionCache.layout, pen.id)}
                 limitSource={this.facts().limitSource(pen)} limits={this.facts().limitsSet(pen)} limitsInPast={this.rangeCoversPast()}
-                limitPens={this.limitPens(pen)}
+                limitPens={this.limitPens(pen)} dragScope={this.dragScope}
                 limitsNotApplied={this.facts().limitsApply(pen) ? undefined
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}

@@ -709,7 +709,7 @@ Perspective session.
     newest as the line in each pen's own colour and the older ones as solid curves by age, each capsule
     in its colour on every pen, `compare.capsuleColor`: one chosen in the chart's `capsuleColors` by
     its start, found again within its `rough` or after the capsule before it, `chosenColor`, else `CAPSULE_COLORS`, none a pen's; no
-    condition row, `row: false`), the Pens tab's capsule colours (`capsuleColorRows`,
+    condition row, `row: false`; bars per period none, `periodBars`, a pen's bars on its stored points laid as its line), the Pens tab's capsule colours (`capsuleColorRows`,
     `withCapsuleColor`), the legend head's capsules
     (`headWindows`), and notes, alarms, traces and brushes laid on the scale and back
     (`viewNotes`, `viewAlarms`, `viewTraces`, `viewBrushes`, `brushTimes`, a brush's real times
@@ -728,7 +728,7 @@ Perspective session.
     values as steps held to the next (`stepsOf`, a bad value or gap none, nothing past `heldUntil`), only of a
     pen of the same unit or one without (`unitsAgree`), laid on as the level
     (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
-    (`limitTimePieces`, on time; points and bars each at its own time, `marks.BarRect`, a bar per period at its
+    (`limitTimePieces`, on time, at most `MAX_TIME_PIECES`, past which the line keeps its colour and its excursions their shading; points and bars each at its own time, `marks.BarRect`, a bar per period at its
     start or where its levels are first known within it, `periodLevelTime`), the excursions and
     the x-trace take it at each moment.
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
@@ -843,7 +843,7 @@ Perspective session.
   - `layout.ts`: the pixel geometry of plots, lanes and axes, and a condition's row above the
     plots (`CONDITION_ROW`, `Geometry.conditions`).
   - `marks.ts`: bars and points at one spacing (`spacedMarks`, by the plot's milliseconds per pixel `marksPerPx`, with
-    how many stored values each averages), from a pen's stored rows only (`storedOnly`, not those a view only draws).
+    how many stored values each averages), from a pen's good and uncertain stored rows only (`storedOnly`, not those a view only draws, nor a bad value or a gap).
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
@@ -1162,6 +1162,8 @@ Perspective session.
   - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the
     keyboard) and its sections.
   - `Star.tsx`: a chart's star and what a failed star click says.
+  - `penDrag.ts`: a pen dragged from the Pens tab or the limits editor, with the chart it comes from (`setPenDrag`), taken
+    only by that chart (`penDropped`, by the component's `dragScope`): pen ids are each chart's own.
   - `focusTrap.ts`: the window's one `FocusStack` of open editors and dialogs and the control
     the focus goes back to.
   - `TimeRange.tsx`: a second component (`mustrysolutions.powerchartultra.timerange`,

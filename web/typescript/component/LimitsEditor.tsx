@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { PEN_DRAG, penDropped, setPenDrag } from './penDrag';
 import {
     checkLimitChange, conflictMarks, conflictWords, formatLimit, LimitConflict, LIMIT_CSS, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, PenLimits,
     readLimitInput, ResolvedLimits, resolveLimits, typedConflicts
@@ -29,6 +30,8 @@ export interface LimitsEditorProps {
     onDiscarded?(why: string): void;
     /** The chart's other pens a level may follow (numeric, no condition), each with its last value shown, if any. */
     pens?: LimitPen[];
+    /** The chart this editor is of, so a pen dragged from another chart on the page is not taken for one of its own (penDrag.ts). */
+    dragScope?: string;
 }
 
 /** A pen a level may follow, as the editor names it. */
@@ -51,7 +54,6 @@ export function notFollowed(x: LimitPen): string | null {
 }
 
 /** What a row of the Pens tab, or a pen here, carries when dragged. */
-const PEN_DRAG = 'application/x-pcu-pen';
 
 interface LimitsEditorState {
     /** What is typed in each level's field while it does not read as a number yet. */
@@ -247,7 +249,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                             <button type="button" className={`pcu-derived__pen pcu-limits__chip${picking?.id === x.id ? ' pcu-limits__chip--on' : ''}`}
                                 draggable data-testid="pcu-limits-penchip" data-pen={x.id} aria-expanded={picking?.id === x.id}
                                 title={`${x.name}\nDrag onto a level, or click to pick the level it gives`}
-                                onDragStart={(e) => { e.dataTransfer.setData(PEN_DRAG, x.id); e.dataTransfer.effectAllowed = 'copy'; }}
+                                onDragStart={(e) => { setPenDrag(e, this.props.dragScope ?? '', x.id); e.dataTransfer.effectAllowed = 'copy'; }}
                                 onClick={() => this.setState((s) => ({ picking: s.picking === x.id ? null : x.id }))}>
                                 <span className="pcu-derived__grip" aria-hidden="true">⠿</span>
                                 <span className="pcu-limits__swatch" style={{ background: x.color }} aria-hidden="true" />
@@ -392,7 +394,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                 if (!e.currentTarget.contains(e.relatedTarget as Node | null)) this.setState({ dropping: null });
                             },
                             onDrop: (e: React.DragEvent) => {
-                                const id = e.dataTransfer.getData(PEN_DRAG);
+                                // (Only a pen of this chart: another chart's ids are its own.)
+                                const id = penDropped(e, this.props.dragScope ?? '');
                                 this.setState({ dropping: null, dropRefused: null });
                                 const pen = id ? (p.pens ?? []).find((x) => x.id === id) : undefined;
                                 if (!pen) return;
@@ -400,7 +403,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                 const why = notFollowed(pen);
                                 // (One it may not follow says why, rather than nothing happening.)
                                 if (why) this.setState({ dropRefused: { level, text: `${LIMIT_NAMES[level]} does not follow ${pen.name}: ${why}.` } });
-                                else this.follow(level, id);
+                                else this.follow(level, pen.id);
                             }
                         } : {};
                         const id = `${this.uid}-${level}`;
