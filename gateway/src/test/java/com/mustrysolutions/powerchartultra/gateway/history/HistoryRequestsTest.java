@@ -303,6 +303,32 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void quickSlicesBeingSentAsThePenTimesOutGoFirst() throws Exception {
+        historianType = HistorianType.CORE;
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD);
+        long deadline = System.currentTimeMillis() + 1_500;
+        // (Their send is under way when the deadline comes: the pen's timeout waits for it.)
+        HistoryRequests r = new HistoryRequests((cancelled, d) -> new HistoryService(h.manager(), cancelled, d).quickTimeLeft(0),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> {
+                if (series.has("provisional")) {
+                    try {
+                        Thread.sleep(Math.max(0, deadline - System.currentTimeMillis()) + 500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                got.add(series);
+            });
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), deadline, true).get(10, TimeUnit.SECONDS);
+        Thread.sleep(300);
+        assertEquals(2, got.size(), "" + got);
+        assertTrue(got.get(0).has("provisional"), "the quick slices first: " + got);
+        assertEquals("timeout", got.get(1).get("error").getAsString(), "" + got);
+    }
+
+    @Test
     void aRequestIsAnsweredWhenItsPensAreReadNotByAWaitingCaller() throws Exception {
         historian.hold = new CountDownLatch(1);
         long before = System.nanoTime();

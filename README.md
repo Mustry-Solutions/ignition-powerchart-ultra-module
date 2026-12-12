@@ -951,10 +951,11 @@ swatch's place (once the read has taken a quarter of a second, so a quick one do
 flicker). A long range that is not live draws the line of a pen read aggregated on the Core historian
 in two steps (on Ignition 8.3.3 and later): first a lighter quick line of its averages, minimums and
 maximums, with the times nothing was stored left open, while the spinner keeps turning, then the line
-with its quality (bad and uncertain data), which replaces it once read. The TimescaleDB historian does
-so only where the line's length decides it is aggregated before it is read, which is where its quick
-line would help; a read that waited long for its turn is made in one step; a calculated pen spins while one of its inputs does, and "+N more" spins while a pen
-it folds away does. Each item's tooltip says so while it loads, and its last read's times: the whole wait, from asking
+with its quality (bad and uncertain data), which replaces it once read. On the TimescaleDB historian a
+line likely to be aggregated is read in one step, as before; it draws a quick line first only where its
+values are counted first and that count decides it is aggregated. A read that waited long for its turn,
+or one made again after a read that did not come through, is made in one step. A calculated pen spins
+while one of its inputs does, and "+N more" spins while a pen it folds away does. Each item's tooltip says so while it loads, and its last read's times: the whole wait, from asking
 the gateway to the pen's data in the browser, and of it the historian's query on the gateway.
 **Load times** (View menu, or Chart settings; kept in the browser, off at first) also puts them
 after each pen's unit (`0.42 s · query 0.35 s`), in room kept for them so the legend never

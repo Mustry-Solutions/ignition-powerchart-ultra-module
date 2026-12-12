@@ -279,12 +279,20 @@ export function barAt(p: RenderPen, t: number, ctx: ReadingContext): Reading {
         color: p.color };
 }
 
+/**
+ * Whether a pen's values at hand are not a reading yet: a read for the range on screen still on its
+ * way, or slices drawn while their quality is read (`PenData.provisional`), which may yet be bad.
+ */
+function pendingFor(p: RenderPen, ctx: ReadingContext): boolean {
+    return (ctx.pending || !!p.data?.provisional) && !ctx.pen(p.id)?.bound;
+}
+
 /** A pen's reading at a time, without the limit it may be beyond (see reading). */
 export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     // Bars per period: the bar under the time, said with what it is ("sum") and its period.
     if (p.data?.ends) return barAt(p, t, ctx);
     const { s, held: held0, estimated: est0, stored, future, heldSince } = readAt(p, t, ctx);
-    const pending = ctx.pending && !ctx.pen(p.id)?.bound;
+    const pending = pendingFor(p, ctx);
     // (A point read from aggregated data is a bucket's average, and says so.)
     // (In a view, the sample's real time against the read's end.)
     const average = !pending && !!s && s.v !== null && fromAverages(p.data, s.between ? { ...s, between: [realTime(s.between[0], ctx), realTime(s.between[1], ctx)] }
@@ -309,7 +317,7 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     const r = readingOf(p, t, ctx);
     // Beyond a limit: a small mark after the value ("▲ Hi"), in the box's tooltip with the limit.
     const v = r.s?.v;
-    const over = typeof v === 'number' && p.limits && !p.discrete ? limitBreach(v, p.limits.levels) : null;
+    const over = typeof v === 'number' && p.limits && !p.discrete && !pendingFor(p, ctx) ? limitBreach(v, p.limits.levels) : null;
     if (!over) return r;
     const high = over.level === 'hi' || over.level === 'hihi';
     // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)

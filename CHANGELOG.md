@@ -197,7 +197,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   decides whether a long range is read aggregated at all; the TimescaleDB historian's needs none, so
   a line it is likely to aggregate is read in one step as before. A historian of no known type, and a
   gateway before 8.3.3 (which reads each aggregate on its own), read as before, as does a read that
-  waited long for its turn.
+  waited long for its turn or is made again after one that did not come through. Its quick line is
+  never read as a value: the x-trace says "loading…" for it, no limit is marked on it, and the views of a
+  condition and the range brush leave it out.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

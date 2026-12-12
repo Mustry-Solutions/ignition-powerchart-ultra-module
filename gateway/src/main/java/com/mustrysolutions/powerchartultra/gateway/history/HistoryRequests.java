@@ -264,7 +264,7 @@ public final class HistoryRequests {
                 }
             });
             answers.add(a);
-            Consumer<Result> early = !provisional ? null : r -> a.offer(() -> {
+            Consumer<Result> early = !provisional ? null : r -> {
                 if (superseded.getAsBoolean() || stopped.getAsBoolean() || System.currentTimeMillis() >= deadline) {
                     return;
                 }
@@ -273,8 +273,8 @@ public final class HistoryRequests {
                     // (Refused at the last check, as its own data would be: not read further.)
                     throw new Refused(json);
                 }
-                sink.series(loadId, seq, pen.key(), json);
-            });
+                a.offer(() -> sink.series(loadId, seq, pen.key(), json));
+            };
             reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline, early)),
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")), gone,
                 () -> {
@@ -605,6 +605,8 @@ public final class HistoryRequests {
     private static final class Answer {
         private final Consumer<Result> out;
         private final AtomicBoolean given = new AtomicBoolean();
+        /** The order of an offer's send and the answer: whichever takes it first goes out first. */
+        private final Object order = new Object();
         final CompletableFuture<Void> done = new CompletableFuture<>();
 
         Answer(Consumer<Result> out) {
@@ -625,8 +627,10 @@ public final class HistoryRequests {
 
         /** {@code first} runs before the answer counts as given (and the request may end). */
         void give(Result r, Runnable first) {
-            if (!given.compareAndSet(false, true)) {
-                return;
+            synchronized (order) {
+                if (!given.compareAndSet(false, true)) {
+                    return;
+                }
             }
             try {
                 first.run();
@@ -637,14 +641,15 @@ public final class HistoryRequests {
         }
 
         /**
-         * {@code send} runs only while the answer is not given. It runs on the pen's own read, which
-         * gives the answer only after it, so it always goes first; the deadline, on another thread, never
-         * waits for it: an answer given meanwhile may go out before it, and the browser drops slices
-         * that come after their pen's answer.
+         * {@code send} runs only while the answer is not given, and before it: an answer given at the
+         * deadline meanwhile waits for the send it started (its checks are made before, outside), so
+         * nothing of a pen goes out after its answer.
          */
         void offer(Runnable send) {
-            if (!given.get()) {
-                send.run();
+            synchronized (order) {
+                if (!given.get()) {
+                    send.run();
+                }
             }
         }
     }

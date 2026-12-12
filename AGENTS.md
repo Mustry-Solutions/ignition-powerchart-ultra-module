@@ -646,8 +646,9 @@ Perspective session.
     `KEPT_ABSOLUTE`, else as the instant it read as; what a Time Range writes for its bindings,
     `valueText`: a live span to the second, fixed edges to the millisecond in the form a link keeps).
   - `aggregation.ts`: aggregation sizing.
-  - `series.ts`: series and live appends, and a text value cut for the chart by the gateway's
-    rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`).
+  - `series.ts`: series and live appends, a text value cut for the chart by the gateway's
+    rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`), and what a pen holds as its own
+    under provisional slices drawn over it (`settled`, which calculations, brushes and views read).
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points and cut text for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
     guessed; time text only a number or ISO 8601, `format.ISO_TIME`, without a zone in the
@@ -734,7 +735,7 @@ Perspective session.
     the table's groups and rows in the legend's words (`brushGroups`) and its columns
     (`STAT_COLUMNS`; shown: the chart's `brushColumns`, else the view's prop, else
     `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
-  - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
+  - `readings.ts`: the readings the x-trace and the phone readout both say (a pen's slices still read for their quality said as loading, never beyond a limit, `pendingFor`), with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
   - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
@@ -887,7 +888,7 @@ Perspective session.
     `PenResult.provisional`, its own series merged with that and replacing it, a read that brings none
     putting it back, a live value drawn on it, only while its read is open, `open`, a read that
     replaces it starting from what was under it, `onProvisional`; calculations from what was under it,
-    `penData.own`; a range wholly after now empty until it starts, nothing read; each pen's load,
+    `series.settled`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
     `QUERY_DEBOUNCE_MS` (100 ms) after a change of the range or width settles, at once for other
     pens or a forced read; a tag whose last read came aggregated

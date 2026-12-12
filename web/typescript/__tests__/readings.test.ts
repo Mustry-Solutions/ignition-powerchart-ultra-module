@@ -143,6 +143,10 @@ describe('a reading: its value', () => {
         const r = reading(p, T0 - 20 * MIN, ctx());
         expect(r.limit).toMatchObject({ mark: '▲', name: 'Hi' });
         expect(r.limit!.words).toMatch(/80\.0 m³\/h/);
+        // (Slices drawn while their quality is read are no reading yet, nor beyond a limit.)
+        const quick = reading({ ...p, data: { ...p.data!, provisional: true } }, T0 - 20 * MIN, ctx());
+        expect(quick.text).toBe('loading…');
+        expect(quick.limit).toBeUndefined();
     });
 });
 

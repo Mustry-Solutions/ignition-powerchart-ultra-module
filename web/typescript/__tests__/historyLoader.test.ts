@@ -502,6 +502,9 @@ describe('history reads', () => {
             const second = h.ops('history')[1];
             expect(second.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2', 'p3']);
             expect([second.payload.rawLimit, second.payload.buckets]).toEqual([first.payload.rawLimit, first.payload.buckets]);
+            // (In one step: a quick read first would take time from the read that timed out.)
+            expect(first.payload.provisional).toBe(live ? undefined : true);
+            expect(second.payload.provisional).toBeUndefined();
             expect(h.state.data.p1.data!.v).toEqual([1]);
             // Still busy: the next wait is twice as long (20 s).
             h.loader.onSeries(second.payload.seq, 'p2', { error: 'busy', message: 'busy' });

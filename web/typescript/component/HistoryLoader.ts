@@ -429,10 +429,11 @@ export class HistoryLoader {
         this.askedAt = { seq, at: monoNow() };
         this.open = seq;
         try {
-            // (On a chart that is not live, a pen read aggregated comes provisional first: see onProvisional.)
+            // (On a chart that is not live, a pen read aggregated comes provisional first: see onProvisional.
+            // Not in a read after one that did not come through: its quick read would take time from the whole.)
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                ...(chart.live ? {} : { provisional: true }),
+                ...(chart.live || this.failures > 0 ? {} : { provisional: true }),
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
                     ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}) }))
             });
@@ -937,4 +938,3 @@ export function wasAggregatedFor(reads: Map<string, { span: number; rawLimit: nu
     const r = reads.get(path);
     return !!r && span >= r.span && rawLimit <= r.rawLimit;
 }
-
