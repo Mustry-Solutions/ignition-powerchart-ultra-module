@@ -620,7 +620,8 @@ Perspective session.
     `MAX_OPEN_NOTES` (5,000, more than a stored chart holds) and said (`notesNotice`), a tag path as the gateway's `PathRules`
     reads it, held so from where a chart state is built (`tagPath`), a pen of the view's
     `initial.pens` by the same rules as a state's pens (`viewPen`: text only as text, a colour only
-    in a colour's form), and the one rule of a
+    in a colour's form), a pen's line width and dash as kept (`penLine`, `LINE_WIDTHS`, `PEN_DASHES`;
+    unset, the dash of `penDash`), and the one rule of a
     comparison's offset for the editor, a binding and a link (`compareShiftOk`: a second to a
     century); what a chart opens with is what the editor may set (`MAX_PLOTS` plots set by hand,
     pens keeping any plot number a chart was given, `MAX_PLOT_NUMBER`; state colours of states up

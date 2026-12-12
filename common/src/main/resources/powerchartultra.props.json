@@ -73,6 +73,16 @@
                                 "type": "string",
                                 "description": "Number format, such as #,##0.0. Empty: the tag's."
                             },
+                            "width": {
+                                "type": "integer",
+                                "enum": [1, 2, 3, 4],
+                                "description": "Line width in pixels. Empty: 2."
+                            },
+                            "dash": {
+                                "type": "string",
+                                "enum": ["solid", "dashed", "dotted"],
+                                "description": "Line dash. Empty: solid, or dashed and dotted for the second and third pen of one colour."
+                            },
                             "limits": {
                                 "type": "object",
                                 "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo. See the README."

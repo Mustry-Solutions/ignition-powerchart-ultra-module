@@ -179,6 +179,9 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   (`Flow (m³/h)`), shortened to the room it has, and its title and labels take the pen's colour, as
   its line did; in one plot the axis nearest the plot writes its title inward, over the plot. An axis
   of several pens still says its unit.
+- **Line width and dash.** A pen's settings set its line's width (1 to 4 px) and dash (solid,
+  dashed or dotted; Automatic as before), drawn on the chart and its legend swatch, kept in the link
+  and a saved chart; a view's `initial.pens` take `width` and `dash` too.
 - **Type an axis's Min and Max.** A pen's settings (Place) have **Axis min** and **Axis max** for
   the axis the pen is on, applied as you leave a field or press Enter (an end left empty stays where
   it is; Min above Max is refused with why), and **Automatic** to go back. It is the same manual

@@ -632,3 +632,29 @@ test('an axis scaled by typing its Min and Max in the pen\'s settings, kept in t
     await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveValue('');
     await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(0);
 });
+
+test('a pen\'s line width and dash, set in its settings, drawn in the legend and kept in the link', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    await expect(flow.getByTestId('pcu-pen-width')).toHaveValue('2');
+    await expect(flow.getByTestId('pcu-pen-dash')).toHaveValue('auto');
+    await flow.getByTestId('pcu-pen-width').selectOption('4');
+    await flow.getByTestId('pcu-pen-dash').selectOption('dotted');
+    const swatch = page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' }).locator('svg line');
+    await expect(swatch).toHaveAttribute('stroke-width', '5');
+    await expect(swatch).toHaveAttribute('stroke-dasharray', /\S/);
+    // A setting: the chart is changed, and a link opens with it.
+    await expect.poll(() => page.evaluate(() => location.hash)).toContain('pcu=');
+    const url = page.url();
+    await page.goto('about:blank');
+    await openChart(page, `/trends${new URL(url).hash}`);
+    await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' }).locator('svg line')).toHaveAttribute('stroke-width', '5');
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    await expect(flow.getByTestId('pcu-pen-dash')).toHaveValue('dotted');
+    // Steps of a lane have no line: no width or dash there.
+    await flow.getByTestId('pcu-pen-show-as').selectOption('lane');
+    await expect(flow.getByTestId('pcu-pen-line')).toHaveCount(0);
+});

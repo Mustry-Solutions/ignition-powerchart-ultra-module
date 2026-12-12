@@ -1028,11 +1028,13 @@ times… or from Chart settings.
   forward once they close.
 - **A pen's settings**: under the pen's name its tag path, or for a calculated pen its
   expression ("= Line1/Flow / 60"); colour and whether it is shown; Show as, with the
+  **Line width** (1 to 4 px, 2 unless set) and **Dash** of a line or area (Automatic: solid, or
+  dashed and dotted for the second and third pen of one colour), the
   **Bars** settings or the **State colours** of a step lane (kept by the state's
   value, `1234` for a number shown as `1,234`; at most 50 per pen, for states of
   at most 300 characters); name, unit and
   number format (left empty, the pen keeps its own, shown in grey); plot, axis
-  and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
+  (and its **Axis min** and **Axis max**) and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
   from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
   previous and next pen in the legend's order without closing.
 - **Chart settings**: plots, comparisons (with Other times…), data point
@@ -1054,7 +1056,7 @@ times… or from Chart settings.
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text and `color` a colour, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, width?, dash?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text, `color` a colour, `width` 1 to 4 (px) and `dash` `solid`, `dashed` or `dotted`, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name), else the default. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO 8601 text (a date, midnight UTC, or a date and time with `Z` or an offset such as `+01:00`, `+0100` or `+01`; a date and time without one, and other text, is ignored). Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |

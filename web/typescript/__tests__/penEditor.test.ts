@@ -33,3 +33,13 @@ describe('the pen editor\'s axis scale', () => {
         expect(editor(undefined)).not.toContain('pcu-pen-scale');
     });
 });
+
+describe('the pen editor\'s line', () => {
+    test('a line has its width and dash, Automatic and Normal unless set', () => {
+        const html = editor(undefined);
+        expect(html).toContain('data-testid="pcu-pen-width"');
+        expect(html).toMatch(/<option selected="" value="2">Normal \(2 px\)<\/option>/);
+        expect(html).toMatch(/<option selected="" value="auto">Automatic<\/option>/);
+    });
+});
+

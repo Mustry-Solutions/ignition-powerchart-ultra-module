@@ -48,6 +48,8 @@ export interface RenderPen {
     format?: string;
     color: string;
     dash: 'solid' | 'dashed' | 'dotted';
+    /** Its line's width in pixels; unset: 2. */
+    width?: number;
     visible: boolean;
     discrete: boolean;
     line: 'linear' | 'step';
@@ -100,7 +102,7 @@ export function sameRenderPens(a: readonly RenderPen[], b: readonly RenderPen[])
         const p = a[i];
         const q = b[i];
         if (p.id !== q.id || p.name !== q.name || p.unit !== q.unit || p.format !== q.format || p.color !== q.color
-            || p.dash !== q.dash || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
+            || p.dash !== q.dash || p.width !== q.width || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
             || p.style !== q.style || p.data !== q.data || p.preview !== q.preview || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules
             || p.condition?.row !== q.condition?.row) return false;
         if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || json(p.limits) !== json(q.limits)
@@ -595,7 +597,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             ...(style === 'points'
                     ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { ...own, opacity: light } }
                     : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
-                        connectNulls: false, sampling: undefined, lineStyle: { ...own, width: 2, type: pen.dash, opacity: light },
+                        connectNulls: false, sampling: undefined, lineStyle: { ...own, width: pen.width ?? 2, type: pen.dash, opacity: light },
                         itemStyle: { ...own, borderColor: ink.surface, borderWidth: 1, opacity: light },
                         // An area fills down to the bottom of the plot, lightly, so lines over it still read.
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22 * light), origin: 'start' } } : {}) }),

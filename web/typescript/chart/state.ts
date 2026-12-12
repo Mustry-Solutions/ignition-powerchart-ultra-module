@@ -114,6 +114,10 @@ export interface PenState {
     line: LineMode;
     /** How it is drawn when it is not a step lane. Unset: as its binding asks, else a line. */
     style?: PenStyle;
+    /** Its line's width in pixels, one of LINE_WIDTHS. Unset: 2. */
+    width?: number;
+    /** Its line's dash. Unset: solid, or dashed and dotted for the second and third pen of one colour (penDash). */
+    dash?: PenDash;
     /** Shown as bars: one bar per period (unset: a bar per point as the chart reads it). */
     bars?: BarSpec;
     /** Draw as a step lane (booleans, states, text). Unset: from the data type. */
@@ -253,8 +257,15 @@ export function nextColor(pens: PenState[]): string {
     return free ?? PALETTE[pens.length % PALETTE.length];
 }
 
-/** Dash pattern for the n-th pen with a given colour: solid first, then dashed. */
-export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | 'dotted' {
+export type PenDash = 'solid' | 'dashed' | 'dotted';
+export const PEN_DASHES: PenDash[] = ['solid', 'dashed', 'dotted'];
+/** The line widths a pen may have, in pixels; 2 is a pen's own. */
+export const LINE_WIDTHS = [1, 2, 3, 4] as const;
+export const DEFAULT_LINE_WIDTH = 2;
+
+/** A pen's dash: its own when set, else solid for the first pen with a colour, then dashed, then dotted. */
+export function penDash(pens: PenState[], pen: PenState): PenDash {
+    if (pen.dash) return pen.dash;
     const same = pens.filter((p) => p.color.toLowerCase() === pen.color.toLowerCase());
     const i = same.indexOf(pen);
     return i <= 0 ? 'solid' : i === 1 ? 'dashed' : 'dotted';
@@ -474,10 +485,17 @@ function penTexts(pen: PenState, raw: Record<string, unknown>): void {
     }
 }
 
+/** A pen's line width and dash as kept: one of LINE_WIDTHS but 2, one of PEN_DASHES; else unset. */
+function penLine(pen: PenState, raw: Record<string, unknown>): void {
+    if (typeof raw.width === 'number' && raw.width !== DEFAULT_LINE_WIDTH && (LINE_WIDTHS as readonly number[]).includes(raw.width)) pen.width = raw.width;
+    if (typeof raw.dash === 'string' && (PEN_DASHES as string[]).includes(raw.dash)) pen.dash = raw.dash as PenDash;
+}
+
 /**
  * A tag pen of the view's own chart (props.initial.pens) by the rules a chart state's pens follow
  * (normalizeState): its path as the gateway reads it, a name, unit and format only as text, a
- * colour only in a colour's form (else the next one free); null without a path. Its limits are
+ * colour only in a colour's form (else the next one free), a line width and dash as a chart keeps
+ * them; null without a path. Its limits are
  * the chart's to add.
  */
 export function viewPen(raw: unknown, pens: PenState[]): PenState | null {
@@ -488,6 +506,7 @@ export function viewPen(raw: unknown, pens: PenState[]): PenState | null {
     const pen: PenState = { id: newPenId(pens), kind: 'tag', path: tag, color: color(raw.color, nextColor(pens)), visible: true,
         axis: 'auto', line: 'linear' };
     penTexts(pen, raw);
+    penLine(pen, raw);
     return pen;
 }
 
@@ -661,6 +680,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             }
         }
         penTexts(pen, p);
+        penLine(pen, p);
         if (typeof p.discrete === 'boolean') {
             pen.discrete = p.discrete;
         }

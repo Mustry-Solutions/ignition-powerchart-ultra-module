@@ -7,7 +7,7 @@ import { EditorBox } from '../chart/editor';
 import { themedCss } from '../chart/ink';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
-import { AxisScale, AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
+import { AxisScale, AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, DEFAULT_LINE_WIDTH, LINE_WIDTHS, PEN_DASHES, PenDash, PenState } from '../chart/state';
 import { LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
 import { penStat, stateStripes, toHex } from './SidePanel';
@@ -52,6 +52,8 @@ export interface PenEditorProps {
     onStep(dir: -1 | 1): void;
     onClose(): void;
 }
+
+const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'Thick', 4: 'Heavy' };
 
 interface PenEditorState {
     stateRefusal: string | null;
@@ -173,6 +175,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                             {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select></label>
                     {r.showAs === 'bar' && this.renderBars()}
+                    {!r.discrete && ['line', 'step', 'area'].includes(r.showAs ?? 'line') && this.renderLine()}
                     {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
                     {lane && (
                         <fieldset className="pcu-states" data-testid="pcu-pen-states">
@@ -238,6 +241,33 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                     </SheetSection>
                 )}
             </EditorSheet>
+        );
+    }
+
+    /**
+     * A line's width and dash. Its dash left Automatic is solid, or dashed and dotted for the second
+     * and third pen of one colour, so colour is never the only cue (state.penDash).
+     */
+    private renderLine(): React.ReactNode {
+        const p = this.props;
+        const pen = p.row.pen;
+        return (
+            <div className="pcu-pened__pair" data-testid="pcu-pen-line">
+                <label className="pcu-pened__field">Line width
+                    <select className="pcu-input" value={pen.width ?? DEFAULT_LINE_WIDTH} data-testid="pcu-pen-width"
+                        onChange={(e) => {
+                            const w = parseInt(e.target.value, 10);
+                            p.onChange({ width: w === DEFAULT_LINE_WIDTH ? undefined : w });
+                        }}>
+                        {LINE_WIDTHS.map((w) => <option key={w} value={w}>{LINE_WIDTH_WORDS[w]} ({w} px)</option>)}
+                    </select></label>
+                <label className="pcu-pened__field">Dash
+                    <select className="pcu-input" value={pen.dash ?? 'auto'} data-testid="pcu-pen-dash"
+                        onChange={(e) => p.onChange({ dash: e.target.value === 'auto' ? undefined : e.target.value as PenDash })}>
+                        <option value="auto">Automatic</option>
+                        {PEN_DASHES.map((d) => <option key={d} value={d}>{d[0].toUpperCase() + d.slice(1)}</option>)}
+                    </select></label>
+            </div>
         );
     }
 

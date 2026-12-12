@@ -1,5 +1,5 @@
 import { colorFor, parseStateColors, stateColor, STATE_PALETTE } from '../chart/discrete';
-import { normalizeState } from '../chart/state';
+import { normalizeState, penDash, viewPen } from '../chart/state';
 import { compact } from '../chart/urlState';
 import { parseBoundPens } from '../chart/boundPens';
 import { AxisPen, layoutAxes } from '../chart/axes';
@@ -160,6 +160,48 @@ describe('ways to show a pen', () => {
         // (Said for checks from outside, which cannot read the canvas.)
         expect(optionOf(true).line.pcuProvisional).toBe(true);
         expect(optionOf(false).line.pcuProvisional).toBeUndefined();
+    });
+});
+
+describe('a pen\'s line width and dash', () => {
+    test('kept as a chart keeps them: a width of 1 to 4 but the own 2, a dash by name; anything else unset', () => {
+        const pens = normalizeState({ pens: [
+            { id: 'a', kind: 'tag', path: '[default]A', color: '#2a78d6', width: 3, dash: 'dotted' },
+            { id: 'b', kind: 'tag', path: '[default]B', color: '#2a78d6', width: 2, dash: 'wavy' },
+            { id: 'c', kind: 'tag', path: '[default]C', color: '#2a78d6', width: 7 },
+            { id: 'd', kind: 'tag', path: '[default]D', color: '#2a78d6', width: '3' }] }, 1000).pens;
+        expect(pens.map((p) => [p.width, p.dash])).toEqual([[3, 'dotted'], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+        // (A link keeps them, and only them.)
+        const again = normalizeState(compact({ ...normalizeState({}, 1000), pens }), 1000).pens;
+        expect(again).toEqual(pens);
+        expect(JSON.stringify(compact({ ...normalizeState({}, 1000), pens: [pens[1]] }))).not.toMatch(/width|dash/);
+    });
+
+    test('a dash set wins over the automatic one, which tells pens of one colour apart', () => {
+        const pens = normalizeState({ pens: [
+            { id: 'a', kind: 'tag', path: '[default]A', color: '#2a78d6' },
+            { id: 'b', kind: 'tag', path: '[default]B', color: '#2a78d6' },
+            { id: 'c', kind: 'tag', path: '[default]C', color: '#2a78d6', dash: 'solid' }] }, 1000).pens;
+        expect(pens.map((p) => penDash(pens, p))).toEqual(['solid', 'dashed', 'solid']);
+    });
+
+    test('a view\'s pen takes them too', () => {
+        expect(viewPen({ path: '[default]A', width: 4, dash: 'dashed' }, [])).toMatchObject({ width: 4, dash: 'dashed' });
+        expect(viewPen({ path: '[default]A', width: 9, dash: 1 }, [])).not.toHaveProperty('width');
+    });
+
+    test('the line is drawn as wide as set, 2 px when unset', () => {
+        const data = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 3, 2] };
+        const widthOf = (width?: number) => {
+            const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'dashed', visible: true, discrete: false,
+                line: 'linear', data, ...(width !== undefined ? { width } : {}) };
+            const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 30, false, {});
+            const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 30, until: 30,
+                tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
+            return (option.series as any[]).find((x) => x.id === 'pen:a').lineStyle;
+        };
+        expect(widthOf()).toMatchObject({ width: 2, type: 'dashed' });
+        expect(widthOf(4)).toMatchObject({ width: 4, type: 'dashed' });
     });
 });
 
