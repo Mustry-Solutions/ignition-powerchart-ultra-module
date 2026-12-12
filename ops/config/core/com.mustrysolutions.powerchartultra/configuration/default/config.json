@@ -17,5 +17,10 @@
     "Cleaning = #2f6fb0",
     "Manual = #b26a00",
     "True = #6a3fc1"
+  ],
+  "chartTags": [
+    "Energy",
+    "Quality",
+    "Shift report"
   ]
 }

@@ -5,6 +5,182 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+**Upgrade notes.** The check of each configuration's tables after the restart adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table,
+and makes the table `<prefix>chart_view` with its two indexes; nothing is dropped. Each column is added
+in a statement of its own (SQLite takes one at a time). On SQLite no index for reading is added to a table
+that exists already (so not `<prefix>chart_del` to a chart table from before, said once in the log); a
+table made new, the opens table always, gets its indexes with it. Where the translator makes no primary
+key (SQLite, DB2), each of the module's tables gets a unique index on its key instead, a table from before
+too (`<prefix>chart_key`, `<prefix>owner_key`, `<prefix>fav_key`, `<prefix>view_key`), so a key is
+stored once; a star stored twice before is kept once first, and an index that cannot be made (a chart or
+claim stored twice) is said once in the log. Where the translator makes text columns with a limit
+(`VARCHAR(255)` by Ignition's GENERIC, `CLOB(65536)` by DB2's, `TEXT` on MySQL), a save whose tags, state
+or roles would not fit is refused with why, by the widths of exactly the configuration's own table. The
+check looks for the tables only where the connection makes them: its own schema, else its own database
+(MySQL and MariaDB), so a new database of its own is never taken for another one on the server that has
+them. That check may
+run as the gateway starts, for every enabled configuration (its status and its charts check its
+tables), not only at its first use or its Test Connection: grant the rights before the upgrade. The database account needs `ALTER TABLE` for the columns: without it the configuration
+stops with the database's reason on the gateway page and its saved charts do not load until the right
+is granted (or the columns are added by hand) and Test Connection is used. Without `CREATE TABLE` for the opens
+table, or `DELETE` for the daily removal of old opens, charts keep working and the gateway page or the
+Charts tab says what is missing. Without `CREATE INDEX` they keep working too, and a missing index
+shows only in the gateway log (once, naming the index), and it is tried again later. The gateway writes
+`data/config/local/com.mustrysolutions.powerchartultra/viewer-key`, readable by its own user only (the
+key of the keyed codes people are counted as); keep it with the gateway's data. Opens are counted from the first open counted after the upgrade (or the first
+list that reads the counts and writes the start, whichever comes first), not from when the table was
+made, and the clean-up list is offered 30 days after that. Charts deleted under the version before
+in the last 30 days show under **Recently deleted** and can be restored, with the stars they still
+had: that version took the deleting user's own star off, and that one does not come back. Who deleted
+them was not kept: their owner is told "you or an admin". See the manual's Upgrading page.
+
+### Added
+
+- **Chart tags.** Tags replace folders: a chart carries up to 10, set in the Save, Save a copy
+  and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
+  configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to
+  those (**Users May Create Tags**, on by default): then the dialog lists all of them, narrowed as
+  you type, one tab stop moved with the arrow keys, Home and End (Enter or Space picks and moves the
+  focus to the next one, or to the input when the pick took a typed text away; typing puts the stop
+  back on the first), and says when there are none to pick; else it suggests 8 and says how many more
+  typing finds. In both modes **Rename** lists the chart's own tags it no longer has under "This
+  chart's tags" (a folder's from before with a comma too, which typing would split), so they can be
+  put back. A text typed while there was an input for it does not stop a save once a configuration
+  change took the input away, nor is its refusal said then. A chart saved before shows its folder as its
+  one tag. A tag the configuration refuses stops a save with why; a copy says which tags it left
+  out.
+- **Charts tab grouped by person or tag.** Group by **Person** (the default: each owner once
+  under one heading), **Tag** or none; sort by **Name**, **Most viewed**, **Most starred** or
+  **Least used**; the browser keeps both. Click several tags to see the charts that carry them
+  all; the text filter looks in titles, tags and owners, once typing pauses. The first 12 tag chips
+  show (the picked ones always), and **N more** shows 50 more a click. A group shows its first
+  20 charts (**Show more** draws 200 more at a time, the focus on the first of them) and the first 30 groups show (**Show more groups**), so 5,000 charts with
+  10 tags each stay quick. While the open counts cannot be read, **Most viewed** and **Least used**
+  are disabled with why and the list is sorted by name; a chart whose counts are not known yet comes
+  last in both. Tag suggestions offer only tags a save takes.
+- **How often a chart is opened.**
+  - Each row in the Charts tab shows the chart's opens in the last 30 days, how many people opened it
+    and when it was last opened. Its eye (or **Usage…** in the chart menu) shows its opens per week
+    over 26 weeks.
+  - An open counts once the chart reached the browser. The same person opening the same chart in the
+    same minute of the clock (UTC) counts once, whatever order the requests arrive in; the first open of a new UTC day always counts. Opens in the Designer never count.
+  - A saved chart left on screen in a visible tab sends a daily open about once an hour (a tab in the
+    background sends none; one shown again after its hour sends one then), and the gateway counts at most one
+    per person, chart and UTC day (by its own clock) when such a request reaches it, so a display left open
+    is not taken for a chart nobody opens. All anonymous sessions together count as one person.
+  - People are counted, never named: each is kept as a keyed code whose key stays in the gateway's local
+    data, never in the chart database.
+  - Opens are kept 400 days in a new table, `<prefix>chart_view`, made automatically. Old days are removed
+    after opens are counted; when that fails, the configuration's status on the gateway page says why.
+  - Counting holds a chart up by about a second at most where the driver honours the statement timeout
+    (the read of which table its open goes in, beside the chart): a chart database that is slow or down loses only its own opens, and the clean-up list
+    warns when opens may be missing. When the open counts are busy (two charts loading together, or a
+    clean-up list being read), the list and the opens dialog read them again after about 3, 10 and 30
+    seconds; meanwhile the list keeps the counts and sort it showed, and each row keeps its opens eye.
+  - The list, the opens dialog and the clean-up read when counting started with their counts, from the
+    table the connection reaches then, and an open is counted in the table its chart was read beside: a
+    connection set to another database, or a table emptied in place, shows its own counting start at once.
+  - When the gateway cannot record when counting started (for example, the database user may not insert
+    into the opens table), the list and the opens dialog show no counts and say why, and the clean-up list
+    is not offered.
+  - **My charts**, the ungrouped list and the clean-up list show their first 20 charts with **Show more**,
+    as a group does.
+  - For integrators: the list gains `opens30`, `viewers30`, `lastOpened`, `createdAt`, `ownerKey` and
+    `tags` per chart, `countingSince`, `usageBusy`, and by the gateway's clock `unusedSince`, `unusedFrom`
+    and `cleanUpReady` (whether the clean-up list is offered yet); `charts.usage` reads a chart's weeks under the same checks as
+    opening it (`busy` when another read held the counts); `charts.open` with `shown` and `daily` (a chart
+    left on screen in a visible tab, sent about once an hour) is counted at most once per person, chart and UTC day by the
+    gateway's clock, and answered as any open.
+  - Typing a tag with an input method (Japanese, Chinese, Korean): Enter or a comma that picks a
+    candidate no longer adds the tag; a comma, full-width or ideographic too, ends it once committed.
+- **Rows in two lines, with a menu.** Each row of the Charts tab has the visibility icon, the title,
+  the star and ⋯ on its first line, at the same place on every row, and under the title the owner (when
+  not grouped by person), its tags on one line ("+n" for the rest, all in the tooltip) and its opens
+  ("6 opens", a link to its opens per week; left out at 0). The row's ⋯, on every device, has **Copy
+  link to chart** and **Usage…**, and for its owner and the admin role **Rename…**, **Share…** and
+  **Delete** (last). Rename and Share from a row change that chart as listed, also while another is on
+  screen.
+- **Hide people, close groups.** Grouped by person, each heading opens and closes its charts and a
+  person's ⋯ hides or shows them; hidden people move to **Hidden people (n)** at the end of the people,
+  closed by default, and a filter says how many of their charts match. Favourites, the chart on screen
+  and the admins' clean-up list are not affected. The browser keeps both per configuration and user.
+  For integrators: each listed chart and favourite carries `personKey`, a code of its owner that stays
+  the same over gateway restarts and differs per viewer.
+- **Delete from the list.** Owners and the admin role delete a chart from its row's ⋯ menu in the Charts
+  tab (which works from the keyboard as the toolbar's menus do); the chart on screen is deleted as the
+  chart menu's Delete does. For the admin role the list's second section is headed **Other people's
+  charts**.
+- **Clean-up list for admins.** **Not opened in 90 days** reads the charts nobody opened or saved
+  since from the gateway (`charts.list {unused: true}`), the least recently opened first, as one
+  list with each chart's owner, last open and last save; a chart whose open still waits to be counted
+  is left out. It shows its own answer whatever the list or the favourites came to, is read again
+  when the list fails, and the refresh button reads it again after the list. It is offered once opens have been
+  counted for 30 days, on the gateway too, read from the database the connection reads now (before
+  that a line under the filters says from when); while it is on, its chip says the cut-off its answer
+  was read for (`unusedSince`). When opens could not be
+  counted since then, as far as the gateway knows (best effort: kept in the opens table with the next
+  open counted, so a restart before that forgets them), the answer says since when (`opensLostSince`)
+  and the list and the delete's dialog warn that such a chart may have been opened; Restore is the way
+  back. A delete from it names the time the list was read (`listedAt`) and is refused, best effort,
+  when someone else opened the chart since (the admin's own opens do not count); as `stale` when the opens it was built from are
+  gone (the table counts afresh since it was read, wiped or made again); the list is then read again.
+  The chart menu's **Delete** of a chart that the clean-up list on screen shows is checked the same
+  way. While the chart tables are being checked again after a database error, the clean-up list and
+  its delete answer busy (nothing changed, try again in a moment) and start that check on the gateway's
+  own, with its usual timeouts, one at a time, so the next try goes through. Once on, it
+  stays on until the user turns it off, counting is too young or the admin role is gone, also when a
+  list could not read its counts this time; a change of the configuration taken in place and closing
+  the side panel put it away. Its 30 days are read from the opens table as it is then, so a table
+  wiped or made again counts them again; a table found gone is made again by a count a minute later.
+- **Recently deleted.** The Charts tab lists the charts deleted in the last 30 days (a user's own,
+  every one for the admin role), also under the clean-up list, its count on its heading, 500 at a
+  time with **Show more** (`charts.deleted {after}`, `more`; a list read again keeps as many as it
+  shows when answered, a page Show more added meanwhile included, and Show more asked while the list
+  is read again waits for it and reads on after the row it then ends with). Each row shows the chart's tags and says who deleted it ("you" by identity provider and user name, kept in the new
+  column `deleted_by_key`; the user name to an admin, else "an admin", to the owner of a chart
+  deleted before that column "you or an admin") and has **Restore**, which
+  brings back the deletion it shows whole, stars included, as a new revision saved by the one who
+  restored it (`charts.restore {id, deletedAt, revision}`, refused as a conflict when the chart was
+  deleted again or changed since, or once its 30 days ended before the write). It stays shown when
+  the list of charts fails. Restored from the keyboard, the focus moves to the next row's **Restore**,
+  else the one before, else the heading; a restore that failed puts it back on its own **Restore**, or
+  on the next row's when the list read after it no longer has the row, and never takes it from another
+  control, nor once the list read after the failure failed too or came 5 s later. Each **Restore** is
+  named for a screen reader by the chart's title, owner, tags, the time it was deleted, to the
+  second (with the UTC offset when that time happens twice as the clocks go back), and until when it
+  can be restored; the row says the same, the deletion to the second and the end with its time
+  ("Restorable until Sun 10 Jan 2027 09:00", with the UTC offset when that time happens twice), and
+  its tags are a list. Once that end passes (a panel left open
+  overnight), its **Restore** is disabled with why: `charts.deleted` answers with the gateway's `now`,
+  and the browser counts down what that clock said was left on its monotonic clock, each page of
+  **Show more** by its own `now`, so a computer clock running ahead or behind changes nothing. Opened
+  again 5 minutes or more after it was read, Recently deleted is read again, unless a read of it, or a
+  page of **Show more**, is on its way (the gateway still decides). A restore or an Undo that timed out says only that it may still have been made; the lists
+  read again show where the chart is. **Restore** is offered for 30 days; the deleted chart's row
+  stays in the database after that (it is not removed). The chart table gets the index `<prefix>chart_del` on `(deleted_at)`,
+  made by the store's check of its tables in the first use after the upgrade, but not on SQLite,
+  where building it would hold every chart write: the log says once that it is missing. A restore
+  forgets who deleted the chart. **Clear removed** under Favourites leaves the stars of charts that
+  can still be restored, as the gateway's clock says. A delete keeps the
+  chart's row and every star, and its toast has **Undo**, saying the chart is also in Recently deleted
+  for 30 days (`charts.delete` answers with the `revision`
+  and `deletedAt` of the deletion), also when another chart was opened before the answer: Undo
+  restores and replaces nothing on screen; while the deleted chart's copy is still on screen (deleted
+  from the chart menu or from its row) it becomes that chart again, edits kept and marked Changed.
+  **Restore** in the list does not do that: open the restored chart from the list.
+
+### Changed
+
+- Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
+  back with the chart.
+- The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a
+  chart's summary sends `tags` instead of `folder`. A chart saved before tags shows its folder as
+  its one tag until it is saved with tags; a request from an older browser that still sends
+  `folder` saves it as a tag only if it passes the tag rules (at most 40 characters, no comma),
+  else the save is refused with why. An empty `folder` leaves the tags as they are, and a change
+  that sends a `folder` without `tags` never replaces the tags a chart has: it only gives a chart
+  without tags its tag.
+
 ## [1.3.0] - 2026-12-10
 
 Conditions with Chain View and Capsule Time, reworked calculated pens, and a range brush with

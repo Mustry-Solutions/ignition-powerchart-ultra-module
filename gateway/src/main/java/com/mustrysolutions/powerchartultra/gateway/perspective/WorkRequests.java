@@ -34,8 +34,12 @@ final class WorkRequests {
 
     /** Where a request's answer goes. */
     interface Reply {
-        /** A read's answer: protected data, sent only while the request may still see it. */
-        void ok(JsonObject data);
+        /**
+         * A read's answer: protected data, sent only while the request may still see it. Whether it
+         * went out now (false: the request was answered already, at its deadline say, or nothing is
+         * said any more).
+         */
+        boolean ok(JsonObject data);
 
         void error(String code, String message);
 
@@ -74,10 +78,8 @@ final class WorkRequests {
         }
 
         @Override
-        public void ok(JsonObject data) {
-            if (first()) {
-                to.ok(data);
-            }
+        public boolean ok(JsonObject data) {
+            return first() && to.ok(data);
         }
 
         @Override

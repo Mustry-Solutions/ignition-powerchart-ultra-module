@@ -36,7 +36,7 @@ describe('a request the browser stopped waiting for (Fable, round 30)', () => {
         for (const op of ['notes.save', 'notes.delete']) {
             expect(timeoutText(op)).toBe('The gateway did not answer in time: it may still have been made. Look at the notes list before you try again.');
         }
-        expect(Object.keys(WRITES).sort()).toEqual(['charts.create', 'charts.delete', 'charts.star', 'charts.update', 'notes.delete', 'notes.save']);
+        expect(Object.keys(WRITES).sort()).toEqual(['charts.create', 'charts.delete', 'charts.restore', 'charts.star', 'charts.update', 'notes.delete', 'notes.save']);
     });
 
     test('a read says only that it was not answered', () => {

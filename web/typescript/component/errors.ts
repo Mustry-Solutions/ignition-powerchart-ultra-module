@@ -42,7 +42,7 @@ export function startAgain(e: unknown, failures: number): { wait: number; text: 
  * are stored in a tag's historian.
  */
 export const WRITES: Readonly<Record<string, 'Charts tab' | 'notes list'>> = {
-    'charts.create': 'Charts tab', 'charts.update': 'Charts tab', 'charts.delete': 'Charts tab', 'charts.star': 'Charts tab',
+    'charts.create': 'Charts tab', 'charts.update': 'Charts tab', 'charts.delete': 'Charts tab', 'charts.restore': 'Charts tab', 'charts.star': 'Charts tab',
     'notes.save': 'notes list', 'notes.delete': 'notes list'
 };
 

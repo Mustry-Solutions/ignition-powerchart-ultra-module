@@ -5,6 +5,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartViews;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
@@ -21,7 +22,8 @@ import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
  * the tag providers), each answered at its deadline at the latest. {@code lookups} runs the user
  * source's role lookups, waited for a bounded time, so one that hangs never keeps a work thread.
  * {@code queryThreads} keeps a historian that stops answering from taking every query thread.
+ * {@code views} counts the opens of saved charts after their answer went, on a thread of its own.
  */
 public record Services(GatewayContext context, Configurations configurations, ExecutorService requests,
         ScheduledExecutorService scheduler, ReadQueue.Sessions reads,
-        ReadQueue.Sessions work, ExecutorService lookups, QueryThreads queryThreads) {}
+        ReadQueue.Sessions work, ExecutorService lookups, QueryThreads queryThreads, ChartViews views) {}

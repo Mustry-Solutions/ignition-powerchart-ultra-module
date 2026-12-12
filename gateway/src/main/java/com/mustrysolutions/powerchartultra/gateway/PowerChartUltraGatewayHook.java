@@ -26,6 +26,9 @@ import com.inductiveautomation.perspective.gateway.api.ComponentModelDelegateReg
 import com.inductiveautomation.perspective.gateway.api.PerspectiveContext;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartViews;
+import com.mustrysolutions.powerchartultra.gateway.charts.KeyedHash;
+import com.mustrysolutions.powerchartultra.gateway.charts.UsageThreads;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
@@ -57,6 +60,11 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     /** User source role lookups, waited for a bounded time: one that hangs holds one of these, never a work thread. */
     private ExecutorService lookups;
     private ScheduledExecutorService scheduler;
+    /** The thread the opens of saved charts are counted on, and the threads the lists' counts are read on. */
+    private ExecutorService counting;
+    private ExecutorService usage;
+    /** Counts the opens of saved charts, on {@link #counting}. */
+    private ChartViews views;
 
     @Override
     public void setup(GatewayContext context) {
@@ -114,8 +122,16 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
+        // (Viewers kept as keyed codes, the key in the gateway's own folder for this module's local
+        // settings, never in a chart database: data/config/local/<module id>/viewer-key.)
+        java.nio.file.Path local = context.getSystemManager().getModuleConfigLocalDir(PowerChartUltraModule.MODULE_ID);
+        // (The opens counted on ChartViews.THREADS threads of the hook's, one count of a database at a time,
+        // the lists' open counts read on UsageThreads.THREADS.)
+        counting = pool("powerchart-ultra-opens", ChartViews.THREADS, ChartViews.MAX_WAITING);
+        usage = pool("powerchart-ultra-usage", UsageThreads.THREADS, UsageThreads.QUEUE);
+        views = new ChartViews(counting, new UsageThreads(usage), KeyedHash.fromFile(local.resolve("viewer-key")));
         Services services = new Services(context, configurations, requests, scheduler,
-            reads, workQueues, lookups, queryThreads);
+            reads, workQueues, lookups, queryThreads, views);
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {
@@ -136,6 +152,10 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         if (componentRegistry != null) {
             PowerChartUltraModule.COMPONENTS.forEach(d -> componentRegistry.removeComponent(d.id()));
         }
+        // (The counts still waiting made first, while the chart databases are there.)
+        if (views != null) {
+            views.shutdown();
+        }
         if (configurations != null) {
             configurations.shutdown();
         }
@@ -150,7 +170,8 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
                 Thread.currentThread().interrupt();
             }
         }
-        for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler}) {
+        for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler, counting,
+            usage}) {
             if (e != null) {
                 e.shutdownNow();
             }

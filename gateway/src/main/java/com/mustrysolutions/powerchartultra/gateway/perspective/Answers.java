@@ -34,13 +34,16 @@ final class Answers {
         this.log = log;
     }
 
-    /** The read publisher: {@code data} goes out only while the component still selects {@code sel}. */
-    void read(WorkRequests.Reply out, Selection sel, JsonObject data) {
+    /**
+     * The read publisher: {@code data} goes out only while the component still selects {@code sel}.
+     * Whether it went out (false: refused as stale, or the request was answered already).
+     */
+    boolean read(WorkRequests.Reply out, Selection sel, JsonObject data) {
         if (selection.isCurrent(sel)) {
-            out.ok(data);
-        } else {
-            failed(out, "", new ConfigSelection.Changed());
+            return out.ok(data);
         }
+        failed(out, "", new ConfigSelection.Changed());
+        return false;
     }
 
     /** A read answered once read: through the read publisher, or its failure. */

@@ -8,6 +8,7 @@ import type { DragTool } from './ChartCanvas';
 import { starClass, starFailure, starIcon } from './Star';
 import { starAction, starsText, StarStatus } from '../chart/favourites';
 import { plotChoice } from '../chart/layout';
+import { menuStep } from '../chart/focusStack';
 
 /** A view of a condition's capsules: Chain View (end to end) or Capsule Time (over each other). */
 export type ViewMode = 'chain' | 'capsule';
@@ -52,8 +53,10 @@ export interface ToolbarProps extends ViewChoice {
     limited?: boolean;
     spanLock: boolean;
     plots: PlotLayout;
-    /** Stacked by the chart itself: too narrow for its unit axes side by side. */
-    /** Why the chart shows a plot per unit although the layout asks for one plot. */
+    /**
+     * Why the chart shows a plot per unit although the layout asks for one plot (stacked by the chart
+     * itself: too narrow for its unit axes side by side, or too many of them).
+     */
     autoStacked?: 'narrow' | 'many';
     /** Plots on screen now. */
     plotCount: number;
@@ -131,6 +134,8 @@ export interface ToolbarProps extends ViewChoice {
     onShare(): void;
     onRevert(): void;
     onDelete(): void;
+    /** How often the saved chart on screen was opened, per week. */
+    onUsage?(): void;
 }
 
 interface State {
@@ -195,10 +200,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         }
         if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !list) return;
         const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')).filter((b) => b.offsetParent !== null);
-        if (!items.length) return;
+        const next = menuStep(items.indexOf(document.activeElement as HTMLButtonElement), items.length, e.key);
+        if (next === null) return;
         e.preventDefault();
-        const i = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next = i < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
         items[next].focus();
     };
 
@@ -325,6 +329,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             p.saved && this.item('Save a copy…', p.onSaveCopy, { disabled: !a.saveCopy, testId: 'pcu-save-copy', title: a.saveCopy ? undefined : a.saveHint }),
             p.saved && a.rename && this.item('Rename…', p.onRename, { testId: 'pcu-rename' }),
             p.saved && this.item('Revert to saved', p.onRevert, { disabled: !a.revert, testId: 'pcu-revert' }),
+            p.saved && p.onUsage && this.item('Usage…', p.onUsage, { testId: 'pcu-usage-item', title: 'How often this chart was opened, per week' }),
             this.item('New chart', p.onNew, { testId: 'pcu-new' }),
             p.saved && a.remove && this.item('Delete…', p.onDelete, { testId: 'pcu-delete', danger: true })
         ].filter(Boolean);

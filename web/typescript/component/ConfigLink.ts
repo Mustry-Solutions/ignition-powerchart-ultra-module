@@ -12,6 +12,7 @@
  * no React, so it is tested on its own.
  */
 import { configChange, configProblem } from '../chart/actions';
+import { squeeze } from '../chart/tagInput';
 import { errorText, startAgain } from './errors';
 
 /** A configuration as `init` describes it to the chart. */
@@ -37,12 +38,29 @@ export interface ConfigInfo {
     alarms: boolean;
     /** State colours for every chart of the configuration, as "Cleaning = #2f6fb0" lines. */
     stateColors?: string[];
+    /** The tags the configuration offers for saved charts, listed first. */
+    chartTags?: string[];
+    /** Users may tag charts with tags of their own (else only those offered); absent: they may. */
+    usersCreateTags?: boolean;
 }
 
 /** What `init` answers: the session's user and the configuration. */
 export interface Init<U> {
     user: U;
     configuration: ConfigInfo;
+}
+
+/**
+ * `init` as the chart takes it: the configuration's tags with their white space as the gateway reads
+ * a tag (`squeeze`, as `ChartTags.squeeze`), the empty ones left out, one per spelling ignoring case.
+ */
+export function asRead<U>(init: Init<U>): Init<U> {
+    const c = init?.configuration;
+    if (!c || !Array.isArray(c.chartTags)) return init;
+    const seen = new Set<string>();
+    const chartTags = c.chartTags.filter((t): t is string => typeof t === 'string').map(squeeze)
+        .filter((t) => t && !seen.has(t.toLowerCase()) && !!seen.add(t.toLowerCase()));
+    return { ...init, configuration: { ...c, chartTags } };
 }
 
 /** What the chart says of its configuration's problem. */
@@ -144,7 +162,7 @@ export class ConfigLink<U> {
         const current = () => this.host.mounted() && gen === this.gen;
         let init: Init<U>;
         try {
-            init = await this.host.request<Init<U>>('init');
+            init = asRead(await this.host.request<Init<U>>('init'));
         } catch (e) {
             if (!current()) return;
             // (A start that did not come through this time is made again after the backoff, and says so.)
@@ -203,7 +221,7 @@ export class ConfigLink<U> {
         const current = () => this.host.mounted() && gen === this.gen && read === this.reads;
         let init: Init<U>;
         try {
-            init = await this.host.request<Init<U>>('init');
+            init = asRead(await this.host.request<Init<U>>('init'));
         } catch (e) {
             if (!current()) return;
             const again = startAgain(e, this.readFailures);

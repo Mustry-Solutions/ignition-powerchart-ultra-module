@@ -27,7 +27,7 @@ System.register(
     var React, ReactRedux, ui, lib, icons;
     var TYPE = "com.mustrysolutions.powerchartultra/configuration";
     var API = "/data/powerchart-ultra";
-    var LISTS = ["saveRoles", "shareRoles", "historianProviders", "browseRoots", "excludedTagPaths", "noteRoles", "stateColors"];
+    var LISTS = ["saveRoles", "shareRoles", "historianProviders", "browseRoots", "excludedTagPaths", "noteRoles", "stateColors", "chartTags"];
     var LIMITS = ["maxPens", "maxRangeDays", "maxExportPoints"];
     return {
       setters: [
@@ -59,6 +59,8 @@ System.register(
           LISTS.forEach(function (k) {
             if (Array.isArray(config[k])) { config[k] = config[k].join("\n"); }
           });
+          // (A configuration from before tags lets users make their own, as the gateway reads it.)
+          if (typeof config.usersCreateTags !== "boolean") { config.usersCreateTags = true; }
           // (A limit as text: empty is no limit.)
           LIMITS.forEach(function (k) {
             if (typeof config[k] === "number") { config[k] = String(config[k]); }

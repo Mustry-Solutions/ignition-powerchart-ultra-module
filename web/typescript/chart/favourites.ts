@@ -25,13 +25,14 @@ export interface Favourite<T extends Starred> {
     starredAt: number;
     /** A removed chart: when it was deleted (the only thing told of it). */
     removedAt?: number;
+    /**
+     * One that cannot be opened: whether Clear removed takes it off, as the gateway decides by its own clock
+     * (`ChartService.clearable`: no such chart, or deleted more than its restore days ago).
+     */
+    clearable?: boolean;
     /** Only when the user may open it. */
     chart?: T;
 }
-
-export type ChartSort = 'name' | 'stars';
-
-export const SORT_LABEL: Record<ChartSort, string> = { name: 'By name', stars: 'Most starred' };
 
 /**
  * A favourite the user can no longer open, by status. Never its title: the gateway does not
@@ -62,11 +63,13 @@ export function goneWhen(f: Pick<Favourite<Starred>, 'status' | 'starredAt' | 'r
 }
 
 /**
- * The stars "Clear removed" takes off: those of deleted charts and of ids no chart has. A star
- * without access stays, as its chart may be shared with the user again.
+ * The stars "Clear removed" takes off: those the gateway says it would (`clearable`, by its clock: charts
+ * deleted more than their restore days ago and ids no chart has), never by this clock. A star without
+ * access stays, as its chart may be shared with the user again, and so does one of a chart deleted lately,
+ * which its owner or an admin may still restore with every star.
  */
-export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status'>>): string[] {
-    return favs.filter((f) => f.status === 'removed' || f.status === 'notFound').map((f) => f.id);
+export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status' | 'clearable'>>): string[] {
+    return favs.filter((f) => f.status !== 'ok' && f.clearable === true).map((f) => f.id);
 }
 
 /** "Starred by 3 people"; null when there is no count to tell (a private chart, or none yet). */
@@ -103,6 +106,8 @@ export interface StarWish {
     config: string;
     id: string;
     on: boolean;
+    /** Taken off by Clear removed: the gateway takes it off only when its chart cannot come back. */
+    removedOnly?: boolean;
     /** When it was asked, ms. */
     at: number;
 }
@@ -153,23 +158,21 @@ export function wishesFor(list: StarWish[], who: StarUser, config: string): Star
     return list.filter((w) => sameUser(w, who) && w.config === config);
 }
 
-/** Charts by star count, the most first, then by title. */
-export function byStars<T extends Starred>(items: T[]): T[] {
-    return [...items].sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0)
-        || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+/** Charts by title, ignoring case. */
+export function byTitle<T extends Starred>(items: T[]): T[] {
+    return [...items].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
 
 /**
- * The Favourites section: the ones the user may open (by title, or by stars), then the
- * ones that cannot be opened, as the gateway ordered them. A filter matches the open ones
- * by their text and leaves out the others (they have no text to match).
+ * The Favourites section: the ones the user may open, in the list's order (`order`, by title
+ * when none is given), then the ones that cannot be opened, as the gateway ordered them. A
+ * filter matches the open ones by their text and leaves out the others (they have no text to match).
  */
-export function favouriteRows<T extends Starred>(favs: Favourite<T>[], sort: ChartSort,
+export function favouriteRows<T extends Starred>(favs: Favourite<T>[], order: (charts: T[]) => T[] = byTitle,
     matches: (c: T) => boolean = () => true, filtering = false): Favourite<T>[] {
     const open = favs.filter((f) => f.status === 'ok' && f.chart && matches(f.chart));
-    const sorted = sort === 'stars'
-        ? byStars(open.map((f) => f.chart!)).map((c) => open.find((f) => f.id === c.id)!)
-        : [...open].sort((a, b) => a.chart!.title.localeCompare(b.chart!.title, undefined, { sensitivity: 'base' }));
+    const byId = new Map(open.map((f) => [f.id, f]));
+    const sorted = order(open.map((f) => f.chart!)).map((c) => byId.get(c.id)!);
     return filtering ? sorted : [...sorted, ...favs.filter((f) => f.status !== 'ok' || !f.chart)];
 }
 

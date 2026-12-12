@@ -41,6 +41,10 @@ with a reference has its details in the log under that reference.
 | "Saving switches this configuration to other tables" on the gateway page | A changed Database Connection or Table Prefix would hide the saved charts. Tick **Switch Chart Storage** in the same Save only if that is what you want. |
 | The share dialog lists no roles | The identity provider has no user source (OpenID Connect, SAML). Type the roles. |
 | Favourites say they are unavailable | The database account may not create the favourites table. Saved charts still work; grant the right, then use Test Connection. |
+| The Charts tab says "Usage counts are unavailable: ..." or the configuration's status says "Open counts are unavailable: ..." | The opens table (`<prefix>chart_view`) could not be made or read: the database account may not create it, or it was dropped. Charts work without counts. Grant the right and use Test Connection; a table that is gone is made again by an open counted a minute or more later. See [Upgrading](/admin/upgrade/#the-rights-the-database-account-needs). |
+| The Charts tab says counting took too long, or the gateway is reading many counts | The chart database answered slowly this time: the list shows no counts and reads them again next time. |
+| After an upgrade the configuration is faulted with a missing column (`tags`, `deleted_by_key`) | The database account may not add columns. Grant `ALTER` on the chart table, or add the columns yourself, then use Test Connection. See [Upgrading](/admin/upgrade/#upgrading-to-the-version-with-tags-and-open-counts). |
+| A delete from **Not opened in 90 days** says opens are counted afresh | The opens table was wiped or made again after the list was read. Read the list again: it is offered once the table has counted 30 days. |
 | A note does not show on another chart right away | The Core historian stores annotations through store and forward. Wait a moment. |
 | Notes cannot be added to the historian | Check **Roles That May Add Notes**. The note is kept with the chart instead. |
 | No alarm overlay | The configuration has no **Alarm Journal**, or the range is longer than 31 days. |

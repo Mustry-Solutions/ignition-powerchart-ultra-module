@@ -41,7 +41,7 @@ or Alt-click to pin more. Drag across the chart to zoom into a box. See
 
 ## 5. Save it
 
-Click **Save**, give the chart a title and an optional folder, and pick who can open it: only you,
+Click **Save**, give the chart a title and optional tags, and pick who can open it: only you,
 everyone, or users with some roles. The address bar now holds the chart's own link, such as
 `/trends/9c1d...`. Your chart is in the **Charts** tab, where you can also star it.
 

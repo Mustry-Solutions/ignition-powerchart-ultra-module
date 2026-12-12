@@ -1,13 +1,20 @@
 import * as React from 'react';
 import { COMPARE_DASHES, compareInkCss, Comparison } from '../chart/compare';
 import { NOTE_COLOR } from '../chart/ink';
-import { formatInput, formatLong, inputTime, wallTime } from '../chart/format';
+import { formatBoxDate, formatBoxTime, formatInput, formatLong, inputTime, wallTime } from '../chart/format';
 import { MAX_COMPARISONS } from '../chart/state';
 import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
 import { EditorBox } from '../chart/editor';
 import { EditorSheet } from './Sheet';
 import { openerNow, traps } from './focusTrap';
+import { focusBack } from '../chart/focusStack';
 import { MonthCalendar } from './TimePicker';
+import { addTags, noTagsToPick, startTags } from '../chart/tagInput';
+import { unavailable } from '../chart/favourites';
+import { notOpenedSince } from '../chart/chartList';
+import { TagsInput } from './TagsInput';
+import type { ChartUsage } from './SavedCharts';
+import { USAGE_BUSY_AGAIN } from './SavedChartDialogs';
 
 interface ModalProps {
     title: string;
@@ -21,6 +28,11 @@ interface ModalProps {
     returnFocus?: string;
 }
 
+/** Text as a CSS attribute value inside double quotes (a chart id or a section name). */
+function cssText(t: string): string {
+    return t.replace(/["\\]/g, (c) => `\\${c}`);
+}
+
 /** A modal dialog inside the component: Escape closes it, the first field gets focus. */
 export class Modal extends React.Component<ModalProps> {
     private box: HTMLDivElement | null = null;
@@ -29,10 +41,20 @@ export class Modal extends React.Component<ModalProps> {
 
     /** The component the dialog belongs to: where the focus goes back to if its opener is gone. */
     private root: HTMLElement | null = null;
+    /**
+     * The row of the Charts list its opener is in (its chart and section; null: not from a row), and the
+     * row after it in its list (null: none), where the focus goes once that row is gone (its chart deleted).
+     */
+    private row: { id: string; section: string; next: string | null } | null = null;
 
     componentDidMount(): void {
         this.opener = openerNow(null);
         this.root = this.box?.closest<HTMLElement>('.pcu') ?? null;
+        const row = this.opener?.closest<HTMLElement>('[data-testid=pcu-chart-row]');
+        let next = row?.nextElementSibling ?? null;
+        while (next && !(next instanceof HTMLElement && next.dataset.testid === 'pcu-chart-row')) next = next.nextElementSibling;
+        this.row = row ? { id: row.dataset.id ?? '', section: row.dataset.section ?? '',
+            next: next instanceof HTMLElement ? next.dataset.id ?? null : null } : null;
         traps.push(this, this.root ?? document);
         this.tabStops()[0]?.focus();
         document.addEventListener('focusin', this.keepFocus, true);
@@ -41,25 +63,34 @@ export class Modal extends React.Component<ModalProps> {
     componentWillUnmount(): void {
         document.removeEventListener('focusin', this.keepFocus, true);
         traps.remove(this);
-        // Back to what opened it; if that is gone (a menu item, the plot), the chart's first control.
+        // Back to what opened it; if that is gone (a menu item, the plot), from a row of the Charts list that
+        // row, else (its chart deleted) the row after it, else the list's filter; else the chart's first control.
+        // (A deleted chart's rows are gone before the dialog closes, SavedCharts.remove: none is focused.)
         const root = this.root;
         const opener = this.opener;
+        const row = this.row;
         // (After the dialog's own change has drawn: Save replaces its button with Share.)
         window.setTimeout(() => {
-            const back = opener && opener !== document.body && document.contains(opener) ? opener
-                : (this.props.returnFocus ? root?.querySelector<HTMLElement>(this.props.returnFocus) : null)
-                    ?? root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled)') ?? null;
+            const alive = opener && opener !== document.body && document.contains(opener) ? opener : null;
+            const rowOf = (id: string | null, section: string | null) => row && id !== null ? root?.querySelector<HTMLElement>(
+                `[data-testid=pcu-chart-row][data-id="${cssText(id)}"]${section !== null ? `[data-section="${cssText(section)}"]` : ''
+                } [data-testid=pcu-chart-item]`) ?? null : null;
+            const back = focusBack(alive, !!row, rowOf(row?.id ?? null, row?.section ?? null) ?? rowOf(row?.id ?? null, null)
+                ?? rowOf(row?.next ?? null, row?.section ?? null),
+                row ? root?.querySelector<HTMLElement>('input[aria-label="Filter saved charts"]') ?? null : null,
+                (this.props.returnFocus ? root?.querySelector<HTMLElement>(this.props.returnFocus) : null)
+                    ?? root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled)') ?? null);
             if (document.activeElement === document.body || !document.activeElement) back?.focus();
         }, 0);
     }
 
-    /** What Tab stops at: one radio per group (the checked one), nothing disabled or hidden. */
+    /** What Tab stops at: one radio per group (the checked one), nothing disabled, hidden or out of the tab order. */
     private tabStops(): HTMLElement[] {
         if (!this.box) return [];
         return Array.from(this.box.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href], [tabindex="0"]'))
             .filter((x) => {
                 const input = x as HTMLInputElement;
-                if (input.disabled || x.offsetParent === null) return false;
+                if (input.disabled || x.offsetParent === null || x.getAttribute('tabindex') === '-1') return false;
                 if (input.type === 'radio' && !input.checked) {
                     const group = this.box!.querySelectorAll<HTMLInputElement>(`input[type=radio][name="${input.name}"]`);
                     return !Array.from(group).some((r) => r.checked);
@@ -107,7 +138,7 @@ export type SaveMode = 'save' | 'copy' | 'rename' | 'share';
 
 export interface SaveValues {
     title: string;
-    folder: string;
+    tags: string[];
     visibility: 'private' | 'everyone' | 'roles';
     roles: string[];
 }
@@ -118,7 +149,10 @@ interface SaveProps {
     onCopyLink?(): void;
     initial: SaveValues;
     canShare: boolean;
-    folders: string[];
+    /** The configuration's tags and whether users make their own. */
+    tagRules: { offered: string[]; usersCreate: boolean };
+    /** Tags used in the list, the most used first. */
+    usedTags: string[];
     roleSuggestions: string[];
     /** Why the roles to share with cannot be listed: they are typed instead. */
     rolesProblem?: string;
@@ -130,7 +164,13 @@ interface SaveProps {
 
 interface SaveState {
     title: string;
-    folder: string;
+    tags: string[];
+    /** A tag being typed, not yet a chip (it counts when saving). */
+    tagDraft: string;
+    /** Why Save did not save the tag typed: the dialog stays open and says so. */
+    tagRefused: string | null;
+    /** The tags of the chart copied that the rules now leave out of the new one, said in the dialog. */
+    tagsLeftOut: string[];
     visibility: SaveValues['visibility'];
     /** The chosen roles, shown as chips. */
     roles: string;
@@ -143,9 +183,15 @@ const TITLES: Record<SaveMode, string> = { save: 'Save chart', copy: 'Save a cop
 export class SaveDialog extends React.Component<SaveProps, SaveState> {
     constructor(props: SaveProps) {
         super(props);
+        // (A new chart, a copy too, carries no tags yet: those of the chart it copies only as the rules allow
+        // them, and those left out said.)
+        const start = props.mode === 'rename' ? { tags: props.initial.tags, leftOut: [] } : startTags(props.initial.tags, props.tagRules);
         this.state = {
             title: props.initial.title,
-            folder: props.initial.folder,
+            tags: start.tags,
+            tagDraft: '',
+            tagRefused: null,
+            tagsLeftOut: start.leftOut,
             visibility: props.initial.visibility,
             roles: props.initial.roles.join(', '),
             draft: ''
@@ -163,8 +209,28 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         this.setState({ roles: this.allRoles().join(', '), draft: rest });
     }
 
+    /** The rules of the tags: a chart saved again may keep the tags it carries whatever they are. */
+    private tagRules() {
+        return { ...this.props.tagRules, carried: this.props.mode === 'rename' ? this.props.initial.tags : [] };
+    }
+
+    /**
+     * The chosen tags plus those still being typed, or why one of those typed may not be added. Without an input
+     * (no tags to pick, as a configuration changed meanwhile may leave it) a text typed before is not the chart's.
+     */
+    private allTags(): { tags: string[]; refused?: string } {
+        const rules = this.tagRules();
+        return this.state.tagDraft.trim() && !noTagsToPick(rules) ? addTags(this.state.tags, this.state.tagDraft, rules) : { tags: this.state.tags };
+    }
+
     private submit = () => {
-        this.props.onSubmit({ title: this.state.title, folder: this.state.folder, visibility: this.state.visibility, roles: this.allRoles() });
+        const tags = this.allTags();
+        // (A tag typed that may not be added stops the save, with why: never saved without it unsaid.)
+        if (tags.refused) {
+            this.setState({ tagRefused: `Not saved: ${tags.refused}` });
+            return;
+        }
+        this.props.onSubmit({ title: this.state.title, tags: tags.tags, visibility: this.state.visibility, roles: this.allRoles() });
     };
 
     render() {
@@ -194,11 +260,13 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                             <label className="pcu-form__row">Title
                                 <input className="pcu-input" value={s.title} maxLength={200} data-testid="pcu-dialog-title"
                                     onChange={(e) => this.setState({ title: e.target.value })} /></label>
-                            <label className="pcu-form__row">Folder
-                                <input className="pcu-input" value={s.folder} maxLength={200} list="pcu-folders" placeholder="Optional, such as Line 1/Pumps"
-                                    data-testid="pcu-dialog-folder" onChange={(e) => this.setState({ folder: e.target.value })} />
-                                <datalist id="pcu-folders">{this.props.folders.map((f) => <option key={f} value={f} />)}</datalist>
-                            </label>
+                            <div className="pcu-form__row" role="group" aria-label="Tags">Tags
+                                <TagsInput tags={s.tags} draft={s.tagDraft} rules={this.tagRules()} used={this.props.usedTags} refused={s.tagRefused}
+                                    onChange={(tags, tagDraft) => this.setState({ tags, tagDraft, tagRefused: null })} />
+                                {s.tagsLeftOut.length > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tags-left-out" role="status">
+                                    Left out of the new chart, as this configuration does not allow {s.tagsLeftOut.length === 1 ? 'it' : 'them'} now:{' '}
+                                    {s.tagsLeftOut.join(', ')}.</p>}
+                            </div>
                         </>
                     )}
                     {showShare && (
@@ -255,8 +323,134 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
     }
 }
 
+/** What the usage dialog and the manual say of how opens are counted. */
+export const USAGE_NOTE = 'Opens are counted per day. A person is kept as a keyed code, so the count of people is known but not who '
+    + 'they are. A person opening a chart again in the same minute of the clock (UTC) counts once, and a chart left on '
+    + 'screen in a visible tab counts once a day; all anonymous sessions together count as one person.';
+
+const capitalised = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/**
+ * How often a saved chart was opened: its opens per week over the weeks the answer has (26) as bars (the
+ * current week last), the opens and distinct viewers over them, when it was last opened, when it
+ * was made and by whom. Counts only, never who opened it.
+ */
+interface UsageProps {
+    title: string;
+    usage: ChartUsage | null;
+    error: string | null;
+    tz: string;
+    now: number;
+    onClose(): void;
+}
+
+/**
+ * A saved chart's opens per week: a bar per week, each focusable with its week's counts as its name,
+ * and the week focused, tapped or pointed at said under the bars, so a keyboard and a finger reach
+ * what a tooltip says to a mouse.
+ */
+export class UsageDialog extends React.Component<UsageProps, { week: number | null }> {
+    state = { week: null as number | null };
+
+    /** The weeks' bars, to move the focus between them. */
+    private bars = React.createRef<SVGSVGElement>();
+
+    /** Left and Right (Up and Down too) move to the week before or after, Home and End to the first and last. */
+    private weekKey(e: React.KeyboardEvent, i: number, n: number) {
+        const to = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? i - 1 : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? i + 1
+            : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null;
+        if (to === null) return;
+        e.preventDefault();
+        const next = Math.max(0, Math.min(n - 1, to));
+        this.setState({ week: next });
+        (this.bars.current?.querySelectorAll('[data-testid="pcu-usage-week-bar"]')[next] as SVGGElement | undefined)?.focus();
+    }
+
+    render() {
+        const props = this.props;
+        const u = props.usage;
+        const weeks = u?.weeks ?? [];
+        const max = Math.max(1, ...weeks.map((w) => w.opens));
+        const W = 260;
+        const H = 56;
+        const step = weeks.length ? W / weeks.length : W;
+        const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+        const weekText = (i: number) => {
+            const w = weeks[i];
+            const when = i === weeks.length - 1 ? 'This week' : `Week of ${formatBoxDate(w.start, 'UTC', props.now)}`;
+            return `${when}: ${plural(w.opens, 'open', 'opens')} by ${plural(w.viewers, 'person', 'people')}`;
+        };
+        const picked = this.state.week !== null && this.state.week < weeks.length ? this.state.week : null;
+        return (
+            <Modal title={`Usage: ${props.title}`} onClose={props.onClose} testId="pcu-usage"
+                returnFocus='[data-testid="pcu-chart-usage"], [data-testid="pcu-chart-menu"]'
+                footer={<button type="button" className="pcu-btn" onClick={props.onClose}>Close</button>}>
+                {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
+                {!u && !props.error && <p className="pcu-muted">Reading how often it was opened…</p>}
+                {u && u.status !== 'ok' && <p className="pcu-error" role="alert" data-testid="pcu-usage-unavailable">
+                    {`${unavailable(u.status).title}: ${unavailable(u.status).why}`}</p>}
+                {u && u.status === 'ok' && (
+                    <div className="pcu-usage">
+                        {/* (Busy counts it reads again in a moment: no failure, a muted line.) */}
+                        {u.problem ? <p className={`${u.problem === USAGE_BUSY_AGAIN ? 'pcu-muted' : 'pcu-error'} pcu-small`}
+                            data-testid="pcu-usage-problem">{u.problem}</p> : (
+                            <>
+                                <svg className="pcu-usage__bars" width={W} height={H + 2} viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" role="group"
+                                    data-testid="pcu-usage-bars" ref={this.bars}
+                                    aria-label={`Opens per week over the last ${weeks.length} weeks, ${plural(u.opens ?? 0, 'open', 'opens')} in all`}>
+                                    <line x1={0} x2={W} y1={H + 0.5} y2={H + 0.5} className="pcu-usage__base" />
+                                    {weeks.map((w, i) => {
+                                        const h = w.opens ? Math.max(2, Math.round((w.opens / max) * (H - 4))) : 0;
+                                        return (
+                                            // (The whole height of its week takes a tap or a pointer, also a week of no opens.)
+                                            // (One tab stop for the weeks: the week picked, else this week; the arrow keys,
+                                            // Home and End move between them.)
+                                            <g key={w.start} tabIndex={i === (picked ?? weeks.length - 1) ? 0 : -1} role="img" aria-label={weekText(i)}
+                                                data-testid="pcu-usage-week-bar"
+                                                className={`pcu-usage__week${picked === i ? ' pcu-usage__week--on' : ''}`}
+                                                onFocus={() => this.setState({ week: i })} onClick={() => this.setState({ week: i })}
+                                                onKeyDown={(e) => this.weekKey(e, i, weeks.length)}
+                                                onMouseEnter={() => this.setState({ week: i })}>
+                                                <rect x={i * step} y={0} width={step} height={H} className="pcu-usage__hit" />
+                                                <rect x={i * step + 1} y={H - h} width={Math.max(1, step - 2)} height={h} rx={1}
+                                                    className={`pcu-usage__bar${i === weeks.length - 1 ? ' pcu-usage__bar--now' : ''}`} />
+                                            </g>
+                                        );
+                                    })}
+                                </svg>
+                                {/* (Under the bars as text: the bars stretch to the dialog's width, their labels do not.) */}
+                                <div className="pcu-usage__axis" aria-hidden="true">
+                                    <span>{weeks.length > 0 ? `Week of ${formatBoxDate(weeks[0].start, 'UTC', props.now)}` : ''}</span><span>This week</span>
+                                </div>
+                                <p className="pcu-small pcu-usage__week-text" data-testid="pcu-usage-week" aria-live="polite">
+                                    {picked !== null ? weekText(picked) : 'Tap a week, or focus the weeks and use the arrow keys, for its opens.'}</p>
+                                <dl className="pcu-usage__facts">
+                                    <dt>{`Opens, ${plural(weeks.length, 'week', 'weeks')}`}</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
+                                    <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
+                                    <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : capitalised(notOpenedSince(u.countingSince, props.tz, props.now))}</dd>
+                                </dl>
+                            </>
+                        )}
+                        <dl className="pcu-usage__facts">
+                            <dt>Made</dt><dd>{u.createdAt ? formatBoxDate(u.createdAt, props.tz, props.now) : 'Not known'}</dd>
+                            <dt>Owner</dt><dd>{u.owner}</dd>
+                        </dl>
+                        <p className="pcu-muted pcu-small" data-testid="pcu-usage-note">{USAGE_NOTE}</p>
+                        {u.countingSince ? <p className="pcu-muted pcu-small" data-testid="pcu-usage-since">
+                            Opens are counted since {formatBoxDate(u.countingSince, props.tz, props.now)}.</p> : null}
+                    </div>
+                )}
+            </Modal>
+        );
+    }
+}
+
+/**
+ * A confirmation: OK does it. `warning`, when given, is said above the error (a clean-up delete while some
+ * opens could not be counted), never a further box to tick.
+ */
 export function ConfirmDialog(props: { title: string; text: string; ok: string; busy: boolean; error: string | null;
-    onOk(): void; onClose(): void }) {
+    warning?: string; onOk(): void; onClose(): void }) {
     return (
         <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" closeOnBackdrop footer={<>
             <button type="button" className="pcu-btn" onClick={props.onClose}>Cancel</button>
@@ -264,6 +458,7 @@ export function ConfirmDialog(props: { title: string; text: string; ok: string; 
                 onClick={props.onOk}>{props.ok}</button>
         </>}>
             <p>{props.text}</p>
+            {props.warning && <p className="pcu-warning" role="status" data-testid="pcu-confirm-warning">{props.warning}</p>}
             {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
         </Modal>
     );

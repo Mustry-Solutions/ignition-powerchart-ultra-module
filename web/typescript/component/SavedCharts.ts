@@ -13,6 +13,7 @@ import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarUser, StarWish, wishesFor,
     withoutWish, withWish
 } from '../chart/favourites';
+import { cleanUpOf, type CleanUpTimes, type DeletedChart, withRestoreEnds } from '../chart/chartList';
 import { ReplyOrder } from '../chart/replyOrder';
 import { ChartState } from '../chart/state';
 import { codeOf, errorText } from './errors';
@@ -21,17 +22,27 @@ import { codeOf, errorText } from './errors';
 export interface ChartSummary {
     id: string;
     title: string;
-    folder: string;
+    /** Its tags (a chart from before tags: its folder as one). */
+    tags: string[];
     visibility: string;
     roles: string[];
     owner: string;
+    /** Who owns it, as an opaque key the list groups by (the same for each chart of one owner). */
+    ownerKey?: string;
+    /** Who owns it as the browser may keep it (the people the list hides), the same over gateway restarts. */
+    personKey?: string;
     mine: boolean;
     canEdit: boolean;
     /** The user may share it with others (else only make it private). */
     canShare?: boolean;
     /** The revision it is stored at. */
     revision?: number;
+    createdAt?: number;
     updatedAt: number;
+    /** Opens in the last 30 days and by how many people; when it was last opened (absent: not counted). */
+    opens30?: number;
+    viewers30?: number;
+    lastOpened?: number | null;
     /** The session user starred it. */
     starred?: boolean;
     /** How many people starred it: a shared chart only, else null. */
@@ -62,7 +73,7 @@ export function withAccess(saved: SavedChart, c: ChartSummary): SavedChart {
 export interface SavedChart {
     id: string;
     title: string;
-    folder: string;
+    tags: string[];
     visibility: 'private' | 'everyone' | 'roles';
     roles: string[];
     owner: string;
@@ -84,11 +95,81 @@ export interface SavedState {
     chartsError: string | null;
     favourites: Favourite<ChartSummary>[] | null;
     favouritesProblem: string | null;
+    /** Why how often charts were opened is not shown (the list's `usageProblem`). */
+    usageProblem?: string | null;
+    /** When the chart table started counting opens (the list's `countingSince`; absent: not said). */
+    countingSince?: number | null;
+    /** What the list says of the admins' clean-up by the gateway's clock (`cleanUpOf`; null: not said). */
+    cleanUp?: CleanUpTimes | null;
+    /** The charts nobody opens, as an admin's clean-up reads them on the gateway (null: not asked). */
+    unused?: UnusedCharts | null;
+    /** The charts deleted lately that the user may see, while the Charts tab shows (null: not read). */
+    deleted?: DeletedCharts | null;
     /** The gateway listed fewer charts than there are (the list's `truncated`). */
     chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
     saved: SavedChart | null;
+}
+
+/**
+ * The charts nobody opens (`charts.list` with `unused`), least recently opened first: those made and
+ * last saved before `since` and not opened since; `truncated` when the gateway has more;
+ * `opensLostSince` when the gateway could not count some opens after `since` (from that time on, so a
+ * chart listed may have been opened). `items` null until first read, `error` why it could not be.
+ */
+export interface UnusedCharts {
+    items: ChartSummary[] | null;
+    since: number | null;
+    countingSince: number | null;
+    truncated: boolean;
+    error: string | null;
+    opensLostSince?: number | null;
+    /** The gateway's time the list was read for: a delete from it names it and is refused when the chart was opened since. */
+    listedAt?: number | null;
+}
+
+/** The clean-up list a delete comes from: the time it was read for and since when it said opens were lost. */
+export interface CleanUpOrigin {
+    listedAt: number | null;
+    opensLostSince: number | null;
+}
+
+/**
+ * The charts deleted in the last `restoreDays` days (`charts.deleted`): the user's own, every one for an
+ * admin, the last deleted first. `items` null until first read, `error` why it could not be; `restoring`
+ * the charts whose Restore is on its way.
+ */
+export interface DeletedCharts {
+    items: DeletedChart[] | null;
+    /** Whether more were deleted than `items` holds: "Show more" reads the next page. */
+    more: boolean;
+    /** Whether the next page is on its way. */
+    loadingMore?: boolean;
+    restoreDays: number;
+    error: string | null;
+    restoring: string[];
+    /** When the browser last read it whole (its monotonic clock): opened again after a while, it is read again. */
+    readAt?: number;
+    /** Whether a read of it is on its way (the first, or one after a failure too): opening it asks no other. */
+    reading?: boolean;
+}
+
+/** How often a saved chart was opened (`charts.usage`): counts only. */
+export interface ChartUsage {
+    status: string;
+    owner?: string;
+    createdAt?: number;
+    weeks?: Array<{ start: number; opens: number; viewers: number }>;
+    opens?: number;
+    viewers?: number;
+    lastOpened?: number | null;
+    /** When the chart table started counting opens. */
+    countingSince?: number;
+    /** Why the counts could not be read. */
+    problem?: string;
+    /** The counts were not read because another read of their database held its turn: asked again soon. */
+    busy?: boolean;
 }
 
 /** The roles a chart can be shared with (those of the user source behind the user's identity provider), or why there are none. */
@@ -97,8 +178,11 @@ export interface ShareRoles {
     problem?: string;
 }
 
-/** Where a star click was: the chart says what it did only for the one beside its title. */
-export type StarFrom = 'list' | 'title' | 'replay';
+/**
+ * Where a star change was asked: a star clicked, one sent again after a reload, or Clear removed (`clear`). The
+ * chart says what it did only for the one beside its title.
+ */
+export type StarFrom = 'list' | 'title' | 'replay' | 'clear';
 
 export interface SavedHost {
     request<T = unknown>(op: string, payload: Record<string, unknown>): Promise<T>;
@@ -117,7 +201,62 @@ export interface SavedHost {
     lost(id: string, status: string, reload: boolean): void;
     /** The tab's session storage; null where there is none (private mode). */
     storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+    /** Whether opening a saved chart counts as an open of it: not in the Designer (absent: it does). */
+    countsOpens?(): boolean;
+    /** Whether the chart's document is visible now (`document.visibilityState`; absent: it is). */
+    visible?(): boolean;
 }
+
+/**
+ * How long after a list whose open counts were busy (`usageBusy`: another read of its database's counts held
+ * their turn, as when two charts load together) the list is read again, each wait for the next busy answer
+ * longer (a clean-up list may hold the turn for its whole 30 s budget); a busy answer past the last is left as
+ * it says.
+ */
+export const COUNTS_BUSY_RETRY_MS: readonly number[] = [3_000, 10_000, 30_000];
+
+/** Up to how much is added at random to each of those waits, so the lists and dialogs that met one busy turn do not ask again at once together. */
+export const COUNTS_BUSY_JITTER_MS = 1_000;
+
+/** The wait before read `tries` (0, 1, 2) of counts that were busy: its step of `COUNTS_BUSY_RETRY_MS` and a random part. */
+export function busyWait(tries: number, random: () => number = Math.random): number {
+    return COUNTS_BUSY_RETRY_MS[tries] + Math.floor(random() * COUNTS_BUSY_JITTER_MS);
+}
+
+/**
+ * The charts with open counts as the list and favourites on screen showed them, by id, made once for both
+ * lists of an answer (the list's own counts winning over a favourite's).
+ */
+function countsShown(before: ChartSummary[], favsBefore: Favourite<ChartSummary>[]): Map<string, ChartSummary> {
+    const shown = new Map<string, ChartSummary>();
+    for (const f of favsBefore) if (f.chart && f.chart.opens30 !== undefined) shown.set(f.chart.id, f.chart);
+    for (const c of before) if (c.opens30 !== undefined) shown.set(c.id, c);
+    return shown;
+}
+
+/** A chart with the open counts `shown` holds for it, when the gateway sent none of its own (counts busy). */
+function withCounts(c: ChartSummary, shown: Map<string, ChartSummary>): ChartSummary {
+    const was = c.opens30 === undefined ? shown.get(c.id) : undefined;
+    return was ? { ...c, opens30: was.opens30, viewers30: was.viewers30, lastOpened: was.lastOpened } : c;
+}
+
+/**
+ * A list answer's charts and favourites with the counts shown before kept where it has none (counts busy):
+ * one lookup made for both, so a list of thousands with as many favourites takes one pass over each.
+ */
+export function keptCounts(items: ChartSummary[], favs: Favourite<ChartSummary>[], before: ChartSummary[],
+    favsBefore: Favourite<ChartSummary>[]): { charts: ChartSummary[]; favourites: Favourite<ChartSummary>[] } {
+    const shown = countsShown(before, favsBefore);
+    return { charts: items.map((c) => withCounts(c, shown)),
+        favourites: favs.map((f) => (f.chart ? { ...f, chart: withCounts(f.chart, shown) } : f)) };
+}
+
+/**
+ * How long after an open of the chart on screen, or after the last daily open's answer or failure, the next
+ * daily open is sent (on the monotonic clock), and the most added to it at random, so sessions spread out.
+ */
+export const DAILY_EVERY_MS = 3_600_000;
+export const DAILY_JITTER_MS = 600_000;
 
 /** How opening a saved chart went: the chart, a status that says why not (no access, removed, not found), or an error. */
 export type OpenOutcome =
@@ -149,8 +288,29 @@ export type Outcome<T> = { ok: true; value: T; current: boolean } | { ok: false;
 /** Least time between two checks that the saved chart on screen is still there, when the window comes back. */
 export const CHECK_EVERY_MS = 30_000;
 
+/** How many days a deleted chart can be restored, until the gateway says (`ChartUsage.RESTORE_DAYS`). */
+export const RESTORE_DAYS = 30;
+
+/** A deletion as the gateway made it: what a restore names (the chart's revision and when it was deleted). */
+export interface Deletion {
+    id: string;
+    title: string;
+    revision: number;
+    deletedAt: number;
+}
+
 export class SavedCharts {
-    constructor(private host: SavedHost) {}
+    /**
+     * `monotonic`: a clock no correction of this workstation's time moves, which alone times the daily opens;
+     * `jitter`: what is added at random to each wait (within `DAILY_JITTER_MS`). Both handed in by tests.
+     */
+    constructor(private host: SavedHost, private monotonic: () => number = () => performance.now(),
+        private jitter: () => number = () => Math.floor(Math.random() * DAILY_JITTER_MS)) {}
+
+    /** Whether an open is counted here (not in the Designer). */
+    private counts(): boolean {
+        return this.host.countsOpens?.() ?? true;
+    }
 
     /** Counts the configurations the chart switched to: an answer asked under an earlier one is dropped (see reset). */
     private generation = 0;
@@ -159,8 +319,38 @@ export class SavedCharts {
     /** Star changes, one request at a time per chart, the last click winning (a queue per configuration). */
     private stars = this.starQueue();
     private checkedAt = 0;
+    /** The saved chart on screen and when (monotonic clock) its next daily open goes (see daily). */
+    private shownOn: { id: string; next: number } | null = null;
+    /** A daily open on its way. */
+    private dailyAsked = false;
+    /** How often the list was read again for counts that were busy, since a list last had them (`usageBusy`). */
+    private countsRetried = 0;
+    private countsRetry: ReturnType<typeof setTimeout> | null = null;
     /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
     private lists = new ReplyOrder();
+    /**
+     * Moves on with every read of the deleted charts' list, from its start and "Show more" alike: an
+     * answer is taken only while no read asked after it was answered (`deletedTaken`), so the later asked
+     * wins and the pages a "Show more" added stay.
+     */
+    private deletedVersion = 0;
+    /** The reads of Recently deleted on their way (`loadDeleted`), said as `DeletedCharts.reading`. */
+    private deletedReads = 0;
+
+    private markReading() {
+        if (!this.host.mounted()) return;
+        const reading = this.deletedReads > 0;
+        this.host.update((s) => (s.deleted && !!s.deleted.reading !== reading ? { deleted: { ...s.deleted, reading } } : null));
+    }
+    /** The version of the deleted charts' read last taken on screen. */
+    private deletedTaken = 0;
+    /** The read of the deleted charts' list from its start on its way, if any: "Show more" waits for it. */
+    private deletedRefresh: Promise<void> | null = null;
+    /**
+     * The charts restored here and the deleted list's version then: a page of it asked before a restore
+     * and answered after it leaves the restored chart out (the last few kept).
+     */
+    private restoredAt = new Map<string, number>();
     /**
      * The order of what the gateway says the user may do with the saved chart on screen, from a list
      * and from a check alike: the newest asked wins (`accessKey`).
@@ -184,7 +374,9 @@ export class SavedCharts {
     private starQueue(): StarQueue {
         const generation = this.generation;
         const clicks = this.starFrom;
-        return new StarQueue((id, on) => this.host.request<StarReply>('charts.star', { id, on }),
+        // (Clear removed asks the gateway to take a star off only when its chart cannot come back.)
+        return new StarQueue((id, on) => this.host.request<StarReply>('charts.star',
+            { id, on, ...(!on && clicks.get(id)?.from === 'clear' ? { removedOnly: true } : {}) }),
             (id, o) => this.starSettled(id, o, generation, clicks));
     }
 
@@ -202,13 +394,21 @@ export class SavedCharts {
         this.lists.reset();
         this.access.reset();
         this.checkedAt = 0;
-        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {} }));
+        this.countsAgain(null);
+        this.countsRetried = 0;
+        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {},
+            usageProblem: null, countingSince: null, cleanUp: null, unused: null, deleted: null }));
     }
 
     // ----- the list -----
 
-    /** The user's charts and favourites, read again. */
-    async load(): Promise<void> {
+    /**
+     * The user's charts and favourites, read again, and with them the clean-up list and Recently deleted
+     * while they are shown, once the list answered, also when it failed (each is read on its own): so the
+     * clean-up's reads never ask for its database's turn of open counts while the list's counts hold it
+     * (the gateway refuses such a read at once, `UsageThreads`). `withUnused` false: not the clean-up list.
+     */
+    async load(withUnused = true): Promise<void> {
         // (A list read while a star change was on its way, or before one, may show an older star:
         // it is left out, and the list is read again once the change is answered.)
         const rev = this.stars.revision;
@@ -217,8 +417,9 @@ export class SavedCharts {
         const accessKey = this.accessKey();
         const accessSeq = this.access.issue();
         try {
-            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; truncated?: boolean }>(
-                'charts.list', {});
+            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; usageProblem?: string;
+                usageBusy?: boolean; countingSince?: number; unusedSince?: number; unusedFrom?: number; cleanUpReady?: boolean;
+                truncated?: boolean }>('charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
             // The open chart's star and what the user may do with it follow the list, the gateway's word on
@@ -230,8 +431,35 @@ export class SavedCharts {
             const gone = saved && !found ? openChartGone(saved.id, r.items, r.favourites ?? []) : null;
             const takes = (!!found || (!!gone && gone !== 'ask')) && this.takesAccess(accessKey, accessSeq);
             const item = found && takes ? found : undefined;
-            this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
-                chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
+            // (Counts busy with a read again still to come: the counts and the counting start the list showed
+            // are kept, so its sort holds, and the busy word waits for the last read again. A list that showed
+            // none yet says it at once.)
+            const retrying = r.usageBusy === true && this.countsRetried < COUNTS_BUSY_RETRY_MS.length;
+            this.host.update((s) => {
+                const keep = retrying && s.charts !== null && s.usageProblem === null && s.countingSince !== null;
+                const kept = keep ? keptCounts(r.items, r.favourites ?? [], s.charts!, s.favourites ?? []) : null;
+                return { charts: kept ? kept.charts : r.items,
+                    favourites: kept ? kept.favourites : r.favourites ?? [],
+                    favouritesProblem: r.favouritesProblem ?? null,
+                    usageProblem: keep ? null : r.usageProblem ?? null,
+                    countingSince: keep ? s.countingSince : typeof r.countingSince === 'number' ? r.countingSince : null,
+                    cleanUp: keep ? s.cleanUp ?? null : cleanUpOf(r),
+                    chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved };
+            });
+            // (Counts busy: the list read again soon, later each time, so two charts loading together, or one
+            // beside a clean-up list, both get them. A list with its counts, a Refresh's too, drops a read again
+            // still waiting, which would only read them again and might not get them.)
+            if (r.usageBusy !== true) {
+                this.countsRetried = 0;
+                this.countsAgain(null);
+            } else if (retrying) {
+                this.countsAgain(busyWait(this.countsRetried));
+                this.countsRetried++;
+            }
+            // (The clean-up list, while it is shown, is read again with the list: a chart saved, opened or
+            // deleted since is no longer listed.)
+            if (withUnused && this.host.state().unused) void this.loadUnused();
+            if (this.host.state().deleted) void this.loadDeleted();
             if (saved && gone && this.host.state().saved?.id === saved.id) {
                 if (gone === 'ask') void this.check();
                 else if (takes) this.host.lost(saved.id, gone, false);
@@ -239,8 +467,252 @@ export class SavedCharts {
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
                 this.host.update(() => ({ charts: null, favourites: null, chartsTruncated: false, chartsError: errorText(e) }));
+                // (The clean-up list and Recently deleted are read on their own: a list that failed leaves
+                // them shown, and read again.)
+                if (withUnused && this.host.state().unused) void this.loadUnused();
+                if (this.host.state().deleted) void this.loadDeleted();
             }
         }
+    }
+
+    /**
+     * The list read again after `wait` ms (`busyWait`), else (null) that read no longer asked;
+     * only under the configuration it was asked under.
+     */
+    private countsAgain(wait: number | null): void {
+        if (this.countsRetry !== null) clearTimeout(this.countsRetry);
+        this.countsRetry = null;
+        if (wait === null) return;
+        const generation = this.generation;
+        this.countsRetry = setTimeout(() => {
+            this.countsRetry = null;
+            if (this.host.mounted() && generation === this.generation) void this.load(false);
+        }, wait);
+    }
+
+    /** Refresh: the list read again, and the clean-up list while it is shown once the list answered. */
+    refresh(): void {
+        void this.load();
+    }
+
+    /**
+     * What the clean-up list on screen says of the chart `id` when it lists it (the time it was read for
+     * and since when opens were lost), so a delete of it from anywhere is judged as one from that list;
+     * null when it is not listed there.
+     */
+    cleanUpOf(id: string): CleanUpOrigin | null {
+        const u = this.host.state().unused;
+        if (!u?.items?.some((c) => c.id === id)) return null;
+        return { opensLostSince: u.opensLostSince ?? null, listedAt: u.listedAt ?? null };
+    }
+
+    /**
+     * The charts nobody opens, read on the gateway (an admin's clean-up: not only those among the newest
+     * the list holds), least recently opened first. `off`: the list is put away.
+     */
+    async loadUnused(off = false): Promise<void> {
+        const generation = this.generation;
+        const seq = this.lists.issue();
+        if (off) {
+            this.lists.accept('unused', seq);
+            this.host.update(() => ({ unused: null }));
+            return;
+        }
+        // (Read again: what it listed stays until the answer comes.)
+        this.host.update((s) => ({ unused: s.unused ? { ...s.unused, error: null }
+            : { items: null, since: null, countingSince: null, truncated: false, error: null } }));
+        // (As the list: one read while a star change was on its way, or before one, is not shown; the list
+        // read again once the change is answered reads this again.)
+        const rev = this.stars.revision;
+        try {
+            const r = await this.host.request<{ items: ChartSummary[]; unusedSince?: number; countingSince?: number; truncated?: boolean;
+                opensLostSince?: number; listedAt?: number }>('charts.list', { unused: true });
+            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
+            if (!this.lists.accept('unused', seq) || !this.host.state().unused) return;
+            this.host.update(() => ({ unused: { items: r.items ?? [], since: r.unusedSince ?? null, countingSince: r.countingSince ?? null,
+                truncated: r.truncated === true, error: null, opensLostSince: typeof r.opensLostSince === 'number' ? r.opensLostSince : null,
+                listedAt: typeof r.listedAt === 'number' ? r.listedAt : null } }));
+        } catch (e) {
+            if (this.host.mounted() && generation === this.generation && this.lists.accept('unused', seq) && this.host.state().unused) {
+                this.host.update(() => ({ unused: { items: null, since: null, countingSince: null, truncated: false, error: errorText(e) } }));
+            }
+        }
+    }
+
+    // ----- recently deleted -----
+
+    /**
+     * The charts deleted lately, read on the gateway while the Charts tab shows (and again with every list
+     * read meanwhile), as many as it lists then (the pages "Show more" added read again too, a page at a
+     * time); `off`: put away.
+     */
+    loadDeleted(off = false): Promise<void> {
+        const read = this.readDeleted(off);
+        if (off) return read;
+        this.deletedRefresh = read;
+        this.deletedReads++;
+        this.markReading();
+        const done = () => {
+            if (this.deletedRefresh === read) this.deletedRefresh = null;
+            this.deletedReads--;
+            this.markReading();
+        };
+        read.then(done, done);
+        return read;
+    }
+
+    private async readDeleted(off: boolean): Promise<void> {
+        const generation = this.generation;
+        const seq = this.lists.issue();
+        const version = ++this.deletedVersion;
+        if (off) {
+            this.lists.accept('deleted', seq);
+            this.deletedTaken = version;
+            this.host.update(() => ({ deleted: null }));
+            return;
+        }
+        // (As many as it lists now are read again, a page at a time: the pages "Show more" added stay, and
+        // those of one on its way are read when it is answered first, its pages kept, `want` read again.)
+        const want = () => this.host.state().deleted?.items?.length ?? 0;
+        // (Read again: what it listed stays until the answer comes.)
+        this.host.update((s) => ({ deleted: s.deleted ? { ...s.deleted, error: null }
+            : { items: null, more: false, restoreDays: RESTORE_DAYS, error: null, restoring: [] } }));
+        try {
+            let items: DeletedChart[] = [];
+            let more = false;
+            let restoreDays = RESTORE_DAYS;
+            let after: { deletedAt: number; id: string } | null = null;
+            do {
+                const r: { items?: DeletedChart[]; more?: boolean; restoreDays?: number; now?: number } = await this.host.request(
+                    'charts.deleted', after ? { after } : {});
+                const arrived = this.monotonic();
+                if (!this.host.mounted() || generation !== this.generation || version < this.deletedTaken) return;
+                if (typeof r.restoreDays === 'number') restoreDays = r.restoreDays;
+                // (Each page's rows end by the gateway's clock as it put that page together, counted on this one's
+                // monotonic clock from when the page came: the workstation's wall clock is never asked.)
+                const page = withRestoreEnds(Array.isArray(r.items) ? r.items : [], restoreDays, r.now, arrived);
+                const have = new Set(items.map((x) => x.id));
+                items = [...items, ...page.filter((x) => !have.has(x.id))];
+                more = r.more === true;
+                const last = page[page.length - 1];
+                after = last ? { deletedAt: last.deletedAt, id: last.id } : null;
+            } while (more && after && items.length < want());
+            if (version < this.deletedTaken || !this.lists.accept('deleted', seq) || !this.host.state().deleted) return;
+            this.deletedTaken = version;
+            this.host.update((s) => ({ deleted: { items, more, restoreDays, error: null, loadingMore: s.deleted?.loadingMore === true
+                && this.deletedVersion > version, restoring: s.deleted?.restoring ?? [], readAt: this.monotonic() } }));
+        } catch (e) {
+            if (this.host.mounted() && generation === this.generation && version >= this.deletedTaken
+                    && this.lists.accept('deleted', seq) && this.host.state().deleted) {
+                this.deletedTaken = version;
+                this.host.update((s) => ({ deleted: { items: null, more: false, restoreDays: s.deleted?.restoreDays ?? RESTORE_DAYS, error: errorText(e),
+                    restoring: s.deleted?.restoring ?? [] } }));
+            }
+        }
+    }
+
+    /**
+     * The next page of the charts deleted lately, after the last one shown (`charts.deleted {after}`),
+     * added below them. While a read of the whole list is on its way it waits for it, then reads on after
+     * the last row that read shows, so rows that moved meanwhile are neither skipped nor shown twice. A read
+     * of the whole list asked after it and answered before it keeps its page (it reads as many as are
+     * listed when it is answered, a page at a time); one asked after it whose answer came first wins, and
+     * this page is then added only while that list still ends with the chart it read on from
+     * (`deletedTaken`).
+     */
+    async loadMoreDeleted(): Promise<void> {
+        const first = this.host.state().deleted;
+        if (!first?.items?.length || !first.more || first.loadingMore) return;
+        const generation = this.generation;
+        this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
+        // (A read of the whole list on its way first: this page follows the rows it shows.)
+        while (this.deletedRefresh) {
+            await this.deletedRefresh.catch(() => undefined);
+        }
+        if (!this.host.mounted() || generation !== this.generation) return;
+        const d = this.host.state().deleted;
+        const last = d?.items?.[d.items.length - 1];
+        if (!d || !last || !d.more) {
+            this.host.update((s) => (s.deleted?.loadingMore ? { deleted: { ...s.deleted, loadingMore: false } } : null));
+            return;
+        }
+        const version = ++this.deletedVersion;
+        if (!d.loadingMore) this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: true } } : null));
+        try {
+            const r = await this.host.request<{ items?: DeletedChart[]; more?: boolean; restoreDays?: number; now?: number }>('charts.deleted',
+                { after: { deletedAt: last.deletedAt, id: last.id } });
+            const arrived = this.monotonic();
+            if (!this.host.mounted() || generation !== this.generation) return;
+            // (Taken while no read asked after it was answered, or while the list still ends where it read on.)
+            const shown = this.host.state().deleted?.items;
+            if (version < this.deletedTaken && shown?.[shown.length - 1]?.id !== last.id) return;
+            this.deletedTaken = Math.max(this.deletedTaken, version);
+            this.host.update((s) => {
+                if (!s.deleted?.items) return null;
+                const have = new Set(s.deleted.items.map((x) => x.id));
+                // (This page's own time from the gateway: its rows end by it.)
+                const days = typeof r.restoreDays === 'number' ? r.restoreDays : s.deleted.restoreDays;
+                const added = withRestoreEnds(Array.isArray(r.items) ? r.items : [], days, r.now, arrived)
+                    .filter((x) => !have.has(x.id) && (this.restoredAt.get(x.id) ?? 0) <= version);
+                return { deleted: { ...s.deleted, items: [...s.deleted.items, ...added], more: r.more === true, loadingMore: false } };
+            });
+        } catch (e) {
+            if (this.host.mounted() && generation === this.generation && version >= this.deletedTaken) {
+                this.host.update((s) => (s.deleted ? { deleted: { ...s.deleted, loadingMore: false } } : null));
+                this.host.toast(`More deleted charts could not be listed: ${errorText(e)}`);
+            }
+        }
+    }
+
+    /**
+     * Restores the deletion of a chart that the recently deleted list or a delete's Undo showed (its
+     * `deletedAt` and `revision`: the gateway restores only that deletion, whole, a revision on); the lists
+     * are read again either way, and what happened is said. Null when it was not restored, else the
+     * restored chart as the gateway shows it to this user (its `chart`: null when the answer holds only
+     * its id, the acknowledgement, or the user may not open it now).
+     */
+    async restore(c: { id: string; title: string; deletedAt: number; revision: number },
+        sayDone = true): Promise<{ chart: ChartSummary | null; hidden?: boolean } | null> {
+        const generation = this.generation;
+        const restoring = (on: boolean) => this.host.update((s) => s.deleted ? { deleted: { ...s.deleted,
+            restoring: on ? [...s.deleted.restoring.filter((id) => id !== c.id), c.id] : s.deleted.restoring.filter((id) => id !== c.id) } } : null);
+        restoring(true);
+        let chart: ChartSummary | null = null;
+        // (Said hidden: the user may no longer see it. Neither: the acknowledgement alone, its fuller answer missing.)
+        let hidden = false;
+        try {
+            const r = await this.host.request<{ chart?: ChartSummary & { hidden?: boolean } }>('charts.restore',
+                { id: c.id, deletedAt: c.deletedAt, revision: c.revision });
+            hidden = r?.chart?.hidden === true;
+            chart = r?.chart && !r.chart.hidden && r.chart.id === c.id && typeof r.chart.revision === 'number' ? r.chart : null;
+        } catch (e) {
+            if (!this.host.mounted()) return null;
+            // (A timeout says only that it may still have been made: the lists read again show where it is.)
+            this.host.toast(codeOf(e) === 'timeout' ? `Restoring "${c.title}": ${errorText(e)}`
+                : `"${c.title}" was not restored: ${errorText(e)}`);
+            if (generation === this.generation) {
+                restoring(false);
+                void this.load();
+            }
+            return null;
+        }
+        if (!this.host.mounted()) return { chart, hidden };
+        if (sayDone) this.host.toast(`"${c.title}" was restored.`);
+        // (Answered after a switch of configuration: the lists shown are another configuration's.)
+        if (generation !== this.generation) return { chart, hidden };
+        // (A read of the list asked before the restore and still on its way can no longer bring its row back:
+        // the list's version moves on, so its answer is dropped, and a page asked before it leaves it out.)
+        const version = ++this.deletedVersion;
+        this.deletedTaken = version;
+        this.restoredAt.delete(c.id);
+        this.restoredAt.set(c.id, version);
+        if (this.restoredAt.size > 100) this.restoredAt.delete(this.restoredAt.keys().next().value as string);
+        this.host.update((s) => s.deleted ? { deleted: { ...s.deleted, items: s.deleted.items?.filter((x) => x.id !== c.id) ?? null,
+            restoring: s.deleted.restoring.filter((id) => id !== c.id) } } : null);
+        void this.load();
+        // (The chart on screen is the one restored: it is there again.)
+        if (this.host.state().saved?.id === c.id) void this.check();
+        return { chart, hidden };
     }
 
     // ----- the saved chart on screen -----
@@ -249,9 +721,10 @@ export class SavedCharts {
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
      * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
      * neither once a list asked after this check has said it already. One read of that chart,
-     * nothing else.
+     * nothing else; `shown`: a daily open of it, which the gateway counts once a day at most, else not.
      */
-    async check(): Promise<void> {
+    async check(shown = false): Promise<void> {
+        shown = shown && this.counts();
         const saved = this.host.state().saved;
         if (!saved) return;
         this.checkedAt = Date.now();
@@ -259,7 +732,8 @@ export class SavedCharts {
         const accessKey = this.accessKey();
         const accessSeq = this.access.issue();
         try {
-            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open', { id: saved.id });
+            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open',
+                shown ? { id: saved.id, shown: true, daily: true } : { id: saved.id });
             if (!this.host.mounted() || gen !== this.host.generation()) return;
             const lost = LOST_STATUSES.has(r.status);
             if (!lost && (r.status !== 'ok' || !r.chart)) return;
@@ -271,6 +745,57 @@ export class SavedCharts {
             }
         } catch {
             // (Not reachable now: the next request says so.)
+        }
+    }
+
+    /**
+     * The component's clock: while a saved chart stays on screen it is sent as a daily open (`daily: true`)
+     * about an hour after it was opened or after the last daily open was answered or failed
+     * (`DAILY_EVERY_MS` and up to `DAILY_JITTER_MS` at random, so sessions spread out), on the monotonic
+     * clock alone: this workstation's clock and its day never decide when. The gateway counts a daily open
+     * once per person, chart and UTC day by its own clock, so a lost answer counts nothing twice and a clock
+     * set wrong here skips no day. A failure waits the same hour, from when it failed. A chart attached
+     * without an open (saved, restored) waits the hour from then. Never in the Designer.
+     *
+     * Only while its document is visible: a tab left in the background sends none, so a chart nobody looks
+     * at becomes unused; once the tab shows again (its `visibilitychange` asks at once) a daily open whose
+     * hour passed while it was hidden goes then, one, and the next an hour on. A display in the foreground
+     * keeps counting.
+     */
+    daily(): void {
+        const saved = this.host.state().saved;
+        if (!saved || !this.counts()) return;
+        if (this.shownOn?.id !== saved.id) {
+            this.shownOn = { id: saved.id, next: this.nextDaily() };
+            return;
+        }
+        if (this.dailyAsked || this.monotonic() < this.shownOn.next) return;
+        if (!(this.host.visible?.() ?? true)) return;
+        const id = saved.id;
+        this.dailyAsked = true;
+        void this.check(true).then(() => {
+            this.dailyAsked = false;
+            // (Answered or not: the next one an hour on, from now.)
+            if (this.shownOn?.id === id) this.shownOn = { id, next: this.nextDaily() };
+        });
+    }
+
+    /** When (monotonic clock) the next daily open goes, counted from now. */
+    private nextDaily(): number {
+        return this.monotonic() + DAILY_EVERY_MS + this.jitter();
+    }
+
+    /**
+     * The state saved chart `id` is stored with at `revision`, read without opening it (nothing on screen
+     * changes, no open is counted); null when it cannot be read or is at another revision now.
+     */
+    async storedState(id: string, revision: number): Promise<ChartState | null> {
+        try {
+            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', { id });
+            if (!this.host.mounted() || r.status !== 'ok' || !r.chart || r.chart.revision !== revision) return null;
+            return this.toSaved(r.chart, Date.now()).state;
+        } catch {
+            return null;
         }
     }
 
@@ -290,7 +815,7 @@ export class SavedCharts {
     toSaved(c: any, now: number, was?: SavedChart | null): SavedChart {
         const known = typeof c.starred === 'boolean';
         return {
-            id: c.id, title: c.title, folder: c.folder, visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
+            id: c.id, title: c.title, tags: Array.isArray(c.tags) ? c.tags : [], visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
             mine: c.mine, canEdit: c.canEdit, canShare: c.canShare, revision: c.revision,
             starred: known ? c.starred : !!was?.starred,
             stars: typeof c.stars === 'number' ? c.stars : known ? null : was?.stars ?? null,
@@ -306,9 +831,13 @@ export class SavedCharts {
         const gen = this.host.generation();
         const now = Date.now();
         try {
-            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', { id });
+            // (Opened to be shown: the gateway counts it as an open. A check that it is still there is not.)
+            const r = await this.host.request<{ status: string; chart?: any }>('charts.open',
+                this.counts() ? { id, shown: true } : { id });
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
             if (r.status !== 'ok' || !r.chart) return { status: r.status };
+            // (Counted as an open now: its daily open an hour on.)
+            this.shownOn = { id, next: this.nextDaily() };
             return { chart: this.toSaved(r.chart, now), damaged: !!r.chart.damaged };
         } catch (error) {
             if (!this.host.mounted() || gen !== this.host.generation()) return null;
@@ -347,7 +876,7 @@ export class SavedCharts {
         }
     }
 
-    /** Saves a chart's state (or changes its title, folder or sharing) onto the saved chart, at the revision it was read at. */
+    /** Saves a chart's state (or changes its title, tags or sharing) onto the saved chart, at the revision it was read at. */
     update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<Written>> {
         return this.about(saved.id, async () => {
             const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.update', { id: saved.id, revision: saved.revision, patch });
@@ -363,7 +892,7 @@ export class SavedCharts {
     }
 
     /** Saves a new chart (Save, or Save a copy of the saved one on screen). */
-    create(fields: { title: string; folder: string; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<Written>> {
+    create(fields: { title: string; tags: string[]; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<Written>> {
         return this.about(this.host.state().saved?.id ?? null, async () => {
             const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.create', fields);
             return this.written(r, (c) => this.toSaved(c, Date.now()));
@@ -373,12 +902,64 @@ export class SavedCharts {
     /**
      * Deletes the saved chart at the revision the confirmation was about (`target` as the dialog
      * showed it when it opened, not the chart on screen now): the gateway refuses it as a conflict
-     * when the chart was saved since.
+     * when the chart was saved since. From the clean-up list (`from`, the time it was read for): also when
+     * someone else opened the chart since. Once deleted, the chart is gone at once from the list, the
+     * clean-up list and Favourites (there a removed favourite, as the list read again says), so no row
+     * of it is left for the focus to go back to.
      */
-    remove(target: SavedTarget): Promise<Outcome<void>> {
-        return this.about(target.id, async () => {
-            await this.host.request('charts.delete', { id: target.id, revision: target.revision });
+    async remove(target: SavedTarget, from: CleanUpOrigin | null = null): Promise<Outcome<Deletion | null>> {
+        const generation = this.generation;
+        const r = await this.about(target.id, async () => {
+            const r = await this.host.request<{ id?: unknown; revision?: unknown; deletedAt?: unknown }>('charts.delete', {
+                id: target.id, revision: target.revision, ...(from?.listedAt ? { listedAt: from.listedAt } : {}) });
+            return typeof r?.deletedAt === 'number' && typeof r.revision === 'number'
+                ? { id: target.id, title: target.title, revision: r.revision, deletedAt: r.deletedAt } : null;
         });
+        // (Answered after a switch of configuration: the lists shown are another configuration's.)
+        if (r.ok && generation === this.generation && this.host.mounted()) {
+            const id = target.id;
+            const removedAt = r.value?.deletedAt ?? Date.now();
+            this.host.update((s) => ({
+                ...(s.charts ? { charts: s.charts.filter((c) => c.id !== id) } : {}),
+                ...(s.unused?.items ? { unused: { ...s.unused, items: s.unused.items.filter((c) => c.id !== id) } } : {}),
+                ...(s.favourites ? { favourites: s.favourites.map((f) => f.id === id
+                    ? { id, status: 'removed' as const, starredAt: f.starredAt, removedAt, clearable: false } : f) } : {}),
+            }));
+        }
+        return r;
+    }
+
+    /**
+     * Renames or shares a chart from the list (not the one on screen) at the revision the list showed: the gateway
+     * refuses it as a conflict when the chart was saved since. The list is read again once it is made.
+     */
+    async updateListed(target: SavedTarget, patch: Record<string, unknown>): Promise<Outcome<Written>> {
+        const generation = this.generation;
+        const r = await this.about(target.id, async () => {
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.update', { id: target.id, revision: target.revision, patch });
+            return this.written(r, (c) => this.toSaved(c, Date.now()));
+        });
+        if (r.ok && generation === this.generation) void this.load();
+        return r;
+    }
+
+    /** How often a saved chart was opened, per week (`charts.usage`): for a chart the user may open. */
+    usage(id: string): Promise<ChartUsage> {
+        return this.host.request<ChartUsage>('charts.usage', { id });
+    }
+
+    /**
+     * Deletes a chart from the list (not the one on screen) at the revision the list showed, then
+     * reads the list again (and the clean-up list while it is shown, a refused delete too: one opened since
+     * the clean-up list was read, `listedAt`, leaves it). Not after `busy`: nothing was written, and a read
+     * of the lists would take the turn the admin's retry needs.
+     */
+    async removeListed(target: SavedTarget, from: CleanUpOrigin | null = null): Promise<Outcome<Deletion | null>> {
+        const generation = this.generation;
+        const r = await this.remove(target, from);
+        // (Answered after a switch of configuration: the list shown is another configuration's.)
+        if (generation === this.generation && (r.ok || codeOf(r.error) !== 'busy')) void this.load();
+        return r;
     }
 
     // ----- sharing -----
@@ -409,7 +990,7 @@ export class SavedCharts {
         }
         this.showStar(id, on);
         this.setStarStatus(id, { pending: true });
-        this.keepWish(id, on);
+        this.keepWish(id, on, from === 'clear');
         this.starFrom.set(id, { from, config: this.host.configName() });
         this.stars.set(id, on);
     }
@@ -419,7 +1000,7 @@ export class SavedCharts {
         const who = this.who();
         if (!this.host.state().user.canStar || !who) return;
         for (const w of wishesFor(this.wishes(), who, this.host.configName())) {
-            if (!this.stars.pending(w.id)) this.star(w.id, w.on, 'replay');
+            if (!this.stars.pending(w.id)) this.star(w.id, w.on, w.removedOnly && !w.on ? 'clear' : 'replay');
         }
     }
 
@@ -428,9 +1009,11 @@ export class SavedCharts {
         this.host.update((s) => {
             const lists = applyStar(s.charts ?? [], s.favourites ?? [], id, starred, Date.now(), stars);
             const saved = s.saved;
+            const unused = s.unused?.items ? { ...s.unused, items: applyStar(s.unused.items, [], id, starred, Date.now(), stars).charts } : s.unused;
             return {
                 charts: s.charts ? lists.charts : null,
                 favourites: s.favourites ? lists.favourites : null,
+                unused,
                 saved: saved && saved.id === id ? { ...saved, starred,
                     stars: stars !== undefined ? stars : saved.stars == null || saved.starred === starred ? saved.stars
                         : Math.max(0, saved.stars + (starred ? 1 : -1)) } : saved
@@ -494,9 +1077,10 @@ export class SavedCharts {
         } catch { /* private mode: nothing kept */ }
     }
 
-    private keepWish(id: string, on: boolean) {
+    private keepWish(id: string, on: boolean, removedOnly = false) {
         const who = this.who();
-        if (who) this.storeWishes(withWish(this.wishes(), { ...who, config: this.host.configName(), id, on, at: Date.now() }));
+        if (who) this.storeWishes(withWish(this.wishes(), { ...who, config: this.host.configName(), id, on,
+            ...(removedOnly ? { removedOnly: true } : {}), at: Date.now() }));
     }
 
     private dropWish(id: string, config = this.host.configName()) {

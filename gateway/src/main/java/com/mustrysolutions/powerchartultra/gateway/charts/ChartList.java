@@ -10,13 +10,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
 /**
  * The chart list's reads of the chart table for {@link ChartService#listing}: the candidate scan
  * newest first in bounded pages, the second read of the charts saved meanwhile and its merge with
- * the scan ({@link Meanwhile}), then the star counts and the rows the answer is built from, every
+ * the scan ({@link Meanwhile}), then the star counts, the open counts ({@link ChartUsage}) and the rows
+ * the answer is built from, every
  * statement but the first asked of the list's {@link ChartService.Scan} ({@link Statements}).
  * It decides what is read and kept; {@link ChartService} stays the entry point, and
  * {@link SavedChartRequests} makes the final check and the answer.
@@ -32,14 +35,61 @@ final class ChartList {
      */
     static final long SAVED_MEANWHILE_MS = 2 * 60_000;
 
+    /**
+     * How long the open counts of one list may take: past it the list goes without them and says why
+     * ({@code usageProblem}), so a slow table of opens never makes a list time out.
+     */
+    static final long USAGE_BUDGET_MS = 5_000;
+
+    /** What a list says when its open counts took longer than {@link #USAGE_BUDGET_MS}. */
+    static final String OVER_BUDGET = "Counting the opens took too long this time, so the list shows none.";
+
+    /**
+     * What a list says when another read of its database's counts holds its turn
+     * ({@link UsageThreads#submit}, never waited for) or the reads waiting for the threads fill the
+     * queue ({@link UsageThreads#QUEUE}).
+     */
+    static final String COUNTS_BUSY = "Open counts are being read already, so the list shows none this time.";
+    /**
+     * What a chart's usage says when its database's turn is held by another read ({@link ChartService#usage}):
+     * marked {@code busy}, so the dialog reads it again soon, saying so until its last try.
+     */
+    static final String USAGE_BUSY = "Open counts are being read already; try again later.";
+
+    /**
+     * The start of what a list or a chart's usage says when the time the table started counting could not be
+     * read or written ({@link ChartOpens.StartUnknown}, {@link #startUnknown}): no counts are told then, nor a
+     * counting start, so nothing reads as not opened since a day it does not know.
+     */
+    static final String START_UNKNOWN = "When this chart table started counting opens is not known (its marker could "
+        + "not be read or written), so no open counts are shown: ";
+
+    /** What a list or a chart's usage says of a counting start that could not be read or written, with why. */
+    static String startUnknown(ChartOpens.StartUnknown e) {
+        return START_UNKNOWN + ChartService.storage("read when counting started", e).getMessage();
+    }
+
+    /**
+     * How long the reads of the list of the charts nobody opens may take on the usage threads
+     * ({@link ChartService#unused}).
+     */
+    static final long CLEAN_UP_BUDGET_MS = 30_000;
+
+    /** What that list says past {@link #CLEAN_UP_BUDGET_MS}, or when the usage threads' queue is full. */
+    static final String CLEAN_UP_BUSY = "The chart database was busy or did not answer in time while the charts nobody opens "
+        + "were read. Try again in a moment.";
+
     private final ChartStore store;
     private final ChartPermissions permissions;
     private final LongSupplier clock;
+    private final UsageThreads usage;
 
-    ChartList(ChartStore store, ChartPermissions permissions, LongSupplier clock) {
+    /** Its open counts read on {@code usage} ({@link UsageThreads}). */
+    ChartList(ChartStore store, ChartPermissions permissions, LongSupplier clock, UsageThreads usage) {
         this.store = store;
         this.permissions = permissions;
         this.clock = clock;
+        this.usage = usage;
     }
 
     /**
@@ -48,7 +98,9 @@ final class ChartList {
      * {@link #LIST_PAGE} until more than {@code listed} of them are ones the user may open (the exact
      * check, {@link ChartPermissions#canRead}) or none are left, only those kept (the newest
      * {@code listed} and one more, so a scan of many charts the user may not open keeps nothing of
-     * them); then the star counts of the charts kept and the starred ones, none of any other; then
+     * them); then the star counts of the charts kept and the starred ones, none of any other, and how
+     * often each of them was opened (the last {@link ChartUsage#RECENT_DAYS} days, and when last;
+     * unavailable: none, and why); then
      * the rows of those same charts read again, each once, the rows the answer is built from, so
      * every title, visibility and owner it tells is as stored at that read (a chart made private
      * while the scan went on is left out by {@link ChartService#readable} and
@@ -128,6 +180,49 @@ final class ChartList {
                 problem = e.getMessage();
             }
         }
+        // (How often each was opened, in the same bounded batches: counts only. Unavailable, the list
+        // goes without them and says why; only the scan's own stop ends it.)
+        Map<String, ChartUsage.Counts> opens = Map.of();
+        String usageProblem = null;
+        long countingSince = 0;
+        // (An empty list too: its counting start alone, so the clean-up chip says when counting started.)
+        {
+            // (Read on a thread of their own in their database's turn, never waited for, and waited for until
+            // the budget is spent: the budget asked before the connection is taken and after the last
+            // statement; before each statement the scan's stop too, never once the list stopped waiting; each
+            // statement given up when the budget is spent.)
+            List<String> ids = List.copyOf(shown);
+            // (The counting start, its own small statement read first on the counts' connection, so both are of
+            // one table: told even when the counts after it fail or run out of time, so the clean-up's chip does
+            // not hang on them. Never a start kept from before, which may be another table's.)
+            AtomicLong sinceRead = new AtomicLong();
+            long firstDay = ChartUsage.dayOf(clock.getAsLong()) - (ChartUsage.RECENT_DAYS - 1);
+            try {
+                // (Refused at once while a clean-up's check of the tables runs or waits, before and in its turn.)
+                store.notBeingChecked();
+                ChartOpens.Counted c = usage.inTurn(store.opens().countingLane(), clock, USAGE_BUDGET_MS, 0,
+                    statements::next, () -> new ChartException(ChartException.Code.TIMEOUT, OVER_BUDGET),
+                    (budget, step, left) -> {
+                        store.notBeingChecked();
+                        return store.opens().openCounts(ids, firstDay, budget, step, left, sinceRead::set);
+                    });
+                countingSince = c.countingSince();
+                opens = c.opens();
+            } catch (RejectedExecutionException e) {
+                // (Nothing read: no counting start told, the browser reads the list again soon.)
+                usageProblem = COUNTS_BUSY;
+            } catch (Exception e) {
+                if (statements.stoppedBy(e)) {
+                    throw (ChartException) e;
+                }
+                opens = Map.of();
+                usageProblem = e instanceof ChartOpens.StartUnknown u ? startUnknown(u)
+                    : e instanceof ChartException ? e.getMessage()
+                    : ChartService.storage("read how often the charts were opened", e).getMessage();
+                // (As read before the counts failed, on their connection: 0 when it was not.)
+                countingSince = sinceRead.get();
+            }
+        }
         // (The rows the answer tells, read last: what the scan saw of them may have changed since.)
         List<ChartRecord> rows = new ArrayList<>();
         if (!shown.isEmpty()) {
@@ -147,7 +242,8 @@ final class ChartList {
                 throw ChartService.storage("list the saved charts", e);
             }
         }
-        return new ChartService.Listing(stars, counts, problem, rows, open.size() > listed);
+        return new ChartService.Listing(stars, counts, problem, rows, open.size() > listed, opens, usageProblem,
+            countingSince);
     }
 
     /**
@@ -269,7 +365,12 @@ final class ChartList {
         }
     }
 
-    /** The statements of one list: {@code scan} asked before each but the first. */
+    /**
+     * The statements of one list: {@code scan} asked before each but the first. Advanced from the list's
+     * thread and from the usage thread its open counts are read on while the list's thread waits for them,
+     * which it stops waiting for past their budget while that thread may still go on: its methods are
+     * synchronized, so either sees what the other did.
+     */
     private static final class Statements {
         private final ChartService.Scan scan;
         private boolean first = true;
@@ -280,7 +381,7 @@ final class ChartList {
             this.scan = scan;
         }
 
-        void next() throws ChartException {
+        synchronized void next() throws ChartException {
             if (!first) {
                 try {
                     scan.check();
@@ -293,7 +394,7 @@ final class ChartList {
         }
 
         /** Whether {@code e} is {@code scan} stopping the list, never a favourites problem. */
-        boolean stoppedBy(Exception e) {
+        synchronized boolean stoppedBy(Exception e) {
             return e != null && e == stop;
         }
     }

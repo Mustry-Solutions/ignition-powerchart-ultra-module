@@ -45,8 +45,9 @@ class WorkRequestsTest {
     private WorkRequests.Reply to(String id) {
         return new WorkRequests.Reply() {
             @Override
-            public void ok(JsonObject data) {
+            public boolean ok(JsonObject data) {
                 sent.computeIfAbsent(id, k -> new CopyOnWriteArrayList<>()).add("ok");
+                return true;
             }
 
             @Override
@@ -111,8 +112,9 @@ class WorkRequestsTest {
         Map<String, String> said = new ConcurrentHashMap<>();
         java.util.function.Function<String, WorkRequests.Reply> told = id -> new WorkRequests.Reply() {
             @Override
-            public void ok(JsonObject data) {
+            public boolean ok(JsonObject data) {
                 said.put(id, "ok");
+                return true;
             }
 
             @Override
@@ -157,8 +159,9 @@ class WorkRequestsTest {
         Map<String, String> said = new ConcurrentHashMap<>();
         java.util.function.Function<String, WorkRequests.Reply> told = id -> new WorkRequests.Reply() {
             @Override
-            public void ok(JsonObject data) {
+            public boolean ok(JsonObject data) {
                 said.put(id, "ok");
+                return true;
             }
 
             @Override
