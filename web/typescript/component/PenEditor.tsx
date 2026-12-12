@@ -277,7 +277,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
 
     /**
      * The pen's axis typed: Min and Max (empty while the axis is automatic, its range now in grey),
-     * applied as one leaves a field or presses Enter, and Automatic to give the axis back its own range.
+     * applied once the focus leaves both fields or on Enter, and Automatic to give the axis back its own range.
      */
     private renderScale(axis: NonNullable<PenEditorProps['axis']>): React.ReactNode {
         const shown = this.scaleShown();

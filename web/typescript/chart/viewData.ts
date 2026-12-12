@@ -55,13 +55,9 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
     if (!caps.length) return null;
     const base = since ? sinceScale(caps, now) : chainScale(caps, now);
     // (Capsule Time's axis reaches as far as its longest period, a reference's too. Past every capsule only
-    // references are drawn: x there is the time it is, after the newest capsule's start, so a trace pinned
-    // there maps back to it.)
+    // references are drawn, and x there is no time of the chart's: no note, alarm or pinned trace lands there.)
     const longest = refs.reduce((m, r) => Math.max(m, r.end - r.start), 0);
-    const max = base.min + longest;
-    const beyond = (v: number) => (v > base.max && v <= max ? v : null);
-    const scale: TimeScale = max > base.max
-        ? { ...base, max, toX: (t) => base.toX(t) ?? beyond(t), toTime: (x) => base.toTime(x) ?? beyond(x) } : base;
+    const scale: TimeScale = base.min + longest > base.max ? { ...base, max: base.min + longest } : base;
     const span = shown ? Math.max(1, shown.x1 - shown.x0) : Math.max(1, scale.max - scale.min);
     const windows: Comparison[] = [];
     const n = scale.segments.length;

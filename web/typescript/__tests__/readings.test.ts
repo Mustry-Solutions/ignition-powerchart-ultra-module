@@ -180,6 +180,19 @@ describe('a reading: its value', () => {
         // (No value either: nothing is placed by it.)
         expect(quick.s).toBeNull();
     });
+
+    test('points read the stored point nearest, against the limit at its own time, as the dot is coloured', () => {
+        // (A Hi of 50 that follows a pen, 70 from T0 - 25 min: the dot of 60 at T0 - 30 min is beyond it.)
+        const hi = { level: 'hi' as const, value: 70, typed: false, steps: [[T0 - H, 50], [T0 - 25 * MIN, 70]] as Array<[number, number | null]> };
+        const p = pen(raw([T0 - 30 * MIN, T0 - 10 * MIN], [60, 40]), { style: 'points',
+            limits: { levels: [hi], draw: 'both', outside: true } });
+        // (Nearer the first dot, though the limit stepped up before the pointer.)
+        const r = reading(p, T0 - 23 * MIN, ctx());
+        expect(r.s?.v).toBe(60);
+        expect(r.limit).toMatchObject({ name: 'Hi' });
+        // (Nearer the second: its value, never one read off a line between them.)
+        expect(reading(p, T0 - 18 * MIN, ctx()).s?.v).toBe(40);
+    });
 });
 
 describe('a reading: quality and gaps', () => {

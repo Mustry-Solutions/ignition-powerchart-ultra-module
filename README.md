@@ -31,7 +31,7 @@ activation, no fee per gateway.
   labels and line take the pen's colour; an axis of several pens says its unit with a square in
   each pen's colour. A name too long for the room is shortened as the legend shortens it, and
   where no name fits beside the unit, the axis says its unit. Drag an axis to move it, scroll on it to scale it, or type its
-  **Axis min** and **Axis max** in a pen's settings (Place; an end left empty stays where it is);
+  **Axis min** and **Axis max** in a pen's settings (Place; applied once you leave both fields or press Enter, an end left empty staying where it is);
   double-click it, or **Automatic** under those fields, to go back to automatic. A scale belongs to its plot: with a plot per pen, or plots
   set by hand, scaling one plot's axis leaves the other plots of that unit as they are.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from

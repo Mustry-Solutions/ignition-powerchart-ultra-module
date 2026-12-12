@@ -1414,8 +1414,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         writable: () => this.mounted && !this.isDesigner(),
         now: () => {
             const { chart, saved } = this.state;
-            // (A view's capsules are within the chart's range: bindings read no earlier for them.)
-            return { start: chart.start, end: chart.end, live: chart.live, shifts: this.viewPlan() ? [] : this.comparisons().map((c) => c.shift),
+            // (A view's capsules are within the chart's range: bindings read no earlier for them; its reference
+            // periods may be long before it, as far back as the earliest.)
+            const plan = this.viewPlan();
+            const refs = plan && chart.view?.mode === 'capsule' ? chart.view.refs ?? [] : [];
+            const shifts = plan ? refs.map((r) => Math.max(0, chart.start - r.start)) : this.comparisons().map((c) => c.shift);
+            return { start: chart.start, end: chart.end, live: chart.live, shifts,
                 chartId: saved?.id ?? '', title: saved?.title ?? '', changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0 };
         },
         write: (out) => this.props.store.props.write('output', out),
@@ -1591,13 +1595,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     /**
-     * The chart's pens a level of a pen's limits may follow: the other numeric pens, no condition, with each one's last
+     * The chart's pens a level of a pen's limits may follow: the other numeric pens, no condition nor bars per period, with each one's last
      * value; one of another unit marked so (the editor names it, never offers it).
      */
     private limitPens(of: PenState): LimitPen[] {
         const f = this.facts();
         const unit = f.shownUnit(of);
-        return this.state.chart.pens.filter((x) => x.id !== of.id && x.kind !== 'cond' && !f.discrete(x)).map((x) => {
+        // (Not a pen shown as bars per period: a count or a sum per hour is no level of a value.)
+        return this.state.chart.pens.filter((x) => x.id !== of.id && x.kind !== 'cond' && !f.discrete(x) && !f.barsKey(x)).map((x) => {
             const d = this.state.data[x.id]?.data;
             let latest: number | undefined;
             for (let i = (d?.v.length ?? 0) - 1; i >= 0 && latest === undefined; i--) if (typeof d!.v[i] === 'number') latest = d!.v[i] as number;
@@ -2517,7 +2522,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const byId = new Map(pens.map((p) => [p.id, p]));
         const of = (id: string): LevelPen | undefined => {
             const q = byId.get(id);
-            if (!q?.data || q.discrete || q.condition) return undefined;
+            if (!q?.data || q.discrete || q.condition || q.data.ends) return undefined;
             let steps = this.limitSteps.get(q.data);
             if (!steps) {
                 steps = stepsOf(q.data);

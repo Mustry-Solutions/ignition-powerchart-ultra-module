@@ -97,9 +97,9 @@ export interface PenLimits {
     pens?: Partial<Record<LimitLevel, string>>;
 }
 
-/** The ids of the pens a pen's limits follow (none while they are off). */
-export function limitPenIds(p: { limits?: PenLimits }): string[] {
-    return p.limits && !p.limits.off && p.limits.pens ? [...new Set(Object.values(p.limits.pens).filter((id): id is string => !!id))] : [];
+/** The ids of the pens a pen's limits follow (none while they are off, unless `evenOff`: still named, as newPenId keeps them). */
+export function limitPenIds(p: { limits?: PenLimits }, evenOff = false): string[] {
+    return p.limits && (evenOff || !p.limits.off) && p.limits.pens ? [...new Set(Object.values(p.limits.pens).filter((id): id is string => !!id))] : [];
 }
 
 /**
@@ -649,6 +649,10 @@ export function checkLimitChange(kept: PenLimits, next: PenLimits, source: Limit
         if (kept[k] === undefined) delete apply[k];
         else (apply as Record<string, unknown>)[k] = kept[k];
     }
+    // (A level that stops following its pen falls back to its typed value: out of order, it waits too, still
+    // following, as a typed one does.)
+    if (kept.pens === undefined) delete apply.pens;
+    else apply.pens = kept.pens;
     return { apply, held: next };
 }
 

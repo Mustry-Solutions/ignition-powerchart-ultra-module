@@ -1119,7 +1119,7 @@ Perspective session.
     data now, and a condition's minimum and bridge).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why; its axis's Min
-    and Max typed, applied as a field is left or on Enter, by `axes.typedScale`, and Automatic).
+    and Max typed, applied once the focus leaves both or on Enter, by `axes.typedScale`, and Automatic).
   - `LimitsEditor.tsx`: a pen's limits section in it, with **From a pen**: the chart's other numeric
     pens dragged onto a level (as inputs into an expression) or picked for one (`follow`, `unfollow`;
     the component hides a pen as it starts to give a level).

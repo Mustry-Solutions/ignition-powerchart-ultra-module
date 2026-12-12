@@ -319,6 +319,17 @@ describe('brushGroups', () => {
         const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }],
             pens: [pen({ data: raw([T0 - M, T0 + M, T0 + 2 * M], [null, null, null], [BAD, BAD, BAD]) })] });
         expect(g.rows[0].message).toBe('Bad quality in the whole brush (2 values stored)');
+        // (A step lane's too.)
+        const [lane] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }],
+            pens: [pen({ discrete: true, line: 'step', data: raw([T0 + M, T0 + 2 * M], [null, null], [BAD, BAD]) })] });
+        expect(lane.rows[0].message).toBe('Bad quality (2 values stored)');
+    });
+
+    test('raw values cut short or live values skipped: the Count is at least the rows held', () => {
+        const d = { ...raw([T0, T0 + M, T0 + 2 * M], [1, 2, 3]), truncated: true };
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ data: d })] });
+        expect(g.rows[0].cells.count).toBe('at least 3');
+        expect(g.rows[0].tips?.count).toMatch(/Not every value stored was read/);
     });
 
     test('missing time and uncertain values are said with the row', () => {

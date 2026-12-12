@@ -110,6 +110,14 @@ describe('the pen a limit follows', () => {
         // (Its own id and one of no pen's form left out.)
         expect(s.pens[0].limits?.pens).toEqual({ hi: b, lolo: 'p9' });
         expect(newPenId(s.pens)).not.toBe('p9');
+        // (Nor while its limits are off: switched on again, they follow the pen removed, not a new one given its id.)
+        const three = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A', limits: { pens: { hi: 'p3' } } },
+            { id: 'p2', kind: 'tag', path: '[default]B' }, { id: 'p3', kind: 'tag', path: '[default]C' }] }, 0);
+        // (Switched off in the editor: the levels and the pens they follow stay with it.)
+        three.pens[0] = { ...three.pens[0], limits: { ...three.pens[0].limits, off: true as const } };
+        expect(three.pens[0].limits).toEqual({ off: true, pens: { hi: 'p3' } });
+        // (p3 removed, as the editor does: the level keeps naming it.)
+        expect(newPenId(three.pens.filter((p) => p.id !== 'p3'))).toBe('p4');
     });
 });
 
@@ -129,6 +137,10 @@ describe('the time beyond a limit that follows a pen', () => {
         // (Levels that cross, a Hi of 80 that follows a pen under a Lo of 90: a value of 85 is beyond, its time once.)
         const crossed: Limit[] = [{ level: 'hi', value: 80, typed: false, steps: [[0, 80]] }, { level: 'lo', value: 90, typed: true }];
         expect(beyondTime({ mode: 'raw', t: [0], v: [85] }, 0, 10_000, crossed, false).ms).toBe(10_000);
+        // (A Hi and a Lo of one value: only a value off it is beyond, never one on it.)
+        const met: Limit[] = [{ level: 'hi', value: 50, typed: false, steps: [[0, 50]] }, { level: 'lo', value: 50, typed: true }];
+        expect(beyondTime({ mode: 'raw', t: [0], v: [50] }, 0, 60_000, met, false).ms).toBe(0);
+        expect(beyondTime({ mode: 'raw', t: [0], v: [51] }, 0, 60_000, met, false).ms).toBe(60_000);
     });
 
     test('walks a level of many steps beside many values once (no step list scanned per value)', () => {

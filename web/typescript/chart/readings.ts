@@ -59,6 +59,18 @@ export interface ReadingContext {
     pen(id: string): ReadingPen | undefined;
 }
 
+/** The index of the stored point nearest t that holds a value (a gap holds none), or -1. */
+function nearestPoint(d: PenData, t: number): number {
+    const ok = (i: number) => i >= 0 && i < d.t.length && d.v[i] !== null && (!d.q || d.q[i] !== GAP);
+    let a = indexAtOrBefore(d.t, t);
+    let b = a + 1;
+    while (a >= 0 && !ok(a)) a--;
+    while (b < d.t.length && !ok(b)) b++;
+    if (a < 0) return b < d.t.length ? b : -1;
+    if (b >= d.t.length) return a;
+    return t - d.t[a] <= d.t[b] - t ? a : b;
+}
+
 /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
 export interface Reading {
     s: Sample | null;
@@ -180,6 +192,14 @@ export function readAt(p: RenderPen, t: number, ctx: ReadingContext, snap = true
     const readUntil = chart.live || ctx.timeOf ? ctx.now : Math.min(ctx.now, readTo(p.data, ctx.readAsOf) ?? ctx.now);
     if (t > readUntil + 1000 && !bound) {
         return { s: null, held: false, estimated: false, stored: null, future: true };
+    }
+    // (Points and bars centred on their points draw the stored points only: the reading is the one nearest,
+    // the mark under the pointer, never a value read off a line between them; its limits at its own time.)
+    const marks = !p.discrete && !p.data.ends && (p.style === 'points' || p.style === 'bar');
+    if (marks) {
+        const i = nearestPoint(p.data, t);
+        const s = i < 0 ? null : sampleAt(p.data, p.data.t[i], false);
+        return { s, held: false, estimated: false, stored: null };
     }
     let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
     let estimated = false;
@@ -341,7 +361,7 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     // (A bar is its period's value whatever else is read: only a line's reading waits. Against the limits as
     // they were at that moment: a level that follows a pen steps with it; a bar's at its own time, the start
     // of its period or its point, as it is coloured: barSeries.)
-    const bar = !!p.data?.ends || p.style === 'bar';
+    const bar = !!p.data?.ends || p.style === 'bar' || p.style === 'points';
     const over = typeof v === 'number' && p.limits && !p.discrete && (bar || !pendingFor(p, ctx))
         ? limitBreach(v, levelsAt(p.limits.levels, bar ? r.s?.t ?? t : t)) : null;
     if (!over) return r;

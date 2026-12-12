@@ -349,15 +349,14 @@ describe('a view\'s line through its capsules', () => {
         expect(joinParts([{ data: clipTo(reduced, T0, T0 + H), end: T0 + H }, { data: hourly(T0 + 2 * H, T0 + 3 * H), end: T0 + 3 * H }])!.reduced).toBe(true);
     });
 
-    test('Capsule Time: past every capsule, where only a longer reference reaches, x is a time a trace can be pinned at', () => {
+    test('Capsule Time: past every capsule, where only a longer reference reaches, x is no time of the chart\'s', () => {
         const ref = { name: 'Golden', start: T0 - 30 * H, end: T0 - 24 * H };
         const plan = viewPlan({ ...since, refs: [ref] }, caps.slice(0, 2), NOW, 1000, 'UTC')!;
         // (The longest capsule is 2 h; the reference 6 h.)
         expect(plan.scale.max - plan.scale.min).toBe(6 * H);
-        const x = plan.scale.min + 3 * H;
-        const t = plan.scale.toTime(x);
-        expect(t).not.toBeNull();
-        expect(plan.scale.toX(t!)).toBe(x);
+        // (No note, alarm or trace of the chart at a time after the newest capsule lands there.)
+        expect(plan.scale.toTime(plan.scale.min + 3 * H)).toBeNull();
+        expect(plan.scale.toX(T0 + 5 * H + 3 * H)).toBeNull();
         // (Within the capsules, as before.)
         expect(plan.scale.toTime(plan.scale.min + 0.5 * H)).toBe(T0 + 5.5 * H);
     });

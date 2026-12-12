@@ -673,7 +673,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <label className="pcu-small">Show
                         <select className="pcu-input pcu-input--small" value={ticked ? 'ticked' : String(last)} data-testid="pcu-capsules-last"
                             onChange={(e) => { if (e.target.value !== 'ticked') p.onPick!({ last: Number(e.target.value) }); }}>
-                            {LAST_CHOICES.map((n) => <option key={n} value={n}>the last {n}</option>)}
+                            {/* (A number the view prop or a link gave that is not one of the choices: listed too.) */}
+                            {[...new Set([...LAST_CHOICES, ...(last ? [last] : [])])].sort((a, b) => a - b)
+                                .map((n) => <option key={n} value={n}>{n === 1 ? 'the last one' : `the last ${n}`}</option>)}
                             {ticked && <option value="ticked">those ticked ({picked.size})</option>}
                         </select>
                     </label>
@@ -748,7 +750,15 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 aria-label={`Name of the reference period from ${formatLong(r.start, p.tz)}`} data-testid="pcu-ref-name"
                                 data-ref={`${r.start}:${r.end}`}
                                 onBlur={(e) => rename(i, e.target.value)}
-                                onKeyDown={(e) => { if (e.key === 'Enter') rename(i, (e.target as HTMLInputElement).value); }} />
+                                onKeyDown={(e) => {
+                                    if (e.key !== 'Enter') return;
+                                    // (Renamed, its row is drawn anew: the focus stays on its name.)
+                                    const list = e.currentTarget.closest('[data-testid=pcu-capsules]');
+                                    rename(i, e.currentTarget.value);
+                                    if (typeof requestAnimationFrame !== 'undefined') {
+                                        requestAnimationFrame(() => list?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${r.start}:${r.end}"]`)?.focus());
+                                    }
+                                }} />
                             <span className="pcu-capsules__dur" title={`From ${formatLong(r.start, p.tz)}`}>{durationText(r.end - r.start)}</span>
                             <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={`Remove the reference period ${r.name}`}
                                 onClick={(e) => {

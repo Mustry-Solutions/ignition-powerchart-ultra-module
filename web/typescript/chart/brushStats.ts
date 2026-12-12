@@ -314,7 +314,7 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
             };
             // (Levels that cross, a high one under a low one, which one that follows a pen may: every value
             // is beyond one of them, and the time is counted once.)
-            const len = hi <= lo ? x1 - x0 : part((y) => y > hi, hi) + part((y) => y < lo, lo);
+            const len = hi < lo ? x1 - x0 : part((y) => y > hi, hi) + part((y) => y < lo, lo);
             if (len <= 0) continue;
             ms += Math.max(0, len - cutIn(cuts, x0, x1) * (len / (x1 - x0)));
             for (const l of held) {
@@ -588,6 +588,7 @@ const TIPS = {
     one: 'One value stored in the brush: no spread',
     count: 'Not from aggregated data: its slices do not say how many values each holds. Zoom in for the stored values',
     reduced: 'Changes reduced to two per slice of the chart\'s width: zoom in to count the values stored',
+    partial: 'Not every value stored was read (more than the chart reads raw, or live values skipped): at least as many',
     noLimits: 'This pen has no limits',
     states: 'A step lane has no arithmetic: its states at the edges and how often they changed are under First, Last and Delta'
 };
@@ -612,21 +613,25 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
             : s.gap ? `nothing stored for ${part(s.missing)}` : `no data for ${part(s.missing)}`);
     }
     if (s.uncertain) flags.push('includes uncertain values');
+    // (Raw values cut short, or live values skipped: the rows held are at least as many as stored.)
+    const partial = !!d.truncated || !!d.overrun;
+    const counted = (n: number) => `${partial ? 'at least ' : ''}${countText(n)}`;
+    // (Values stored there, all of bad quality: how many, as the Count column says of raw values.)
+    const stored = s.points > 0 && d.mode !== 'agg' && !aggregated && !reduced
+        ? ` (${counted(s.points)} ${s.points === 1 ? 'value' : 'values'} stored)` : '';
     if (s.kind === 'states') {
         const say = (v: Value) => (v === null ? '' : formatValue(v, pen.format, undefined, pen.states));
-        if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? 'Bad quality' : 'No data in the brush', flags: [] };
+        if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? `Bad quality${stored}` : `No data in the brush${stored}`, flags: [] };
         // (Changes reduced to two per slice of the chart's width: at least as many as counted.)
         const changes = s.changes === 1 ? '1 change' : `${s.changes} changes`;
         const tips: Partial<Record<StatKey, string>> = {};
         for (const k of ['min', 'max', 'avg', 'beyond', ...VALUE_KEYS] as StatKey[]) tips[k] = TIPS.states;
         if (reduced) tips.count = TIPS.reduced;
-        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last), count: reduced ? '' : countText(s.points),
+        else if (partial) tips.count = TIPS.partial;
+        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last), count: reduced ? '' : counted(s.points),
             delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, tips, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {
-        // (Values stored there, all of bad quality: how many, as the Count column says of raw values.)
-        const stored = s.points > 0 && d.mode !== 'agg' && !aggregated
-            ? ` (${countText(s.points)} ${s.points === 1 ? 'value' : 'values'} stored)` : '';
         return { ...base, cells: EMPTY, message: s.bad && !s.gap ? `Bad quality in the whole brush${stored}` : s.gap && !s.bad ? 'Nothing stored in the brush'
             : `No data in the brush${stored}`, flags: [] };
     }
@@ -643,6 +648,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     } else if (s.median !== null && s.stddev === null) {
         tips.stddev = tips.lcl = tips.ucl = TIPS.one;
     }
+    if (!sliced && partial) tips.count = TIPS.partial;
     // (Against the limits as they were at each moment, along the line as drawn: of aggregated data
     // its slices' averages, the row's ≈ saying so.)
     const over = beyondColumn && pen.limits?.length && !compare
@@ -650,7 +656,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     if (beyondColumn && !over) tips.beyond = compare ? 'Limits are the pen\'s own, not its earlier period\'s' : TIPS.noLimits;
     return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), median: t(s.median),
         stddev: sliced ? '' : t(s.stddev), lcl: sliced ? '' : t(s.lcl), ucl: sliced ? '' : t(s.ucl), sum: sliced ? '' : t(s.sum),
-        count: sliced ? '' : countText(s.points), beyond: over ? beyondText(over, s.span) : '',
+        count: sliced ? '' : counted(s.points), beyond: over ? beyondText(over, s.span) : '',
         delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, ...(Object.keys(tips).length ? { tips } : {}), flags };
 }
 

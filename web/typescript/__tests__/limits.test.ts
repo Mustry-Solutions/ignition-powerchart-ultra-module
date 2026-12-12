@@ -503,6 +503,12 @@ describe('limits typed out of order', () => {
         expect(drawn.apply).toEqual({ draw: 'line', hi: 81 });
         // (Put right: taken on as a whole.)
         expect(checkLimitChange(kept, { ...kept, hihi: 95 }, tag, false)).toEqual({ apply: { ...kept, hihi: 95 }, held: null });
+        // (A level that stops following its pen falls back to its typed value; out of order with another, it
+        // waits too, still following.)
+        const following = { draw: 'both' as const, hi: 100, lo: 150, pens: { hi: 'p2' } };
+        const unfollowed = checkLimitChange(following, { draw: 'both', hi: 100, lo: 150 }, tag, false);
+        expect(unfollowed.apply).toEqual(following);
+        expect(unfollowed.held).toEqual({ draw: 'both', hi: 100, lo: 150 });
         // (A level switched off is in order with anything.)
         expect(checkLimitChange(kept, { ...kept, hihi: null }, tag, false).held).toBeNull();
         // (The engineering range as HiHi under a typed Hi is held too.)

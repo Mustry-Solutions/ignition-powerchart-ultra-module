@@ -345,7 +345,8 @@ export function newPenId(pens: PenState[], prefix = 'p'): string {
         take(p.id);
         used.add(p.id);
         p.inputs?.forEach((i) => { take(i.pen); used.add(i.pen); });
-        limitPenIds(p).forEach((id) => { take(id); used.add(id); });
+        // (Also while its limits are off: they follow these pens again once switched on.)
+        limitPenIds(p, true).forEach((id) => { take(id); used.add(id); });
     });
     // (Numbers of more than nine digits, from a hand-made link, are not counted; the loop
     // still steps past any id in use.)
