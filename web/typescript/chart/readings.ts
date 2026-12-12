@@ -291,6 +291,8 @@ function pendingFor(p: RenderPen, ctx: ReadingContext): boolean {
 export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     // Bars per period: the bar under the time, said with what it is ("sum") and its period.
     if (p.data?.ends) return barAt(p, t, ctx);
+    // (Slices still read for their quality: no value at all, so nothing is placed or said by it.)
+    if (p.data?.provisional && !ctx.pen(p.id)?.bound) return { s: null, text: 'loading…', muted: true, held: false, note: '', color: p.color };
     const { s, held: held0, estimated: est0, stored, future, heldSince } = readAt(p, t, ctx);
     const pending = pendingFor(p, ctx);
     // (A point read from aggregated data is a bucket's average, and says so.)

@@ -108,7 +108,8 @@ export function legendPens(input: LegendInput): LegendPen[] {
         const error = r?.error?.message ?? input.infoError(st);
         // (Its load, read for the tag it shows now: a pen id given to another pen does not take it over.)
         const own = st.kind === 'tag' ? loadOf(input.loads, pen.id, st.path) : undefined;
-        const noData = pen.visible && !!d && !input.pending && !hasDataIn(d, chart.start, chart.end);
+        // (Not of provisional slices: the pen's own answer is still to come.)
+        const noData = pen.visible && !!d && !d.provisional && !input.pending && !hasDataIn(d, chart.start, chart.end);
         const bars = st.bars && input.barsShown(st) ? st.bars : undefined;
         const laneColors = pen.discrete && d
             ? [...new Set(distinctStates(d).slice(0, 4).filter((v) => v !== null).map((v) => stateColor(v, pen.states, STATE_PALETTE, pen.stateColors)))]

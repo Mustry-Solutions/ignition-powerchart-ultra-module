@@ -104,6 +104,10 @@ describe('the legend\'s pens', () => {
         expect(level.tip).toBe('Tank level\nName set on this chart. Tag: [default]Tank/Level\nUnit: %\nNo data in this range');
         // While a read for the range is on its way, "no data" is not said yet.
         expect(legendPens(input({ pending: true }))[1].noData).toBe(false);
+        // Nor of provisional slices that hold nothing: the pen's own answer is still to come.
+        const quick = input();
+        quick.data = { ...quick.data, l: { data: { ...pts([], []), provisional: true } } };
+        expect(legendPens(quick)[1].noData).toBe(false);
     });
 
     test('an error from the data or from the tag info, a flash, and bars per period with their qualifier', () => {

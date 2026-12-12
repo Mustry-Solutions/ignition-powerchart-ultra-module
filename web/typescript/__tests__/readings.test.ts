@@ -154,6 +154,8 @@ describe('a reading: its value', () => {
         const quick = reading({ ...p, data: { ...p.data!, provisional: true } }, T0 - 20 * MIN, ctx());
         expect(quick.text).toBe('loading…');
         expect(quick.limit).toBeUndefined();
+        // (No value either: nothing is placed by it.)
+        expect(quick.s).toBeNull();
     });
 });
 
