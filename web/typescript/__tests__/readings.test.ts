@@ -151,7 +151,7 @@ describe('a reading: its value', () => {
         expect(r.limit).toMatchObject({ mark: '▲', name: 'Hi' });
         expect(r.limit!.words).toMatch(/80\.0 m³\/h/);
         // (Slices drawn while their quality is read are no reading yet, nor beyond a limit.)
-        const quick = reading({ ...p, data: { ...p.data!, provisional: true } }, T0 - 20 * MIN, ctx());
+        const quick = reading({ ...p, preview: { ...p.data!, provisional: true } }, T0 - 20 * MIN, ctx());
         expect(quick.text).toBe('loading…');
         expect(quick.limit).toBeUndefined();
         // (No value either: nothing is placed by it.)
@@ -164,7 +164,7 @@ describe('a reading: quality and gaps', () => {
         const p = pen(raw([T0 - 30 * MIN], [3], [UNCERTAIN]), { line: 'step' });
         expect(reading(p, T0 - 20 * MIN, ctx()).text).toBe('3.0 m³/h (uncertain)');
         // (Not of provisional slices, which are no reading yet.)
-        expect(reading({ ...p, data: { ...p.data!, provisional: true } }, T0 - 20 * MIN, ctx()).text).toBe('loading…');
+        expect(reading({ ...p, preview: { ...p.data!, provisional: true } }, T0 - 20 * MIN, ctx()).text).toBe('loading…');
     });
 
     test('a bad value says since when the pen has been bad', () => {
@@ -238,7 +238,7 @@ describe('one reading for the x-trace and the phone readout', () => {
         expect(row.compare).toEqual([expect.objectContaining({ id: 'p1:cmp', when: 'Previous day', value: '8.0 m³/h', noReading: false })]);
         expect(readoutReading(mode, t, c, '[default]mode')).toMatchObject({ value: 'Cleaning', noReading: false });
         // (Provisional slices: no box of their own, their comparison's kept.)
-        const quick = traceView(t, true, [{ ...flow, data: { ...flow.data!, provisional: true } }, mode], layout, g, c, { label, phone: false });
+        const quick = traceView(t, true, [{ ...flow, preview: { ...flow.data!, provisional: true } }, mode], layout, g, c, { label, phone: false });
         expect(quick.boxes.find((b) => b.id === 'p1')).toBeUndefined();
         expect(quick.boxes.find((b) => b.id === 'p1:cmp')).toBeDefined();
     });

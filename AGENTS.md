@@ -648,8 +648,9 @@ Perspective session.
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends, a text value cut for the chart by the gateway's
     rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`), and what a pen holds as its own
-    under provisional slices drawn over it (`settled`, which calculations and views read; a brush gives no
-    statistics from provisional slices).
+    under provisional slices drawn over it (`settled`; `settledAll`, the one boundary: the component's
+    `penData` is made from it, so nothing that says or works out a value sees the slices), the slices apart
+    (`previews`), which only the drawing takes, as `RenderPen.preview` (`options.ts`).
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points and cut text for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
     guessed; time text only a number or ISO 8601, `format.ISO_TIME`, without a zone in the
@@ -736,7 +737,7 @@ Perspective session.
     the table's groups and rows in the legend's words (`brushGroups`) and its columns
     (`STAT_COLUMNS`; shown: the chart's `brushColumns`, else the view's prop, else
     `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
-  - `readings.ts`: the readings the x-trace and the phone readout both say (a pen's slices still read for their quality said as loading, never beyond a limit, `pendingFor`), with the chart's
+  - `readings.ts`: the readings the x-trace and the phone readout both say (a pen drawn from slices still read for their quality, `RenderPen.preview`, said as loading, with no x-trace box of its own, never beyond a limit, `pendingFor`), with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
   - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
@@ -751,7 +752,8 @@ Perspective session.
     historian's `queryMs`, kept until the pen's next read comes in or ends without its data (a refresh of bars still open,
     whatever came of it, keeps them, `refreshed`), a pen's only while it shows the
     tag they were read for (`loadOf`), and their words (`loadText`, `loadTip`).
-  - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
+  - `penRows.ts`: the Pens tab's rows and the notes list (a pen drawn from provisional slices said as loading,
+    `previews`, `PenRow.loading`; plot groups, points without gap
     points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`
     reads it and its id, both in lower case as the gateway's `NoteMoves.key`, the one key of its
     rows, flags, lookup and pending edits, `noteKey`, or for one the historian keeps no id for what
@@ -776,7 +778,9 @@ Perspective session.
   - `zip.ts`: zip, each entry's chunks counted (CRC, size) and written through its `Deflater`
     (`exporter.ts` `xlsxDeflater`: CompressionStream as they come) before the next is made.
   - `chartModel.ts`: what the chart draws from what it shows, every input handed in (the clock
-    too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option.
+    too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option; a pen's
+    `preview` (a read's provisional slices) drawn and fitted in its data's place, here only, never on a step
+    lane, up to when it came (`PenData.readAt`), without bad-quality bands.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
   - `ink.ts`: the colours the canvas is drawn with, the component's `--pcu-*` custom properties
@@ -888,8 +892,8 @@ Perspective session.
     that is not live, nothing else of its read taken from it, what the pen showed before kept under it,
     `PenResult.provisional`, its own series merged with that and replacing it, a read that brings none
     putting it back, a live value drawn on it, only while its read is open, `open`, a read that
-    replaces it starting from what was under it, `onProvisional`; calculations from what was under it,
-    `series.settled`; a range wholly after now empty until it starts, nothing read; each pen's load,
+    replaces it starting from what was under it, `onProvisional`; the component takes its state through
+    `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
     `QUERY_DEBOUNCE_MS` (100 ms) after a change of the range or width settles, at once for other
     pens or a forced read; a tag whose last read came aggregated
@@ -1138,7 +1142,9 @@ Protocol:
   drawn); with `provisional: true` (the chart's own reads of a range that is not live), a pen whose
   line is read aggregated on a historian of a known type is first sent as a series with
   `provisional: true`, its quick slices (`HistoryService.provisional`), checked as any series right
-  before it goes and never after the pen's own series, which follows as always; a newer `seq`, or another
+  before it goes (its tag read again after the quick read: a refusal gives the read up with why, a read
+  not answered in time while the request has time left only leaves the slices out) and never after the
+  pen's own series, which follows as always; a newer `seq`, or another
   `loadId`, replaces what came before, so no clock decides; a `bars` request carries
   `stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the
   history streams of the same name, and answers with its `loadId` and `seq`, at most

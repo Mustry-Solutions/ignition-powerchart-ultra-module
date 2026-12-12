@@ -3,7 +3,7 @@ import { colorFor } from '../chart/discrete';
 import { Comparison, comparisonsOf } from '../chart/compare';
 import { CalcTooLarge, coverStates, compareData, evaluateCalcs, heldTo, penData, PenDataCache, withinCover } from '../chart/penData';
 import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
-import { PenData, PenResult } from '../chart/series';
+import { PenData, PenResult, previews, settledAll } from '../chart/series';
 import { PenState } from '../chart/state';
 
 const H = 3_600_000;
@@ -159,9 +159,17 @@ describe('the data a chart draws per pen', () => {
     test('a calculation over a pen drawn from provisional slices works from what that pen showed before them', () => {
         const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{A} * 2', { A: 'p1' })];
         const slices = { data: { ...raw([1, 2], [7, 7]), provisional: true }, provisional: { was: { data: raw([1, 2], [3, 4]) } } };
-        expect(evaluateCalcs(pens, { p1: slices }, facts()).c1.data!.v).toEqual([6, 8]);
+        // (The chart's data is the history settled: series.settledAll, the slices apart for drawing alone.)
+        expect(evaluateCalcs(pens, settledAll({ p1: slices }), facts()).c1.data!.v).toEqual([6, 8]);
+        expect(previews({ p1: slices }).p1.v).toEqual([7, 7]);
         // (Slices over a pen that showed nothing yet: as a pen with no data yet.)
-        expect(evaluateCalcs(pens, { p1: { ...slices, provisional: {} } }, facts()).c1.error?.message).toBe('{A} has no data yet.');
+        const first = { p1: { ...slices, provisional: {} } };
+        expect(settledAll(first)).toEqual({});
+        expect(evaluateCalcs(pens, settledAll(first), facts()).c1.error?.message).toBe('{A} has no data yet.');
+        // (Nothing provisional: the same object, so nothing worked out again.)
+        const plain = { p1: { data: raw([1], [1]) } };
+        expect(settledAll(plain)).toBe(plain);
+        expect(previews(plain)).toEqual({});
     });
 
     test('calculated pens over their inputs: in order, a missing input, a loop and a cut said', () => {

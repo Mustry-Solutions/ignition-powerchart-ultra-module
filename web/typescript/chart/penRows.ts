@@ -106,7 +106,10 @@ export function pointsIn(d: PenData, start: number, end: number): number {
 /** What the rows are made from, beyond the pens. */
 export interface PenRowInput {
     chart: Pick<ChartState, 'pens' | 'start' | 'end'>;
+    /** The pens' data (series.settledAll: never provisional slices). */
     data: Record<string, PenResult>;
+    /** The pens drawn from a read's provisional slices for now (series.previews). */
+    previews?: Record<string, unknown>;
     /** The plots and axes as last drawn. */
     layout: Pick<AxisLayout, 'axes'> | null;
     tz: string;
@@ -126,8 +129,8 @@ export function penRows(input: PenRowInput): PenRow[] {
     const groups = plotGroups(layout);
     return chart.pens.map((pen) => {
         const r = data[pen.id];
-        // (Provisional slices are no values yet: the row says it loads.)
-        const loading = !!r?.data?.provisional;
+        // (Drawn from provisional slices: no values yet, nor those of before, which are no longer drawn: the row says it loads.)
+        const loading = !!input.previews?.[pen.id];
         const d = loading ? undefined : r?.data;
         const w = d ? windowOf(d.t, chart.start, chart.end) : [0, 0];
         const discrete = facts.discrete(pen);

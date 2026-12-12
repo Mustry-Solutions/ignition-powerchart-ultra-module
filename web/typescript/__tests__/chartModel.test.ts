@@ -112,4 +112,45 @@ describe('what a chart draws (chartModel)', () => {
         expect(bottom(tile)).toBeLessThanOrEqual(260);
         expect(bottom(full)).toBeGreaterThan(bottom(tile));
     });
+
+    describe('a read\'s provisional slices (RenderPen.preview)', () => {
+        const quick = (t: number[], v: number[], over: Partial<PenData> = {}): PenData =>
+            ({ mode: 'agg', t, v, min: v, max: v, provisional: true, readAt: T0, ...over });
+        const values = (m: ReturnType<typeof chartModel>, id: string) =>
+            (series(m.option, id).data as Array<[number, number | null]>).map((d) => d[1]).filter((v) => v !== null);
+
+        test('are drawn in the data\'s place, and the axis fits them', () => {
+            const m = chartModel(input([pen('a', '%', { preview: quick([T0 - 2 * H, T0 - H], [50, 60]) })]));
+            // (Its last value held on to when it came, as a read's is.)
+            expect(values(m, 'pen:a')).toEqual([50, 60, 60]);
+            expect((series(m.option, 'pen:a').data as Array<[number, number]>).at(-1)![0]).toBe(T0);
+            expect((m.option.yAxis as Array<{ max: number }>)[0].max).toBeGreaterThanOrEqual(60);
+            expect((series(m.option, 'pen:a') as unknown as { pcuProvisional?: boolean }).pcuProvisional).toBe(true);
+        });
+
+        test('never on a step lane: its states are its data\'s', () => {
+            const lane = pen('s', '', { discrete: true, states: { 0: 'Off', 1: 'On' }, data: line([T0 - 2 * H], [1]),
+                preview: quick([T0 - 2 * H], [0.5]) });
+            const m = chartModel(input([lane]));
+            const segs = series(m.option, 'lane:s').data as unknown[][];
+            expect(segs.map((sg) => sg[3])).toEqual(['On']);
+        });
+
+        test('up to when they came, not the last read\'s time, which is another read\'s', () => {
+            // (The last read made before the range starts: its time would cut every bar of the slices.)
+            const bars = pen('a', '%', { style: 'bar', preview: quick([T0 - 2 * H, T0 - H], [5, 6]) });
+            const m = chartModel(input([bars], { readAt: T0 - 4 * H }));
+            expect(series(m.option, 'pen:a').data.length).toBe(2);
+        });
+
+        test('no bad periods drawn of them, their gaps kept', () => {
+            const bad = { q: [192, 2, 192] };
+            const t = [T0 - 2.5 * H, T0 - 2 * H, T0 - 1.5 * H];
+            const own = chartModel(input([pen('a', '%', { data: { ...line(t, [1, 2, 3]), ...bad } })]));
+            const slices = chartModel(input([pen('a', '%', { preview: quick(t, [1, 2, 3], bad) })]));
+            expect((series(own.option, 'pen:a') as unknown as { markArea?: unknown }).markArea).toBeDefined();
+            expect((series(slices.option, 'pen:a') as unknown as { markArea?: unknown }).markArea).toBeUndefined();
+            expect((series(slices.option, 'pen:a').data as Array<[number, number | null]>)[1][1]).toBeNull();
+        });
+    });
 });

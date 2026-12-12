@@ -36,7 +36,7 @@ import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayS
 import { ChartSummary, SavedChart, SavedCharts, SavedState, RESTORE_DAYS, ShareRoles, UnusedCharts, DeletedCharts } from './SavedCharts';
 import { DialogState, ListedDelete, ListedSave, SavedChartDialogs, SavedDialog, UsageView } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
-import { hasDataIn, PenResult } from '../chart/series';
+import { hasDataIn, PenData, PenResult, previews, settledAll } from '../chart/series';
 import {
     AxisScale, ChartState, HOUR, inputName, keptView, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
     Note, penLimit, PenLimitSource, PenState, sameChart, viewPen,
@@ -974,8 +974,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Data per pen id: tag pens from the gateway, bound pens from props, calculated here. */
     private penData(): Record<string, PenResult> {
         const s = this.state;
-        return this.dataCache.penData({ chart: s.chart, facts: this.facts(), data: s.data, barData: s.barData,
+        return this.dataCache.penData({ chart: s.chart, facts: this.facts(), data: this.settled().data, barData: s.barData,
             coverWanted: this.coverWanted(s.chart) });
+    }
+
+    private settledCache: { from?: Record<string, PenResult>; data: Record<string, PenResult>; previews: Record<string, PenData> } =
+        { data: {}, previews: {} };
+
+    /**
+     * The history as the chart takes it: each pen's data without the provisional slices drawn over it
+     * (series.settledAll), and those slices apart (series.previews), which only the drawing takes.
+     */
+    private settled(): { data: Record<string, PenResult>; previews: Record<string, PenData> } {
+        const from = this.state.data;
+        if (this.settledCache.from !== from) this.settledCache = { from, data: settledAll(from), previews: previews(from) };
+        return this.settledCache;
     }
 
     private comparisonCache: { key: unknown[]; value: Comparison[] } = { key: [], value: [] };
@@ -2037,7 +2050,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
             const row = rows.find((r) => r.pen.id === x.id);
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
-                line: x.line, data: x.data, bars: !!x.data?.ends, calculated: !!row?.calculated,
+                line: x.line, data: x.data, bars: !!x.data?.ends, loading: !!x.preview, calculated: !!row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
@@ -2356,8 +2369,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- rendering -----
 
-    private renderPens(data: Record<string, PenResult>): RenderPen[] {
+    private renderPens(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {
         const chart = this.state.chart;
+        const shown = this.settled().previews;
+        // (A read's provisional slices drawn for a tag pen drawn as a line on time: not for a step lane, bars per
+        // period or in a view.)
+        const preview = (p: PenState) => (!plan && p.kind === 'tag' && !this.facts().discrete(p) && !this.facts().barsKey(p)
+            ? shown[p.id] : undefined);
         return chart.pens.map((p) => ({
             id: p.id,
             name: fullLabel(this.labelOf(p.id)),
@@ -2370,6 +2388,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             line: p.line,
             style: this.facts().style(p),
             data: data[p.id]?.data,
+            ...(preview(p) ? { preview: preview(p) } : {}),
             compare: this.compareData()[p.id],
             states: this.facts().states(p),
             stateColors: this.facts().stateColors(p),
@@ -2383,7 +2402,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The pens as drawn: on time, or laid on a view's axis (chart/viewData.ts). */
     private drawnPens(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {
-        const pens = this.renderPens(data);
+        const pens = this.renderPens(data, plan);
         if (!plan) {
             this.viewPenCache.clear();
             return pens;
@@ -2438,7 +2457,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The Pens tab's rows (chart/penRows.ts). */
     private penRows(data: Record<string, PenResult>, layout: AxisLayout | null): PenRow[] {
         const chart = this.state.chart;
-        return penRows({ chart, data, layout, tz: this.tz, now: Date.now(), facts: this.facts(),
+        return penRows({ chart, data, previews: this.settled().previews, layout, tz: this.tz, now: Date.now(), facts: this.facts(),
             name: (pen) => fullLabel(this.labelOf(pen.id)), source: (pen) => this.penSource(pen), calcInputs: (pen) => this.calcInputs(pen) });
     }
 

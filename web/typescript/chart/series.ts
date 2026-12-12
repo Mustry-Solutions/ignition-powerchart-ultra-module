@@ -36,8 +36,13 @@ export interface PenData {
     reduced?: boolean;
     /** Live values came faster than the gateway could buffer: some were skipped. */
     overrun?: boolean;
-    /** A read's provisional slices, drawn lighter until its own answer replaces them. */
+    /**
+     * A read's provisional slices, drawn lighter until its own answer replaces them, up to when they
+     * came (`readAt`). Only ever a RenderPen's `preview`: never a pen's data (see previews).
+     */
     provisional?: boolean;
+    /** Provisional slices: when they came, the time they are drawn up to (the read's own end is not known yet). */
+    readAt?: number;
     /** Width of the slices live values were folded into, once folding started. */
     foldMs?: number;
     /**
@@ -182,6 +187,29 @@ export interface LiveFold {
  */
 export function settled(r: PenResult | undefined): PenResult | undefined {
     return r?.provisional ? r.provisional.was : r;
+}
+
+/**
+ * Every pen as it shows without the provisional slices drawn over it (settled): the chart's data, the
+ * one boundary past which no slices of a read still on its way are taken for a pen's values.
+ */
+export function settledAll(data: Record<string, PenResult>): Record<string, PenResult> {
+    if (!Object.values(data).some((r) => r?.provisional)) return data;
+    const out: Record<string, PenResult> = {};
+    for (const [id, r] of Object.entries(data)) {
+        const u = settled(r);
+        if (u) out[id] = u;
+    }
+    return out;
+}
+
+/** The provisional slices drawn for each pen that has them, apart from its data (see settledAll), for drawing alone. */
+export function previews(data: Record<string, PenResult>): Record<string, PenData> {
+    const out: Record<string, PenData> = {};
+    for (const [id, r] of Object.entries(data)) {
+        if (r?.provisional && r.data) out[id] = r.data;
+    }
+    return out;
 }
 
 export interface PenResult {

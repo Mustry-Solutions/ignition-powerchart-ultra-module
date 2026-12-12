@@ -281,18 +281,18 @@ export function barAt(p: RenderPen, t: number, ctx: ReadingContext): Reading {
 
 /**
  * Whether a pen's values at hand are not a reading yet: a read for the range on screen still on its
- * way, or slices drawn while their quality is read (`PenData.provisional`), which may yet be bad.
+ * way, or slices drawn while their quality is read (`RenderPen.preview`), which may yet be bad.
  */
 function pendingFor(p: RenderPen, ctx: ReadingContext): boolean {
-    return (ctx.pending || !!p.data?.provisional) && !ctx.pen(p.id)?.bound;
+    return (ctx.pending || !!p.preview) && !ctx.pen(p.id)?.bound;
 }
 
 /** A pen's reading at a time, without the limit it may be beyond (see reading). */
 export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     // Bars per period: the bar under the time, said with what it is ("sum") and its period.
     if (p.data?.ends) return barAt(p, t, ctx);
-    // (Slices still read for their quality: no value at all, so nothing is placed or said by it.)
-    if (p.data?.provisional && !ctx.pen(p.id)?.bound) return { s: null, text: 'loading…', muted: true, held: false, note: '', color: p.color };
+    // (Slices still read for their quality drawn in its data's place: no value at all, so nothing is placed or said by it.)
+    if (p.preview) return { s: null, text: 'loading…', muted: true, held: false, note: '', color: p.color };
     const { s, held: held0, estimated: est0, stored, future, heldSince } = readAt(p, t, ctx);
     const pending = pendingFor(p, ctx);
     // (A point read from aggregated data is a bucket's average, and says so.)
@@ -473,7 +473,7 @@ export function traceView(t: number, pinned: boolean, pens: RenderPen[], layout:
         const s = r0.s;
         const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
         // (Provisional slices have no reading yet: no box of their own; the legend's spinner says they load.)
-        if (p.data && !p.data.provisional) {
+        if (p.data && !p.preview) {
             const lines = boxLines({ value: r0.text, name, word: r0.word, extra: r0.limit ? r0.limit.name.length + 2 : 0 });
             const height = lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H;
             // (A bar beyond the plot: the box past its cap's label, which says the value too, never over it.)

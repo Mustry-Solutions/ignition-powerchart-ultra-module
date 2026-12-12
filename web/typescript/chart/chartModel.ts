@@ -52,7 +52,9 @@ export interface ChartModel {
 }
 
 export function chartModel(input: ChartModelInput): ChartModel {
-    const { chart, pens, now } = input;
+    const { chart, now } = input;
+    // (Drawn, and fitted on its axis, from a read's provisional slices in its data's place: only here.)
+    const pens = input.pens.map((p) => (p.preview && !p.discrete ? { ...p, data: p.preview } : p));
     const end = chart.end;
     // (A condition has no axis: it is drawn in its own row at the top.)
     const conditions = pens.filter(drawsConditionRow).length;

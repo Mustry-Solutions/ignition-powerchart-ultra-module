@@ -951,7 +951,9 @@ swatch's place (once the read has taken a quarter of a second, so a quick one do
 flicker). A long range that is not live draws the line of a pen read aggregated on the Core historian
 in two steps (on Ignition 8.3.3 and later): first a lighter quick line of its averages, minimums and
 maximums, with the times nothing was stored left open, while the spinner keeps turning, then the line
-with its quality (bad and uncertain data), which replaces it once read. On the TimescaleDB historian a
+with its quality (bad and uncertain data), which replaces it once read. The quick line is only drawn:
+the x-trace, the Pens tab, the range brush and calculated pens wait for the line with its quality, and
+a step lane never shows it. On the TimescaleDB historian a
 line likely to be aggregated is read in one step, as before; it draws a quick line first only where its
 values are counted first and that count decides it is aggregated. A read that waited long for its turn,
 or one made again after a read that did not come through, is made in one step. A calculated pen spins

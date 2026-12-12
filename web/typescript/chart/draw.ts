@@ -10,6 +10,14 @@
 export const EMPHASIS = { focus: 'series', blurScope: 'global' } as const;
 
 /** A series faded while another is pointed at. */
+/** How opaque a line, band, point or bar drawn from a read's provisional slices is, until the read's own answer comes. */
+export const PROVISIONAL_OPACITY = 0.45;
+
+/** How strong a bar's fill is: lighter while its period is still running, and lighter again from provisional slices. */
+export function barStrength(running: boolean, provisional: boolean): number {
+    return (running ? 0.4 : 0.85) * (provisional ? PROVISIONAL_OPACITY : 1);
+}
+
 export const BLUR = { lineStyle: { opacity: 0.18 }, itemStyle: { opacity: 0.18 }, areaStyle: { opacity: 0.05 } };
 
 /** A #rrggbb colour with opacity a. */

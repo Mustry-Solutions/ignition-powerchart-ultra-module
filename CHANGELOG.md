@@ -198,8 +198,11 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   a line it is likely to aggregate is read in one step as before. A historian of no known type, and a
   gateway before 8.3.3 (which reads each aggregate on its own), read as before, as does a read that
   waited long for its turn or is made again after one that did not come through. Its quick line is
-  never read as a value: the x-trace says "loading…" for it, no limit is marked on it, and the views of a
-  condition and the range brush leave it out.
+  only drawn, never read as a value: it has no x-trace box of its own (the phone readout says
+  "loading…"), the Pens tab says the pen loads, no limit colour, bad-quality band or value past the axis
+  is drawn on it (as bars it is lighter too), a step lane or a view of a condition never shows it, and
+  calculations, conditions and the range brush leave it out. A tag check after the quick read that is
+  not answered in time leaves the quick line out and lets the read go on.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

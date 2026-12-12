@@ -264,8 +264,9 @@ describe('brushGroups', () => {
     });
 
     test('a long range\'s quick line, without its quality yet, gives no statistics', () => {
-        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4], provisional: true };
-        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }], pens: [pen({ data: d })] });
+        // (Drawn from provisional slices: its data, what it showed before them, is not drawn either.)
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }], pens: [pen({ data: d, loading: true })] });
         expect(g.rows[0].message).toBe('Loading: its values come with their quality in a moment');
         expect(g.rows[0].cells.avg).toBe('');
     });

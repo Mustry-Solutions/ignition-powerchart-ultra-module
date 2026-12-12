@@ -1,7 +1,7 @@
 import { layoutAxes } from '../chart/axes';
 import { CONDITION_GAP, CONDITION_ROW, geometry, TOP } from '../chart/layout';
 import type { RenderPen } from '../chart/options';
-import { PenData } from '../chart/series';
+import { PenData, settledAll } from '../chart/series';
 import { ChartView, MAX_CAPSULE_COLORS, PALETTE } from '../chart/state';
 import {
     brushTimes, capsuleColorRows, capsuleKey, chosenColor, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens,
@@ -134,9 +134,9 @@ describe('the pens as a view draws them', () => {
         const [q] = viewPens([pen({ data: main.p1.data, compare: [] })], plan, main);
         expect(q.data!.t.length).toBeGreaterThan(0);
         expect(q.data!.v.filter((v) => v === null)).toHaveLength(2);
-        // (Never slices still read for their quality: what the pen held under them, here nothing.)
-        const quick = { p1: { data: { ...main.p1.data!, provisional: true }, provisional: { was: undefined } } };
-        const [r] = viewPens([pen({ data: quick.p1.data, compare: [] })], plan, quick);
+        // (Never slices still read for their quality: what the pen held under them, here nothing (the chart's data is settled).)
+        const quick = settledAll({ p1: { data: { ...main.p1.data!, provisional: true }, provisional: { was: undefined } } });
+        const [r] = viewPens([pen({ data: quick.p1?.data, compare: [] })], plan, quick);
         expect(r.data).toBeUndefined();
     });
 

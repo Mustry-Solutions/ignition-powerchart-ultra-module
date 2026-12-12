@@ -673,7 +673,7 @@ export class HistoryLoader {
     private onProvisional(seq: number, key: string, raw: unknown): void {
         const r = readSeries(raw);
         if (!r.data || this.received.has(key) || this.queryLive || this.liveBuffer[key]) return;
-        const data: PenData = { ...r.data, provisional: true };
+        const data: PenData = { ...r.data, provisional: true, readAt: Date.now() };
         // (Only while the pen still waits for this read, as the state says: the pen's answer, which comes
         // after, replaces them in its own update.)
         const by = `h${seq}`;

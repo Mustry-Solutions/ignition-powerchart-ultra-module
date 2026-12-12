@@ -9,7 +9,7 @@
 import { Capsule, movedStart, pickedCapsules, viewable } from './conditions';
 import { capsuleColor, CompareCurve, Comparison, shiftForward } from './compare';
 import type { AlarmEvent, RenderPen } from './options';
-import { GAP, GOOD, PenData, PenResult, settled, sliceData } from './series';
+import { GAP, GOOD, PenData, PenResult, sliceData } from './series';
 import { Brush, ChartView, MAX_CAPSULE_COLORS, Note } from './state';
 import { capsuleStartLabel, chainScale, Segment, sinceScale, TimeScale, timeNear, xNear } from './timeScale';
 
@@ -334,8 +334,7 @@ export function viewPens(pens: RenderPen[], plan: ViewPlan, main: Record<string,
         }
         if (p.style === 'bar') return { ...p, data: undefined, compare: undefined };
         const curves = new Map((p.compare ?? []).filter((c) => c.source === 'capsule' && c.key).map((c) => [c.key!, c]));
-        // (What the pen holds as its own: not slices still to be told by their quality.)
-        const live = settled(main[p.id])?.data;
+        const live = main[p.id]?.data;
         const partOf = (seg: Segment, at: number): PenData | undefined => {
             const end = at + (seg.end - seg.start);
             if (seg.open) return live ? clipTo(live, at, end, at - seg.start) : undefined;

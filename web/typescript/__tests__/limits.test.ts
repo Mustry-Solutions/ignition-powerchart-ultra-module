@@ -1,3 +1,4 @@
+import { barStrength, PROVISIONAL_OPACITY } from '../chart/draw';
 import * as echarts from 'echarts';
 import { layoutAxes, niceRange } from '../chart/axes';
 import { parseBoundPens } from '../chart/boundPens';
@@ -238,7 +239,7 @@ describe('limits on the chart', () => {
             const values = [0, 5, 85, 0, 0];
             const item = s.renderItem({ coordSys: { x: 0, y: 0, width: 800, height: 400 } },
                 { value: (i: number) => values[i], coord: ([x, y]: number[]) => [x * 80, 400 - y * 4] });
-            return { fill: String(item.style.fill), caps: option.series.some((x: any) => String(x.id).startsWith('barcap:')) };
+            return { fill: String(item.style.fill), caps: option.series.some((x: any) => String(x.id).startsWith('barcap:')), flag: s.pcuProvisional };
         };
         const settled = bar(false);
         const quick = bar(true);
@@ -246,6 +247,12 @@ describe('limits on the chart', () => {
         expect(quick.fill).toMatch(/42, ?120, ?214|2a78d6/i);
         expect(settled.caps).toBe(true);
         expect(quick.caps).toBe(false);
+        // (Said for checks from outside, as a line's is, and lighter by the same rule as the line.)
+        expect(quick.flag).toBe(true);
+        expect(settled.flag).toBeUndefined();
+        expect(barStrength(false, true)).toBeCloseTo(0.85 * PROVISIONAL_OPACITY);
+        expect(barStrength(true, true)).toBeCloseTo(0.4 * PROVISIONAL_OPACITY);
+        expect(barStrength(false, false)).toBe(0.85);
     });
 });
 

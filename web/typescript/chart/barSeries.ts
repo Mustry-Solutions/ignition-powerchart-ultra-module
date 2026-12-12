@@ -3,7 +3,7 @@
  */
 import { capLabelInset, FLAG_HALF } from './bars';
 import { COMPARE_DASHES, compareColor, CompareCurve } from './compare';
-import { alpha, EMPHASIS, group } from './draw';
+import { alpha, barStrength, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
 import { formatValue } from './format';
 import { fadeOf, Ink, LIGHT_INK } from './ink';
 import { Limit, limitBreach, limitInk } from './limits';
@@ -24,6 +24,7 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
     const colorOf = (v: number) => (limits.length ? limitBreach(v, limits) : null)?.level;
     return {
         id: `pen:${pen.id}`,
+        ...(pen.data?.provisional ? { pcuProvisional: true } : {}),
         name: pen.name,
         type: 'custom',
         xAxisIndex: plot,
@@ -50,7 +51,7 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
             const over = colorOf(api.value(2));
             const color = over ? limitColors[over] : pen.color;
             // (Provisional slices lighter, as their line is, until the pen's own answer comes.)
-            const strong = (running ? 0.4 : 0.85) * (pen.data?.provisional ? 0.45 : 1);
+            const strong = barStrength(running, !!pen.data?.provisional);
             // (Drawn as far as the plot's edges, so a cut bar fades out where the view cuts it.)
             const x0 = Math.max(cs.x, a[0] + gap);
             const x1 = Math.min(cs.x + cs.width, b[0] - gap);
@@ -60,7 +61,7 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
                 type: 'rect',
                 shape: { x: x0, y: Math.min(a[1], base), width, height: Math.abs(base - a[1]),
                     r: w > 8 ? [(cut & 1) ? 0 : 2, (cut & 2) ? 0 : 2, 0, 0] : 0 },
-                style: running ? { fill, stroke: color, lineWidth: 1, lineDash: [3, 2] } : { fill },
+                style: running ? { fill, stroke: pen.data?.provisional ? alpha(color, PROVISIONAL_OPACITY) : color, lineWidth: 1, lineDash: [3, 2] } : { fill },
                 blur: { style: { opacity: 0.18 } }
             };
         },

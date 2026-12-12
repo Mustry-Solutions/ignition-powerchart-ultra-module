@@ -10,7 +10,7 @@ import { Geometry } from './layout';
 import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
 import { barOverflows } from './bars';
 import { barSeries, capSeries, compareBarSeries } from './barSeries';
-import { alpha, BLUR, EMPHASIS, group } from './draw';
+import { alpha, BLUR, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
 import { fadeOf, Ink, LIGHT_INK, themed } from './ink';
 import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limitSeries';
 import { barRects, spacedMarks } from './marks';
@@ -20,8 +20,7 @@ import type { Capsule } from './conditions';
 import { Cut, cutText, ScaleTick } from './timeScale';
 import { chooseStep, labels, ticks } from './timeAxis';
 
-/** How opaque a line drawn from a read's provisional slices is, until the read's own answer comes. */
-export const PROVISIONAL_OPACITY = 0.45;
+export { PROVISIONAL_OPACITY };
 
 /** A pen's rows without those a view only draws (held in from before a capsule or on to its end): its points. */
 function storedOnly(d: PenData): [number[], Array<number | string | null>] {
@@ -54,7 +53,14 @@ export interface RenderPen {
     line: 'linear' | 'step';
     /** How a numeric pen is drawn. Unset: a line. */
     style?: 'line' | 'area' | 'bar' | 'points';
+    /** Its data (never provisional slices: see preview). */
     data?: PenData;
+    /**
+     * A read's provisional slices drawn in its data's place until the read's own answer comes
+     * (series.previews): only the chart's drawing takes them (chartModel), anything that says or works out
+     * a value has its data, and a pen with one says it loads.
+     */
+    preview?: PenData;
     /** Its comparison curves, one per comparison that has data for it. */
     compare?: CompareCurve[];
     states?: Record<string, string>;
@@ -95,7 +101,7 @@ export function sameRenderPens(a: readonly RenderPen[], b: readonly RenderPen[])
         const q = b[i];
         if (p.id !== q.id || p.name !== q.name || p.unit !== q.unit || p.format !== q.format || p.color !== q.color
             || p.dash !== q.dash || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
-            || p.style !== q.style || p.data !== q.data || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules
+            || p.style !== q.style || p.data !== q.data || p.preview !== q.preview || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules
             || p.condition?.row !== q.condition?.row) return false;
         if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || json(p.limits) !== json(q.limits)
             || json(p.laneHead) !== json(q.laneHead)) return false;
@@ -493,13 +499,17 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             continue;
         }
         if (pen.data) {
-        const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
+        // (Provisional slices up to when they came: the last read's time is another read's.)
+        const until = pen.data.provisional && pen.data.readAt !== undefined && !input.scale && !input.live
+            ? Math.min(end, input.now ?? pen.data.readAt, pen.data.readAt) : input.until;
+        const held = Math.min(until, pen.data.heldUntil ?? Infinity);
         // (Cut where its values are held to, such as a calculation over a comparison.)
         const points = pen.data.heldUntil !== undefined
             ? clipPoints(linePoints(pen.data, start, end, held), pen.data.heldUntil, pen.line !== 'step')
             : linePoints(pen.data, start, end, held);
-        // (Bad periods end where the values are held to, as the line does.)
-        const bad = badPeriods(pen.data, held).map(([a, b]): [number, number] => [a, Math.min(b, pen.data!.heldUntil ?? Infinity)])
+        // (Bad periods end where the values are held to, as the line does. None of provisional slices: a slice's
+        // quality is not where in it a fault began, which the read's own answer says; its gaps break the line still.)
+        const bad = pen.data.provisional ? [] : badPeriods(pen.data, held).map(([a, b]): [number, number] => [a, Math.min(b, pen.data!.heldUntil ?? Infinity)])
             .filter(([a, b]) => b >= start && a <= end && a <= b);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
         // (A read's provisional slices, lighter until its own answer comes.)
@@ -522,7 +532,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // spacing, so a live tail of close values draws as the history before it. Bars likewise, as
         // rectangles in time: see barRects.)
         const marks = style === 'points' ? spacedMarks(...storedOnly(pen.data), start, end, held, g.plotWidth) : null;
-        const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
+        const rects = style === 'bar' ? barRects(pen.data, start, end, until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
         if (rects) {
             // (Provisional slices: no limit colour and no value written past the axis, as they may yet be bad.)
             series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside && !pen.data.provisional ? lim.levels : [], ink));

@@ -106,7 +106,7 @@ describe('the legend\'s pens', () => {
         expect(legendPens(input({ pending: true }))[1].noData).toBe(false);
         // Nor of provisional slices that hold nothing: the pen's own answer is still to come.
         const quick = input();
-        quick.data = { ...quick.data, l: { data: { ...pts([], []), provisional: true } } };
+        quick.pens = quick.pens.map((p) => (p.id === 'l' ? { ...p, preview: { ...pts([], []), provisional: true } } : p));
         expect(legendPens(quick)[1].noData).toBe(false);
     });
 

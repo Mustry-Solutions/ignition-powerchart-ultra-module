@@ -4,6 +4,7 @@ import { barSummary, noteRows, PenRowInput, penRows, plotGroups, pointsIn, units
 import { GAP, PenData } from '../chart/series';
 import { STATE_PALETTE, stateColor, withStateColor } from '../chart/discrete';
 import { normalizeState, PenState } from '../chart/state';
+import { penStat } from '../component/SidePanel';
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 10, 30, 12);
@@ -72,10 +73,15 @@ describe('a pen\'s points in the range', () => {
     });
 
     test('provisional slices: the row says it loads, no points nor a value held', () => {
-        const [row] = penRows(input([tag('f', '[default]Line1/Flow')], { f: { data: { ...pts([T0 - 2 * H], [4.25]), provisional: true } } }));
+        // (Its data what it showed before them, which is no longer drawn: not said either.)
+        const [row] = penRows({ ...input([tag('f', '[default]Line1/Flow')], { f: { data: pts([T0 - 2 * H], [4.25]) } }),
+            previews: { f: { ...pts([T0 - H], [9]), provisional: true } } });
         expect(row.loading).toBe(true);
         expect(row.points).toBe(0);
         expect(row.heldFrom).toBeUndefined();
+        expect(penStat(row)).toBe('Loading: its values come with their quality in a moment');
+        // (Hidden says so first, as for any pen.)
+        expect(penStat({ ...row, pen: { ...row.pen, visible: false } })).toMatch(/^Hidden/);
     });
 
     test('no sample in the range: the pen says the earlier value it holds and since when', () => {
