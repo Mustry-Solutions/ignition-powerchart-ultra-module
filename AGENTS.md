@@ -737,7 +737,7 @@ Perspective session.
     only when a column shows them; of aggregated slices the sum, standard deviation and limits left
     empty with why; bad quality, gaps and time before the data missing; a
     step lane's or text pen's states at the edges and changes; kept per data and span), the time the
-    data held reaches over (`heldSpan`, `brushHeld`), a drag's edges on whole steps (`snapBrush`),
+    data held reaches over (`heldSpan`, `brushHeld`; a read on its way's cover to its end exactly, `heldPart`'s `partial`), a drag's edges on whole steps (`snapBrush`),
     the table's groups and rows in the legend's words (`brushGroups`) and its columns
     (`STAT_COLUMNS`; shown: the chart's `brushColumns`, else the view's prop, else
     `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
@@ -902,7 +902,7 @@ Perspective session.
     before at the same resolution, such as the clock's refresh (unless it has nothing to show there, `series.hasDataIn`, for points and bars
     `hasPointIn`, `LoaderPen.marks`), nor for a pen they would not be drawn for (`LoaderPen.noQuick`), said to the gateway per pen, each pen's
     answer marked with when its read was made (`readAt`), what the read covers so far for the pens that came
-    (`arrivedCover`, the brush table's rows of those pens, each once the data on screen is its answer (`LoaderState.answered`), never past their ends: not to now, live values or a pause;
+    (`arrivedCover`, the brush table's rows of those pens (never a bound pen's or one shown as bars per period, which that read does not bring, `ReadingPen.waits`), each once the data on screen is its answer (`LoaderState.answered`), never past their ends: not to now, live values or a pause;
     the others loading, a calculated pen too until the read is whole), an error said on what the pen holds as
     its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,

@@ -662,14 +662,15 @@ export class HistoryLoader {
      * is one for every pen, and what came after those ends (stored since, live values, a pen's or another's) is
      * not known of each of them until the read is whole.
      */
-    arrivedCover(): Loaded | undefined {
+    arrivedCover(): (Loaded & { readAt: number }) | undefined {
         const ends = this.arrivedEnds();
         if (!ends?.size || !this.inFlight) return undefined;
         const { asOf, live, coveredUntil, ...read } = this.inFlight;
         void asOf;
         void live;
         void coveredUntil;
-        return { ...read, end: Math.max(...ends.values()) };
+        // (With when it was made: a brush wholly after it holds nothing stored yet, brushStats.heldPart.)
+        return { ...read, end: Math.max(...ends.values()), readAt: this.queryAt };
     }
 
     /**

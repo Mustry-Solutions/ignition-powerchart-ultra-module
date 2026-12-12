@@ -27,6 +27,11 @@ export interface ReadingPen {
     bars?: BarSpec;
     /** Its unit, as the chart names it. */
     unit: string;
+    /**
+     * Whether its reading waits for the history read on its way (unset: unless bound): not a pen shown as bars per
+     * period, which that read does not bring.
+     */
+    waits?: boolean;
 }
 
 /** What a reading depends on beyond the pen: handed in by the chart. */
@@ -292,7 +297,8 @@ export function barAt(p: RenderPen, t: number, ctx: ReadingContext): Reading {
  * way and the pen's answer of it not come (`ReadingContext.arrived`), or slices drawn while their quality is read (`RenderPen.preview`), which may yet be bad.
  */
 function pendingFor(p: RenderPen, ctx: ReadingContext): boolean {
-    return ((ctx.pending && ctx.arrived?.(p.id) === undefined) || !!p.preview) && !ctx.pen(p.id)?.bound;
+    const pen = ctx.pen(p.id);
+    return ((ctx.pending && ctx.arrived?.(p.id) === undefined && (pen?.waits ?? true)) || !!p.preview) && !pen?.bound;
 }
 
 /** Where a pen's history read ends, its points after it live values: its own read's while the others still load. */

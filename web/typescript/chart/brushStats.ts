@@ -292,14 +292,16 @@ export function heldSpan(loaded: Loaded | null, chart: { start: number; end: num
  * The part of a brush the data held reaches over (a second's leeway at each edge; a part beyond
  * now counts, as nothing is stored there yet), or null when none of it is held: the leeway widens a
  * brush that reaches into the data, never one wholly before or after it, nor one that only touches its
- * edge (as one in the second after a read on its way ends, HistoryLoader.arrivedCover).
+ * edge. What a read on its way covers so far (`partial`, HistoryLoader.arrivedCover) is held to its end
+ * exactly, with no leeway, and a brush wholly after now is held once it reaches the time that read was made.
  */
-export function heldPart(brush: Brush, held: Brush, now: number): Brush | null {
-    // (A brush wholly after now is held when the data reaches now, as nothing is stored there yet.)
-    const future = brush.start >= now && held.end >= now - 1000;
-    if (brush.end <= held.start || (!future && brush.start >= held.end)) return null;
-    const start = brush.start >= held.start - 1000 ? brush.start : held.start;
-    const end = Math.min(brush.end, now) <= held.end + 1000 ? brush.end : held.end;
+export function heldPart(brush: Brush, held: Brush, now: number, partial?: { readAt: number }): Brush | null {
+    const leeway = partial ? 0 : 1000;
+    // (A brush wholly after now is held when the data reaches now, or the time its read was made: nothing is stored there yet.)
+    if (brush.start >= now && held.end >= (partial ? partial.readAt : now - 1000)) return { start: brush.start, end: brush.end };
+    if (brush.end <= held.start || brush.start >= held.end) return null;
+    const start = brush.start >= held.start - leeway ? brush.start : held.start;
+    const end = Math.min(brush.end, now) <= held.end + leeway ? brush.end : held.end;
     return end > start ? { start, end } : null;
 }
 
@@ -460,6 +462,8 @@ export interface BrushTableInput {
     columns?: StatKey[];
     pens: BrushPen[];
     held: Brush;
+    /** `held` is what a read on its way covers so far, made at `readAt`: held to its end exactly (heldPart). */
+    partial?: { readAt: number };
     now: number;
     tz: string;
     /** The year the chart is in: a brush in another says its year. */
@@ -548,7 +552,7 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
     return brushes.map((brush, index) => {
         const r = input.real?.(brush, index);
         // (One the view does not show: said by its own times, without rows.)
-        const part = r?.hidden ? null : heldPart(brush, held, now);
+        const part = r?.hidden ? null : heldPart(brush, held, now, input.partial);
         const rows: BrushRow[] = [];
         const agg = new Set<string>();
         if (part) {

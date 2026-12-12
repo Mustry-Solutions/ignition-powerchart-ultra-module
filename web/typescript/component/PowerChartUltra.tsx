@@ -2049,6 +2049,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * The brush table's groups: the visible pens in the legend's order and words, from the data the
      * chart holds (penRows says which are aggregated and how), with their comparisons.
      */
+    /**
+     * Whether a pen's rows and readings wait for the history read on its way: not a bound pen, nor one shown as bars
+     * per period, which that read does not bring (their own read says what came of it).
+     */
+    private waitsForRead(p: PenState | undefined): boolean {
+        return !!p && p.kind !== 'bound' && this.facts().barsKey(p) === null;
+    }
+
     private brushGroups(pens: RenderPen[], rows: PenRow[]) {
         const plan = this.viewPlan();
         const chart = this.shownChart(plan);
@@ -2065,7 +2073,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const row = rows.find((r) => r.pen.id === x.id);
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
                 line: x.line, data: x.data, bars: !!x.data?.ends,
-                loading: !!x.preview || (!!cover && facts.get(x.id)?.kind !== 'bound' && !arrived?.has(x.id)), calculated: !!row?.calculated,
+                loading: !!x.preview || (!!cover && this.waitsForRead(facts.get(x.id)) && !arrived?.has(x.id)), calculated: !!row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
@@ -2073,6 +2081,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const real = plan ? (b: { start: number; end: number }, index: number) => viewBrushReal(plan, b, this.state.chart.brushes?.[index]) : undefined;
         const held = plan ? { start: plan.scale.min, end: plan.scale.max } : heldSpan(cover ?? this.state.loaded, chart, now);
         return brushGroups({ brushes: chart.brushes ?? [], columns: shownColumns(chart.brushColumns, this.props.props.brushColumns), pens: list, held, now,
+            ...(!plan && cover ? { partial: { readAt: cover.readAt } } : {}),
             tz: this.tz, ref: plan ? this.state.chart.end : chart.start, real, ...(plan ? { cuts: plan.scale.cuts } : {}) });
     }
 
@@ -2652,7 +2661,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             arrived: (id) => arrived?.get(id),
             pen: (id) => {
                 const p = pens.get(id);
-                return p && { bound: p.kind === 'bound', bars: p.bars, unit: this.facts().unit(p) };
+                return p && { bound: p.kind === 'bound', bars: p.bars, unit: this.facts().unit(p), waits: this.waitsForRead(p) };
             }
         };
     }

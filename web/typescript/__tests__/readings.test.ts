@@ -95,6 +95,8 @@ describe('a reading: its value', () => {
         expect(reading(p, T0 - 30 * MIN, ctx({ pending: true }, { p1: { bound: true, unit: '' } })).text).toBe('1.0 m³/h');
         // (Its answer of that read came, the others still load: a reading.)
         expect(reading(p, T0 - 30 * MIN, ctx({ pending: true, arrived: (id) => (id === 'p1' ? T0 : undefined) })).text).toBe('1.0 m³/h');
+        // (A pen that read does not bring, shown as bars per period: never loading for it.)
+        expect(reading(p, T0 - 30 * MIN, ctx({ pending: true }, { p1: { bound: false, unit: '', waits: false } })).text).not.toBe('loading…');
     });
 
     test('a pen with provisional slices and no data of its own: loading, in the phone readout too', () => {

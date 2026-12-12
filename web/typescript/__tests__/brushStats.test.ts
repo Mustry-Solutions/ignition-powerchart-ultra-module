@@ -378,6 +378,13 @@ describe('brushes at the edges of the data held', () => {
         // (Nor one that only touches its edge: no time of it is inside.)
         expect(heldPart({ start: T0 + 60 * M, end: T0 + 60 * M + 1000 }, held, T0 + 90 * M)).toBeNull();
         expect(heldPart({ start: T0 - 1000, end: T0 }, held, T0 + 90 * M)).toBeNull();
+        // (What a read on its way covers so far is held to its end exactly: a brush across it is cut there, no leeway.)
+        const partial = { readAt: T0 + 60 * M };
+        expect(heldPart({ start: T0 + 60 * M - 100, end: T0 + 60 * M + 900 }, held, T0 + 90 * M, partial)).toEqual({ start: T0 + 60 * M - 100, end: T0 + 60 * M });
+        expect(heldPart({ start: T0 - 100, end: T0 + 900 }, held, T0 + 90 * M, partial)).toEqual({ start: T0, end: T0 + 900 });
+        // (A brush wholly after now, the cover reaching when its read was made: held, nothing is stored there yet.)
+        expect(heldPart({ start: T0 + 91 * M, end: T0 + 92 * M }, held, T0 + 90 * M, partial)).toEqual({ start: T0 + 91 * M, end: T0 + 92 * M });
+        expect(heldPart({ start: T0 + 91 * M, end: T0 + 92 * M }, held, T0 + 90 * M, { readAt: T0 + 70 * M })).toBeNull();
         // (A brush wholly after now, with the data held up to now: held, nothing is stored there yet.)
         expect(heldPart({ start: T0 + 61 * M, end: T0 + 62 * M }, held, T0 + 60 * M)).toEqual({ start: T0 + 61 * M, end: T0 + 62 * M });
         expect(heldPart({ start: T0 + 50 * M, end: T0 + 60 * M + 900 }, held, T0 + 90 * M)).toEqual({ start: T0 + 50 * M, end: T0 + 60 * M + 900 });
