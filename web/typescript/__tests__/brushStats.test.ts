@@ -375,6 +375,11 @@ describe('brushes at the edges of the data held', () => {
         // (A second's leeway at an edge only: a brush wholly in the second after the data, or before it, holds none.)
         expect(heldPart({ start: T0 + 60 * M + 100, end: T0 + 60 * M + 900 }, held, T0 + 90 * M)).toBeNull();
         expect(heldPart({ start: T0 - 900, end: T0 - 100 }, held, T0 + 90 * M)).toBeNull();
+        // (Nor one that only touches its edge: no time of it is inside.)
+        expect(heldPart({ start: T0 + 60 * M, end: T0 + 60 * M + 1000 }, held, T0 + 90 * M)).toBeNull();
+        expect(heldPart({ start: T0 - 1000, end: T0 }, held, T0 + 90 * M)).toBeNull();
+        // (A brush wholly after now, with the data held up to now: held, nothing is stored there yet.)
+        expect(heldPart({ start: T0 + 61 * M, end: T0 + 62 * M }, held, T0 + 60 * M)).toEqual({ start: T0 + 61 * M, end: T0 + 62 * M });
         expect(heldPart({ start: T0 + 50 * M, end: T0 + 60 * M + 900 }, held, T0 + 90 * M)).toEqual({ start: T0 + 50 * M, end: T0 + 60 * M + 900 });
         const [g] = brushGroups({ held, now: T0 + 60 * M, tz: 'UTC', ref: T0, brushes: [{ start: T0 - 10 * M, end: T0 + 10 * M }],
             pens: [pen({ data: raw([T0, T0 + 10 * M], [2, 4]) })] });

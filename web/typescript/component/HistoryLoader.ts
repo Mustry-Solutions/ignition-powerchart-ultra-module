@@ -56,6 +56,11 @@ export interface LoaderState {
     loaded: Loaded | null;
     /** Each pen's load: its spinner and the times of its last read (chart/loadTimes.ts), bar pens' too. */
     loads?: PenLoads;
+    /**
+     * The read whose answer each pen's data on screen is (its `seq`), set in the update that puts that data there,
+     * so a render sees a pen's answer and its data together (HistoryLoader.arrivedEnds).
+     */
+    answered?: Record<string, number>;
 }
 
 export interface LoaderHost {
@@ -161,13 +166,11 @@ export class HistoryLoader {
     private liveBreaks = 0;
     /** Counts the times provisional slices were taken away: one whose update was queued before is not drawn. */
     private drops = 0;
-    /** The pens whose answer came, each with the end of the read it came in (a read of some pens keeps the others'). */
-    private received = new Map<string, number>();
     /**
-     * `received` as the chart shows it: a pen's entry only once the update with its answer applied (a render
-     * between the two would read the read's cover over the data of the read before, `arrivedEnds`).
+     * The pens whose answer came, each with the end and `seq` of the read it came in (a read of some pens keeps
+     * the others').
      */
-    private shownEnds = new Map<string, number>();
+    private received = new Map<string, { end: number; seq: number }>();
     /**
      * The pens of the read on its way that are asked no provisional slices: those they would not be drawn
      * for (`LoaderPen.noQuick`), and those that hold their own line of its range already (a refresh of a range
@@ -253,7 +256,6 @@ export class HistoryLoader {
         this.queryKey = '';
         this.liveBuffer = {};
         this.received = new Map();
-        this.shownEnds = new Map();
         this.drawn = new Set();
         this.live.reset();
         this.failure = null;
@@ -442,7 +444,6 @@ export class HistoryLoader {
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
         this.received = only ? new Map([...this.received].filter(([k]) => !only.has(k))) : new Map();
-        this.shownEnds = only ? new Map([...this.shownEnds].filter(([k]) => !only.has(k))) : new Map();
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
@@ -644,7 +645,13 @@ export class HistoryLoader {
 
     /** arrived for every pen at once, asked once for many readings (the range shown is read once). */
     arrivedEnds(): ReadonlyMap<string, number> | undefined {
-        return this.readShown() ? this.shownEnds : undefined;
+        if (!this.readShown()) return undefined;
+        // (Only a pen whose data on screen is that answer, as the state the chart draws says: never the read's
+        // end over the data of the read before, whose update may not have applied yet.)
+        const answered = this.host.state().answered ?? {};
+        const ends = new Map<string, number>();
+        for (const [key, r] of this.received) if (answered[key] === r.seq) ends.set(key, r.end);
+        return ends;
     }
 
     /**
@@ -700,7 +707,7 @@ export class HistoryLoader {
         const total = this.askedAt?.seq === seq ? monoNow() - this.askedAt.at : undefined;
         this.host.update((s) => ({ loads: r.data && total !== undefined ? arrived(s.loads ?? {}, key, by, total, queryMsOf(raw))
             : ended(s.loads ?? {}, [key], by) }));
-        this.received.set(key, this.queryEnd);
+        this.received.set(key, { end: this.queryEnd, seq });
         if (r.error && TRANSIENT.includes(r.error.code ?? '')) this.transient.add(key);
         else this.transient.delete(key);
         if (r.data) this.drawn.add(key);
@@ -777,11 +784,9 @@ export class HistoryLoader {
             }
             // (Its line reaches when it was read, not the read before's time the chart keeps until every pen came.)
             if (result.data && !this.queryLive && !s.chart.live) result = { ...result, data: { ...result.data, readAt } };
-            return { data: { ...s.data, [key]: result } };
+            return { data: { ...s.data, [key]: result }, answered: { ...s.answered, [key]: seq } };
         }, () => {
             if (archive) this.liveArchive[key] = archive.data;
-            // (Its data is on screen now: a reading of the range, see shownEnds.)
-            if (seq === this.querySeq) this.shownEnds.set(key, readEnd);
         });
     }
 

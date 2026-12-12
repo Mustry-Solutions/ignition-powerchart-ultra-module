@@ -902,7 +902,7 @@ Perspective session.
     before at the same resolution, such as the clock's refresh (unless it has nothing to show there, `series.hasDataIn`, for points and bars
     `hasPointIn`, `LoaderPen.marks`), nor for a pen they would not be drawn for (`LoaderPen.noQuick`), said to the gateway per pen, each pen's
     answer marked with when its read was made (`readAt`), what the read covers so far for the pens that came
-    (`arrivedCover`, the brush table's rows of those pens, each once its update applied, never past their ends: not to now, live values or a pause;
+    (`arrivedCover`, the brush table's rows of those pens, each once the data on screen is its answer (`LoaderState.answered`), never past their ends: not to now, live values or a pause;
     the others loading, a calculated pen too until the read is whole), an error said on what the pen holds as
     its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,

@@ -146,7 +146,9 @@ describe('a pen read aggregated, provisional first', () => {
         expect(h.loader.arrived('p1')).toBeUndefined();
         expect(h.loader.arrivedCover()).toBeUndefined();
         h.commit();
+        // (In the state the data came in: the render that draws it reads it so, with no other render needed.)
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        expect(h.state.answered!.p1).toBe(read.payload.seq);
         expect(h.loader.arrived('p1')).toBe(T0 - MIN);
         expect(h.loader.arrivedCover()).toMatchObject({ end: T0 - MIN });
     });

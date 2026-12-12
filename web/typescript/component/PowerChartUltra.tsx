@@ -167,6 +167,8 @@ interface State {
     loaded: Loaded | null;
     /** Each pen's load: its spinner in the legend and the times of its last read (chart/loadTimes.ts). */
     loads: PenLoads;
+    /** The history read whose answer each pen's data is (HistoryLoader's `LoaderState.answered`). */
+    answered?: Record<string, number>;
     /** The legend says each pen's load times (View > Load times, kept in the browser). */
     loadTimes: boolean;
     tagInfo: Record<string, TagNodeInfo | { error: string }>;
