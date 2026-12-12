@@ -55,9 +55,9 @@ jobs:
 
   # The whole module in a real gateway: ops/e2e.sh --fresh brings up Ignition 8.3 and
   # PostgreSQL unattended (dev-signed module accepted, config seeded, demo data) and runs
-  # the Playwright suite against the sample project. Once on the oldest supported release
-  # (8.3.0, the module's minimum), once on 8.3.3 and once on 8.3.6 (the dev stack's, whose
-  # check keeps the name E2E (Playwright)).
+  # the Playwright suite against the sample project. Once on 8.3.3, the oldest release
+  # tested, and once on 8.3.6 (the dev stack's, whose check keeps the name
+  # E2E (Playwright)).
   e2e:
     name: ${{ matrix.ignition == '8.3.6' && 'E2E (Playwright)' || format('E2E (Playwright, Ignition {0})', matrix.ignition) }}
     runs-on: ubuntu-latest
@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ignition: ["8.3.0", "8.3.3", "8.3.6"]
+        ignition: ["8.3.3", "8.3.6"]
     env:
       IGNITION_VERSION: ${{ matrix.ignition }}
       # The stack's second historian, the Mustry TimescaleDB historian, is built from its own

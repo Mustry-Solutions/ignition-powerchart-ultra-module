@@ -22,7 +22,7 @@ packages match.
 - **Ignition:** 8.3 only, from 8.3.0. The build compiles against the 8.3.0 SDK
   (`module.xml` minimum 8.3.0); a platform API added in a later 8.3 release is
   reached by name and given a fallback (see `ConfigurationActions`). CI runs the
-  e2e suite on 8.3.0, 8.3.3 and 8.3.6 and the gateway tests against the 8.3.6 SDK.
+  e2e suite on 8.3.3 and 8.3.6 and the gateway tests against the 8.3.6 SDK.
 - **Ignition 2027 beta:** a separate `.modl`, built from the same code against the
   2027 SDK on Java 25 (`ops/ignition-2027.env` names the beta), because Ignition
   gates modules on the year version. It ships only as a GitHub prerelease
