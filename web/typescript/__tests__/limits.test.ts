@@ -5,8 +5,8 @@ import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
     boundLimitsOf, breachWords, checkLimitChange, conflictMarks, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
-    conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
-    limitConflicts, limitExcursions, limitPieces, limitsApply, limitsInView, limitsOf, limitValue,
+    conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach, limitExcursions as excursionsOf,
+    limitConflicts, limitPieces, limitsApply, MAX_TIME_PIECES, limitsInView, limitsOf, limitValue,
     resolveLimits, typedConflicts
 } from '../chart/limits';
 import { buildOption, RenderPen } from '../chart/options';
@@ -193,6 +193,24 @@ describe('limits on the chart', () => {
         expect(quick.visualMap).toBeUndefined();
         expect(quick.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBeDefined();
         expect(quick.series.some((s: any) => /^excursion/.test(String(s.id)))).toBe(false);
+    });
+
+    test('a limit that follows a pen colours the line by its times, up to MAX_TIME_PIECES pieces; past them the excursions only', () => {
+        const stepped = (n: number) => {
+            // (A line across a level that steps every point: one piece per crossing.)
+            const t = Array.from({ length: n }, (_, i) => i * 10 / n);
+            const v = t.map((_, i) => (i % 2 ? 90 : 10));
+            const steps = t.map((x): [number, number] => [x, 50]);
+            const limits = { levels: [{ level: 'hi' as const, value: 50, typed: false, pen: 'p2', penName: 'Setpoint', steps }], draw: 'line' as const, outside: true };
+            return build({ data: { mode: 'raw', t, v } as never, limits }).option;
+        };
+        const few = stepped(40);
+        expect(few.visualMap).toEqual([expect.objectContaining({ dimension: 0 })]);
+        expect(few.visualMap[0].pieces.length).toBeLessThanOrEqual(MAX_TIME_PIECES);
+        const many = stepped(MAX_TIME_PIECES * 3);
+        expect(many.visualMap).toBeUndefined();
+        expect(many.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBe('#2a78d6');
+        expect(many.series.some((s: any) => /^excursion/.test(String(s.id)))).toBe(true);
     });
 
     test('band: shading beyond the limits and no lines; plain keeps the pen\'s colour', () => {
@@ -503,6 +521,12 @@ describe('limits typed out of order', () => {
         expect(drawn.apply).toEqual({ draw: 'line', hi: 81 });
         // (Put right: taken on as a whole.)
         expect(checkLimitChange(kept, { ...kept, hihi: 95 }, tag, false)).toEqual({ apply: { ...kept, hihi: 95 }, held: null });
+        // (A level that stops following its pen falls back to its typed value; out of order with another, it
+        // waits too, still following.)
+        const following = { draw: 'both' as const, hi: 100, lo: 150, pens: { hi: 'p2' } };
+        const unfollowed = checkLimitChange(following, { draw: 'both', hi: 100, lo: 150 }, tag, false);
+        expect(unfollowed.apply).toEqual(following);
+        expect(unfollowed.held).toEqual({ draw: 'both', hi: 100, lo: 150 });
         // (A level switched off is in order with anything.)
         expect(checkLimitChange(kept, { ...kept, hihi: null }, tag, false).held).toBeNull();
         // (The engineering range as HiHi under a typed Hi is held too.)
@@ -513,6 +537,11 @@ describe('limits typed out of order', () => {
 describe('the stretches of a line beyond its limits', () => {
     const hi = { level: 'hi' as const, value: 10, typed: true };
     const lo = { level: 'lo' as const, value: 0, typed: true };
+    // (The shapes; their `line` is the line's corners, between a constant limit's two.)
+    const limitExcursions = (...a: Parameters<typeof excursionsOf>) => excursionsOf(...a).map(({ level, points, line }) => {
+        if (!a[1].some((l) => l.steps)) expect(line).toEqual(points.slice(1, -1));
+        return { level, points };
+    });
 
     test('a straight line: from where it crosses the limit to where it crosses back', () => {
         const x = limitExcursions([[0, 5], [10, 15], [20, 15], [30, 5]], [hi]);

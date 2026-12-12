@@ -56,9 +56,12 @@ export function shiftForward(d: PenData, shift: number): PenData {
 /** A comparison's line per position on the chart: dashes that stay apart when lines cross. */
 export const COMPARE_DASHES: number[][] = [[6, 4], [2, 3], [10, 3, 2, 3], [1, 2]];
 
-/** A comparison's dash: its own by its place; none for a capsule (solid, told apart by its colour). */
-export function compareDash(c: { index: number; source?: string }): number[] {
-    return c.source === 'capsule' ? [] : COMPARE_DASHES[c.index % COMPARE_DASHES.length];
+/** A reference period's dash in Capsule Time, drawn thicker than the pen's own line. */
+export const REF_DASH = [8, 4];
+
+/** A comparison's dash: its own by its place; none for a capsule (solid, told apart by its colour); a reference's. */
+export function compareDash(c: { index: number; source?: string; ref?: true }): number[] {
+    return c.ref ? REF_DASH : c.source === 'capsule' ? [] : COMPARE_DASHES[c.index % COMPARE_DASHES.length];
 }
 
 /**
@@ -101,6 +104,8 @@ export interface Comparison {
     width?: number;
     /** A capsule's colour in Capsule Time (absent: the shade of the pen by its index). */
     color?: string;
+    /** A reference period of Capsule Time: drawn thicker and dashed, in each pen's own colour. */
+    ref?: true;
 }
 
 /** The comparison curve of one pen. */
@@ -116,6 +121,8 @@ export interface CompareCurve {
     source?: Comparison['source'];
     /** A capsule's colour in Capsule Time. */
     color?: string;
+    /** A reference period (see Comparison.ref). */
+    ref?: true;
 }
 
 /**
@@ -300,10 +307,18 @@ export function emphasisedCompare(emphasis: string | null | undefined): number |
     return m ? Number(m[1]) : null;
 }
 
+/**
+ * The colour a comparison's curve is said in (x-trace, brush table) as it is drawn: a reference period in the pen's own
+ * colour, a capsule in its own, any other comparison a lighter shade of the pen's.
+ */
+export function curveColor(penColor: string, c: { ref?: boolean; color?: string; index: number }): string {
+    return c.ref ? penColor : c.color ?? compareColor(penColor, c.index);
+}
+
 /** A chart series that draws this comparison (a curve, a lane's strip or bars, of any pen). */
 export function isCompareSeries(id: string, index: number): boolean {
-    // (A capsule's curve in Capsule Time too: "cap0:p1".)
-    const m = /^(?:(?:lane|bar)?cmp|cap)(\d*):/.exec(id);
+    // (A capsule's curve in Capsule Time too, "cap0:p1", and a reference period's, "ref20:p1".)
+    const m = /^(?:(?:lane|bar)?cmp|cap|ref)(\d*):/.exec(id);
     return !!m && (m[1] ? Number(m[1]) : 0) === index;
 }
 

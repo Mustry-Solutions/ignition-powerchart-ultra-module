@@ -7,8 +7,9 @@
  * Pure.
  */
 import { Loaded } from './aggregation';
-import { formatBoxDate, formatValue, wallTime } from './format';
+import { formatBoxDate, formatNumber, formatValue, wallTime } from './format';
 import { BAD, GAP, GOOD, indexAtOrBefore, PenData, sampleAt, typicalStep, UNCERTAIN, Value } from './series';
+import { isHigh, levelsAt, Limit, limitBreach, LIMIT_NAMES, stepTimes } from './limits';
 import { Brush, MAX_BRUSHES, StatKey } from './state';
 
 export type { StatKey };
@@ -49,7 +50,7 @@ export interface StateStats {
 
 /** What spanStats says of a pen over a span. */
 export type SpanStats = (NumericStats | StateStats) & {
-    /** Stored values (or aggregated slices) inside the span, gap points left out. */
+    /** Stored values (or aggregated slices) inside the span, bad ones too, gap points and rows only drawn left out. */
     points: number;
     /** Time in the span without a good value (bad quality, nothing stored, before the data), ms. */
     missing: number;
@@ -163,7 +164,7 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
             missing += len;
             continue;
         }
-        if (inside) points++;
+        if (inside && !drawnOnly.has(t)) points++;
         const v = d.v[k];
         if (v === null || q === BAD || (typeof v === 'number' && !Number.isFinite(v))) {
             if (inside || len > 0) bad = true;
@@ -247,6 +248,124 @@ function compute(d: PenData, a: number, b: number, opts: SpanOptions): SpanStats
         delta: f !== null && l !== null ? l - f : null,
         ...common
     };
+}
+
+/** How long a line is beyond its limits within a span, and the outermost level it passed. */
+export interface Beyond {
+    /** Time above a high level or below a low one, ms. */
+    ms: number;
+    /** The outermost level it passed, the side and level named in the cell. */
+    worst: Limit['level'] | null;
+    /** That level is the tag's setpoint now, drawn over a range reaching further back (Limit.current): the cell says so. */
+    worstCurrent?: true;
+    /** Some level judged against is the tag's setpoint now (Limit.current). */
+    current?: true;
+    /** Time the line has a value and no level is known (one that follows a pen in a gap of it), ms: not judged. */
+    unknown: number;
+    /** Time the line has a value and some level is known, ms: what `ms` is judged over. */
+    judged: number;
+}
+
+/**
+ * The time in [a, b] the line drawn is beyond a limit (above the lowest high level, below the
+ * highest low one), against the levels as they were at each moment (a level that follows a pen
+ * steps with it, and holds nothing before its first value). Between two good values the line is
+ * held, or straight where `linear`, so the time is to where it crosses; bad quality and gaps hold
+ * no value, so no time beyond. Chain View's cuts hold no time.
+ */
+export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], linear: boolean, cuts?: SpanOptions['cuts']): Beyond {
+    const order: Record<Limit['level'], number> = { hi: 1, lo: 1, hihi: 2, lolo: 2 };
+    const times = stepTimes(levels, a, b);
+    let ms = 0;
+    let unknown = 0;
+    let judged = 0;
+    let worst: Limit | null = null;
+    // (How many levels of its side the worst one's value passed: the outermost by value, as the x-trace names it
+    // (limits.limitBreach), and over the brush the one past the most levels.)
+    let worstRank = 0;
+    let current = false;
+    const n = d.t.length;
+    const end = Math.min(b, d.heldUntil ?? Infinity);
+    // (The steps are walked once beside the values: the segments come in order of time.)
+    let j = 0;
+    for (let k = Math.max(0, indexAtOrBefore(d.t, a)); k < n && d.t[k] < end; k++) {
+        const v = numberAt(d, k);
+        if (v === null) continue;
+        const t = d.t[k];
+        const next = k + 1 < n ? d.t[k + 1] : Infinity;
+        const segA = Math.max(t, a);
+        const segB = Math.min(next, end);
+        if (segB <= segA) continue;
+        const v2 = k + 1 < n ? numberAt(d, k + 1) : null;
+        // (The line stops at the last good value before a bad one, as spanStats has it.)
+        if (linear && k + 1 < n && quality(d, k + 1) !== GAP && v2 === null) continue;
+        const straight = linear && v2 !== null && next > t;
+        const at = (x: number) => (straight ? v + (v2! - v) * ((x - t) / (next - t)) : v);
+        // (Split where a level steps: in each piece the levels hold.)
+        while (j < times.length && times[j] <= segA) j++;
+        const cutsAt = [segA];
+        for (let i = j; i < times.length && times[i] < segB; i++) cutsAt.push(times[i]);
+        cutsAt.push(segB);
+        for (let i = 0; i + 1 < cutsAt.length; i++) {
+            const x0 = cutsAt[i];
+            const x1 = cutsAt[i + 1];
+            const held = levelsAt(levels, x0);
+            const time = Math.max(0, x1 - x0 - cutIn(cuts, x0, x1));
+            if (!held.length) {
+                unknown += time;
+                continue;
+            }
+            judged += time;
+            if (held.some((l) => l.current)) current = true;
+            const highs = held.filter((l) => l.level === 'hi' || l.level === 'hihi');
+            const lows = held.filter((l) => l.level === 'lo' || l.level === 'lolo');
+            const hi = highs.length ? Math.min(...highs.map((l) => l.value)) : Infinity;
+            const lo = lows.length ? Math.max(...lows.map((l) => l.value)) : -Infinity;
+            const y0 = at(x0);
+            const y1 = at(x1);
+            // The part of [x0, x1] above hi (below lo), the line straight between y0 and y1.
+            const part = (above: (y: number) => boolean, limit: number) => {
+                if (!Number.isFinite(limit)) return 0;
+                const in0 = above(y0);
+                const in1 = above(y1);
+                if (in0 && in1) return x1 - x0;
+                if (!in0 && !in1) return 0;
+                const cross = x0 + ((limit - y0) / (y1 - y0)) * (x1 - x0);
+                return in0 ? cross - x0 : x1 - cross;
+            };
+            // (Levels that cross, a high one under a low one, which one that follows a pen may: every value
+            // is beyond one of them, and the time is counted once.)
+            const len = hi < lo ? x1 - x0 : part((y) => y > hi, hi) + part((y) => y < lo, lo);
+            if (len <= 0) continue;
+            ms += Math.max(0, len - cutIn(cuts, x0, x1) * (len / (x1 - x0)));
+            // (Each extreme of the piece named as the x-trace names its value, over every level held (a high one first, as
+            // limitBreach has it where levels cross).)
+            for (const y of [Math.max(y0, y1), Math.min(y0, y1)]) {
+                const l = limitBreach(y, held);
+                if (!l) continue;
+                const rank = held.filter((x) => isHigh(x.level) === isHigh(l.level) && (isHigh(x.level) ? y > x.value : y < x.value)).length;
+                if (worst === null || rank > worstRank || (rank === worstRank && order[l.level] > order[worst.level])) {
+                    worst = l;
+                    worstRank = rank;
+                }
+            }
+        }
+    }
+    return { ms, worst: worst?.level ?? null, ...(worst?.current ? { worstCurrent: true as const } : {}), ...(current ? { current: true as const } : {}),
+        unknown, judged };
+}
+
+/**
+ * A time beyond limits as a cell says it: "12 min (4%), HiHi", "none"; with the time no level was known said
+ * after it ("none, no level for 5 min"), and nothing at all when no level was known while the line had a value.
+ */
+function beyondText(b: Beyond, span: number): string {
+    if (b.judged <= 0) return '';
+    const unknown = b.unknown > 0 ? `, no level for ${brushLength({ start: 0, end: b.unknown })}` : '';
+    if (b.ms <= 0) return `none${unknown}`;
+    const share = span > 0 ? Math.round((b.ms / span) * 100) : null;
+    const shareText = share === null ? '' : share === 0 ? ' (<1%)' : ` (${share}%)`;
+    return `${brushLength({ start: 0, end: b.ms })}${shareText}${b.worst ? `, ${b.worstCurrent ? 'current ' : ''}${LIMIT_NAMES[b.worst]}` : ''}${unknown}`;
 }
 
 /** The median, sum, standard deviation (of a sample) and control limits (mean ± 3σ) of values. */
@@ -395,6 +514,10 @@ export interface BrushPen {
     fromAggregated: boolean;
     /** Why the pen has no data, when it says so in the legend. */
     error?: string;
+    /** Its limits as drawn (a level that follows a pen with its steps). */
+    limits?: Limit[];
+    /** Some level of its limits follows a pen: with none of them known here, it says so, not that it has no limits. */
+    followsPens?: boolean;
 }
 
 /** The statistics a row can say, in the table's order; `name` in the column chooser. */
@@ -407,6 +530,8 @@ export const STAT_COLUMNS = [
     { key: 'lcl', label: 'LCL', name: 'Lower control limit', tip: 'The mean of the values stored in the brush minus three standard deviations' },
     { key: 'ucl', label: 'UCL', name: 'Upper control limit', tip: 'The mean of the values stored in the brush plus three standard deviations' },
     { key: 'sum', label: 'Sum', name: 'Sum', tip: 'The total of the values stored in the brush' },
+    { key: 'count', label: 'Count', name: 'Count', tip: 'How many values are stored in the brush, bad ones too; on a live chart each live value as it came, which may be more than the historian keeps' },
+    { key: 'beyond', label: 'Beyond', name: 'Time beyond limits', tip: 'How long the line is above a Hi or HiHi or below a Lo or LoLo, against the limit at each moment, and its share of the brush' },
     { key: 'delta', label: 'Delta', name: 'Delta', tip: 'Last minus First (of a step lane: how often its state changed)' },
     { key: 'first', label: 'First', name: 'First', tip: 'The value at the brush\'s start' },
     { key: 'last', label: 'Last', name: 'Last', tip: 'The value at the brush\'s end' }
@@ -492,13 +617,25 @@ export interface BrushTableInput {
     cuts?: ReadonlyArray<{ x0: number; x1: number }>;
 }
 
-const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', median: '', stddev: '', lcl: '', ucl: '', sum: '', delta: '', first: '', last: '' };
+const EMPTY: Record<StatKey, string> = { min: '', max: '', avg: '', median: '', stddev: '', lcl: '', ucl: '', sum: '', count: '', beyond: '', delta: '', first: '', last: '' };
+
+/** A count of values stored, with thousands grouped. */
+function countText(n: number): string {
+    return formatNumber(n, '#,##0');
+}
 
 /** What a cell left empty says, where the row has numbers. */
 const TIPS = {
     sliced: 'Not from aggregated data, whose slices hide the spread within them: zoom in for the stored values',
     sum: 'Not from aggregated data: a total of averages is no total of the values. Zoom in for the stored values',
     one: 'One value stored in the brush: no spread',
+    currentLevel: 'Against the tag\'s limits now: the chart reaches back further than they are known to have held',
+    roughLevel: 'Near only: a level follows a pen read as aggregated data (slices\' averages). Zoom in for its stored values',
+    count: 'Not from aggregated data: its slices do not say how many values each holds. Zoom in for the stored values',
+    reduced: 'Changes reduced to two per slice of the chart\'s width: zoom in to count the values stored',
+    partial: 'Not every value stored was read (more than the chart reads raw, or live values skipped): at least as many',
+    noLimits: 'This pen has no limits',
+    noLevel: 'No level was known in the brush: each follows a pen that has no value here',
     states: 'A step lane has no arithmetic: its states at the edges and how often they changed are under First, Last and Delta'
 };
 
@@ -509,7 +646,7 @@ const VALUE_KEYS: StatKey[] = ['median', 'sum', 'stddev', 'lcl', 'ucl'];
  * a group cover different parts, said in a message that judges it (bad quality, nothing stored, no data).
  */
 function rowOf(id: string, name: string, color: string, d: PenData | undefined, pen: BrushPen, brush: Brush, now: number,
-    aggregated: boolean, compare: boolean, ofValues = true, cuts?: SpanOptions['cuts'], within?: string): BrushRow {
+    aggregated: boolean, compare: boolean, ofValues = true, cuts?: SpanOptions['cuts'], within?: string, beyondColumn = true): BrushRow {
     const where = within ?? 'the brush';
     const reduced = !!d?.reduced;
     const base = { id, name, color, unit: pen.discrete ? '' : pen.unit, compare, aggregated, flags: [] as string[] };
@@ -527,19 +664,31 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
             : s.gap ? `nothing stored for ${part(s.missing)}` : `no data for ${part(s.missing)}`);
     }
     if (s.uncertain) flags.push('includes uncertain values');
+    // (Raw values cut short, live values skipped, or changes reduced (a calculation over a lane so held): the rows
+    // held are at least as many as stored.)
+    const partial = !!d.truncated || !!d.overrun || !!d.reduced;
+    const counted = (n: number) => `${partial ? 'at least ' : ''}${countText(n)}`;
+    // (Values stored there, all of bad quality: how many, as the Count column says of raw values.)
+    const stored = s.points > 0 && d.mode !== 'agg' && !aggregated && !reduced
+        ? ` (${counted(s.points)} ${s.points === 1 ? 'value' : 'values'} stored)` : '';
     if (s.kind === 'states') {
         const say = (v: Value) => (v === null ? '' : formatValue(v, pen.format, undefined, pen.states));
-        if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? (within ? `Bad quality in ${within}` : 'Bad quality') : `No data in ${where}`, flags: [] };
+        if (s.first === null && s.last === null) return { ...base, cells: EMPTY, message: s.bad ? `Bad quality${within ? ` in ${within}` : ''}${stored}` : `No data in ${where}${stored}`, flags: [] };
         // (Changes reduced to two per slice of the chart's width: at least as many as counted.)
         const changes = s.changes === 1 ? '1 change' : `${s.changes} changes`;
         const tips: Partial<Record<StatKey, string>> = {};
-        for (const k of ['min', 'max', 'avg', ...VALUE_KEYS] as StatKey[]) tips[k] = TIPS.states;
-        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last),
+        for (const k of ['min', 'max', 'avg', 'beyond', ...VALUE_KEYS] as StatKey[]) tips[k] = TIPS.states;
+        // (Aggregated slices say no count of what each holds, as on a line: none, with why.)
+        const sliced = d.mode === 'agg' || aggregated;
+        if (reduced) tips.count = TIPS.reduced;
+        else if (sliced) tips.count = TIPS.count;
+        else if (partial) tips.count = TIPS.partial;
+        return { ...base, cells: { ...EMPTY, first: say(s.first), last: say(s.last), count: reduced || sliced ? '' : counted(s.points),
             delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, tips, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {
-        return { ...base, cells: EMPTY, message: s.bad && !s.gap ? `Bad quality in ${within ? `all of ${within}` : 'the whole brush'}`
-            : s.gap && !s.bad ? `Nothing stored in ${where}` : `No data in ${where}`, flags: [] };
+        return { ...base, cells: EMPTY, message: s.bad && !s.gap ? `Bad quality in ${within ? `all of ${within}` : 'the whole brush'}${stored}`
+            : s.gap && !s.bad ? `Nothing stored in ${where}` : `No data in ${where}${stored}`, flags: [] };
     }
     const t = (v: number | null, signed = false) => statText(v, pen.format, '', signed);
     // (Of slices' averages, a sum is no sum of the values stored, and their spread hides the spread
@@ -548,13 +697,27 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     const sliced = d.mode === 'agg' || (aggregated && !reduced);
     const tips: Partial<Record<StatKey, string>> = {};
     if (sliced) {
+        tips.count = TIPS.count;
         if (s.sum !== null) tips.sum = TIPS.sum;
         if (s.median !== null) tips.stddev = tips.lcl = tips.ucl = TIPS.sliced;
     } else if (s.median !== null && s.stddev === null) {
         tips.stddev = tips.lcl = tips.ucl = TIPS.one;
     }
+    if (!sliced && partial) tips.count = TIPS.partial;
+    // (Against the limits as they were at each moment, along the line as drawn: of aggregated data
+    // its slices' averages, the row's ≈ saying so.)
+    const over = beyondColumn && pen.limits?.length && !compare
+        ? beyondTime(d, brush.start, Math.min(brush.end, now), pen.limits, pen.line === 'linear', cuts) : null;
+    if (beyondColumn && !over) tips.beyond = compare ? 'Limits are the pen\'s own, not its earlier period\'s' : pen.followsPens ? TIPS.noLevel : TIPS.noLimits;
+    else if (over && over.judged <= 0) tips.beyond = TIPS.noLevel;
+    // (A level that follows a pen read aggregated: near only, whatever this pen's data is, and said so in the cell.)
+    const roughLevel = !!over && over.judged > 0 && !!pen.limits?.some((l) => l.rough);
+    if (roughLevel) tips.beyond = TIPS.roughLevel;
+    // (The tag's setpoints now, over a range reaching further back: as the plot and the x-trace, it says so.)
+    else if (over && over.judged > 0 && over.current) tips.beyond = TIPS.currentLevel;
     return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), median: t(s.median),
         stddev: sliced ? '' : t(s.stddev), lcl: sliced ? '' : t(s.lcl), ucl: sliced ? '' : t(s.ucl), sum: sliced ? '' : t(s.sum),
+        count: sliced ? '' : counted(s.points), beyond: over && over.judged > 0 ? `${roughLevel ? '≈ ' : ''}${beyondText(over, s.span)}` : '',
         delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, ...(Object.keys(tips).length ? { tips } : {}), flags };
 }
 
@@ -567,6 +730,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
 export function brushGroups(input: BrushTableInput): BrushGroup[] {
     const { brushes, pens, held, now, tz, ref } = input;
     const ofValues = !input.columns || input.columns.some((k) => VALUE_KEYS.includes(k));
+    const beyond = !input.columns || input.columns.includes('beyond');
     const how = (d: PenData, pen: BrushPen) => (d.reduced ? 'changes reduced to two per slice of the chart\'s width'
         : pen.fromAggregated && d.mode !== 'agg' ? 'calculated from aggregated data' : aggregatedWords(d, pen.calculated));
     return brushes.map((brush, index) => {
@@ -598,7 +762,7 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             if (ownPart) {
                 // (A pen whose row waits for its read says nothing of how its values were read.)
                 if (aggregated && d && !pen.loading) agg.add(how(d, pen));
-                made.push({ make: (w) => rowOf(pen.id, pen.name, pen.color, d, pen, ownPart, now, aggregated, false, ofValues, input.cuts, w),
+                made.push({ make: (w) => rowOf(pen.id, pen.name, pen.color, d, pen, ownPart, now, aggregated, false, ofValues, input.cuts, w, beyond),
                     part: ownPart, judges: !!d && !pen.bars && !pen.loading });
             }
             if (!apartPart) continue;
@@ -606,7 +770,7 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
                 const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                 if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
                 // (An earlier period's values are drawn up to now plus how far back it reads.)
-                made.push({ make: (w) => rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, apartPart, now + (c.shift ?? 0), ca, true, ofValues, undefined, w),
+                made.push({ make: (w) => rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, apartPart, now + Math.max(0, c.shift ?? 0), ca, true, ofValues, undefined, w, beyond),
                     part: apartPart, judges: !pen.bars });
             });
         }

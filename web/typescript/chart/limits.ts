@@ -8,6 +8,7 @@
 import { alpha } from './draw';
 import { formatValue } from './format';
 import { Ink, LIGHT_INK } from './ink';
+import { BAD } from './series';
 
 export type LimitLevel = 'hihi' | 'hi' | 'lo' | 'lolo';
 /** From the top down, as the editor lists them. */
@@ -88,7 +89,25 @@ export interface PenLimits {
     eng?: true;
     /** The line keeps its own colour outside the limits. */
     plain?: true;
+    /**
+     * Levels that follow another pen of the chart (its id), over time: each value it has holds until
+     * its next one, so the level steps where that pen's value changes. Before a typed value, a tag's
+     * or a binding's.
+     */
+    pens?: Partial<Record<LimitLevel, string>>;
 }
+
+/** The ids of the pens a pen's limits follow (none while they are off, unless `evenOff`: still named, as newPenId keeps them). */
+export function limitPenIds(p: { limits?: PenLimits }, evenOff = false): string[] {
+    return p.limits && (evenOff || !p.limits.off) && p.limits.pens ? [...new Set(Object.values(p.limits.pens).filter((id): id is string => !!id))] : [];
+}
+
+/**
+ * A level that follows a pen, over time: [time, value] from its first value on, each value held
+ * until the next time; null where that pen has no value (a gap, bad quality, past what it is held
+ * to), where the level is not drawn and nothing is beyond it.
+ */
+export type LimitSteps = Array<[number, number | null]>;
 
 /** A level as its source gives it: the value and where it comes from ("alarm High level"). */
 export interface SourceLimit {
@@ -119,6 +138,12 @@ export interface Limit {
      * need not be what applied then (see markCurrent). Said on the plot and in the x-trace.
      */
     current?: true;
+    /** Follows this pen of the chart (its id), with its name: `value` is then its latest value, `steps` its values over time. */
+    pen?: string;
+    penName?: string;
+    steps?: LimitSteps;
+    /** Its steps are the pen it follows read aggregated (slices' averages): what is worked out against it is near only. */
+    rough?: true;
 }
 
 /** A pen's limits as drawn: the levels that have a value, how they are drawn, and whether the line is coloured outside them. */
@@ -126,6 +151,8 @@ export interface ResolvedLimits {
     levels: Limit[];
     draw: LimitDraw;
     outside: boolean;
+    /** Levels that follow a pen, by its id: not among `levels` until that pen's values are laid on them (withPenLevels). */
+    fromPens?: Partial<Record<LimitLevel, string>>;
 }
 
 const LEVEL_KEYS: Record<string, LimitLevel> = {
@@ -174,6 +201,16 @@ export function limitsOf(raw: unknown): PenLimits | undefined {
     }
     if (o.eng === true) out.eng = true;
     if (o.plain === true) out.plain = true;
+    if (typeof o.pens === 'object' && o.pens !== null && !Array.isArray(o.pens)) {
+        const pens: NonNullable<PenLimits['pens']> = {};
+        // (Checked against a pen's form where the chart's pens are read, after a pen given a new id
+        // there takes its references with it, state.ts.)
+        for (const l of LIMIT_LEVELS) {
+            const id = (o.pens as Record<string, unknown>)[l];
+            if (typeof id === 'string' && id.length > 0 && id.length <= 64) pens[l] = id;
+        }
+        if (Object.keys(pens).length) out.pens = pens;
+    }
     return out;
 }
 
@@ -204,7 +241,13 @@ export function boundLimitsOf(raw: unknown): LimitSource | undefined {
 export function resolveLimits(own: PenLimits | undefined, source: LimitSource | undefined, shownByDefault = false): ResolvedLimits | null {
     if (own?.off || (!own && !shownByDefault)) return null;
     const levels: Limit[] = [];
+    const fromPens: NonNullable<ResolvedLimits['fromPens']> = {};
     for (const level of LIMIT_LEVELS) {
+        const pen = own?.pens?.[level];
+        if (pen) {
+            fromPens[level] = pen;
+            continue;
+        }
         const typed = own?.[level];
         if (typed === null) continue;
         // (Every value is checked here as well, whatever it came through.)
@@ -222,10 +265,160 @@ export function resolveLimits(own: PenLimits | undefined, source: LimitSource | 
         const v = limitValue(s?.value);
         if (s && v !== undefined) levels.push({ level, value: v, typed: false, from: s.from });
     }
-    return { levels, draw: own?.draw ?? source?.draw ?? 'line', outside: !own?.plain };
+    return { levels, draw: own?.draw ?? source?.draw ?? 'line', outside: !own?.plain, ...(Object.keys(fromPens).length ? { fromPens } : {}) };
 }
 
-const isHigh = (l: LimitLevel) => l === 'hi' || l === 'hihi';
+/** What a pen gives a level that follows it: its values over time, and its name. */
+export interface LevelPen {
+    name: string;
+    steps: LimitSteps;
+    /** Its values are slices' averages (read aggregated or reduced). */
+    rough?: boolean;
+}
+
+/**
+ * Whether a level of a pen in `own` may follow a pen in `other`: the same unit, or either without one (a number
+ * compared in another unit, kPa against bar, would read as this pen's).
+ */
+export function unitsAgree(own: string | undefined, other: string | undefined): boolean {
+    const a = own?.trim() ?? '';
+    const b = other?.trim() ?? '';
+    return !a || !b || a === b;
+}
+
+/**
+ * The levels that follow a pen laid on a pen's limits: each with that pen's values over time (see
+ * LimitSteps) and, as its `value`, the latest of them. A level whose pen is not on the chart, not
+ * read yet or without a value is not drawn.
+ */
+export function withPenLevels(r: ResolvedLimits, pens: (id: string) => LevelPen | undefined): ResolvedLimits {
+    if (!r.fromPens) return r;
+    const levels = [...r.levels];
+    for (const level of LIMIT_LEVELS) {
+        const id = r.fromPens[level];
+        const p = id ? pens(id) : undefined;
+        if (!id || !p) continue;
+        let value: number | undefined;
+        for (let i = p.steps.length - 1; i >= 0 && value === undefined; i--) {
+            const v = p.steps[i][1];
+            if (v !== null) value = limitValue(v);
+        }
+        if (value === undefined) continue;
+        levels.push({ level, value, typed: false, from: p.name, pen: id, penName: p.name, steps: p.steps, ...(p.rough ? { rough: true as const } : {}) });
+    }
+    levels.sort((a, b) => LIMIT_LEVELS.indexOf(a.level) - LIMIT_LEVELS.indexOf(b.level));
+    return { ...r, levels };
+}
+
+/**
+ * A pen's values as a level's steps: each stored value held to the next one; a gap and a value of
+ * bad quality hold none; the last value held to `heldUntil` when the pen has one (a row after it, kept
+ * for the line's way there, holds nothing), else on. A value no limit takes (see limitValue) holds none either.
+ */
+export function stepsOf(d: { t: number[]; v: unknown[]; q?: number[]; heldUntil?: number }, readTo?: number): LimitSteps {
+    const out: LimitSteps = [];
+    let lastRow = -Infinity;
+    // (Known up to where its data is held and, read from a historian, to when it was read (`readTo`), as its readings say.)
+    const until = readTo === undefined ? d.heldUntil : Math.min(readTo, d.heldUntil ?? Infinity);
+    // (A value stored at that time itself is known there, as the pen's own reading has it: unknown from right after.)
+    for (let i = 0; i < d.t.length && (until === undefined || d.t[i] <= until); i++) {
+        lastRow = d.t[i];
+        const v = d.v[i];
+        const ok = d.q ? d.q[i] !== BAD : true;
+        const value = ok ? limitValue(v) ?? null : null;
+        // (A run of one value is its first time only.)
+        if (out.length && out[out.length - 1][1] === value) continue;
+        out.push([d.t[i], value]);
+    }
+    if (until !== undefined && out.length && out[out.length - 1][1] !== null) {
+        out.push([lastRow === until ? until + 1 : until, null]);
+    }
+    return out;
+}
+
+/** The value a level has at time t: its own, or for one that follows a pen the value held then (null: none then). */
+export function limitAt(l: Limit, t: number): number | null {
+    const s = l.steps;
+    if (!s) return l.value;
+    let lo = 0;
+    let hi = s.length - 1;
+    if (hi < 0 || t < s[0][0]) return null;
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (s[mid][0] <= t) lo = mid;
+        else hi = mid - 1;
+    }
+    return s[lo][1];
+}
+
+/** The levels as they are at time t: each with its value then, one with none then left out. */
+export function levelsAt(levels: Limit[], t: number): Limit[] {
+    if (!levels.some((l) => l.steps)) return levels;
+    const out: Limit[] = [];
+    for (const l of levels) {
+        const v = limitAt(l, t);
+        if (v !== null) out.push(l.steps ? { ...l, value: v } : l);
+    }
+    return out;
+}
+
+/**
+ * The levels a bar per period [from, to) is held against: each as it is at the period's start, or, for a level that
+ * follows a pen and is not known there (the pen it follows was read from the chart's start, later than a period cut
+ * by it), as it is where it is first known within the period, so the part of the period read is still told. Each
+ * level at its own moment: one known only later never moves another's (a Hi known at the start is held at the start).
+ */
+export function periodLevels(levels: Limit[], from: number, to: number): Limit[] {
+    if (!levels.some((l) => l.steps)) return levels;
+    const out: Limit[] = [];
+    for (const l of levels) {
+        if (!l.steps) {
+            out.push(l);
+            continue;
+        }
+        const first = limitAt(l, from) !== null ? from : l.steps.find(([t, v]) => t > from && t < to && v !== null)?.[0];
+        const v = first === undefined ? null : limitAt(l, first);
+        if (v !== null) out.push({ ...l, value: v });
+    }
+    return out;
+}
+
+/** Whether some level follows a pen, so the limits change over time. */
+export function stepped(levels: Limit[]): boolean {
+    return levels.some((l) => l.steps);
+}
+
+/** The times within [start, end] where a level that follows a pen changes, with start and end, in order. */
+export function stepTimes(levels: Limit[], start: number, end: number): number[] {
+    const times = new Set<number>([start, end]);
+    for (const l of levels) for (const [t] of l.steps ?? []) if (t > start && t < end) times.add(t);
+    return [...times].sort((a, b) => a - b);
+}
+
+/** The lowest and highest value of the levels within [start, end] (the value held at start included), for an axis to take in. */
+export function limitValuesIn(levels: Limit[], start: number, end: number): number[] {
+    const out: number[] = [];
+    for (const l of levels) {
+        if (!l.steps) {
+            out.push(l.value);
+            continue;
+        }
+        let lo = Infinity;
+        let hi = -Infinity;
+        const at = limitAt(l, start);
+        if (at !== null) lo = hi = at;
+        for (const [t, v] of l.steps) {
+            if (t <= start || t > end || v === null) continue;
+            lo = Math.min(lo, v);
+            hi = Math.max(hi, v);
+        }
+        if (lo <= hi) out.push(lo, ...(hi > lo ? [hi] : []));
+    }
+    return out;
+}
+
+/** Whether a level is a high one (Hi, HiHi). */
+export const isHigh = (l: LimitLevel): boolean => l === 'hi' || l === 'hihi';
 
 const isOuter = (l: LimitLevel) => l === 'hihi' || l === 'lolo';
 
@@ -354,7 +547,8 @@ export interface LimitConflict {
  * those one apart, ...), from the top down, so the first is the one to name.
  */
 export function limitConflicts(levels: Limit[]): LimitConflict[] {
-    const at = (l: LimitLevel) => levels.find((x) => x.level === l);
+    // (A level that follows a pen changes over time: it is never out of order as a whole.)
+    const at = (l: LimitLevel) => levels.find((x) => x.level === l && !x.steps);
     const out: LimitConflict[] = [];
     for (let d = 1; d < LIMIT_LEVELS.length; d++) {
         for (let i = 0; i + d < LIMIT_LEVELS.length; i++) {
@@ -486,13 +680,21 @@ export function checkLimitChange(kept: PenLimits, next: PenLimits, source: Limit
         if (kept[k] === undefined) delete apply[k];
         else (apply as Record<string, unknown>)[k] = kept[k];
     }
+    // (A level that stops following its pen falls back to its typed value: out of order, it waits too, still
+    // following, as a typed one does.)
+    if (kept.pens === undefined) delete apply.pens;
+    else apply.pens = kept.pens;
     return { apply, held: next };
 }
 
-/** A stretch of a pen's line beyond a limit, as a closed shape from the limit out to the line: [time, value] corners. */
+/**
+ * A stretch of a pen's line beyond a limit, as a closed shape from the limit out to the line: [time, value] corners
+ * (the limit's first corner, the line's, then the limit's back to the start); `line` the line's corners alone.
+ */
 export interface LimitExcursion {
     level: LimitLevel;
     points: Array<[number, number]>;
+    line: Array<[number, number]>;
 }
 
 /**
@@ -500,47 +702,161 @@ export interface LimitExcursion {
  * under the line in the limit's colour, so a value beyond a limit shows by more than the line's
  * colour, also on a pen whose own colour is close to the limit's). Per level, strictly beyond it;
  * an excursion beyond HiHi is also beyond Hi, so its shades add up. `points` are the line's points
- * (null: a gap, where a shape ends); `step`: the line holds each value to the next point.
+ * (null: a gap, where a shape ends); `step`: the line holds each value to the next point. A level
+ * that follows a pen is checked against its value at each moment: the shape's edge on the limit steps
+ * with it, and where the limit steps past the line the shape starts or ends there.
  */
 export function limitExcursions(points: Array<[number, number | null]>, levels: Limit[], step = false): LimitExcursion[] {
-    // (A stepped line as the straight one it draws: each value held to the next point, then the jump.)
-    const line: Array<[number, number | null]> = [];
-    points.forEach((p, i) => {
-        const prev = points[i - 1];
-        if (step && prev && prev[1] !== null && p[1] !== null && p[0] > prev[0]) line.push([p[0], prev[1]]);
-        line.push(p);
-    });
+    const line = lineCorners(points, step);
     const out: LimitExcursion[] = [];
     for (const l of levels) {
         const high = isHigh(l.level);
-        const c = l.value;
-        const beyond = (v: number) => (high ? v > c : v < c);
-        // (Where the segment from a to b crosses the limit.)
-        const cross = (a: [number, number], b: [number, number]): [number, number] => [a[0] + ((c - a[1]) / (b[1] - a[1])) * (b[0] - a[0]), c];
-        let run: Array<[number, number]> | null = null;
-        const close = () => {
-            if (run && run[run.length - 1][0] > run[0][0]) out.push({ level: l.level, points: [[run[0][0], c], ...run, [run[run.length - 1][0], c]] });
-            run = null;
+        const beyond = (v: number, c: number | null) => c !== null && (high ? v > c : v < c);
+        // (Where the segment from a to b crosses the level's value c.)
+        const cross = (a: [number, number], b: [number, number], c: number): [number, number] =>
+            [a[0] + ((c - a[1]) / (b[1] - a[1])) * (b[0] - a[0]), c];
+        // (The line with a corner wherever the level steps between two of its points, so the level holds one value over each segment.)
+        const pts = l.steps ? withCorners(line, l.steps.map((s) => s[0])) : line;
+        let top: Array<[number, number]> | null = null;
+        let base: Array<[number, number]> = [];
+        const close = (c?: number | null) => {
+            if (top && top.length) {
+                const last = top[top.length - 1];
+                if (c !== undefined && c !== null && !(base.length && base[base.length - 1][0] === last[0] && base[base.length - 1][1] === c)) base.push([last[0], c]);
+                if (last[0] > top[0][0]) out.push({ level: l.level, points: [base[0], ...top, ...base.slice(1).reverse()], line: top });
+            }
+            top = null;
+            base = [];
         };
-        for (let i = 0; i < line.length; i++) {
-            const [t, v] = line[i];
+        for (let i = 0; i < pts.length; i++) {
+            const [t, v] = pts[i];
             if (v === null) {
-                close();
+                if (top) close(limitAt(l, top[top.length - 1][0]));
                 continue;
             }
-            const prev = line[i - 1];
-            const from: [number, number] | undefined = prev && prev[1] !== null ? [prev[0], prev[1]] : undefined;
-            if (beyond(v)) {
-                // (Starts where the line crosses the limit, or at its first point after a gap.)
-                if (!run) run = from ? [cross(from, [t, v])] : [];
-                run.push([t, v]);
-            } else if (run) {
-                // (Ends where the line crosses back.)
-                run.push(cross(from!, [t, v]));
-                close();
+            const prev = pts[i - 1];
+            // (The segment from the point before, under the value the level holds over it.)
+            const held = prev ? limitAt(l, prev[0]) : null;
+            if (prev && prev[1] !== null && held !== null) {
+                const a: [number, number] = [prev[0], prev[1]];
+                const inB = beyond(v, held);
+                if (top) {
+                    if (inB) top.push([t, v]);
+                    else {
+                        // (Ends where the line crosses back.)
+                        const x = cross(a, [t, v], held);
+                        top.push(x);
+                        base.push(x);
+                        close();
+                    }
+                } else if (inB) {
+                    // (Starts where the line crosses the limit.)
+                    const x = cross(a, [t, v], held);
+                    top = [x, [t, v]];
+                    base = [x];
+                }
+            }
+            // (The level's value from this point on: where it steps, the shape follows it, starts or ends here.)
+            const c = limitAt(l, t);
+            if (top) {
+                if (c === held) continue;
+                if (beyond(v, c)) {
+                    if (held !== null) base.push([t, held]);
+                    base.push([t, c!]);
+                } else close(held);
+            } else if (beyond(v, c)) {
+                top = [[t, v]];
+                base = [[t, c!]];
             }
         }
-        close();
+        if (top) close(limitAt(l, top[top.length - 1][0]));
+    }
+    return out;
+}
+
+/** A line's corners: a stepped line as the straight one it draws, each value held to the next point, then the jump. */
+function lineCorners(points: Array<[number, number | null]>, step: boolean): Array<[number, number | null]> {
+    if (!step) return points;
+    const line: Array<[number, number | null]> = [];
+    points.forEach((p, i) => {
+        const prev = points[i - 1];
+        if (prev && prev[1] !== null && p[1] !== null && p[0] > prev[0]) line.push([p[0], prev[1]]);
+        line.push(p);
+    });
+    return line;
+}
+
+/** A line of straight segments with a corner added at each of `times` strictly inside a segment between two values. */
+function withCorners(line: Array<[number, number | null]>, times: number[]): Array<[number, number | null]> {
+    const out: Array<[number, number | null]> = [];
+    const ts = [...new Set(times)].sort((a, b) => a - b);
+    let k = 0;
+    line.forEach((p, i) => {
+        const prev = line[i - 1];
+        while (k < ts.length && ts[k] <= (prev ? prev[0] : -Infinity)) k++;
+        if (prev && prev[1] !== null && p[1] !== null) {
+            while (k < ts.length && ts[k] < p[0]) {
+                const t = ts[k++];
+                out.push([t, prev[1] + ((p[1] - prev[1]) * (t - prev[0])) / (p[0] - prev[0])]);
+            }
+        }
+        out.push(p);
+    });
+    return out;
+}
+
+/**
+ * The most pieces a line is coloured by over time (limitTimePieces): past it the visual map costs ECharts
+ * more than a frame on every draw, so the line keeps its own colour and its excursions their shading only.
+ */
+export const MAX_TIME_PIECES = 500;
+
+/**
+ * Pieces for an ECharts piecewise visual map on a line's times, for limits that change over time
+ * (a level that follows a pen): each stretch of time the line is beyond a limit, in the colour of the
+ * outermost limit it is beyond then, as limitBreach says against the levels at that moment. Times
+ * between match no piece and keep the pen's colour.
+ */
+export function limitTimePieces(points: Array<[number, number | null]>, levels: Limit[], step = false, ink: Ink = LIGHT_INK): LimitPiece[] {
+    const line = withCorners(lineCorners(points, step), levels.flatMap((l) => (l.steps ?? []).map((s) => s[0])));
+    // (Every time the line crosses a level within a segment, and its corners: between two of them it is beyond the same limits.)
+    const cuts: number[] = [];
+    for (let i = 0; i < line.length; i++) {
+        const [t, v] = line[i];
+        cuts.push(t);
+        const prev = line[i - 1];
+        if (!prev || prev[1] === null || v === null || t <= prev[0]) continue;
+        for (const l of levelsAt(levels, prev[0])) {
+            const c = l.value;
+            if ((prev[1] - c) * (v - c) < 0) cuts.push(prev[0] + ((c - prev[1]) / (v - prev[1])) * (t - prev[0]));
+        }
+    }
+    const times = [...new Set(cuts)].sort((a, b) => a - b);
+    const valueAt = (t: number): number | null => {
+        // (The segment holding t: its value there along the line.)
+        let lo = 0;
+        let hi = line.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (line[mid][0] <= t) lo = mid;
+            else hi = mid - 1;
+        }
+        const a = line[lo];
+        const b = line[lo + 1];
+        if (!b || a[1] === null || b[1] === null) return null;
+        return b[0] > a[0] ? a[1] + ((b[1] - a[1]) * (t - a[0])) / (b[0] - a[0]) : b[1];
+    };
+    const inkOf = limitInk(ink);
+    const out: LimitPiece[] = [];
+    for (let i = 0; i + 1 < times.length; i++) {
+        const mid = (times[i] + times[i + 1]) / 2;
+        const v = valueAt(mid);
+        const over = v === null ? null : limitBreach(v, levelsAt(levels, mid));
+        if (!over) continue;
+        const color = inkOf[over.level];
+        const last = out[out.length - 1];
+        if (last && last.color === color && last.lte === times[i]) last.lte = times[i + 1];
+        else out.push({ gte: times[i], lte: times[i + 1], color });
     }
     return out;
 }

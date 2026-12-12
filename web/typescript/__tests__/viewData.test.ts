@@ -1,7 +1,7 @@
 import { layoutAxes } from '../chart/axes';
 import { CONDITION_GAP, CONDITION_ROW, geometry, TOP } from '../chart/layout';
 import type { RenderPen } from '../chart/options';
-import { PenData, settledAll } from '../chart/series';
+import { GOOD, PenData, sampleAt, settledAll, UNCERTAIN } from '../chart/series';
 import { ChartView, MAX_CAPSULE_COLORS, PALETTE } from '../chart/state';
 import {
     brushTimes, capsuleColorRows, capsuleKey, chosenColor, clampWindow, clipTo, headWindows, joinParts, viewAlarms, viewBrushes, viewNotes, viewPens,
@@ -106,6 +106,18 @@ describe('the pens as a view draws them', () => {
         expect(known.heldUntil).toBe(T0 + 11.5 * H);
     });
 
+    test.each([1.5, 2, 4])('a linear pen known through one hour keeps its slope and quality towards a row at %s h', (next) => {
+        const a = plan.scale.segments[0].x0;
+        const data: PenData = { mode: 'raw', t: [a, a + next * H], v: [0, next], q: [GOOD, UNCERTAIN], heldUntil: a + H };
+        const compare = [{ ...curves[0], data }, curves[1]];
+        const [p] = viewPens([pen({ compare })], plan, main);
+        expect(sampleAt(p.data!, a + H / 2, true)).toMatchObject({ v: 0.5, q: UNCERTAIN });
+        expect(p.data!.drawnOnly).toContain(a + H);
+        expect(p.data!.t.slice(0, 3)).toEqual([a, a + H, a + H + 1]);
+        const [step] = viewPens([pen({ compare, line: 'step' })], plan, main);
+        expect(sampleAt(step.data!, a + H / 2, false)).toMatchObject({ v: 0, q: GOOD });
+    });
+
     test('parts joined with a gap where one ends', () => {
         const a: PenData = { mode: 'raw', t: [0, 10], v: [1, 1] };
         const b: PenData = { mode: 'raw', t: [20, 30], v: [2, 2] };
@@ -116,6 +128,23 @@ describe('the pens as a view draws them', () => {
         expect(d.heldUntil).toBeUndefined();
         // (A later part without data yet: the line ends with the last part that has some.)
         expect(joinParts([{ data: a, end: 15 }, { data: undefined, end: 30 }])!.heldUntil).toBe(15);
+        // (A part known only to a time inside it, a binding's rows: its line breaks there, a gap from then, not carried to its end.)
+        const cut = joinParts([{ data: { ...a, heldUntil: 5 }, end: 15 }, { data: b, end: 30 }])!;
+        expect(cut.t).toEqual([0, 5, 20, 30]);
+        expect(cut.v).toEqual([1, null, 2, 2]);
+        // (A row at that time itself, stored there or the hold row clipTo ends the part with: kept, the gap right after it.)
+        const at = joinParts([{ data: { mode: 'raw', t: [0, 5], v: [10, 90], heldUntil: 5 }, end: 15 }, { data: b, end: 30 }])!;
+        expect(at.t).toEqual([0, 5, 6, 20, 30]);
+        expect(at.v).toEqual([10, 90, null, 2, 2]);
+        // (A line straight to its next value, known to 40 of the way from 0 at 0 to 80 at 80: it reaches 40 there, a point
+        // drawn only, then the gap.)
+        const part = clipTo({ mode: 'raw', t: [0, 80], v: [0, 80], heldUntil: 40 }, 0, 90, 0, true);
+        const straight = joinParts([{ data: part, end: 90 }, { data: { ...b, t: [100, 110] }, end: 110 }])!;
+        expect(straight.t.slice(0, 3)).toEqual([0, 40, 41]);
+        expect(straight.v.slice(0, 3)).toEqual([0, 40, null]);
+        expect(straight.drawnOnly).toEqual([40]);
+        // (Held, not straight: the last row, as before.)
+        expect(joinParts([{ data: { mode: 'raw', t: [0, 80], v: [0, 80], heldUntil: 40 }, end: 90 }, { data: b, end: 30 }])!.v.slice(0, 2)).toEqual([0, null]);
     });
 
     test('Chain View: one line over every capsule, broken at each cut, and no comparison', () => {
@@ -155,10 +184,13 @@ describe('the pens as a view draws them', () => {
     });
 
     test('a condition keeps its lane on the view\'s axis; bars per period draw nothing in a view', () => {
-        const [c, b] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'b', style: 'bar', data: main.p1.data })], plan, main);
+        const [c, b, centred] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'b', style: 'bar', data: main.p1.data }),
+            pen({ id: 'p1', style: 'bar', data: main.p1.data })], plan, main, (id) => id === 'b');
         expect(c.condition!.capsules.map((x) => [x.start, x.end])).toEqual(plan.scale.segments.map((g) => [g.x0, g.x0 + g.end - g.start]));
         expect(c.data).toBeUndefined();
         expect(b.data).toBeUndefined();
+        // (Bars on a pen's stored points are laid as its line is.)
+        expect(centred.data?.t.length).toBeGreaterThan(0);
         // (Capsule Time: the viewed condition's capsules from the common start; another condition's none.)
         const since = viewPlan({ ...chain, mode: 'capsule' }, caps, NOW, 1000, 'UTC')!;
         const [v, other] = viewPens([pen({ id: 'k1', condition: { capsules: caps } }), pen({ id: 'k2', condition: { capsules: caps } })], since, main);
@@ -340,6 +372,32 @@ describe('a view\'s line through its capsules', () => {
     test('Chain View keeps where the last capsule\'s pen is known to', () => {
         const d = joinParts([{ data: { mode: 'raw', t: [0, 10], v: [1, 1] }, end: 15 }, { data: { mode: 'raw', t: [20, 25], v: [2, 2], heldUntil: 25 }, end: 30 }])!;
         expect(d.heldUntil).toBe(25);
+    });
+
+    test('changes reduced to two per slice stay so in a capsule\'s part and the line through them (no Count of rows)', () => {
+        const reduced: PenData = { mode: 'raw', t: [T0, T0 + H, T0 + 2 * H], v: [0, 1, 0], reduced: true };
+        expect(clipTo(reduced, T0, T0 + 2 * H).reduced).toBe(true);
+        expect(clipTo(hourly(T0, T0 + 3 * H), T0, T0 + 2 * H).reduced).toBeUndefined();
+        expect(joinParts([{ data: clipTo(reduced, T0, T0 + H), end: T0 + H }, { data: hourly(T0 + 2 * H, T0 + 3 * H), end: T0 + 3 * H }])!.reduced).toBe(true);
+        // (A read cut short, or live values skipped: the part says so too, so its Count is "at least".)
+        const cut: PenData = { ...hourly(T0, T0 + 3 * H), truncated: true };
+        const skipped: PenData = { ...hourly(T0, T0 + 3 * H), overrun: true };
+        expect(clipTo(cut, T0, T0 + 2 * H).truncated).toBe(true);
+        expect(clipTo(skipped, T0, T0 + 2 * H).overrun).toBe(true);
+        const joined = joinParts([{ data: clipTo(cut, T0, T0 + H), end: T0 + H }, { data: clipTo(skipped, T0 + H, T0 + 2 * H), end: T0 + 2 * H }])!;
+        expect(joined.truncated && joined.overrun).toBe(true);
+    });
+
+    test('Capsule Time: past every capsule, where only a longer reference reaches, x is no time of the chart\'s', () => {
+        const ref = { name: 'Golden', start: T0 - 30 * H, end: T0 - 24 * H };
+        const plan = viewPlan({ ...since, refs: [ref] }, caps.slice(0, 2), NOW, 1000, 'UTC')!;
+        // (The longest capsule is 2 h; the reference 6 h.)
+        expect(plan.scale.max - plan.scale.min).toBe(6 * H);
+        // (No note, alarm or trace of the chart at a time after the newest capsule lands there.)
+        expect(plan.scale.toTime(plan.scale.min + 3 * H)).toBeNull();
+        expect(plan.scale.toX(T0 + 5 * H + 3 * H)).toBeNull();
+        // (Within the capsules, as before.)
+        expect(plan.scale.toTime(plan.scale.min + 0.5 * H)).toBe(T0 + 5.5 * H);
     });
 });
 

@@ -212,6 +212,8 @@ describe('a comparison pointed at in the legend', () => {
         // (A capsule's curve in Capsule Time.)
         expect(isCompareSeries('cap1:p1', 1)).toBe(true);
         expect(isCompareSeries('cap1:p1', 0)).toBe(false);
+        // (A reference period's, in Capsule Time.)
+        expect(isCompareSeries('ref20:p1', 20)).toBe(true);
         expect(isCompareSeries('lanecmp:p3', 0)).toBe(true);
         expect(isCompareSeries('cmp1:p1', 0)).toBe(false);
         expect(isCompareSeries('cmp1:p1', 1)).toBe(true);

@@ -21,6 +21,8 @@ export interface Capsule {
     before?: true;
     /** Still true where the range ends: its end is the range's, not when it ended. */
     after?: true;
+    /** Its start or end meets a time the condition has no value (a bad value or a gap): when it turned is not known. */
+    unsure?: true;
 }
 
 /**
@@ -105,10 +107,24 @@ export function capsulesOf(d: PenData, rules: ConditionRules, until: number, liv
         }
     }
     // (One true up to `until` with no row turning it false there: open on a live chart, else still
-    // true where the range ends, `after`.)
-    const ends = new Set(d.t);
+    // true where the range ends, `after`. A row at its end that is still true, holds an edge, or has a bad
+    // value or a gap (no value known) turns it false nowhere.)
+    const closes = new Set<number>();
+    // (Where a row of no value starts and ends: a capsule meeting one, turned true after it or false into it, turned
+    // at a time not known.)
+    const unknownFrom = new Set<number>();
+    const unknownTo = new Set<number>();
+    for (let i = 0; i < n; i++) {
+        const known = d.v[i] !== null && !(d.q && (d.q[i] === BAD || d.q[i] === GAP));
+        if (states[i] === 'out' && known) closes.add(d.t[i]);
+        if (!known) {
+            unknownFrom.add(d.t[i]);
+            unknownTo.add(endOf(i));
+        }
+    }
     return joined.filter((c) => c.end - c.start >= rules.minMs)
-        .map((c) => (c.end < until || ends.has(c.end) ? c : live ? { ...c, open: true } : { ...c, after: true }));
+        .map((c) => (unknownTo.has(c.start) || unknownFrom.has(c.end) ? { ...c, unsure: true as const } : c))
+        .map((c) => (c.end < until || closes.has(c.end) ? c : live ? { ...c, open: true } : { ...c, after: true }));
 }
 
 /**

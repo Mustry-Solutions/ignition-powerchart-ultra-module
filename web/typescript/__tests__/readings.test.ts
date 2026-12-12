@@ -8,6 +8,7 @@ import {
 import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, mergeBars } from '../chart/bars';
 import { shiftForward } from '../chart/compare';
 import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
+import { spacedMarks } from '../chart/marks';
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -180,6 +181,72 @@ describe('a reading: its value', () => {
         // (No value either: nothing is placed by it.)
         expect(quick.s).toBeNull();
     });
+
+    test('points read the mark under the pointer, with its time, against the limit at its own time, as the dot is coloured', () => {
+        // (A Hi of 50 that follows a pen, 70 from T0 - 25 min: the dot of 60 at T0 - 30 min is beyond it.)
+        const hi = { level: 'hi' as const, value: 70, typed: false, steps: [[T0 - H, 50], [T0 - 25 * MIN, 70]] as Array<[number, number | null]> };
+        const p = pen(raw([T0 - 30 * MIN, T0 - 10 * MIN], [60, 40]), { style: 'points',
+            limits: { levels: [hi], draw: 'both', outside: true } });
+        // (Beside the first dot.)
+        const r = reading(p, T0 - 30 * MIN + 10_000, ctx());
+        expect(r.s?.v).toBe(60);
+        expect(r.text).toContain('stored 11:30');
+        expect(r.limit).toMatchObject({ name: 'Hi' });
+        // (Beside the second: its value.)
+        expect(reading(p, T0 - 10 * MIN - 5000, ctx()).s?.v).toBe(40);
+        // (Between them, far from both: the earlier value held, never a later one nor one read off a line.)
+        const between = reading(p, T0 - 18 * MIN, ctx());
+        expect(between.s?.v).toBe(60);
+        expect(between.text).not.toContain('stored');
+        // (Its limit then is the level at that value's time, as for a line.)
+        expect(between.limit).toMatchObject({ name: 'Hi' });
+        // (While a read of the range is on its way and its answer has not come: loading, never beyond a limit.)
+        const waiting = reading(p, T0 - 30 * MIN + 10_000, ctx({ pending: true }));
+        expect(waiting.text).toBe('loading…');
+        expect(waiting.limit).toBeUndefined();
+    });
+
+    test('points: a value before the range is held, a later one is never read, close values are their average', () => {
+        // (Its only value five hours before the range: held from it, said so, as a line says it.)
+        const before = pen(raw([T0 - 5 * H], [60]), { style: 'points' });
+        const r = reading(before, T0 - 29 * MIN, ctx());
+        expect(r.s?.v).toBe(60);
+        expect(r.text).toContain('held from');
+        // (Ten values a second apart drawn as one dot: the trace says their average, how many and from when.)
+        const t = Array.from({ length: 10 }, (_, i) => T0 - 30 * MIN + i * 1000);
+        const dense = pen(raw(t, t.map((_, i) => i)), { style: 'points' });
+        const d = reading(dense, T0 - 30 * MIN + 2000, ctx());
+        // (The dot as drawn: marks.spacedMarks over the plot's 1000 px.)
+        const m = spacedMarks(t, t.map((_, i) => i), T0 - H, T0, T0, 1000);
+        const i = m.data.findIndex(([x]) => x <= T0 - 30 * MIN + 2000 && T0 - 30 * MIN + 2000 - x < m.step);
+        expect(m.counts[i]).toBeGreaterThan(1);
+        expect(d.s?.v).toBe(m.data[i][1]);
+        expect(d.text).toContain(`avg of ${m.counts[i]} values from`);
+        // (A gap between the pointer and the dot: the gap is said, not the dot.)
+        const gapped = pen(raw([T0 - 30 * MIN, T0 - 30 * MIN + 2000], [5, null], [0, GAP]), { style: 'points' });
+        expect(reading(gapped, T0 - 30 * MIN + 5000, ctx()).s?.v ?? null).toBeNull();
+        // (A bad value among close ones: never in their average, and at the pointer it is said as bad, not a dot beside it.)
+        const q = t.map((_, i) => (i === 5 ? BAD : 0));
+        const withBad = pen(raw(t, t.map((_, i) => (i === 5 ? 1000 : i)), q), { style: 'points' });
+        const good = t.filter((_, i) => i !== 5);
+        const gm = spacedMarks(good, good.map((x) => t.indexOf(x)), T0 - H, T0, T0, 1000);
+        const gi = gm.data.findIndex(([x]) => x <= T0 - 30 * MIN + 2000 && T0 - 30 * MIN + 2000 - x < gm.step);
+        expect(reading(withBad, T0 - 30 * MIN + 2000, ctx()).s?.v).toBe(gm.data[gi][1]);
+        expect(reading(withBad, T0 - 30 * MIN + 5000, ctx()).text).toContain('bad quality');
+        // (Also before a later mark: in a bad stretch the pointer reads it as bad, never the good value after it.)
+        const later = pen(raw([T0 - 30 * MIN, T0 - 30 * MIN + 9000, T0 - 30 * MIN + 15_000], [1, null, 7], [0, BAD, 0]), { style: 'points' });
+        expect(reading(later, T0 - 30 * MIN + 14_000, ctx()).text).toContain('bad quality');
+        // (A dot of several values is their average in its tooltip too, never "a stored value".)
+        expect(reading(dense, T0 - 30 * MIN + 2000, ctx()).note).toMatch(/^The average of \d+ stored values from/);
+        // (An uncertain value past where a binding's rows are known, in the same slot as a dot before it: not that dot's quality.)
+        const step = m.step;
+        const k = t.findIndex((x, j) => j + 1 < t.length && Math.floor(x / step) === Math.floor(t[j + 1] / step));
+        const cut = pen({ ...raw(t, t.map(() => 5), t.map((_, j) => (j === k + 1 ? 1 : 0))), heldUntil: t[k] + 1 }, { style: 'points' });
+        expect(reading(cut, t[k], ctx()).text).not.toContain('uncertain');
+        // (Not past what the pen is known to, as its dots are drawn: a binding's cover ends before the second value.)
+        const covered = pen({ ...raw([T0 - 30 * MIN, T0 - 10 * MIN], [60, 40]), heldUntil: T0 - 20 * MIN } as never, { style: 'points' });
+        expect(reading(covered, T0 - 10 * MIN - 2000, ctx()).s?.v).not.toBe(40);
+    });
 });
 
 describe('a reading: quality and gaps', () => {
@@ -260,6 +327,9 @@ describe('one reading for the x-trace and the phone readout', () => {
         expect(row.value).toBe(box('p1').value);
         expect(row.compare).toEqual([expect.objectContaining({ id: 'p1:cmp', when: 'Previous day', value: '8.0 m³/h', noReading: false })]);
         expect(readoutReading(mode, t, c, '[default]mode')).toMatchObject({ value: 'Cleaning', noReading: false });
+        // (A reference period's row by its name: touch has no tooltip.)
+        const golden = { ...flow, compare: flow.compare!.map((cv) => ({ ...cv, ref: true as const, label: 'Golden' })) };
+        expect(readoutReading(golden, t, c, '[default]p1').compare?.[0].when).toBe('Golden');
         // (Provisional slices: no box of their own, their comparison's kept.)
         const quick = traceView(t, true, [{ ...flow, preview: { ...flow.data!, provisional: true } }, mode], layout, g, c, { label, phone: false });
         expect(quick.boxes.find((b) => b.id === 'p1')).toBeUndefined();

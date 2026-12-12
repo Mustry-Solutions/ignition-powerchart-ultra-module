@@ -5,11 +5,12 @@
  * inputs. Pure; the component keeps it while its inputs are the same.
  */
 import { AxisLayout } from './axes';
-import { arrange, AutoStacked, Geometry, TILE_MIN_PLOT } from './layout';
+import { arrange, AutoStacked, AXIS_WIDTH, Geometry, SIDE_PAD, TILE_MIN_PLOT } from './layout';
 import { laneHead, LaneMeasure } from './legend';
-import { PenLabel } from './names';
+import { fitLabel, PenLabel } from './names';
 import { Ink } from './ink';
-import { AlarmEvent, buildOption, drawsConditionRow, RenderPen } from './options';
+import { limitValuesIn } from './limits';
+import { AlarmEvent, buildOption, drawsConditionRow, RenderPen, soloPen, yAxisId } from './options';
 import { ChartState, Note } from './state';
 import type { Cut, ScaleTick } from './timeScale';
 
@@ -30,9 +31,9 @@ export interface ChartModelInput {
     tz: string;
     /** The time now. */
     now: number;
-    /** A pen's label, for its lane's header. */
+    /** A pen's label, for its lane's header and the title of an axis it has alone. */
     label(id: string): PenLabel;
-    /** Text widths for a lane's header. */
+    /** Text widths for a lane's header and an axis's title. */
     measure: LaneMeasure;
     /** The colours it is drawn with; the light theme's when not given. */
     ink?: Ink;
@@ -63,7 +64,7 @@ export function chartModel(input: ChartModelInput): ChartModel {
         return {
             id: p.id, unit: p.unit, side: st.axis, visible: p.visible, discrete: p.discrete, plot: st.plot,
             data: p.data, extra: p.compare?.map((c) => c.data), linear: p.line !== 'step',
-            limits: p.limits?.levels.map((l) => l.value), bars: p.style === 'bar' && !p.discrete ? { now } : undefined
+            limits: p.limits ? limitValuesIn(p.limits.levels, chart.start, end) : undefined, bars: p.style === 'bar' && !p.discrete ? { now } : undefined
         };
     });
     const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, input.width,
@@ -73,6 +74,7 @@ export function chartModel(input: ChartModelInput): ChartModel {
         const lane = layout.lanes.indexOf(p.id);
         return lane >= 0 && g.lanes[lane] ? { ...p, laneHead: laneHead(p, input.label(p.id), g.lanes[lane].width, input.measure) } : p;
     });
+    const axisTitles = titles(layout, g, pens, input);
     const option = buildOption({
         // (Drawn up to the time the data was read, the same cutoff the readings use, not the
         // clock at drawing: else "last read" moved whenever anything redrew.)
@@ -81,8 +83,36 @@ export function chartModel(input: ChartModelInput): ChartModel {
         until: input.scale ? end : chart.live ? end : Math.min(end, now, input.readAt ?? Infinity),
         ...(input.readAt !== undefined ? { readAsOf: input.readAt } : {}),
         ...(input.scale ? { scale: input.scale } : {}),
-        tz: input.tz, now, live: chart.live, markers: chart.markers, band: chart.band, notes: input.notes, alarms: input.alarms,
+        tz: input.tz, now, live: chart.live, markers: chart.markers, band: chart.band, notes: input.notes, alarms: input.alarms, axisTitles,
         ...(input.ink ? { ink: input.ink } : {})
     });
     return { option, layout, geometry: g, ...(autoStacked ? { autoStacked } : {}) };
+}
+
+/** Smallest room for a name beside its unit: else the axis says its unit only. */
+const MIN_NAME_PX = 24;
+
+/**
+ * The title of each axis that shows one pen: its label with its unit, fitted to the room the axis has
+ * for it (as fitLabel fits a label: folders left out first), at the axis title's 11 px. Along the axis
+ * when the plots are stacked; in one plot above it, the axis nearest the plot running inward over a
+ * share of the plot's width, any other outward within its own slot (the outermost to the edge).
+ */
+function titles(layout: AxisLayout, g: Geometry, pens: RenderPen[], input: ChartModelInput): Record<string, string> {
+    const measure = (s: string) => input.measure.text(s) * 1.1;
+    const out: Record<string, string> = {};
+    for (const a of layout.axes) {
+        const pen = soloPen(pens, a);
+        if (!pen) continue;
+        const outermost = !layout.axes.some((b) => b.side === a.side && b.plot === a.plot && b.slot > a.slot);
+        const room = layout.plots > 1 ? (g.plots[a.plot]?.height ?? 0) - 12
+            : a.slot === 0 ? Math.min(320, g.plotWidth * 0.4)
+                : AXIS_WIDTH - 6 + (outermost ? SIDE_PAD : 0);
+        const unit = a.unit ? ` (${a.unit})` : '';
+        const left = room - measure(unit);
+        if (left < MIN_NAME_PX) continue;
+        // (The axis name is rich text: a pen's own braces and bars would read as styles, as in a limit's label.)
+        out[yAxisId(a)] = (fitLabel(input.label(pen.id), left, measure).text + unit).replace(/[{}|]/g, ' ');
+    }
+    return out;
 }

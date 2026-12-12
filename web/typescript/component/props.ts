@@ -23,6 +23,9 @@ export interface InitialPen {
     color?: string;
     unit?: string;
     format?: string;
+    /** Its line's width in pixels (1 to 4) and dash, as a chart's pen keeps them. */
+    width?: number;
+    dash?: string;
     /** Its limits from the start (as a pen's limits in the chart state). */
     limits?: unknown;
 }
@@ -42,6 +45,8 @@ export interface PowerChartProps {
     annotations: unknown;
     /** Earlier starts to compare with (epoch ms or ISO text), each lined up with the chart's start. */
     compareTo: unknown;
+    /** Chain View or Capsule Time of a condition, with its periods and references (chart/viewProp.ts); the same copy while its text is. */
+    view: unknown;
     panel: { open: boolean; width: number };
     readOnly: boolean;
     /**
@@ -147,6 +152,7 @@ function readAll(tree: PropertyTree): PowerChartProps {
         boundPens: plainProp(tree, 'boundPens', tree.read('boundPens', [])),
         annotations: plainProp(tree, 'annotations', tree.read('annotations', [])),
         compareTo: plainProp(tree, 'compareTo', tree.read('compareTo', [])),
+        view: plainProp(tree, 'view', tree.read('view', {})),
         panel: {
             open: panel.open !== false,
             width: typeof panel.width === 'number' && panel.width > 150 ? panel.width : 320

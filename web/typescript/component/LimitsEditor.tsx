@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { PEN_DRAG, penDropped, setPenDrag } from './penDrag';
 import {
     checkLimitChange, conflictMarks, conflictWords, formatLimit, LimitConflict, LIMIT_CSS, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, PenLimits,
     readLimitInput, ResolvedLimits, resolveLimits, typedConflicts
@@ -27,6 +28,33 @@ export interface LimitsEditorProps {
     notApplied?: string;
     /** Limits typed out of order were left behind as the editor closed (the chart kept its last ones): says why. */
     onDiscarded?(why: string): void;
+    /** The chart's pens, each with its last value shown, if any: those a level may follow, and the others marked why not (notFollowed). */
+    pens?: LimitPen[];
+    /** The chart this editor is of, so a pen dragged from another chart on the page is not taken for one of its own (penDrag.ts). */
+    dragScope?: string;
+}
+
+/** A pen a level may follow, as the editor names it. */
+export interface LimitPen {
+    id: string;
+    name: string;
+    color: string;
+    unit: string;
+    latest?: number;
+    /** Of another unit than the pen whose limits these are: a level does not follow it (limits.unitsAgree). */
+    otherUnit?: boolean;
+    /**
+     * Shown as bars per period or as a step lane: a count, a sum or a state is no level of a value, so none follows it. A
+     * condition gives periods, no value, and a pen's level does not follow the pen itself.
+     */
+    notLevel?: 'bars' | 'lane' | 'condition' | 'self';
+}
+
+/** Why a level does not follow a pen the chart has, or none when it may. */
+export function notFollowed(x: LimitPen): string | null {
+    return x.notLevel === 'self' ? 'a level does not follow its own pen' : x.notLevel === 'condition' ? 'a condition gives periods, no value'
+        : x.otherUnit ? `its pen is in ${x.unit || 'no unit'}, another unit than this pen's`
+        : x.notLevel === 'bars' ? 'its pen is shown as bars per period' : x.notLevel === 'lane' ? 'its pen is shown as a step lane' : null;
 }
 
 interface LimitsEditorState {
@@ -40,6 +68,12 @@ interface LimitsEditorState {
     held: PenLimits | null;
     /** The levels changed in this editor, the latest last: in a conflict, the one changed last is marked. */
     edited: LimitLevel[];
+    /** A pen dragged over a level's row: that level. */
+    dropping?: LimitLevel | null;
+    /** A pen dropped on a level that may not follow it, with why. */
+    dropRefused?: { level: LimitLevel; text: string } | null;
+    /** A pen picked to follow, waiting for the level it gives (keyboard and touch, where dragging is not). */
+    picking?: string | null;
 }
 
 const DRAWS: Array<{ value: LimitDraw; label: string }> = [{ value: 'line', label: 'Lines' }, { value: 'band', label: 'Band' },
@@ -53,7 +87,7 @@ const DRAWS: Array<{ value: LimitDraw; label: string }> = [{ value: 'line', labe
  * chart's limits as they were, until they are put right or restored (closing drops them, and says so).
  */
 export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEditorState> {
-    state: LimitsEditorState = { drafts: {}, held: null, edited: [] };
+    state: LimitsEditorState = { drafts: {}, held: null, edited: [], dropping: null, picking: null };
     /** Editors made so far, for ids of this one's own (two charts on a page can edit pens of the same id). */
     private static made = 0;
     private readonly uid = `pcu-limits${++LimitsEditor.made}`;
@@ -161,6 +195,85 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         }
     }
 
+    /**
+     * A level follows a pen from now on: its values over time, each held to the next (a typed value is
+     * kept for when it stops). The chart hides that pen, which it would otherwise show twice.
+     */
+    private follow(level: LimitLevel, id: string) {
+        this.setState({ dropRefused: null });
+        if (!this.choices().some((x) => x.id === id)) return;
+        this.touched(level);
+        this.setState((s) => ({ drafts: { ...s.drafts, [level]: undefined }, picking: null, dropping: null }));
+        const own = this.own();
+        this.patch({ pens: { ...own.pens, [level]: id }, ...(own[level] === null ? { [level]: undefined } : {}) });
+        // (The pick's buttons are gone: the focus goes to the level's own control, its ×.)
+        this.focusLevel(level, '[data-testid=pcu-limit-unfollow]');
+    }
+
+    /** The focus on a level's control once the row is drawn anew (its field, or `inRow` in its row). */
+    private focusLevel(level: LimitLevel, inRow?: string) {
+        if (typeof requestAnimationFrame === 'undefined') return;
+        requestAnimationFrame(() => {
+            const el = document.getElementById(`${this.uid}-${level}`);
+            const target = inRow ? el?.closest('[data-testid=pcu-limit-row]')?.querySelector<HTMLElement>(inRow) : el;
+            target?.focus();
+        });
+    }
+
+    /** A level stops following its pen: back to its typed value, or its source's. */
+    private unfollow(level: LimitLevel) {
+        const { [level]: _gone, ...rest } = this.own().pens ?? {};
+        void _gone;
+        this.touched(level);
+        this.patch({ pens: Object.keys(rest).length ? rest : undefined });
+        // (Its × is gone: the focus goes to the level's field.)
+        this.focusLevel(level);
+    }
+
+    /** The pens a level may follow: of the same unit, or one of them without a unit. */
+    private choices(): LimitPen[] {
+        return (this.props.pens ?? []).filter((x) => !notFollowed(x));
+    }
+
+    /** The pens a level may follow, to drag onto a level or pick one for. */
+    private renderPens(): React.ReactNode {
+        const pens = this.choices();
+        if (!pens.length) return null;
+        const picking = pens.find((x) => x.id === this.state.picking);
+        return (
+            <div className="pcu-limits__follow" data-testid="pcu-limits-pens">
+                <span className="pcu-pened__label" id={`${this.uid}-pens`}>From a pen</span>
+                <span className="pcu-limits__muted">Drag a pen of this pen's unit onto a level (from here or the Pens tab), or pick one: the level then
+                    follows its values over time, and the pen is hidden. A pen shown as bars per period or a step lane is none.</span>
+                <ul className="pcu-limits__chips" aria-labelledby={`${this.uid}-pens`}>
+                    {pens.map((x) => (
+                        <li key={x.id}>
+                            <button type="button" className={`pcu-derived__pen pcu-limits__chip${picking?.id === x.id ? ' pcu-limits__chip--on' : ''}`}
+                                draggable data-testid="pcu-limits-penchip" data-pen={x.id} aria-expanded={picking?.id === x.id}
+                                title={`${x.name}\nDrag onto a level, or click to pick the level it gives`}
+                                onDragStart={(e) => { setPenDrag(e, this.props.dragScope ?? '', x.id); e.dataTransfer.effectAllowed = 'copy'; }}
+                                onClick={() => this.setState((s) => ({ picking: s.picking === x.id ? null : x.id }))}>
+                                <span className="pcu-derived__grip" aria-hidden="true">⠿</span>
+                                <span className="pcu-limits__swatch" style={{ background: x.color }} aria-hidden="true" />
+                                <span className="pcu-derived__penname">{x.name}</span>
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+                {picking && (
+                    <div className="pcu-limits__pick" role="group" aria-label={`The level ${picking.name} gives`} data-testid="pcu-limits-pick">
+                        <span className="pcu-limits__muted">{picking.name} gives:</span>
+                        {LIMIT_LEVELS.map((l) => (
+                            <button key={l} type="button" className="pcu-chip" data-testid={`pcu-limits-pick-${l}`}
+                                aria-label={`${LIMIT_NAMES[l]} follows ${picking.name}`} onClick={() => this.follow(l, picking.id)}>{LIMIT_NAMES[l]}</button>
+                        ))}
+                        <button type="button" className="pcu-link pcu-small" onClick={() => this.setState({ picking: null })}>Cancel</button>
+                    </div>
+                )}
+            </div>
+        );
+    }
+
     /** The levels whose field does not read as a number now, with why. */
     private problems(): Partial<Record<LimitLevel, string>> {
         const out: Partial<Record<LimitLevel, string>> = {};
@@ -254,6 +367,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                 </div>
                 <div className="pcu-limits__levels" role="group" aria-label="Levels">
                     {LIMIT_LEVELS.map((level) => {
+                        const followsId = own.pens?.[level];
+                        const follows = followsId ? p.pens?.find((x) => x.id === followsId) ?? null : undefined;
                         const typed = own[level];
                         const offLevel = typed === null;
                         const src = this.sourceValue(level);
@@ -265,35 +380,80 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                         // (A level its source does not give and nothing typed: not set, so not drawn.)
                         const unset = !offLevel && typeof typed !== 'number' && !src;
                         const conflict = notes[level];
-                        const from = offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from
-                            : p.kind === 'calc' ? '' : `${sourceWord === 'the tag' ? 'the tag has' : 'the binding gives'} none`;
+                        const from = follows === null ? 'Its pen is no longer on the chart: drag another onto it.'
+                            : follows && notFollowed(follows) ? `Not drawn: ${notFollowed(follows)}.`
+                            : follows ? `Follows it over time${follows.latest !== undefined ? `, last ${fmt(follows.latest)}${follows.unit ? ` ${follows.unit}` : ''}` : ''}`
+                            : offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from
+                                : p.kind === 'calc' ? '' : `${sourceWord === 'the tag' ? 'the tag has' : 'the binding gives'} none`;
+                        // (A pen dragged over the row: dropped, the level follows it.)
+                        const drop = (p.pens ?? []).length ? {
+                            onDragOver: (e: React.DragEvent) => {
+                                if (!e.dataTransfer.types.includes(PEN_DRAG)) return;
+                                e.preventDefault();
+                                if (this.state.dropping !== level) this.setState({ dropping: level });
+                            },
+                            onDragLeave: (e: React.DragEvent) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) this.setState({ dropping: null });
+                            },
+                            onDrop: (e: React.DragEvent) => {
+                                // (Only a pen of this chart: another chart's ids are its own.)
+                                const id = penDropped(e, this.props.dragScope ?? '');
+                                this.setState({ dropping: null, dropRefused: null });
+                                const pen = id ? (p.pens ?? []).find((x) => x.id === id) : undefined;
+                                if (!pen) return;
+                                e.preventDefault();
+                                const why = notFollowed(pen);
+                                // (One it may not follow says why, rather than nothing happening.)
+                                if (why) this.setState({ dropRefused: { level, text: `${LIMIT_NAMES[level]} does not follow ${pen.name}: ${why}.` } });
+                                else this.follow(level, pen.id);
+                            }
+                        } : {};
                         const id = `${this.uid}-${level}`;
                         const noteId = `${id}-note`;
                         return (
-                            <div key={level} className={`pcu-limits__row${offLevel ? ' pcu-limits__row--off' : ''}${unset ? ' pcu-limits__row--unset' : ''}${conflict ? ' pcu-limits__row--conflict' : ''}`}
-                                data-testid="pcu-limit-row" data-level={level}>
-                                <input type="checkbox" checked={!offLevel} aria-label={`Show ${LIMIT_NAMES[level]}`} data-testid="pcu-limit-shown"
+                            <div key={level} className={`pcu-limits__row${offLevel && !followsId ? ' pcu-limits__row--off' : ''}${unset && !followsId ? ' pcu-limits__row--unset' : ''}${conflict ? ' pcu-limits__row--conflict' : ''}${this.state.dropping === level ? ' pcu-derived__drop' : ''}`}
+                                data-testid="pcu-limit-row" data-level={level} data-follows={followsId} {...drop}>
+                                <input type="checkbox" checked={!offLevel || !!followsId} aria-label={`Show ${LIMIT_NAMES[level]}`} data-testid="pcu-limit-shown"
+                                    {...(followsId ? { 'aria-describedby': `${id} ${noteId}` } : {})}
                                     onChange={(e) => {
                                         this.setState((s) => ({ drafts: { ...s.drafts, [level]: undefined } }));
                                         this.touched(level);
-                                        this.patch({ [level]: e.target.checked ? undefined : null });
+                                        // (Switched off, a level that follows a pen stops following it.)
+                                        const { [level]: _gone, ...pens } = own.pens ?? {};
+                                        void _gone;
+                                        this.patch({ [level]: e.target.checked ? undefined : null,
+                                            ...(followsId && !e.target.checked ? { pens: Object.keys(pens).length ? pens : undefined } : {}) });
                                     }} />
-                                <label htmlFor={id} className="pcu-limits__name">
+                                {/* (A level that follows a pen has no field: its name labels none, the pen and its note describe it.) */}
+                                <label {...(followsId ? {} : { htmlFor: id })} className="pcu-limits__name">
                                     <i className={`pcu-limits__key pcu-limits__key--${level === 'hihi' || level === 'lolo' ? 'outer' : 'inner'}`}
                                         style={{ color: LIMIT_CSS[level] }} aria-hidden="true" />
                                     {LIMIT_NAMES[level]}
                                 </label>
-                                <input id={id} className={`pcu-input pcu-limits__value${bad || conflict ? ' pcu-invalid' : ''}`} inputMode="decimal" spellCheck={false}
+                                {followsId ? (
+                                    <span className="pcu-limits__pen" data-testid="pcu-limit-pen" title={follows?.name ?? 'No longer on the chart'}>
+                                        <span className="pcu-limits__swatch" style={{ background: follows?.color ?? 'var(--pcu-line)' }} aria-hidden="true" />
+                                        <span id={id} className="pcu-derived__penname">{follows?.name ?? '(gone)'}</span>
+                                        <button type="button" className="pcu-icon pcu-limits__unfollow" data-testid="pcu-limit-unfollow"
+                                            aria-label={`${LIMIT_NAMES[level]} stops following ${follows?.name ?? 'its pen'}`} aria-describedby={noteId}
+                                            onClick={() => this.unfollow(level)}>×</button>
+                                    </span>
+                                ) : <input id={id} className={`pcu-input pcu-limits__value${bad || conflict ? ' pcu-invalid' : ''}`} inputMode="decimal" spellCheck={false}
                                     value={offLevel ? '' : value} disabled={offLevel} aria-invalid={bad || !!conflict || undefined} aria-describedby={noteId}
                                     placeholder={offLevel ? 'Off' : src ? fmt(src.value) : 'Not set'} data-testid="pcu-limit-value"
                                     onChange={(e) => this.type(level, e.target.value)}
-                                    onBlur={() => this.setState((s) => ({ drafts: { ...s.drafts, [level]: bad ? s.drafts[level] : undefined } }))} />
+                                    onBlur={() => this.setState((s) => ({ drafts: { ...s.drafts, [level]: bad ? s.drafts[level] : undefined } }))} />}
                                 <span id={noteId} className={`pcu-limits__from${bad || conflict ? ' pcu-limits__from--wrong' : ''}`} title={bad ? undefined : conflict ?? from}
                                     data-testid="pcu-limit-from">{problem ?? conflict ?? from}</span>
+                                {this.state.dropRefused?.level === level && (
+                                    <p className="pcu-limits__from pcu-limits__from--wrong pcu-limits__refused" role="alert" data-testid="pcu-limit-refused">
+                                        {this.state.dropRefused.text}</p>
+                                )}
                             </div>
                         );
                     })}
                 </div>
+                {this.renderPens()}
                 {(held.length > 0 || (this.state.held && unread.length > 0)) && (
                     <div className="pcu-limits__held" role="status" data-testid="pcu-limits-problem">
                         <p>{held.length > 0 ? <>Out of order: {firstWords}.

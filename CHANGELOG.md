@@ -175,6 +175,39 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   restores and replaces nothing on screen; while the deleted chart's copy is still on screen (deleted
   from the chart menu or from its row) it becomes that chart again, edits kept and marked Changed.
   **Restore** in the list does not do that: open the restored chart from the list.
+- **An axis of one pen is named after it.** Its title is the pen's name with its unit
+  (`Flow (m³/h)`), shortened to the room it has, after a square in the pen's colour, as its line has
+  (title and labels keep the theme's text colour, readable whatever the pen's colour); in one plot the axis nearest the plot writes its title inward, over the plot. An axis
+  of several pens still says its unit.
+- **Line width and dash.** A pen's settings set its line's width (1 to 4 px) and dash (solid,
+  dashed or dotted; Automatic as before), drawn on the chart and its legend swatch, kept in the link
+  and a saved chart; a view's `initial.pens` take `width` and `dash` too.
+- **Type an axis's Min and Max.** A pen's settings (Place) have **Axis min** and **Axis max** for
+  the pen's axis. The scale applies when you leave both fields, press Enter, close the editor
+  (including Escape) or switch pens. An empty field keeps its current value. If the range is invalid,
+  the editor explains why. Links and saved charts keep the scale. Choose **Automatic** to reset it.
+- **Count in the range brush.** The table's **Columns** menu offers **Count**: how many values are
+  stored in the brush, bad ones too (`count` in the `brushColumns` prop). Of aggregated data it is
+  left empty with why, as Sum is.
+- **Limits from a pen.** Each level of a pen's limits can follow another pen of the chart: drag it
+  onto the level, or pick it. The level then steps with that pen's values over time, so a bound pen
+  fed by a product table or a setpoint tag with history gives the limit that applied then, not the
+  tag's setpoint now. The pen it follows is hidden, so the chart does not show it twice. The colour
+  beyond a limit, the x-trace's `▲ Hi`, bars and the range brush check against the level at that
+  moment. Kept in the chart state as `limits.pens`.
+- **Reference periods in Capsule Time.** A period of the condition can be pinned as a reference
+  (a golden batch), kept by its name whatever range the chart shows later, and drawn from the same
+  start as a thicker dashed line in each pen's colour. Only a period with its own start and end is
+  pinned: not one the range cuts, one that starts or ends where the condition has no value, or one
+  known only roughly from aggregated data. Up to three per view, kept in the chart state
+  (`view.refs`).
+- **Chain View and Capsule Time from the view's props.** The `view` prop opens a view of a
+  condition from the page (a click in a list of batches): its condition by name or defined there with
+  its tags, the periods to show (the range moves to cover them) or the latest so many, and the
+  reference periods. The sample project's `/runs` page shows it.
+- **Time beyond limits in the range brush.** The **Columns** menu offers **Beyond**: how long the
+  line is past a limit in the brush, its share of it and the outermost level passed (`beyond` in the
+  `brushColumns` prop).
 
 ### Changed
 

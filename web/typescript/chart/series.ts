@@ -685,15 +685,22 @@ export function indexAtOrBefore(t: number[], at: number): number {
     return ans;
 }
 
-/** Points with a timestamp in [start, end]: [first index, last index + 1). */
+/** Cutting a series to a range cannot make an incomplete count exact. */
+function sliceRows(d: PenData, a: number, b: number): PenData {
+    const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
+    if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
+    if (d.q) out.q = d.q.slice(a, b);
+    if (d.truncated) out.truncated = true;
+    if (d.overrun) out.overrun = true;
+    if (d.reduced) out.reduced = true;
+    return out;
+}
+
 /** The points in [start, end], with the one before start (which draws the line into it) if asked. */
 export function sliceData(d: PenData, start: number, end: number, withPrior = true): PenData {
     const [a0, b] = windowOf(d.t, start, end);
     const a = withPrior ? Math.max(0, a0 - 1) : a0;
-    const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
-    if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
-    if (d.q) out.q = d.q.slice(a, b);
-    return out;
+    return sliceRows(d, a, b);
 }
 
 /**
@@ -705,10 +712,7 @@ export function sliceBracketed(d: PenData, start: number, end: number): PenData 
     const [a0, b0] = windowOf(d.t, start, end);
     const a = a0 > 0 ? a0 - 1 : a0;
     const b = b0 < d.t.length ? b0 + 1 : b0;
-    const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
-    if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
-    if (d.q) out.q = d.q.slice(a, b);
-    return out;
+    return sliceRows(d, a, b);
 }
 
 export function windowOf(t: number[], start: number, end: number): [number, number] {

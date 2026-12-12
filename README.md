@@ -27,8 +27,14 @@ activation, no fee per gateway.
   pixel with its mean, minimum and maximum, drawn as a line with a min/max band.
   Zoom in and the raw points come back.
 - **Per-unit axes**, alternating left and right, auto-ranged on the visible pens
-  only. Drag an axis to move it, scroll on it to scale it, double-click it to go
-  back to automatic. A scale belongs to its plot: with a plot per pen, or plots
+  only. An axis of one pen is named after it, with its unit (`Flow (m³/h)`), after a square in
+  the pen's colour, as its line has (its title and labels keep the theme's text colour, readable
+  whatever the pen's colour); an axis of several pens says its unit with a square in each pen's
+  colour. A name too long for the room is shortened as the legend shortens it, and
+  where no name fits beside the unit, the axis says its unit. Drag an axis to move it, scroll on it to scale it, or type its
+  **Axis min** and **Axis max** under **Place** in the pen's settings. Leave an end empty to keep its value.
+  The scale applies when you leave both fields, press Enter, close the editor (including Escape)
+  or switch pens. Double-click the axis or choose **Automatic** to reset it. A scale belongs to its plot: with a plot per pen, or plots
   set by hand, scaling one plot's axis leaves the other plots of that unit as they are.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
   the **Plots** menu in one click. To lay plots out by hand, pick a plot in a
@@ -97,8 +103,13 @@ activation, no fee per gateway.
   legend's words with the pen's unit and number format, and a row under the pen for each
   comparison: by default **Min**, **Max**, **Avg** (weighted by time), **Delta** (Last minus
   First), **First** and **Last**; its **Columns** menu adds **Median**, **Std dev**, **LCL**,
-  **UCL** and **Sum** (of the values stored in the span: their median, standard deviation as of a
-  sample, mean minus and plus three standard deviations, and total) or takes any away. The pick
+  **UCL**, **Sum** and **Count** (of the values stored in the span: their median, standard deviation
+  as of a sample, mean minus and plus three standard deviations, total, and how many there are, bad
+  ones too; on a live chart each live value as it came, which may be more than the historian keeps)
+  and **Beyond** (how long the line is above a Hi or HiHi or below a Lo or LoLo, against
+  each level as it was at that moment, with its share of the span and the outermost level passed, as the x-trace names it:
+  `12 min (4%), HiHi` (`current Hi` for a tag's limit now on a range reaching further back); the time no level was known, one that follows a pen in a gap of it, said after
+  it: `none, no level for 5 min`, and nothing at all when none was known) or takes any away. The pick
   goes with the chart, in its link and saved chart; the view's `brushColumns` prop sets the
   default. The table takes at most about a third of the component's height and scrolls beyond
   that; drag the border between the chart and the table (or focus it and use the arrow keys)
@@ -110,9 +121,11 @@ activation, no fee per gateway.
   The numbers come from the data the chart holds: of a pen read as aggregated slices, Min and Max
   are the slices' own minimum and maximum, Avg weighs the slices' averages and Median is the
   slices' averages' median, and the table says so ("≈ From averages of 1 minute with their min
-  and max: zoom in for raw values"); Sum, Std dev, LCL and UCL are left empty there with why (a
-  total of averages is no total of the values, and averages hide the spread within each slice). Bad quality
-  and gaps are left out of every number, and the row says for how long; uncertain values count
+  and max: zoom in for raw values"); Sum, Std dev, LCL, UCL and Count are left empty there with why (a
+  total of averages is no total of the values, averages hide the spread within each slice, and a slice
+  does not say how many values it holds). Bad quality
+  and gaps are left out of every number but Count (which counts a bad value stored, never a gap), and the
+  row says for how long; uncertain values count
   and the row says so. A step lane gives its state at each edge and how often it changed, a pen
   shown as bars per period says to hover a bar. A brush keeps its times while you pan, zoom or go
   Live; one outside the data the chart holds says so, with **Show it**, and one only partly inside
@@ -1022,11 +1035,13 @@ times… or from Chart settings.
   forward once they close.
 - **A pen's settings**: under the pen's name its tag path, or for a calculated pen its
   expression ("= Line1/Flow / 60"); colour and whether it is shown; Show as, with the
+  **Line width** (1 to 4 px, 2 unless set) and **Dash** of a line or area (Automatic: solid, or
+  dashed and dotted for the second and third pen of one colour), the
   **Bars** settings or the **State colours** of a step lane (kept by the state's
   value, `1234` for a number shown as `1,234`; at most 50 per pen, for states of
   at most 300 characters); name, unit and
   number format (left empty, the pen keeps its own, shown in grey); plot, axis
-  and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
+  (and its **Axis min** and **Axis max**) and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
   from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
   previous and next pen in the legend's order without closing.
 - **Chart settings**: plots, comparisons (with Other times…), data point
@@ -1048,16 +1063,17 @@ times… or from Chart settings.
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text and `color` a colour, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, width?, dash?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text, `color` a colour, `width` 1 to 4 (px) and `dash` `solid`, `dashed` or `dotted`, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name), else the default. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO 8601 text (a date, midnight UTC, or a date and time with `Z` or an offset such as `+01:00`, `+0100` or `+01`; a date and time without one, and other text, is ignored). Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
+| `view` | `{}` | Chain View or Capsule Time of a condition, set by the view: `mode`, `condition` (a name, or a definition to add), `periods` or `last`, `refs` (see *Chain View and Capsule Time*). Applied to the view's own chart and on each change. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `hideTagsWithoutHistory` | `null` | Whether this chart's tag browser and search leave out tags that store no history. `true` or `false` overrides the configuration's *Hide tags without history* for this chart, either way, so a view of realtime tags can list them where the configuration hides them. Like the setting it changes only what is listed, not what the chart may read: the browse roots, excluded paths and allowed historians still decide, and a tag on the chart, in a saved chart or a link stays. Any other value (`null`, the default, also a view from before this prop, text such as `"true"`, or a number such as `0` or `1` from an integer binding) follows the configuration. The gateway reads the prop as it reads `configuration`: set it in the view or by a binding or script, as a write from the browser is ignored. A bidirectional binding lets such a write through (it writes the binding's source, which then sets the prop on the gateway), as for `configuration`. A change starts the tag tree again and searches the query typed again. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
 | `cleanNavigation` | `false` | In clean display, enable drag to pan and Alt/Option-scroll to zoom time. Plain scrolling still moves the page. |
-| `brushColumns` | `["min", "max", "avg", "delta", "first", "last"]` | The statistics the range brush table shows in this view (see *Range brush*): any of `min`, `max`, `avg`, `median`, `stddev`, `lcl`, `ucl`, `sum`, `delta`, `first`, `last`, in any order (the table keeps its own). A user's pick in the table's **Columns** menu goes with their chart, in its link and saved chart, and comes first. Empty, or no name it knows: the default. |
+| `brushColumns` | `["min", "max", "avg", "delta", "first", "last"]` | The statistics the range brush table shows in this view (see *Range brush*): any of `min`, `max`, `avg`, `median`, `stddev`, `lcl`, `ucl`, `sum`, `count`, `beyond`, `delta`, `first`, `last`, in any order (the table keeps its own). A user's pick in the table's **Columns** menu goes with their chart, in its link and saved chart, and comes first. Empty, or no name it knows: the default. |
 | `liveDelivery` | `batched` | `responsive` sends live samples on changes, grouping bursts to at most ten batches per second. `batched` chooses an interval based on the time range and plot width. |
 | `theme` | `light` | `dark` for the dark theme. Every colour is a `--pcu-*` CSS variable that the component's `style` can set, in either theme (see *Themes and colours*). |
 | `legend` | `true` | In the clean display: show the legend under the plot. |
@@ -1285,10 +1301,21 @@ its limits** (on by default).
   section says they may not be what applied then. Typed levels and a binding's are as given, and
   never called current: type a level to give the one that applied.
 - **Bound pens** show the limits their binding passes (see [Bound pens](#bound-pens)) until the
-  chart switches them off; **calculated pens** take typed values only.
+  chart switches them off; **calculated pens** take typed values, or a pen's (see *From a pen*).
 - **Bars of a count or a sum per period** (see [Bars per period](#bars-per-period)) are in other units than the pen, so
   its limits are not drawn on them or named in the x-trace; the Limits section says so, and keeps
   them for another value per period.
+- **From a pen.** Under the levels, **From a pen** lists the chart's other numeric pens of the same unit (or
+  without one), none shown as bars per period or a step lane: drag one onto a level (from there or from the Pens
+  tab), or click it and pick the level it gives; a pen it may not follow, dropped, is refused with why. That
+  level then follows the pen's values over time, each held to the next, so it steps when they
+  change: a bound pen fed by a product or equipment table, or a setpoint tag with history, which
+  gives the limit that applied then (never called current). The pen is hidden as it starts to give
+  a level, so the chart does not show it twice (show it again in the Pens tab). A bad value or a gap
+  in it leaves the level out there, as does the time before its first value. The level's label
+  names the pen and its value at the plot's left edge (`Hi (Setpoint) 82.0 %`); the line's colour
+  beyond it, the x-trace's `▲ Hi`, bars and the range brush's **Beyond** all take the level at that
+  moment. The × beside it, or unticking it, stops it following the pen.
 - **Valid values.** A limit is zero or a number from 1e-12 to 1e15 in size, from any source (typed,
   saved, a link, a binding, a tag); anything else is no limit.
 
@@ -1318,8 +1345,9 @@ and its label waits at the plot's edge (`HiHi 1,000 ↑`).
 `hihi`, `hi`, `lo`, `lolo` as typed numbers (`null`: that level left out; absent: the tag's or
 binding's), `draw` (`line`, `band`, `both`), `eng: true` (the engineering range as HiHi and
 LoLo), `plain: true` (the line keeps its colour beyond them), and `off: true` for a bound pen whose
-binding's limits are switched off. `{}` is the tag's limits as they are. Charts and links from
-before limits open as they did.
+binding's limits are switched off, and `pens` the levels that follow a pen of the chart, by its id
+(`"pens": {"hi": "p2"}`). `{}` is the tag's limits as they are. Charts and links from before limits
+open as they did.
 
 The sample project gives the demo tank level four alarms (Hi 82, HiHi 88, Lo 42, LoLo 36) and a
 range of 0 to 100 %, the line 1 temperature an *Outside Setpoints* alarm (58 to 66), and the lab
@@ -1592,8 +1620,9 @@ integrity numbers (where only 192 was good) read differently: map them to
 **Following the visible range.** The component writes the visible range to
 `props.output.start` and `props.output.end`, and `props.output.dataStart`: the
 earliest time it needs, which reaches back to the start of the earliest
-comparison while one is on. Bind your query to `dataStart` and `end` so a bound pen reads
-what is on screen and what the comparison shows. A live chart updates `output`
+comparison while one is on (in Capsule Time, of the earliest reference period). Bind your query to `dataStart` and `end` so a bound pen reads
+what is on screen and what the comparison shows. A reference period that ends after the range has no rows of a
+bound pen past `end`. A live chart updates `output`
 when it has moved a twentieth of its span, not every second.
 
 Give a pen that follows the range `start` and `end` fields (epoch
@@ -1757,9 +1786,41 @@ range starts is left out of both views, since its real start is not in the range
   same place. The legend's head lists the older periods by their start, as it lists comparisons. Picking a period
   comparison (a day, a week, other times) ends it, and the regular comparisons are not drawn in
   either view.
+- **Reference periods** (Capsule Time): **☆** beside a period in the Pens tab pins it as a
+  reference, such as a golden batch, kept whatever range the chart shows afterwards: a period with
+  its own start and end only (not one the range cuts, one that starts or ends where the condition has
+  no value (bad quality or a gap), nor one known only roughly from aggregated data: zoom in to pin it). Up to three,
+  each with a name you type (`Golden, product A`), are drawn from the same start as a thicker
+  dashed line in each pen's own colour, named in the legend's head and the x-trace, and the axis
+  reaches as far as the longest of them. **×** removes one. With references, the periods shown
+  leave room for them (20 reads in all, the newest periods kept). Chain View shows the chart's own
+  periods only.
 
-The view, its condition and the periods picked are part of the chart's state: its link and its
-saved chart open on the same view. An export always has the real timestamps.
+The view, its condition, the periods picked and the reference periods are part of the chart's
+state: its link and its saved chart open on the same view. An export always has the real timestamps.
+
+**From the view's props.** The `view` prop opens a view of a condition from the page, for example
+from a click in a list of batches that shows this batch against a golden one. It applies to the
+view's own chart and again on each change; empty, the chart's own view stays as it is. `condition`
+names a condition on the chart (ignoring case), or defines one to add when the chart has none of
+that name: its `name`, its `expression` with its `inputs` by name as tag paths (a tag not on the
+chart is added hidden), and optionally `minimum` and `bridge` in milliseconds. `periods` picks the
+condition's periods (each the one its middle falls in, so a list's times a few seconds off still
+pick it) and moves the chart's range to cover them, 5% on each side, not live; without them
+`last` shows the latest so many. `refs` are the reference periods.
+
+```json
+"view": {
+  "mode": "capsule",
+  "condition": {"name": "Running", "expression": "{Status} = \"Running\"",
+                "inputs": {"Status": "[default]Line2/PumpStatus"}},
+  "periods": [{"start": 1796018400000, "end": 1796032800000}],
+  "refs": [{"name": "Golden, product A", "start": 1795413600000, "end": 1795435200000}]
+}
+```
+
+A condition named that the chart does not have, with no definition, leaves the chart as it is and
+says why. The sample project's `/runs` page sets the prop from two buttons (`pcudemo.runView`).
 
 ## URL state
 

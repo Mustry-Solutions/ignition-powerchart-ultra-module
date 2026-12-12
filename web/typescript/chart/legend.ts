@@ -29,6 +29,8 @@ export interface LegendPen {
     label: PenLabel;
     color: string;
     dash: 'solid' | 'dashed' | 'dotted';
+    /** Its line's width in pixels; unset: 2. */
+    width?: number;
     style: SwatchStyle;
     /** A step lane's state colours (up to four are shown). */
     laneColors?: string[];
@@ -137,7 +139,7 @@ export function legendPens(input: LegendInput): LegendPen[] {
         const load = input.showTimes ? loadText(own) ?? '' : undefined;
         const group = grouped ? groupOf(pen) : null;
         return {
-            id: pen.id, label, color: pen.color, dash: pen.dash, style: pen.condition ? 'condition' as const : pen.discrete ? 'lane' as const : pen.style ?? 'line',
+            id: pen.id, label, color: pen.color, dash: pen.dash, ...(pen.width !== undefined ? { width: pen.width } : {}), style: pen.condition ? 'condition' as const : pen.discrete ? 'lane' as const : pen.style ?? 'line',
             laneColors, unit: pen.discrete || pen.condition ? '' : pen.unit, visible: pen.visible, error, noData, flash: input.flashPen === pen.id, tip,
             qualifier: bars ? { long: barQualifier(bars), short: barQualifier(bars, true) } : undefined,
             ...(loading ? { loading } : {}), ...(load !== undefined ? { load } : {}),

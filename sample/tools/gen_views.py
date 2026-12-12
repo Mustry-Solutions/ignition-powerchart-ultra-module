@@ -166,6 +166,36 @@ def batches_chart():
     return c
 
 
+def script_button(name, text, script):
+    """A button running a script when pressed."""
+    return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
+            "props": {"text": text, "style": {"fontSize": "13px"}}, "position": {"shrink": 0},
+            "events": {"component": {"onActionPerformed": {"type": "script", "scope": "G", "config": {"script": "\t" + script}}}}}
+
+
+def runs_page():
+    """The line 2 pump's runs, as an event list would open them: the chart's view prop (Chain View or
+    Capsule Time of the condition Running, which the prop adds) bound to view.custom.compare, which each
+    button sets (pcudemo.runView)."""
+    c = chart({
+        "configuration": "default",
+        "chartUrl": "",
+        "newChartUrl": "",
+        "urlKey": "runs",
+        "initial": {"pens": [{"path": "[default]PowerChartDemo/Line2/Flow"}], "span": "2d", "live": True, "stacked": False},
+    }, chart_id=False)
+    c["propConfig"]["props.view"] = {"binding": {"type": "property", "config": {"path": "view.custom.compare"}}}
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "alignItems": "center", "style": {"padding": "8px 12px", "gap": "8px"}},
+           "children": [script_button("latest", "Latest run against the golden run", "self.view.custom.compare = pcudemo.runView('latest')"),
+                        script_button("chain", "Last 5 runs end to end", "self.view.custom.compare = pcudemo.runView('chain')")]}
+    return {"custom": {"compare": {}}, "params": {}, "propConfig": {"custom.compare": {"persistent": True}},
+            "props": {"defaultSize": {"width": 1280, "height": 760}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": LIGHT["surface"]}},
+                     "children": [header("PowerChart Ultra: pump runs from a list"), bar, c]}}
+
+
 def caption(name, text):
     return label(name, text, style={"fontSize": "12px", "color": "#52514e", "padding": "0 2px"})
 
@@ -591,6 +621,7 @@ views = {
     "Dark": dark_page(),
     "Dashboard": dashboard(),
     "Batches": view("PowerChart Ultra: compared with earlier batches", batches_chart()),
+    "Runs": runs_page(),
     "Restricted": view("PowerChart Ultra: restricted configuration", chart({
         "configuration": "restricted",
         "chartUrl": "",
@@ -655,6 +686,7 @@ pages = {"pages": {
     "/batches": {"title": "Batches", "viewPath": "Batches"},
     "/pump": {"title": "Pump runs", "viewPath": "Pump"},
     "/pump/:chartId": {"title": "Pump runs", "viewPath": "Pump"},
+    "/runs": {"title": "Pump runs from a list", "viewPath": "Runs"},
     "/sync": {"title": "Synchronised charts", "viewPath": "Sync"},
     "/twocharts": {"title": "Two charts", "viewPath": "TwoCharts"},
     "/limited": {"title": "Limited range", "viewPath": "Limited"},

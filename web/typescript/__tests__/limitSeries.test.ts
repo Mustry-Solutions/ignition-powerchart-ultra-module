@@ -81,7 +81,7 @@ describe('a pen\'s limits on its plot', () => {
 
     test('where the line is beyond a limit: a shade and a halo, and the line stitched in white, without its ends', () => {
         const points: Array<[number, number]> = [[0, 80], [1, 95], [2, 95], [3, 80]];
-        const [shade, stitch] = excursionSeries(pen, [{ level: 'hi', points }], { plot: 0, min: 0 }, 0, 0);
+        const [shade, stitch] = excursionSeries(pen, [{ level: 'hi', points, line: points.slice(1, -1) }], { plot: 0, min: 0 }, 0, 0);
         expect(shade).toMatchObject({ id: 'excursion:p1', z: 2, pcuExcursions: 1, clip: true });
         expect(stitch).toMatchObject({ id: 'excursionstitch:p1', z: 3 });
         const drawn = (shade.renderItem as (p: unknown, a: unknown) => { children: any[] })(params, api);

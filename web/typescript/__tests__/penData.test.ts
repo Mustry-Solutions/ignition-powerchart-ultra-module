@@ -184,6 +184,13 @@ describe('the data a chart draws per pen', () => {
         expect(previews(plain)).toEqual({});
     });
 
+    test.each(['truncated', 'overrun', 'reduced'])('a calculation cut to its input coverage keeps the %s warning', (mark) => {
+        const pens = [tag('p1', '[x]A'), calc('c1', '{A} * 2', { A: 'p1' }), calc('c2', '{X} + 1', { X: 'c1' })];
+        const data = { ...raw([1, 2, 3, 4, 5], [1, 2, 3, 4, 5]), heldUntil: 3, [mark]: true };
+        const out = evaluateCalcs(pens, { p1: { data } }, facts());
+        expect(out.c2.data).toMatchObject({ t: [1, 2, 3, 4], heldUntil: 3, [mark]: true });
+    });
+
     test('calculated pens over their inputs: in order, a missing input, a loop and a cut said', () => {
         const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{A} * 2', { A: 'p1' }), calc('c2', '{X} + {a}', { X: 'c1', A: 'p1' }),
             calc('c3', '{Me} + 1', { Me: 'c3' }), calc('c4', '{Gone} + 1', { Gone: 'p9' }), calc('c5', '{Other} - 1', { A: 'p1' })];

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { PEN_DRAG } from './penDrag';
 import { EditorBox } from '../chart/editor';
 import { FUNCTIONS, OPERATORS, renameReference } from '../chart/expr';
 import { inputNameOk, MAX_INPUTS, PenInput } from '../chart/state';
@@ -380,7 +381,7 @@ export class DerivedEditor extends React.Component<Props, State> {
                         value={s.expr} data-testid="pcu-derived-expr" spellCheck={false}
                         placeholder={cond ? `{${s.inputs[0]?.name ?? 'Status'}} = "Running"` : `{${s.inputs[0]?.name ?? 'Flow'}} * 1000 / 3600`}
                         onSelect={(e) => { this.caret = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd]; }}
-                        onDragOver={(e) => { if (!s.dropping) this.setState({ dropping: true }); if (e.dataTransfer.types.includes('application/x-pcu-pen')) e.preventDefault(); }}
+                        onDragOver={(e) => { if (!s.dropping) this.setState({ dropping: true }); if (e.dataTransfer.types.includes(PEN_DRAG)) e.preventDefault(); }}
                         onDragLeave={() => this.setState({ dropping: false })}
                         onDrop={() => this.setState({ dropping: false })}
                         onChange={(e) => this.typed(e.target.value)}
