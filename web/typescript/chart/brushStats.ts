@@ -474,6 +474,11 @@ export interface BrushTableInput {
      * such row over less than the brush says its own.
      */
     apartHeld?: Brush;
+    /**
+     * The range a read on its way is of (the range on screen): a pen that waits for it says it loads over the part of a
+     * brush within it, also where the data held does not reach.
+     */
+    asked?: Brush;
     now: number;
     tz: string;
     /** The year the chart is in: a brush in another says its year. */
@@ -572,11 +577,14 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         // without it; the pens that came over its cover so far, those that wait over either.)
         const apartPart = r?.hidden ? null : input.partial && input.apartHeld ? heldPart(brush, input.apartHeld, now) : covered;
         const labelPart = covered ?? apartPart;
+        const asked = input.asked;
+        const askedPart = !r?.hidden && asked && brush.end > asked.start && brush.start < asked.end
+            ? { start: Math.max(brush.start, asked.start), end: Math.min(brush.end, asked.end) } : null;
         // (Each row's part first: whether the rows that judge their part cover different ones decides how each says it.)
         const made: Array<{ make: (within?: string) => BrushRow; part: Brush; judges: boolean }> = [];
         const agg = new Set<string>();
         for (const pen of pens) {
-            const ownPart = pen.apart ? apartPart : pen.loading ? labelPart : covered;
+            const ownPart = pen.apart ? apartPart : pen.loading ? labelPart ?? askedPart : covered;
             const d = pen.data;
             const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
             if (ownPart) {
@@ -605,7 +613,8 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             const row = make(words(part));
             return row.message ? row : { ...row, flags: [...row.flags, `over ${words(part)}`] };
         });
-        const groupPart = mixed ? brush : judging[0]?.part ?? labelPart;
+        // (Rows only of pens that load, over a part the data held does not reach: no part said, they say they load.)
+        const groupPart = mixed ? brush : judging[0]?.part ?? labelPart ?? (made.length ? brush : null);
         // (Beyond the cover with no row to give: outside, as it is once the read is whole.)
         const shown = covered || rows.length ? groupPart : null;
         const whole = !!shown && same(shown, brush);

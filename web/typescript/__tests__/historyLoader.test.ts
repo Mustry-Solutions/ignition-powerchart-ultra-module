@@ -1204,9 +1204,11 @@ describe('history reads', () => {
         expect(h.ops('history')).toHaveLength(2);
         jest.advanceTimersByTime(1001);
         expect(h.ops('history')).toHaveLength(3);
-        // That read is refused: neither the loader nor the clock asks it again.
+        expect(h.loader.refusedShown()).toBe(false);
+        // That read is refused: neither the loader nor the clock asks it again (and the brush table says so: refusedShown).
         h.ops('history')[2].reject(Object.assign(new Error('Not allowed here.'), { code: 'forbidden' }));
         await settle();
+        expect(h.loader.refusedShown()).toBe(true);
         for (let i = 0; i < 24; i++) {
             jest.advanceTimersByTime(5000);
             h.loader.clockRead();
@@ -1215,6 +1217,7 @@ describe('history reads', () => {
         expect(h.ops('history')).toHaveLength(3);
         // Another range is read, and the clock reads that one again.
         h.state.chart = { start: T0 - 6 * 60 * MIN + 120_000, end: T0 + 4 * 60 * MIN, live: false };
+        expect(h.loader.refusedShown()).toBe(false);
         expect(h.loader.clockRead()).toBe(true);
         jest.advanceTimersByTime(0);
         expect(h.ops('history')).toHaveLength(4);

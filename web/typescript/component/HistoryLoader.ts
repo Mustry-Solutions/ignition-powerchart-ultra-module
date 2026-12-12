@@ -307,6 +307,14 @@ export class HistoryLoader {
         return this.inFlight !== null;
     }
 
+    /** Whether the gateway refused the read of the range and pens on screen (not TRANSIENT): none is made again for them. */
+    refusedShown(): boolean {
+        const r = this.refused;
+        if (!r) return false;
+        const { chart, pens } = this.host.view();
+        return r.start === chart.start && r.end === chart.end && r.key === JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
+    }
+
     /**
      * Reads the visible range's history when it is not loaded (or on its way), or with `force`;
      * else the comparisons, alarms and notes may still want their own read.
@@ -362,10 +370,7 @@ export class HistoryLoader {
      * of either, or of the configuration, reads again). True when it read.
      */
     clockRead(): boolean {
-        const { chart, pens } = this.host.view();
-        const key = JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
-        const r = this.refused;
-        if (r && r.start === chart.start && r.end === chart.end && r.key === key) return false;
+        if (this.refusedShown()) return false;
         const f = this.failure;
         if (f && (this.retryTimer !== null || Date.now() < f.at + f.wait)) return false;
         this.schedule(true);

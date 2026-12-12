@@ -295,6 +295,13 @@ describe('brushGroups', () => {
         expect([judged.outside, judged.part]).toEqual([false, undefined]);
         expect(judged.rows.map((r) => [r.id, r.message ?? r.cells.avg])).toEqual([['came', 'Bad quality in all of Thu 26 Nov 08:00 to 08:01'],
             ['bound', '10.0']]);
+        // (A brush on the range on screen whose read is on its way, beyond the data held and before any answer: its pens
+        // that wait say they load, not outside; one outside the range asked stays outside.)
+        const asked = { start: T0 + 60 * M, end: T0 + 120 * M };
+        const [loads, away] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, asked,
+            brushes: [{ start: T0 + 70 * M, end: T0 + 80 * M }, { start: T0 + 200 * M, end: T0 + 210 * M }], pens: [pen({ id: 'waits', loading: true })] });
+        expect([loads.outside, loads.part, loads.rows.map((r) => r.message)]).toEqual([false, undefined, ['Loading: its values come with their quality in a moment']]);
+        expect(away.outside).toBe(true);
         // (Without a partial cover nothing changes: apartHeld is not asked.)
         expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
             pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);
