@@ -244,7 +244,8 @@ describe('brushGroups', () => {
         const [row, cmp] = groups[0].rows;
         // (Of the values stored inside, 1 and 3: their median, sum, standard deviation and mean ± 3σ.)
         expect(row.cells).toEqual({ min: '1.0', max: '3.0', avg: '2.0', delta: '+2.0', first: '1.0', last: '3.0',
-            median: '2.0', sum: '4.0', stddev: '1.4', lcl: '-2.2', ucl: '6.2', count: '2' });
+            median: '2.0', sum: '4.0', stddev: '1.4', lcl: '-2.2', ucl: '6.2', count: '2', beyond: '' });
+        expect(row.tips?.beyond).toBe('This pen has no limits');
         expect(row.unit).toBe('m³/h');
         expect(row.flags).toEqual([]);
         expect(cmp).toMatchObject({ id: 'p1:0', name: '1 day earlier', compare: true });

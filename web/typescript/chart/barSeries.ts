@@ -6,7 +6,7 @@ import { COMPARE_DASHES, compareColor, CompareCurve } from './compare';
 import { alpha, barStrength, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
 import { formatValue } from './format';
 import { fadeOf, Ink, LIGHT_INK } from './ink';
-import { Limit, limitBreach, limitInk } from './limits';
+import { levelsAt, Limit, limitBreach, limitInk } from './limits';
 import type { RenderPen } from './options';
 
 /**
@@ -21,7 +21,8 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
     bad: Array<[number, number]>, start: number, end: number, limits: Limit[] = [], ink: Ink = LIGHT_INK): Record<string, unknown> {
     // (A bar beyond a limit is in that limit's colour, as a line is.)
     const limitColors = limitInk(ink);
-    const colorOf = (v: number) => (limits.length ? limitBreach(v, limits) : null)?.level;
+    // (Against the limits as they were at the bar's start: a level that follows a pen steps with it.)
+    const colorOf = (v: number, t: number) => (limits.length ? limitBreach(v, levelsAt(limits, t)) : null)?.level;
     return {
         id: `pen:${pen.id}`,
         ...(pen.data?.provisional ? { pcuProvisional: true } : {}),
@@ -48,7 +49,7 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
             const gap = w > 6 ? 1.5 : 0;
             const running = api.value(3) === 1;
             const cut = api.value(4) as number;
-            const over = colorOf(api.value(2));
+            const over = colorOf(api.value(2), api.value(0));
             const color = over ? limitColors[over] : pen.color;
             // (Provisional slices lighter, as their line is, until the pen's own answer comes.)
             const strong = barStrength(running, !!pen.data?.provisional);

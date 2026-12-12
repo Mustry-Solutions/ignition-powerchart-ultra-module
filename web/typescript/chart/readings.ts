@@ -12,7 +12,7 @@ import { STATE_PALETTE, stateColor } from './discrete';
 import { formatBoxTime, formatLong, formatShort, formatValue, shortDateParts } from './format';
 import { Geometry, xOf, yOf } from './layout';
 import { themedCss } from './ink';
-import { breachWords, LIMIT_CSS, LIMIT_NAMES, limitBreach } from './limits';
+import { breachWords, levelsAt, LIMIT_CSS, LIMIT_NAMES, limitBreach } from './limits';
 import { RenderPen } from './options';
 import { BAD, GAP, indexAtOrBefore, PenData, readTo, Sample, sampleAt, typicalStep, Value, windowOf } from './series';
 import { BarSpec } from './state';
@@ -338,8 +338,10 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     const r = readingOf(p, t, ctx);
     // Beyond a limit: a small mark after the value ("▲ Hi"), in the box's tooltip with the limit.
     const v = r.s?.v;
-    // (A bar is its period's value whatever else is read: only a line's reading waits.)
-    const over = typeof v === 'number' && p.limits && !p.discrete && (p.data?.ends || !pendingFor(p, ctx)) ? limitBreach(v, p.limits.levels) : null;
+    // (A bar is its period's value whatever else is read: only a line's reading waits. Against the limits as
+    // they were at that moment: a level that follows a pen steps with it.)
+    const over = typeof v === 'number' && p.limits && !p.discrete && (p.data?.ends || !pendingFor(p, ctx))
+        ? limitBreach(v, levelsAt(p.limits.levels, t)) : null;
     if (!over) return r;
     const high = over.level === 'hi' || over.level === 'hihi';
     // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)

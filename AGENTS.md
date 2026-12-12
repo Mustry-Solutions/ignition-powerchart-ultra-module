@@ -716,7 +716,10 @@ Perspective session.
     offset no time).
   - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
-    they are drawn.
+    they are drawn; a level that follows a pen of the chart (`PenLimits.pens`, `limitPenIds`), its
+    values as steps held to the next (`stepsOf`, a bad value or gap none), laid on as the level
+    (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
+    (`limitTimePieces`, on time), the excursions and the x-trace take it at each moment.
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
     earlier bars' quality flags moved with them, `shiftForward`); a capsule's read is a comparison
     with a `range` along x and a `width` of its own (`source: 'capsule'`), on streams `compare0` to
@@ -742,7 +745,7 @@ Perspective session.
     step lane's or text pen's states at the edges and changes; kept per data and span), the time the
     data held reaches over (`heldSpan`, `brushHeld`; a read on its way's cover to its end exactly, `heldPart`'s `partial`, past it the rows of the pens apart from that read over `apartHeld`), a drag's edges on whole steps (`snapBrush`),
     the table's groups and rows in the legend's words (`brushGroups`) and its columns
-    (`STAT_COLUMNS`; shown: the chart's `brushColumns`, else the view's prop, else
+    (`STAT_COLUMNS`, with `beyond`, the time past the pen's limits at each moment, `beyondTime`; shown: the chart's `brushColumns`, else the view's prop, else
     `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
   - `readings.ts`: the readings the x-trace and the phone readout both say (a pen drawn from slices still read for their quality, `RenderPen.preview`, said as loading, with no x-trace box of its own, never beyond a limit, `pendingFor`), with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
@@ -1106,7 +1109,9 @@ Perspective session.
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
     rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why; its axis's Min
     and Max typed, applied as a field is left or on Enter, by `axes.typedScale`, and Automatic).
-  - `LimitsEditor.tsx`: a pen's limits section in it.
+  - `LimitsEditor.tsx`: a pen's limits section in it, with **From a pen**: the chart's other numeric
+    pens dragged onto a level (as inputs into an expression) or picked for one (`follow`, `unfollow`;
+    the component hides a pen as it starts to give a level).
   - `errors.ts`: a failed request's text and code, and the codes of a read that did not come
     through this time, read again after the backoff all loaders share (`TRANSIENT`, `backoff`),
     and a chart's start made again after it when it did not come through (`startAgain`); the writes

@@ -103,7 +103,9 @@ activation, no fee per gateway.
   First), **First** and **Last**; its **Columns** menu adds **Median**, **Std dev**, **LCL**,
   **UCL**, **Sum** and **Count** (of the values stored in the span: their median, standard deviation
   as of a sample, mean minus and plus three standard deviations, total, and how many there are, bad
-  ones too) or takes any away. The pick
+  ones too) and **Beyond** (how long the line is above a Hi or HiHi or below a Lo or LoLo, against
+  each level as it was at that moment, with its share of the span and the outermost level passed:
+  `12 min (4%), HiHi`) or takes any away. The pick
   goes with the chart, in its link and saved chart; the view's `brushColumns` prop sets the
   default. The table takes at most about a third of the component's height and scrolls beyond
   that; drag the border between the chart and the table (or focus it and use the arrow keys)
@@ -1293,10 +1295,20 @@ its limits** (on by default).
   section says they may not be what applied then. Typed levels and a binding's are as given, and
   never called current: type a level to give the one that applied.
 - **Bound pens** show the limits their binding passes (see [Bound pens](#bound-pens)) until the
-  chart switches them off; **calculated pens** take typed values only.
+  chart switches them off; **calculated pens** take typed values, or a pen's (see *From a pen*).
 - **Bars of a count or a sum per period** (see [Bars per period](#bars-per-period)) are in other units than the pen, so
   its limits are not drawn on them or named in the x-trace; the Limits section says so, and keeps
   them for another value per period.
+- **From a pen.** Under the levels, **From a pen** lists the chart's other numeric pens: drag one
+  onto a level (from there or from the Pens tab), or click it and pick the level it gives. That
+  level then follows the pen's values over time, each held to the next, so it steps when they
+  change: a bound pen fed by a product or equipment table, or a setpoint tag with history, which
+  gives the limit that applied then (never called current). The pen is hidden as it starts to give
+  a level, so the chart does not show it twice (show it again in the Pens tab). A bad value or a gap
+  in it leaves the level out there, as does the time before its first value. The level's label
+  names the pen and its value at the plot's left edge (`Hi (Setpoint) 82.0 %`); the line's colour
+  beyond it, the x-trace's `▲ Hi`, bars and the range brush's **Beyond** all take the level at that
+  moment. The × beside it, or unticking it, stops it following the pen.
 - **Valid values.** A limit is zero or a number from 1e-12 to 1e15 in size, from any source (typed,
   saved, a link, a binding, a tag); anything else is no limit.
 
@@ -1326,8 +1338,9 @@ and its label waits at the plot's edge (`HiHi 1,000 ↑`).
 `hihi`, `hi`, `lo`, `lolo` as typed numbers (`null`: that level left out; absent: the tag's or
 binding's), `draw` (`line`, `band`, `both`), `eng: true` (the engineering range as HiHi and
 LoLo), `plain: true` (the line keeps its colour beyond them), and `off: true` for a bound pen whose
-binding's limits are switched off. `{}` is the tag's limits as they are. Charts and links from
-before limits open as they did.
+binding's limits are switched off, and `pens` the levels that follow a pen of the chart, by its id
+(`"pens": {"hi": "p2"}`). `{}` is the tag's limits as they are. Charts and links from before limits
+open as they did.
 
 The sample project gives the demo tank level four alarms (Hi 82, HiHi 88, Lo 42, LoLo 36) and a
 range of 0 to 100 %, the line 1 temperature an *Outside Setpoints* alarm (58 to 66), and the lab

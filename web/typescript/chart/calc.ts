@@ -3,6 +3,7 @@
  * needs the data of. Their expressions are chart/expr.ts's, their periods chart/conditions.ts's.
  * Pure.
  */
+import { limitPenIds, PenLimits } from './limits';
 import { PenInput } from './state';
 
 /** A pen as these rules need it. */
@@ -11,6 +12,7 @@ export interface DerivedPen {
     kind: string;
     visible: boolean;
     inputs?: PenInput[];
+    limits?: PenLimits;
 }
 
 /** Whether a pen is worked out in the browser from other pens: a calculated pen or a condition. */
@@ -26,8 +28,9 @@ export function inputIds(p: { kind: string; inputs?: PenInput[] }): string[] {
 /**
  * The pens a chart needs the data of: the visible ones, those `also` names (the condition a view
  * shows), and every pen these use, at any depth (a calculation over a hidden calculation over a
- * hidden tag: a pen used only as an input may be hidden and is still read). The one rule for
- * history reads and exports.
+ * hidden tag: a pen used only as an input may be hidden and is still read), and every pen a level
+ * of their limits follows (hidden by default, read all the same). The one rule for history reads and
+ * exports.
  */
 export function penDependencies<P extends DerivedPen>(pens: readonly P[], also: readonly string[] = []): Set<string> {
     const out = new Set<string>();
@@ -35,7 +38,7 @@ export function penDependencies<P extends DerivedPen>(pens: readonly P[], also: 
     const visit = (p: P, depth: number) => {
         if (depth > 40 || out.has(p.id)) return;
         out.add(p.id);
-        for (const id of inputIds(p)) {
+        for (const id of [...inputIds(p), ...limitPenIds(p)]) {
             const t = byId.get(id);
             if (t) visit(t, depth + 1);
         }

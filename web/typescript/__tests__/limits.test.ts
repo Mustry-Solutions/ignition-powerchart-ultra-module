@@ -5,8 +5,8 @@ import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
     boundLimitsOf, breachWords, checkLimitChange, conflictMarks, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
-    conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
-    limitConflicts, limitExcursions, limitPieces, limitsApply, limitsInView, limitsOf, limitValue,
+    conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach, limitExcursions as excursionsOf,
+    limitConflicts, limitPieces, limitsApply, limitsInView, limitsOf, limitValue,
     resolveLimits, typedConflicts
 } from '../chart/limits';
 import { buildOption, RenderPen } from '../chart/options';
@@ -513,6 +513,11 @@ describe('limits typed out of order', () => {
 describe('the stretches of a line beyond its limits', () => {
     const hi = { level: 'hi' as const, value: 10, typed: true };
     const lo = { level: 'lo' as const, value: 0, typed: true };
+    // (The shapes; their `line` is the line's corners, between a constant limit's two.)
+    const limitExcursions = (...a: Parameters<typeof excursionsOf>) => excursionsOf(...a).map(({ level, points, line }) => {
+        if (!a[1].some((l) => l.steps)) expect(line).toEqual(points.slice(1, -1));
+        return { level, points };
+    });
 
     test('a straight line: from where it crosses the limit to where it crosses back', () => {
         const x = limitExcursions([[0, 5], [10, 15], [20, 15], [30, 5]], [hi]);

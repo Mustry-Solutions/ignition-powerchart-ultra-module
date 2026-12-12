@@ -8,7 +8,7 @@ import { themedCss } from '../chart/ink';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
 import { AxisScale, AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, DEFAULT_LINE_WIDTH, LINE_WIDTHS, PEN_DASHES, PenDash, PenState } from '../chart/state';
-import { LimitsEditor } from './LimitsEditor';
+import { LimitPen, LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
 import { penStat, stateStripes, toHex } from './SidePanel';
 import type { PenRow } from '../chart/penRows';
@@ -34,6 +34,8 @@ export interface PenEditorProps {
     limitsNotApplied?: string;
     /** The chart's range does not reach now: limits read from the tag are its setpoints now (see LimitsEditor). */
     limitsInPast?: boolean;
+    /** The chart's other pens a level of its limits may follow. */
+    limitPens?: LimitPen[];
     /** Limits typed out of order were dropped as the editor closed: says so. */
     onLimitsDiscarded?(text: string): void;
     /**
@@ -324,7 +326,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
             unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} inPast={p.limitsInPast}
-            onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} />;
+            onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} pens={p.limitPens} />;
     }
 
     /**

@@ -189,6 +189,15 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 - **Count in the range brush.** The table's **Columns** menu offers **Count**: how many values are
   stored in the brush, bad ones too (`count` in the `brushColumns` prop). Of aggregated data it is
   left empty with why, as Sum is.
+- **Limits from a pen.** Each level of a pen's limits can follow another pen of the chart: drag it
+  onto the level, or pick it. The level then steps with that pen's values over time, so a bound pen
+  fed by a product table or a setpoint tag with history gives the limit that applied then, not the
+  tag's setpoint now. The pen it follows is hidden, so the chart does not show it twice. The colour
+  beyond a limit, the x-trace's `▲ Hi`, bars and the range brush check against the level at that
+  moment. Kept in the chart state as `limits.pens`.
+- **Time beyond limits in the range brush.** The **Columns** menu offers **Beyond**: how long the
+  line is past a limit in the brush, its share of it and the outermost level passed (`beyond` in the
+  `brushColumns` prop).
 
 ### Changed
 

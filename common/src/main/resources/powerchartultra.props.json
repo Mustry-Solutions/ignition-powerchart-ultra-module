@@ -275,12 +275,13 @@
                     "ucl",
                     "sum",
                     "count",
+                    "beyond",
                     "delta",
                     "first",
                     "last"
                 ]
             },
-            "description": "The statistics the range brush table shows by default in this view, in any order (the table keeps its own): min, max, avg, median, stddev, lcl, ucl, sum, count, delta, first, last. A user's pick in the table's Columns menu goes with their chart (its link and saved chart) and comes first. Empty, or no name it knows: min, max, avg, delta, first, last.",
+            "description": "The statistics the range brush table shows by default in this view, in any order (the table keeps its own): min, max, avg, median, stddev, lcl, ucl, sum, count, beyond (the time beyond the pen's limits), delta, first, last. A user's pick in the table's Columns menu goes with their chart (its link and saved chart) and comes first. Empty, or no name it knows: min, max, avg, delta, first, last.",
             "default": [
                 "min",
                 "max",

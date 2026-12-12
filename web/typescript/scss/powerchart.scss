@@ -1718,3 +1718,16 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     color: inherit; cursor: pointer; &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 1px; } }
 .pcu-disclosure__mark { display: inline-block; width: 10px; color: var(--pcu-ink-3); }
 .pcu-deleted__restore { flex: 0 0 auto; font-size: 12px; padding: 2px 8px; }
+
+// A limit level that follows a pen: that pen's chip in the value's place, and the pens to drag onto a level.
+.pcu-limits__pen { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 28px; padding: 0 2px 0 6px;
+    border: 1px solid var(--pcu-line); border-radius: 4px; background: var(--pcu-surface-2); font-size: 12px;
+    .pcu-derived__penname { flex: 1 1 auto; min-width: 0; } }
+.pcu .pcu-limits__unfollow { flex: 0 0 auto; width: 20px; height: 20px; font-size: 13px; }
+.pcu-limits__follow { display: grid; gap: 4px; }
+.pcu-limits__chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none;
+    li { min-width: 0; max-width: 100%; } }
+.pcu .pcu-limits__chip { max-width: 100%; border: 1px solid var(--pcu-line); background: var(--pcu-surface);
+    &--on { border-color: var(--pcu-accent); box-shadow: 0 0 0 1px var(--pcu-accent); } }
+.pcu-limits__pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pcu-limits__swatch { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 2px; }

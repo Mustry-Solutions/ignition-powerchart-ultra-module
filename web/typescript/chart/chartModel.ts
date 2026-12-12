@@ -9,6 +9,7 @@ import { arrange, AutoStacked, AXIS_WIDTH, Geometry, SIDE_PAD, TILE_MIN_PLOT } f
 import { laneHead, LaneMeasure } from './legend';
 import { fitLabel, PenLabel } from './names';
 import { Ink } from './ink';
+import { limitValuesIn } from './limits';
 import { AlarmEvent, buildOption, drawsConditionRow, RenderPen, soloPen, yAxisId } from './options';
 import { ChartState, Note } from './state';
 import type { Cut, ScaleTick } from './timeScale';
@@ -63,7 +64,7 @@ export function chartModel(input: ChartModelInput): ChartModel {
         return {
             id: p.id, unit: p.unit, side: st.axis, visible: p.visible, discrete: p.discrete, plot: st.plot,
             data: p.data, extra: p.compare?.map((c) => c.data), linear: p.line !== 'step',
-            limits: p.limits?.levels.map((l) => l.value), bars: p.style === 'bar' && !p.discrete ? { now } : undefined
+            limits: p.limits ? limitValuesIn(p.limits.levels, chart.start, end) : undefined, bars: p.style === 'bar' && !p.discrete ? { now } : undefined
         };
     });
     const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, input.width,

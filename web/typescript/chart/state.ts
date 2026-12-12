@@ -6,7 +6,7 @@
 import { CapsulePick, pickOf } from './conditions';
 import { MAX_EXPR, parse, references } from './expr';
 import { NOTE_COLOR } from './ink';
-import { limitsOf, PenLimits } from './limits';
+import { limitPenIds, limitsOf, PenLimits } from './limits';
 import { KEPT_ABSOLUTE, parseTime } from './timeRange';
 
 /** A tag, a bound pen, a calculated pen, or a condition (the periods where an expression is true). */
@@ -200,7 +200,7 @@ export interface ChartState {
 }
 
 /** The statistics the brush table can show, in its order (chart/brushStats.ts says them). */
-export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'count', 'delta', 'first', 'last'] as const;
+export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'count', 'beyond', 'delta', 'first', 'last'] as const;
 export type StatKey = typeof STAT_KEYS[number];
 
 /**
@@ -305,6 +305,7 @@ export function newPenId(pens: PenState[], prefix = 'p'): string {
         take(p.id);
         used.add(p.id);
         p.inputs?.forEach((i) => { take(i.pen); used.add(i.pen); });
+        limitPenIds(p).forEach((id) => { take(id); used.add(id); });
     });
     // (Numbers of more than nine digits, from a hand-made link, are not counted; the loop
     // still steps past any id in use.)
@@ -791,6 +792,22 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 p.inputs = inputs;
                 p.expr = expr;
             }
+        }
+    }
+    // (A limit taken from a pen names it as an input does: by the id it has here, of a pen's form.)
+    for (const p of pens) {
+        const from = p.limits?.pens;
+        if (!from) continue;
+        const kept: NonNullable<PenLimits['pens']> = {};
+        for (const [level, id] of Object.entries(from) as Array<[keyof typeof from, string]>) {
+            const to = renamed.get(id) ?? id;
+            if (PEN_ID.test(to) && to !== p.id) kept[level] = to;
+        }
+        if (Object.keys(kept).length) p.limits = { ...p.limits, pens: kept };
+        else {
+            const { pens: _gone, ...rest } = p.limits!;
+            void _gone;
+            p.limits = rest;
         }
     }
     const view = viewOf(raw.view, pens);

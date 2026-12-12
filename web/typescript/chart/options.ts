@@ -7,7 +7,7 @@ import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
-import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
+import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, limitTimePieces, layoutLimitLabels, ResolvedLimits, stepped } from './limits';
 import { barOverflows } from './bars';
 import { barSeries, capSeries, compareBarSeries } from './barSeries';
 import { alpha, BLUR, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
@@ -105,10 +105,21 @@ export function sameRenderPens(a: readonly RenderPen[], b: readonly RenderPen[])
             || p.dash !== q.dash || p.width !== q.width || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
             || p.style !== q.style || p.data !== q.data || p.preview !== q.preview || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules
             || p.condition?.row !== q.condition?.row) return false;
-        if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || json(p.limits) !== json(q.limits)
+        if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || !sameLimits(p.limits, q.limits)
             || json(p.laneHead) !== json(q.laneHead)) return false;
     }
     return true;
+}
+
+/**
+ * Two pens' limits the same: by content, a level that follows a pen by its steps' identity (made once
+ * per data, see PowerChartUltra's limitSteps, and as long as a pen's data).
+ */
+function sameLimits(a: ResolvedLimits | undefined, b: ResolvedLimits | undefined): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.levels.length !== b.levels.length) return false;
+    const plain = (r: ResolvedLimits) => JSON.stringify({ ...r, levels: r.levels.map(({ steps: _s, ...l }) => l) });
+    return a.levels.every((l, i) => l.steps === b.levels[i].steps) && plain(a) === plain(b);
 }
 
 export interface AlarmEvent {
@@ -409,7 +420,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         if (!axis || (!pen.data && !pen.compare?.length)) continue;
         // (Several pens on its plot, on one axis or two: each label says whose it is.)
         const onPlot = input.pens.filter((p) => p.visible && !p.discrete && layout.axes.some((a) => a.plot === axis.plot && a.penIds.includes(p.id)));
-        limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, onPlot.length > 1, g.plotWidth * 0.3));
+        limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, onPlot.length > 1, g.plotWidth * 0.3,
+            { start, end }));
     }
     // (Note flags as the chart puts them: a note on a pen on that pen's plot, any other on the first;
     // per plot, pixels from its left.)
@@ -519,8 +531,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const yi = axisIndex.get(axisId(axis))!;
         const lim = pen.limits?.levels.length ? pen.limits : undefined;
         // (Beyond a limit the line takes the limit's colour: a piecewise visual map on its values.)
-        // (Not on provisional slices, which may yet be bad: the line keeps its colour until its own answer.)
-        const pieces = lim?.outside && !pen.data?.provisional ? limitPieces(lim.levels, [axis.min, axis.max], ink) : [];
+        // (Not on provisional slices, which may yet be bad: the line keeps its colour until its own answer.
+        // Limits that change over time, a level following a pen: on its times instead, see below.)
+        const provisional = !!pen.data?.provisional;
+        const overTime = !!lim && stepped(lim.levels);
+        const pieces = lim?.outside && !overTime && !provisional ? limitPieces(lim.levels, [axis.min, axis.max], ink) : [];
         // A bar pen's comparisons are bars of the earlier periods (read with the pen's own period and
         // value), never a line of earlier values beside them.
         // (An earlier bar is never still filling: drawn as of the end of time.)
@@ -581,13 +596,19 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // by more than the line's colour, also on a pen whose own colour is close to the limit's.)
         // (Its stitch goes over the pen's line, after it.)
         let stitch: Record<string, unknown> | undefined;
-        if (pieces.length && !whole && style !== 'points') {
+        // (Limits that change over time colour the line by its times: where it is beyond the limits as they were then.)
+        const timePieces = lim?.outside && overTime && !provisional ? limitTimePieces(points, lim.levels, pen.line === 'step' || style === 'points', ink) : [];
+        if (((pieces.length && !whole) || timePieces.length) && style !== 'points') {
             const [shade, over] = excursionSeries(pen, limitExcursions(points, lim!.levels, pen.line === 'step'), axis, yi, start, ink);
             series.push(shade);
             stitch = over;
         }
-        const own = pieces.length && !whole ? {} : { color: whole ? pieces[0].color : pen.color };
-        if (pieces.length && !whole) {
+        const mapped = (pieces.length && !whole) || timePieces.length > 0;
+        const own = mapped ? {} : { color: whole ? pieces[0].color : pen.color };
+        if (timePieces.length) {
+            visualMaps.push({ type: 'piecewise', show: false, seriesIndex: series.length, dimension: 0, pieces: timePieces,
+                outOfRange: { color: pen.color } });
+        } else if (pieces.length && !whole) {
             visualMaps.push({ type: 'piecewise', show: false, seriesIndex: series.length, dimension: 1, pieces,
                 outOfRange: { color: pen.color } });
         }

@@ -229,12 +229,13 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     private limitsDrawn(): string | undefined {
-        const series = (this.props.option?.series ?? []) as Array<{ id?: string; pcuLimits?: { lines: number[]; bands: number } }>;
+        const series = (this.props.option?.series ?? []) as Array<{ id?: string; pcuLimits?: { lines: number[]; bands: number; stepped?: number } }>;
         const coloured = new Set(((this.props.option?.visualMap ?? []) as Array<{ seriesIndex: number }>).map((v) => series[v.seriesIndex]?.id ?? ''));
         const parts = series.filter((x) => x.id?.startsWith('limits:')).map((x) => {
             const pen = x.id!.slice('limits:'.length);
             const lines = (x.pcuLimits?.lines ?? []).slice().sort((a, b) => b - a);
-            return `${pen}:lines=${lines.join('/')};bands=${x.pcuLimits?.bands ?? 0}${coloured.has(`pen:${pen}`) ? ';coloured' : ''}`;
+            const stepped = x.pcuLimits?.stepped ? `;stepped=${x.pcuLimits.stepped}` : '';
+            return `${pen}:lines=${lines.join('/')};bands=${x.pcuLimits?.bands ?? 0}${stepped}${coloured.has(`pen:${pen}`) ? ';coloured' : ''}`;
         });
         return parts.length ? parts.join(' ') : undefined;
     }

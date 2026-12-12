@@ -153,3 +153,53 @@ describe('the limits editor', () => {
         expect(discarded).toEqual(['Hi 1,000,000,000.0 must be below HiHi 99.0, so the chart keeps its last limits']);
     });
 });
+
+describe('a level from a pen', () => {
+    const tagSource = { levels: { hi: { value: 82, from: 'alarm High' } } };
+    const pens = [{ id: 'p2', name: 'Setpoint', color: '#c33', unit: '%', latest: 85 }];
+    function live(start: PenState['limits']) {
+        const changes: Array<PenState['limits']> = [];
+        const props: any = { pen: { ...pen, limits: start }, kind: 'tag', source: tagSource, resolved: resolveLimits(start, tagSource), unit: '%',
+            format: '0.0', pens, onShown: () => undefined,
+            onChange: (patch: Partial<PenState>) => {
+                changes.push(patch.limits);
+                props.pen = { ...props.pen, limits: patch.limits };
+                props.resolved = resolveLimits(patch.limits, tagSource);
+            } };
+        const ed: any = new LimitsEditor(props);
+        ed.props = props;
+        ed.setState = (u: any) => { ed.state = { ...ed.state, ...(typeof u === 'function' ? u(ed.state, ed.props) : u) }; };
+        return { ed, changes, html: () => renderToStaticMarkup(ed.render()) };
+    }
+
+    test('lists the pens to drag or pick, and picked, the level follows it in place of its value', () => {
+        const { ed, changes, html } = live({});
+        expect(html()).toContain('data-testid="pcu-limits-penchip"');
+        expect(html()).not.toContain('data-testid="pcu-limits-pick"');
+        ed.setState({ picking: 'p2' });
+        expect(html()).toContain('aria-label="Hi follows Setpoint"');
+        ed.follow('hi', 'p2');
+        expect(changes[changes.length - 1]).toEqual({ pens: { hi: 'p2' } });
+        expect(ed.state.picking).toBeNull();
+        const shown = html();
+        expect(shown).toMatch(/data-level="hi" data-follows="p2"/);
+        expect(shown).toContain('data-testid="pcu-limit-pen"');
+        expect(shown).toContain('aria-label="Hi stops following Setpoint"');
+        // (A pen that is not offered is never followed.)
+        ed.follow('lo', 'p9');
+        expect(changes).toHaveLength(1);
+        // (Stopped: back to its source's value.)
+        ed.unfollow('hi');
+        expect(changes[changes.length - 1]).toEqual({});
+        expect(html()).not.toContain('data-follows=');
+    });
+
+    test('a level following a pen no longer on the chart says so', () => {
+        const { ed, html } = live({ pens: { hi: 'p2', lo: 'p2' } });
+        expect(html().match(/data-testid="pcu-limit-pen"/g)).toHaveLength(2);
+        ed.props.pens = [];
+        expect(html()).toContain('(gone)');
+        expect(html()).toContain('Its pen is no longer on the chart');
+        expect(html()).not.toContain('data-testid="pcu-limits-pens"');
+    });
+});

@@ -391,3 +391,39 @@ test('round 3: limits from the tag are current on a live week, not on a live qua
     await expect(limits.getByTestId('pcu-limits-on')).toBeChecked();
     await expect(limits.getByTestId('pcu-limits-current')).toHaveCount(0);
 });
+
+test('a level from another pen: picked or dragged, it steps with that pen, which is hidden; the × stops it', async ({ page }) => {
+    const TEMP = '[default]PowerChartDemo/Line1/Temperature';
+    const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: LEVEL, limits: {} },
+        { id: 'p2', kind: 'tag', color: '#c0392b', path: TEMP }], live: true, span: 86_400_000 };
+    await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/^p1:lines=88\/82\/42\/36;/);
+    const limits = await openLevelSettings(page);
+    const hi = limits.locator('[data-testid=pcu-limit-row][data-level=hi]');
+    // Picked: the temperature gives Hi.
+    await limits.locator('[data-testid=pcu-limits-penchip][data-pen=p2]').click();
+    await limits.getByTestId('pcu-limits-pick-hi').click();
+    await expect(hi).toHaveAttribute('data-follows', 'p2');
+    await expect(hi.getByTestId('pcu-limit-pen')).toContainText('Temperature');
+    await expect(hi.getByTestId('pcu-limit-from')).toContainText('Follows it over time');
+    await expect.poll(() => limitsInLink(page)).toEqual({ pens: { hi: 'p2' } });
+    // (Drawn as steps, the temperature itself hidden so it is not shown twice.)
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/^p1:lines=88\/[\d.]+\/42\/36;bands=\d+;stepped=1/);
+    const hidden = await page.evaluate(() => {
+        const m = /pcu=1\.([A-Za-z0-9_-]+)/.exec(location.hash)!;
+        const json = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+        const pens = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0)))).pens as Array<{ id: string; visible?: boolean }>;
+        return pens.find((p) => p.id === 'p2')?.visible;
+    });
+    expect(hidden).toBe(false);
+    // Stopped: back to the tag's Hi.
+    await hi.getByTestId('pcu-limit-unfollow').click();
+    await expect(hi).not.toHaveAttribute('data-follows', /.*/);
+    await expect.poll(() => limitsInLink(page)).toEqual({});
+    await expect.poll(() => drawn(page)).toMatch(/^p1:lines=88\/82\/42\/36;bands=\d+(;coloured)?$/);
+    // Dragged onto Lo from the list.
+    const lo = limits.locator('[data-testid=pcu-limit-row][data-level=lo]');
+    await limits.locator('[data-testid=pcu-limits-penchip][data-pen=p2]').dragTo(lo);
+    await expect(lo).toHaveAttribute('data-follows', 'p2');
+    await expect.poll(() => limitsInLink(page)).toEqual({ pens: { lo: 'p2' } });
+});

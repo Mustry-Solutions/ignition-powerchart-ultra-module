@@ -26,7 +26,7 @@ import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
 import { chartModel } from '../chart/chartModel';
 import { InkFollower } from '../chart/ink';
-import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
+import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, ResolvedLimits, stepsOf, withPenLevels } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
@@ -70,6 +70,7 @@ import { noteFixed, noteRows, PenRow, penRows } from '../chart/penRows';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor, PenEditorProps } from './PenEditor';
+import type { LimitPen } from './LimitsEditor';
 import { ChartGenerations, ChartScoped, editorBox, editorOn, stepPen } from '../chart/editor';
 import { errorText } from './errors';
 import { ConfigInfo, ConfigLink, ConfigNotice, Init } from './ConfigLink';
@@ -1544,8 +1545,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     private changePen = (id: string, patch: Partial<PenState>) => {
-        this.updatePens((pens) => pens.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+        this.updatePens((pens) => {
+            // (A pen a level of its limits starts to follow is hidden: the chart would show it twice.)
+            const before = limitPenIds(pens.find((p) => p.id === id) ?? {});
+            const newly = patch.limits !== undefined ? limitPenIds({ limits: patch.limits }).filter((x) => !before.includes(x)) : [];
+            return pens.map((p) => (p.id === id ? { ...p, ...patch } : newly.includes(p.id) && p.visible ? { ...p, visible: false } : p));
+        });
     };
+
+    /** The chart's pens a level of a pen's limits may follow: the other numeric pens, no condition, with each one's last value. */
+    private limitPens(of: PenState): LimitPen[] {
+        const f = this.facts();
+        return this.state.chart.pens.filter((x) => x.id !== of.id && x.kind !== 'cond' && !f.discrete(x)).map((x) => {
+            const d = this.state.data[x.id]?.data;
+            let latest: number | undefined;
+            for (let i = (d?.v.length ?? 0) - 1; i >= 0 && latest === undefined; i--) if (typeof d!.v[i] === 'number') latest = d!.v[i] as number;
+            return { id: x.id, name: fullLabel(this.labelOf(x.id)), color: x.color, unit: f.shownUnit(x), ...(latest !== undefined ? { latest } : {}) };
+        });
+    }
 
     private movePen = (id: string, dir: -1 | 1) => {
         this.updatePens((pens) => {
@@ -2083,7 +2100,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 line: x.line, data: x.data, bars: !!x.data?.ends,
                 loading: !!x.preview || (!!cover && this.waitsForRead(facts.get(x.id)) && !arrived?.has(x.id)), calculated: !!row?.calculated,
                 apart: !this.waitsForRead(facts.get(x.id)) && !row?.calculated,
-                fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
+                fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error, limits: x.limits?.levels,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
         // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)
@@ -2442,6 +2459,33 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The pens as drawn: on time, or laid on a view's axis (chart/viewData.ts). */
     private drawnPens(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {
+        return this.withLimitPens(this.penOnView(data, plan));
+    }
+
+    /** A pen's values as a level's steps, made once per data (sameRenderPens compares them by identity). */
+    private limitSteps = new WeakMap<PenData, LimitSteps>();
+
+    /**
+     * The levels that follow a pen laid on the pens' limits, from that pen as drawn (on time, or laid on
+     * a view's axis as the pen itself is): a numeric pen of the chart, shown or hidden.
+     */
+    private withLimitPens(pens: RenderPen[]): RenderPen[] {
+        if (!pens.some((p) => p.limits?.fromPens)) return pens;
+        const byId = new Map(pens.map((p) => [p.id, p]));
+        const of = (id: string): LevelPen | undefined => {
+            const q = byId.get(id);
+            if (!q?.data || q.discrete || q.condition) return undefined;
+            let steps = this.limitSteps.get(q.data);
+            if (!steps) {
+                steps = stepsOf(q.data);
+                this.limitSteps.set(q.data, steps);
+            }
+            return { name: q.name, steps };
+        };
+        return pens.map((p) => (p.limits?.fromPens ? { ...p, limits: withPenLevels(p.limits, of) } : p));
+    }
+
+    private penOnView(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {
         const pens = this.renderPens(data, plan);
         if (!plan) {
             this.viewPenCache.clear();
@@ -3111,6 +3155,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
                 newPlotRefusal={newPlotRefusal(chart.pens, this.optionCache.layout, pen.id)}
                 limitSource={this.facts().limitSource(pen)} limits={this.facts().limitsSet(pen)} limitsInPast={this.rangeCoversPast()}
+                limitPens={this.limitPens(pen)}
                 limitsNotApplied={this.facts().limitsApply(pen) ? undefined
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}
