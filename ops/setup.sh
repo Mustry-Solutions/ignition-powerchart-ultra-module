@@ -9,7 +9,16 @@
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 require_docker
-build_and_stage_module
+if [[ -n "${PCU_TEST_MODULE_DIR:-}" ]]; then
+  # CI downloads only the dev-signed module and its public certificate. Never fall
+  # back to building a different module if the artifact is incomplete.
+  CERT_FILE="${PCU_TEST_MODULE_DIR}/dev-cert.pem"
+  openssl x509 -in "${CERT_FILE}" -noout
+  rm -f "${MODULES_DIR}"/PowerChart*.modl
+  cp "${PCU_TEST_MODULE_DIR}/PowerChart-Ultra.modl" "${MODULES_DIR}/"
+else
+  build_and_stage_module
+fi
 stage_tsdb_module
 info "Recreating the stack from fresh volumes (unattended)..."
 "${COMPOSE[@]}" down -v --remove-orphans
