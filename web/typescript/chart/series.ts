@@ -41,7 +41,10 @@ export interface PenData {
      * came (`readAt`). Only ever a RenderPen's `preview`: never a pen's data (see previews).
      */
     provisional?: boolean;
-    /** Provisional slices: when they came, the time they are drawn up to (the read's own end is not known yet). */
+    /**
+     * When it was read, the time its last value is held to at least on a chart that is not live (the chart's own
+     * read time is the read before's until every pen came); provisional slices: when they came.
+     */
     readAt?: number;
     /** Width of the slices live values were folded into, once folding started. */
     foldMs?: number;

@@ -254,6 +254,32 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void quickSlicesOnlyOnTheChartsOwnStreamAndNotForAPenWhoseLineTheBrowserShowsAlready() throws Exception {
+        historianType = HistorianType.CORE;
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD);
+        Map<String, List<JsonObject>> got = new ConcurrentHashMap<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false,
+            (load, seq, key, series) -> got.computeIfAbsent(key, k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(series));
+        // (A refresh with a pen added: the pen kept on screen gets no quick read, the new one does.)
+        List<HistoryRequests.Pen> two = List.of(new HistoryRequests.Pen("p0", "[default]Line1/Flow0", false, false, true),
+            new HistoryRequests.Pen("p1", "[default]Line1/Flow1", false));
+        r.history(access, "", 1, "", START, NOW, 1000, 100, two, System.currentTimeMillis() + 100_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.get("p0").size(), "" + got);
+        assertFalse(got.get("p0").get(0).has("provisional"));
+        assertEquals(2, got.get("p1").size(), "" + got);
+        assertTrue(got.get("p1").get(0).get("provisional").getAsBoolean());
+        // (A comparison's stream: none, whatever the request says.)
+        got.clear();
+        r.history(access, "", 2, "compare0", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.get("p0").size(), "" + got);
+        assertFalse(got.get("p0").get(0).has("provisional"));
+    }
+
+    @Test
     void aPenRefusedOnceItsQuickSlicesAreReadIsNotReadFurtherAndSaysWhy() throws Exception {
         historianType = HistorianType.CORE;
         // (Its read permission taken away while the quick slices were read.)

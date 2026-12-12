@@ -780,7 +780,9 @@ Perspective session.
   - `chartModel.ts`: what the chart draws from what it shows, every input handed in (the clock
     too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option; a pen's
     `preview` (a read's provisional slices) drawn and fitted in its data's place, here only, never on a step
-    lane, up to when it came (`PenData.readAt`), without bad-quality bands.
+    lane, up to when it came (`PenData.readAt`), without bad-quality bands; a pen's own data held up to when
+    its read was made (its `readAt`, never short of the chart's read time, which is the read before's until
+    every pen came).
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
   - `ink.ts`: the colours the canvas is drawn with, the component's `--pcu-*` custom properties
@@ -893,7 +895,8 @@ Perspective session.
     `PenResult.provisional`, its own series merged with that and replacing it, a read that brings none
     putting it back, a live value drawn on it, only while its read is open, `open`, a read that
     replaces it starting from what was under it, `onProvisional`, none over a pen's own line of a range read
-    before at the same resolution, such as the clock's refresh, `ownLine`, an error said on what the pen holds as
+    before at the same resolution, such as the clock's refresh, `ownLine` (said to the gateway per pen), each pen's
+    answer marked with when its read was made (`readAt`), an error said on what the pen holds as
     its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
@@ -1141,7 +1144,8 @@ Protocol:
   time on the gateway, as each pen of a bars answer has: a history request carries `loadId`, a
   random text per component load, and `seq`, a counter within it, and each pen's `key`, `path`,
   `discrete` and optional `wasAggregated` (a guess that spares a count, never trusted for what is
-  drawn); with `provisional: true` (the chart's own reads of a range that is not live), a pen whose
+  drawn) and `ownLine` (its line of this range is on screen already: no quick slices for it);
+  with `provisional: true` (the chart's own reads of a range that is not live, stream `chart`), a pen whose
   line is read aggregated on a historian of a known type is first sent as a series with
   `provisional: true`, its quick slices (`HistoryService.provisional`), checked as any series right
   before it goes (its tag read again after the quick read: a refusal gives the read up with why, a read

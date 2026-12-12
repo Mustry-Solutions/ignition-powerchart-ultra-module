@@ -145,6 +145,8 @@ export class HistoryLoader {
     private liveArchive: Record<string, PenData | undefined> = {};
     /** The end of the range the current history read covers. */
     private queryEnd = 0;
+    /** When the read on its way was made: what it brings holds what was stored up to then. */
+    private queryAt = 0;
     private prevQueryEnd = -Infinity;
     /** The end of the last history read that completed, for this chart. */
     lastReadEnd = -Infinity;
@@ -436,6 +438,7 @@ export class HistoryLoader {
         this.queryLive = chart.live;
         this.queryStart = start;
         this.queryEnd = end;
+        this.queryAt = now;
         this.queryRawLimit = plan.rawLimit;
         // (The read asked for skipped live values, or any read after it: the gaps known now are its to bring back.)
         if (this.skippedAsked && !only) {
@@ -454,7 +457,9 @@ export class HistoryLoader {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
                 ...(chart.live || this.failures > 0 || pens.every((p) => this.ownLine.has(p.id)) ? {} : { provisional: true }),
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
-                    ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}) }))
+                    ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}),
+                    // (Its own line of this range is drawn already: the gateway reads it no slices.)
+                    ...(this.ownLine.has(p.id) ? { ownLine: true } : {}) }))
             });
             // (The comparisons are read beside it, each on its own range: one this read leaves
             // without history, a failure or a refusal, still shows.)
@@ -588,13 +593,14 @@ export class HistoryLoader {
      */
     onSeries(seq: number, key: string, raw: unknown, loadId?: string): void {
         if (!this.host.mounted() || (loadId !== undefined && loadId !== this.loadId)) return;
-        if (this.compare.onSeries(seq, key, raw)) return;
-        if (seq !== this.querySeq) return;
         if ((raw as { provisional?: unknown } | null)?.provisional === true) {
-            // (Slices that come once their read has answered or failed would stay: dropped.)
-            if (seq === this.open) this.onProvisional(seq, key, raw);
+            // (Slices that come once their read has answered or failed would stay: dropped. Only the chart's own
+            // read has them: a comparison's, were one to come, is no answer of its read.)
+            if (seq === this.querySeq && seq === this.open) this.onProvisional(seq, key, raw);
             return;
         }
+        if (this.compare.onSeries(seq, key, raw)) return;
+        if (seq !== this.querySeq) return;
         const r = readSeries(raw);
         if (r.error?.code === 'stale') return;
         // (Its spinner stops; with data, its times: the whole wait since it was asked, and the historian's read.)
@@ -616,6 +622,7 @@ export class HistoryLoader {
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
         const readStart = this.queryStart;
+        const readAt = this.queryAt;
         const liveFrom = this.prevQueryEnd;
         const gap = this.skipped[key];
         // (Decided here, not in the update: the gap is brought back or not by this read's history.)
@@ -676,6 +683,8 @@ export class HistoryLoader {
                 for (const b of buffered) d = appendLive(d, b, keepFrom);
                 result = { ...r, data: d };
             }
+            // (Its line reaches when it was read, not the read before's time the chart keeps until every pen came.)
+            if (result.data && !this.queryLive && !s.chart.live) result = { ...result, data: { ...result.data, readAt } };
             return { data: { ...s.data, [key]: result } };
         }, () => {
             if (archive) this.liveArchive[key] = archive.data;
@@ -927,8 +936,8 @@ export class HistoryLoader {
         this.host.update((s) => {
             const data = { ...s.data };
             for (const key of keys) {
-                if (!data[key]?.error) {
-                    data[key] = { ...data[key], error: { code: 'liveFailed', message: 'Live values could not be subscribed: trying again.' } };
+                if (!settled(data[key])?.error) {
+                    data[key] = withOwnError(data[key], { code: 'liveFailed', message: 'Live values could not be subscribed: trying again.' });
                 }
             }
             return { data };

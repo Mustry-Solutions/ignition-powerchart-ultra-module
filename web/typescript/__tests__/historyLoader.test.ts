@@ -170,6 +170,8 @@ describe('a pen read aggregated, provisional first', () => {
         jest.advanceTimersByTime(0);
         const again = h.ops('history')[1];
         expect(again.payload.provisional).toBeUndefined();
+        // (Each such pen says so: the gateway reads it none.)
+        expect(again.payload.pens[0].ownLine).toBe(true);
         h.loader.onSeries(again.payload.seq, 'p1', { ...agg(3), provisional: true });
         expect(h.state.data.p1.provisional).toBeUndefined();
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
@@ -182,10 +184,42 @@ describe('a pen read aggregated, provisional first', () => {
         jest.advanceTimersByTime(0);
         const added = h.ops('history')[2];
         expect(added.payload.provisional).toBe(true);
+        expect(added.payload.pens.map((p: { ownLine?: boolean }) => p.ownLine)).toEqual([true, undefined]);
         h.loader.onSeries(added.payload.seq, 'p1', { ...agg(3), provisional: true });
         h.loader.onSeries(added.payload.seq, 'p2', { ...agg(4), provisional: true });
         expect(h.state.data.p1.provisional).toBeUndefined();
         expect(h.state.data.p2.data!.v).toEqual([4, 4]);
+        h.loader.dispose();
+    });
+
+    test('a pen\'s answer is held up to when its read was made, before the others of that read came', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 + 10 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', agg(5));
+        // (p2 still on its way: the chart keeps its read time until the read answers.)
+        expect(h.state.data.p1.data!.readAt).toBe(T0);
+        expect(h.state.loaded).toBeNull();
+        h.loader.dispose();
+    });
+
+    test('a comparison\'s read has none: one that comes is no answer of it', async () => {
+        const h = harness({ comparisons: [day] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', agg(5));
+        const cmp = h.ops('history').find((x) => x.payload.stream === 'compare0')!;
+        h.loader.onSeries(cmp.payload.seq, 'p1', { mode: 'agg', t: [T0 - day.shift - MIN], v: [3], min: [3], max: [3], provisional: true });
+        expect(h.state.compare.day?.pens.p1).toBeUndefined();
+        h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
+        cmp.resolve({});
+        read.resolve({});
+        await settle();
+        expect(h.state.compare.day.pens.p1.v).toEqual([4]);
         h.loader.dispose();
     });
 
@@ -238,7 +272,8 @@ describe('a pen read aggregated, provisional first', () => {
             h.loader.onSeries(read.payload.seq, 'p1', { ...agg(5), stored: T0 - MIN });
             read.resolve({});
             await settle();
-            const d = h.state.data.p1.data!;
+            // (When it was read differs between the runs: the clock moves on.)
+            const d = { ...h.state.data.p1.data!, readAt: undefined };
             h.loader.dispose();
             return d;
         };
@@ -1200,6 +1235,18 @@ describe('live values', () => {
         // (The slices go with their read: the refusal stays with the pen.)
         const own = settled(h.state.data.p1);
         expect(own?.error?.code).toBe('forbidden');
+        expect(own?.data?.v).toEqual([1]);
+        h.loader.dispose();
+    });
+
+    test('a failed subscription while provisional slices are drawn says so on what the pen holds as its own', () => {
+        const h = harness();
+        h.loader.syncLive();
+        const gen = h.ops('live')[0].payload.gen;
+        h.state.data = { p1: { data: { mode: 'agg', t: [T0 - MIN], v: [3], provisional: true }, provisional: { was: { data: raw([T0 - 2 * MIN], [1]) } } } } as never;
+        h.loader.onLive({}, gen, [], ['p1']);
+        const own = settled(h.state.data.p1);
+        expect(own?.error?.code).toBe('liveFailed');
         expect(own?.data?.v).toEqual([1]);
         h.loader.dispose();
     });

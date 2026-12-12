@@ -499,9 +499,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             continue;
         }
         if (pen.data) {
-        // (Provisional slices up to when they came: the last read's time is another read's.)
-        const until = pen.data.provisional && pen.data.readAt !== undefined && !input.scale && !input.live
-            ? Math.min(end, input.now ?? pen.data.readAt, pen.data.readAt) : input.until;
+        // (Up to when it was read, provisional slices when they came: the chart's read time is the read
+        // before's until every pen came. Never short of it: a pen's older read time cuts nothing.)
+        const until = pen.data.readAt !== undefined && !input.scale && !input.live
+            ? Math.max(input.until, Math.min(end, input.now ?? pen.data.readAt, pen.data.readAt)) : input.until;
         const held = Math.min(until, pen.data.heldUntil ?? Infinity);
         // (Cut where its values are held to, such as a calculation over a comparison.)
         const points = pen.data.heldUntil !== undefined

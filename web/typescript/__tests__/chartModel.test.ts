@@ -143,6 +143,18 @@ describe('what a chart draws (chartModel)', () => {
             expect(series(m.option, 'pen:a').data.length).toBe(2);
         });
 
+        test('a pen\'s own data is held up to when it was read, never short of the chart\'s read time', () => {
+            const held = (readAt: number, chartReadAt: number) => {
+                const m = chartModel(input([pen('a', '%', { data: { ...line([T0 - 2 * H, T0 - H], [50, 60]), readAt } })],
+                    { readAt: chartReadAt }));
+                return (series(m.option, 'pen:a').data as Array<[number, number]>).at(-1)![0];
+            };
+            // (Its answer came in a read whose other pens are still on their way: the chart's time is the read before's.)
+            expect(held(T0 - 0.5 * H, T0 - 0.9 * H)).toBe(T0 - 0.5 * H);
+            // (An older read time of its own cuts nothing.)
+            expect(held(T0 - 0.9 * H, T0 - 0.5 * H)).toBe(T0 - 0.5 * H);
+        });
+
         test('no bad periods drawn of them, their gaps kept', () => {
             const bad = { q: [192, 2, 192] };
             const t = [T0 - 2.5 * H, T0 - 2 * H, T0 - 1.5 * H];
