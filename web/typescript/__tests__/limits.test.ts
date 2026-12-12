@@ -223,6 +223,30 @@ describe('limits on the chart', () => {
         const { option } = build({ style: 'bar', limits: resolveLimits({}, tag)! });
         expect(option.series.some((s: any) => s.id === 'limits:a')).toBe(true);
     });
+
+    test('bars of provisional slices are lighter, in the pen\'s colour beyond a limit, with no value written past the axis', () => {
+        // (One bar of 85, above Hi 82, on an axis set to 0 to 50: past its top.)
+        const bar = (provisional: boolean) => {
+            const pens: RenderPen[] = [{ id: 'a', name: 'Level', unit: '%', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+                line: 'linear', format: '0.0', style: 'bar', limits: resolveLimits({}, tag)!,
+                data: { mode: 'agg', t: [0, 5], v: [85, 85], ...(provisional ? { provisional: true } : {}) } as never }];
+            const layout = layoutAxes([{ id: 'a', unit: '%', side: 'auto', visible: true, discrete: false, data: pens[0].data }], 0, 10, false,
+                { '%': { min: 0, max: 50 } } as never);
+            const option = buildOption({ pens, layout, geometry: geometry(800, 400, layout), start: 0, end: 10, until: 10, tz: 'UTC',
+                markers: 'off', band: true, notes: [], alarms: [] }) as any;
+            const s = option.series.find((x: any) => x.id === 'pen:a');
+            const values = [0, 5, 85, 0, 0];
+            const item = s.renderItem({ coordSys: { x: 0, y: 0, width: 800, height: 400 } },
+                { value: (i: number) => values[i], coord: ([x, y]: number[]) => [x * 80, 400 - y * 4] });
+            return { fill: String(item.style.fill), caps: option.series.some((x: any) => String(x.id).startsWith('barcap:')) };
+        };
+        const settled = bar(false);
+        const quick = bar(true);
+        expect(settled.fill).not.toContain('42, 120, 214');
+        expect(quick.fill).toMatch(/42, ?120, ?214|2a78d6/i);
+        expect(settled.caps).toBe(true);
+        expect(quick.caps).toBe(false);
+    });
 });
 
 describe('ECharts draws every case', () => {

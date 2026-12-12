@@ -472,7 +472,8 @@ export function traceView(t: number, pinned: boolean, pens: RenderPen[], layout:
         const r = g.plots[axis.plot];
         const s = r0.s;
         const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
-        if (p.data) {
+        // (Provisional slices have no reading yet: no box of their own; the legend's spinner says they load.)
+        if (p.data && !p.data.provisional) {
             const lines = boxLines({ value: r0.text, name, word: r0.word, extra: r0.limit ? r0.limit.name.length + 2 : 0 });
             const height = lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H;
             // (A bar beyond the plot: the box past its cap's label, which says the value too, never over it.)

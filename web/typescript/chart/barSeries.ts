@@ -49,7 +49,8 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
             const cut = api.value(4) as number;
             const over = colorOf(api.value(2));
             const color = over ? limitColors[over] : pen.color;
-            const strong = running ? 0.4 : 0.85;
+            // (Provisional slices lighter, as their line is, until the pen's own answer comes.)
+            const strong = (running ? 0.4 : 0.85) * (pen.data?.provisional ? 0.45 : 1);
             // (Drawn as far as the plot's edges, so a cut bar fades out where the view cuts it.)
             const x0 = Math.max(cs.x, a[0] + gap);
             const x1 = Math.min(cs.x + cs.width, b[0] - gap);

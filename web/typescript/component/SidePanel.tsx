@@ -1473,6 +1473,7 @@ export function penStat(r: PenRow): string {
         return `${plural(r.condition.count, 'period')} in this range${r.condition.open ? ', the last still open' : ''}${r.aggregated
             ? ', from aggregated data: zoom in for raw' : ''}`;
     }
+    if (r.loading) return 'Loading: its values come with their quality in a moment';
     if (r.bars && r.pen.bars) return `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ` (the last one so far${r.bars.beyond ? `: ${r.bars.beyond}` : ''})` : ''}`;
     if (r.points) {
         return `${plural(r.points, 'point')}${r.aggregated

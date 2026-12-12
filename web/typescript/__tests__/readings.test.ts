@@ -237,6 +237,10 @@ describe('one reading for the x-trace and the phone readout', () => {
         expect(row.value).toBe(box('p1').value);
         expect(row.compare).toEqual([expect.objectContaining({ id: 'p1:cmp', when: 'Previous day', value: '8.0 m³/h', noReading: false })]);
         expect(readoutReading(mode, t, c, '[default]mode')).toMatchObject({ value: 'Cleaning', noReading: false });
+        // (Provisional slices: no box of their own, their comparison's kept.)
+        const quick = traceView(t, true, [{ ...flow, data: { ...flow.data!, provisional: true } }, mode], layout, g, c, { label, phone: false });
+        expect(quick.boxes.find((b) => b.id === 'p1')).toBeUndefined();
+        expect(quick.boxes.find((b) => b.id === 'p1:cmp')).toBeDefined();
     });
 
     test('an earlier bar made of the historian\'s own sums says so in its box and its readout row, of its own period only', () => {

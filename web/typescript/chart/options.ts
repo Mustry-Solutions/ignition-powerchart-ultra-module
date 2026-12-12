@@ -524,8 +524,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const marks = style === 'points' ? spacedMarks(...storedOnly(pen.data), start, end, held, g.plotWidth) : null;
         const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
         if (rects) {
-            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : [], ink));
-            const caps = barOverflows(rects, axis.min, axis.max);
+            // (Provisional slices: no limit colour and no value written past the axis, as they may yet be bad.)
+            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside && !pen.data.provisional ? lim.levels : [], ink));
+            const caps = pen.data.provisional ? [] : barOverflows(rects, axis.min, axis.max);
             if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot), ink));
             if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
             series.push(...compareBars());

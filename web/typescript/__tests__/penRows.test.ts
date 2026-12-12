@@ -71,6 +71,13 @@ describe('a pen\'s points in the range', () => {
         expect(row.points).toBe(3);
     });
 
+    test('provisional slices: the row says it loads, no points nor a value held', () => {
+        const [row] = penRows(input([tag('f', '[default]Line1/Flow')], { f: { data: { ...pts([T0 - 2 * H], [4.25]), provisional: true } } }));
+        expect(row.loading).toBe(true);
+        expect(row.points).toBe(0);
+        expect(row.heldFrom).toBeUndefined();
+    });
+
     test('no sample in the range: the pen says the earlier value it holds and since when', () => {
         const [row] = penRows(input([tag('f', '[default]Line1/Flow')], { f: { data: pts([T0 - 2 * H], [4.25]) } }));
         expect(row.points).toBe(0);
