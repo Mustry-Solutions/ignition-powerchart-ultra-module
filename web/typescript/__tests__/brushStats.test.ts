@@ -269,6 +269,8 @@ describe('brushGroups', () => {
         const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }], pens: [pen({ data: d, loading: true })] });
         expect(g.rows[0].message).toBe('Loading: its values come with their quality in a moment');
         expect(g.rows[0].cells.avg).toBe('');
+        // (Nor does the table say how its values were read: it shows none.)
+        expect(g.aggregated).toBe('');
         // (Also on a first read, with nothing under the slices.)
         const [first] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }], pens: [pen({ data: undefined, loading: true })] });
         expect(first.rows[0].message).toBe('Loading: its values come with their quality in a moment');

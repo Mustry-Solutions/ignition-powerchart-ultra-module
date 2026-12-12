@@ -23,7 +23,7 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
         chart: { start: T0 - span, end: T0, live: true }, data: {}, compare: {}, loading: 0, loaded: null
     };
     const sent: Sent[] = [];
-    const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0, recovered: 0 };
+    const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0, recovered: 0, updates: 0 };
     let gen = 0;
     // (Deferred: updates wait to be committed together, as React batches them, their callbacks after.)
     const queued: Array<{ fn: (s: LoaderState) => Partial<LoaderState> | null; done?: () => void }> = [];
@@ -44,6 +44,7 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
         state: () => state,
         // (Called twice, as React's StrictMode does: an update has no effects of its own.)
         update: (fn, done) => {
+            said.updates++;
             if (over.deferred) { queued.push({ fn, done }); return; }
             fn(state); const p = fn(state); if (p) Object.assign(state, p); done?.();
         },
@@ -159,6 +160,74 @@ describe('a pen read aggregated, provisional first', () => {
         read.resolve({});
         await settle();
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+    });
+
+    test('a pen that came reads as of the range on screen only: not once another is asked, nor slices of a range left', async () => {
+        const two = [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }];
+        const opened = async () => {
+            const h = harness({ pens: two });
+            h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+            h.loader.schedule(true);
+            jest.advanceTimersByTime(0);
+            const first = h.ops('history')[0];
+            h.loader.onSeries(first.payload.seq, 'p1', agg(5));
+            h.loader.onSeries(first.payload.seq, 'p2', agg(5));
+            first.resolve({});
+            await settle();
+            // (Panned: p1's answer comes, p2's is on its way.)
+            h.state.chart = { start: T0 - 30 * MIN, end: T0 - 21 * MIN, live: false };
+            h.loader.schedule(false);
+            jest.advanceTimersByTime(100);
+            const panned = h.ops('history')[1];
+            expect(panned.payload.provisional).toBe(true);
+            h.loader.onSeries(panned.payload.seq, 'p1', agg(6));
+            expect(h.loader.arrived('p1')).toBe(true);
+            return { h, panned };
+        };
+        // (Panned on: its answer is of the range before until that one's read starts.)
+        const on = await opened();
+        on.h.state.chart = { start: T0 - 40 * MIN, end: T0 - 31 * MIN, live: false };
+        on.h.loader.schedule(false);
+        expect(on.h.loader.arrived('p1')).toBe(false);
+        on.h.loader.dispose();
+        // (Back to the range loaded before, the read still on its way: its slices are not drawn.)
+        const back = await opened();
+        back.h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        back.h.loader.schedule(false);
+        jest.advanceTimersByTime(100);
+        expect(back.h.ops('history')).toHaveLength(2);
+        expect(back.h.loader.arrived('p1')).toBe(false);
+        back.h.loader.onSeries(back.panned.payload.seq, 'p2', { ...agg(3), provisional: true });
+        expect(back.h.state.data.p2.provisional).toBeUndefined();
+        expect(back.h.state.data.p2.data!.v).toEqual([5, 5]);
+        back.h.loader.dispose();
+    });
+
+    test('slices drawn go once the chart goes back to a range loaded before', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', agg(5));
+        first.resolve({});
+        await settle();
+        h.state.chart = { start: T0 - 30 * MIN, end: T0 - 21 * MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(100);
+        const panned = h.ops('history')[1];
+        h.loader.onSeries(panned.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1.provisional).toBeDefined();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(false);
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        // (Asked again, as the component does on each of its updates: no update without slices to take.)
+        const updates = h.said.updates;
+        h.loader.schedule(false);
+        h.loader.schedule(false);
+        expect(h.said.updates).toBe(updates);
+        h.loader.dispose();
     });
 
     test('a refresh of a range read before draws none over the line it has, a pen new to it still gets them', async () => {

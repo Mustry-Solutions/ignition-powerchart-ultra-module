@@ -550,7 +550,8 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             for (const pen of pens) {
                 const d = pen.data;
                 const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
-                if (aggregated && d) agg.add(how(d, pen));
+                // (A pen whose row waits for its read says nothing of how its values were read.)
+                if (aggregated && d && !pen.loading) agg.add(how(d, pen));
                 rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false, ofValues, input.cuts));
                 (pen.compare ?? []).forEach((c, k) => {
                     const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);

@@ -322,6 +322,8 @@ export class HistoryLoader {
         const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
         if (!force && !keyChanged && covered) {
+            // (A range gone back to that was loaded, while a read of another is on its way: its slices are not of it.)
+            if (!this.readShown()) this.dropProvisional();
             // History is there (or on its way); the comparisons may still need their own read.
             this.compare.follow(end);
             this.host.covered(end);
@@ -591,12 +593,39 @@ export class HistoryLoader {
         return this.querySeq;
     }
 
+    /** Provisional slices drawn are taken away, what each pen showed under them back (see readShown). */
+    private dropProvisional(): void {
+        // (Asked on every schedule, from the component's updates too: an update only when there are slices to take.)
+        if (!Object.values(this.host.state().data).some((r) => r?.provisional)) return;
+        this.host.update((s) => {
+            if (!Object.values(s.data).some((r) => r?.provisional)) return null;
+            const data: Record<string, PenResult> = {};
+            for (const [k, v] of Object.entries(s.data)) {
+                const u = settled(v);
+                if (u) data[k] = u;
+            }
+            return { data };
+        });
+    }
+
     /**
      * Whether the pen's answer of the read on its way came: its data is of that read, a reading of its range
      * while the others still load (readings.ReadingContext.arrived).
      */
     arrived(key: string): boolean {
-        return this.open !== null && this.received.has(key);
+        return this.received.has(key) && this.readShown();
+    }
+
+    /**
+     * Whether the read on its way is of the range on screen: none other asked meanwhile (a pan, a zoom,
+     * whose read waits for its debounce, or a range gone back to that was loaded): only then is what it
+     * brings, its provisional slices too, of what the chart shows.
+     */
+    private readShown(): boolean {
+        const r = this.inFlight;
+        if (!r || this.open === null || this.queryTimer !== undefined) return false;
+        const { chart } = this.host.view();
+        return r.start <= chart.start && r.end >= Math.min(chart.end, this.queryAt);
     }
 
     /**
@@ -609,7 +638,7 @@ export class HistoryLoader {
         if ((raw as { provisional?: unknown } | null)?.provisional === true) {
             // (Slices that come once their read has answered or failed would stay: dropped. Only the chart's own
             // read has them: a comparison's, were one to come, is no answer of its read.)
-            if (seq === this.querySeq && seq === this.open) this.onProvisional(seq, key, raw);
+            if (seq === this.querySeq && seq === this.open && this.readShown()) this.onProvisional(seq, key, raw);
             return;
         }
         if (this.compare.onSeries(seq, key, raw)) return;
