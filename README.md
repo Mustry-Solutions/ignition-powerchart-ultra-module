@@ -27,7 +27,10 @@ activation, no fee per gateway.
   pixel with its mean, minimum and maximum, drawn as a line with a min/max band.
   Zoom in and the raw points come back.
 - **Per-unit axes**, alternating left and right, auto-ranged on the visible pens
-  only. Drag an axis to move it, scroll on it to scale it, double-click it to go
+  only. An axis of one pen is named after it, with its unit (`Flow (m³/h)`), and its title,
+  labels and line take the pen's colour; an axis of several pens says its unit with a square in
+  each pen's colour. A name too long for the room is shortened as the legend shortens it, and
+  where no name fits beside the unit, the axis says its unit. Drag an axis to move it, scroll on it to scale it, double-click it to go
   back to automatic. A scale belongs to its plot: with a plot per pen, or plots
   set by hand, scaling one plot's axis leaves the other plots of that unit as they are.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from

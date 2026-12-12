@@ -175,6 +175,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   restores and replaces nothing on screen; while the deleted chart's copy is still on screen (deleted
   from the chart menu or from its row) it becomes that chart again, edits kept and marked Changed.
   **Restore** in the list does not do that: open the restored chart from the list.
+- **An axis of one pen is named after it.** Its title is the pen's name with its unit
+  (`Flow (m³/h)`), shortened to the room it has, and its title and labels take the pen's colour, as
+  its line did; in one plot the axis nearest the plot writes its title inward, over the plot. An axis
+  of several pens still says its unit.
 - **Count in the range brush.** The table's **Columns** menu offers **Count**: how many values are
   stored in the brush, bad ones too (`count` in the `brushColumns` prop). Of aggregated data it is
   left empty with why, as Sum is.

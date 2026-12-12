@@ -174,3 +174,50 @@ describe('what a chart draws (chartModel)', () => {
         });
     });
 });
+
+describe('an axis of one pen', () => {
+    type Y = { name: string; nameTextStyle: { color: string; align?: string }; nameRotate?: number; axisLabel: { color: string };
+        axisLine: { lineStyle: { color: string } }; position: string; offset: number };
+    const yAxes = (m: ReturnType<typeof chartModel>) => (m.option.yAxis as Y[]).filter((y) => 'name' in y);
+
+    test('is named after its pen, with its unit, and wears its colour on its title, labels and line', () => {
+        const [y] = yAxes(chartModel(input([pen('Flow', 'm³/h', { color: '#aa3300' })])));
+        expect(y.name).toBe('Flow (m³/h)');
+        expect([y.nameTextStyle.color, y.axisLabel.color, y.axisLine.lineStyle.color]).toEqual(['#aa3300', '#aa3300', '#aa3300']);
+        // (Nearest the plot, in one plot: it runs inward, over the plot, where a name has room.)
+        expect([y.position, y.nameTextStyle.align]).toEqual(['left', 'left']);
+    });
+
+    test('an axis of several pens says its unit with a square in each pen\'s colour, in the axis colours', () => {
+        const [y] = yAxes(chartModel(input([pen('a', '%', { color: '#aa3300' }), pen('b', '%', { color: '#0033aa' })])));
+        expect(y.name).toBe('{s0|■}{s1|■} %');
+        expect(y.nameTextStyle.color).not.toBe('#aa3300');
+        expect(y.axisLabel.color).not.toBe('#aa3300');
+        expect(y.nameTextStyle.align).toBe('right');
+    });
+
+    test('a hidden pen or a step lane on it does not count: the other pen has it alone', () => {
+        const [y] = yAxes(chartModel(input([pen('a', '%'), pen('b', '%', { visible: false })])));
+        expect(y.name).toBe('a (%)');
+    });
+
+    test('a long name is fitted to the room the axis has; with no room for a name beside the unit, the unit alone', () => {
+        const long = 'x'.repeat(200);
+        const [y] = yAxes(chartModel(input([pen(long, '%')])));
+        expect(y.name.endsWith('… (%)')).toBe(true);
+        // (At most 40% of the plot's width, at 6 px a character and 11 px against 10.)
+        expect(y.name.length * 6 * 1.1).toBeLessThanOrEqual(900 * 0.4 + 6);
+        // Three units: the third axis sits outside the first on the left, with a slot's width only.
+        const m = chartModel(input([pen('a', '%'), pen('b', 'bar'), pen('cccccccc', 'kg/h')]));
+        const outer = yAxes(m).find((x) => x.offset > 0)!;
+        expect(outer.name).toBe('kg/h');
+        expect(outer.nameTextStyle.align).toBe(outer.position === 'left' ? 'right' : 'left');
+    });
+
+    test('stacked plots: the name runs along the axis, fitted to the plot\'s height', () => {
+        const m = chartModel(input([pen('Flow', 'm³/h'), pen('Level', '%')], { chart: { stacked: true } }));
+        const ys = yAxes(m);
+        expect(ys.map((y) => y.name).sort()).toEqual(['Flow (m³/h)', 'Level (%)']);
+        expect(ys.every((y) => y.nameRotate !== undefined)).toBe(true);
+    });
+});

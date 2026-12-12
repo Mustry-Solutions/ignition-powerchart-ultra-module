@@ -153,6 +153,22 @@ export interface RenderInput {
     ink?: Ink;
     /** Chain View or Capsule Time: the axis's own ticks, and the cuts between capsules (grey bands that say how long). */
     scale?: { ticks: ScaleTick[]; cuts: Cut[] };
+    /**
+     * The title of an axis that shows one pen (its label fitted to the room it has, with its unit:
+     * chartModel's axisTitles), by yAxisId; an axis not named here says its unit.
+     */
+    axisTitles?: Record<string, string>;
+}
+
+/** The one key of a y axis among the plots: its plot and its key there. */
+export function yAxisId(a: { plot: number; key: string }): string {
+    return `${a.plot}\u0000${a.key}`;
+}
+
+/** The pen an axis shows alone (visible, not a step lane), if it shows one alone. */
+export function soloPen<P extends { id: string; visible: boolean; discrete: boolean }>(pens: P[], a: { penIds: string[] }): P | undefined {
+    const shown = pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
+    return shown.length === 1 ? shown[0] : undefined;
 }
 
 /** Alarm colours from the status palette, by Ignition priority (0 diagnostic .. 4 critical). */
@@ -328,18 +344,20 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         axisPointer: { show: true, label: { show: false } }
     }));
 
-    const soloColor = (a: { penIds: string[] }) => {
-        const shown = input.pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
-        return shown.length === 1 ? shown[0].color : undefined;
-    };
+    const soloColor = (a: { penIds: string[] }) => soloPen(input.pens, a)?.color;
     const sharedPens = (a: { penIds: string[] }) => input.pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
     const swatches = (a: { penIds: string[] }) => Object.fromEntries(sharedPens(a).map((p, k) =>
         [`s${k}`, { color: p.color, fontSize: 10, padding: [0, 2, 0, 0] }]));
     const yAxis: Record<string, unknown>[] = [];
     // One y axis per unit per plot: the same unit can sit in two plots (a plot per pen).
     const axisIndex = new Map<string, number>();
-    const axisId = (a: { plot: number; key: string }) => `${a.plot}\u0000${a.key}`;
+    const axisId = yAxisId;
     layout.axes.forEach((a) => {
+        // (An axis of one pen is named after it and wears its colour, title and labels; in one plot,
+        // the one nearest the plot runs inward, over the plot, where there is room for a name.)
+        const solo = soloColor(a);
+        const title = solo ? input.axisTitles?.[axisId(a)] : undefined;
+        const inward = !!title && layout.plots === 1 && a.slot === 0;
         axisIndex.set(axisId(a), yAxis.length);
         const splits = Math.max(2, Math.min(6, Math.floor((g.plots[a.plot]?.height ?? 200) / 32)));
         const decimals = axisDecimals(a.max - a.min, splits);
@@ -354,19 +372,20 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             // About one label per 32 px of plot height: a short plot on a phone gets two or three, not seven.
             splitNumber: splits,
             // Several pens on one axis: a square in each pen's colour before the unit (strokes ran into one).
-            name: (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
+            name: title ?? (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
             // Stacked plots sit close together: the unit runs along the axis, so it never
             // lands on the labels of the plot above.
             ...(layout.plots > 1
                 ? { nameLocation: 'middle', nameRotate: a.side === 'left' ? 90 : -90, nameGap: 44,
-                    nameTextStyle: { color: ink.secondary, fontSize: 11, rich: swatches(a) } }
+                    nameTextStyle: { color: title ? solo : ink.secondary, fontSize: 11, rich: swatches(a) } }
                 // (Above the conditions' rows, which sit between it and its plot.)
                 : { nameLocation: 'end', nameGap: 8 + (g.conditions.length ? g.plots[0].top - g.conditions[0].top : 0),
-                    nameTextStyle: { color: ink.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left', rich: swatches(a) } }),
+                    nameTextStyle: { color: title ? solo : ink.secondary, fontSize: 11,
+                        align: (a.side === 'left') !== inward ? 'right' : 'left', rich: swatches(a) } }),
             // An axis of one pen wears that pen's colour on its line, so it is clear whose it is.
             axisLine: { show: true, lineStyle: { color: soloColor(a) ?? (a.manual ? ink.primary : ink.muted), width: a.manual || soloColor(a) ? 2 : 1 } },
             axisTick: { show: true, lineStyle: { color: ink.muted } },
-            axisLabel: { color: ink.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
+            axisLabel: { color: solo ?? ink.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
                 showMinLabel: false, showMaxLabel: false },
             splitLine: { show: a.slot === 0 && a.side === 'left', lineStyle: { color: ink.grid } },
             axisPointer: { show: false }

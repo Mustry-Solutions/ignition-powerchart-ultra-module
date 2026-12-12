@@ -783,7 +783,9 @@ Perspective session.
   - `zip.ts`: zip, each entry's chunks counted (CRC, size) and written through its `Deflater`
     (`exporter.ts` `xlsxDeflater`: CompressionStream as they come) before the next is made.
   - `chartModel.ts`: what the chart draws from what it shows, every input handed in (the clock
-    too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option; a pen's
+    too): the axis layout and geometry (`layout.arrange`), each step lane's header, the title of an
+    axis of one pen (`options.soloPen`: its label fitted to its room with its unit, `titles`; the unit
+    alone without room for a name), and the option; a pen's
     `preview` (a read's provisional slices) drawn and fitted in its data's place, here only, never on a step
     lane, up to when its read was made (`PenData.readAt`), without bad-quality bands; a pen's own data held up to when
     its read was made (its `readAt`, never short of the chart's read time, which is the read before's until
