@@ -380,6 +380,8 @@ export interface BrushPen {
     data?: PenData;
     /** Drawn from a read's provisional slices for now (RenderPen.preview): no statistics until its own answer. */
     loading?: boolean;
+    /** Its data does not come from the history read on its way (a bound pen, one shown as bars per period): `apartHeld`. */
+    apart?: boolean;
     /**
      * Its comparisons: their words ("1 week earlier"), colour and data, already on the chart's time,
      * and how far back each reads (its values reach to now plus that, as drawn).
@@ -464,6 +466,12 @@ export interface BrushTableInput {
     held: Brush;
     /** `held` is what a read on its way covers so far, made at `readAt`: held to its end exactly (heldPart). */
     partial?: { readAt: number };
+    /**
+     * With `partial`: what the chart held without that read (brushStats.heldSpan of the last whole read), over which a
+     * brush the cover does not reach still has the rows of the pens apart from that read (`BrushPen.apart`), and of
+     * those that wait for it (no numbers), never of a pen that came in it.
+     */
+    apartHeld?: Brush;
     now: number;
     tz: string;
     /** The year the chart is in: a brush in another says its year. */
@@ -552,11 +560,15 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
     return brushes.map((brush, index) => {
         const r = input.real?.(brush, index);
         // (One the view does not show: said by its own times, without rows.)
-        const part = r?.hidden ? null : heldPart(brush, held, now, input.partial);
+        const covered = r?.hidden ? null : heldPart(brush, held, now, input.partial);
+        // (Beyond a read on its way's cover so far: the pens apart from it over what the chart held without it.)
+        const apartOnly = !covered && !r?.hidden && input.partial && input.apartHeld ? heldPart(brush, input.apartHeld, now) : null;
+        const part = covered ?? apartOnly;
         const rows: BrushRow[] = [];
         const agg = new Set<string>();
         if (part) {
             for (const pen of pens) {
+                if (apartOnly && !pen.apart && !pen.loading) continue;
                 const d = pen.data;
                 const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
                 // (A pen whose row waits for its read says nothing of how its values were read.)

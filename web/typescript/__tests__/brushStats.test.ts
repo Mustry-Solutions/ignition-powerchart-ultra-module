@@ -263,6 +263,20 @@ describe('brushGroups', () => {
         expect(out.rows).toEqual([]);
     });
 
+    test('beyond what a read on its way covers so far: the rows of the pens apart from it, and of those waiting, never of a pen that came', () => {
+        // (The cover ends at T0, the chart held up to T0 + 60 min without that read; a brush after the cover.)
+        const groups = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 + 15_000, end: T0 + M }],
+            pens: [pen({ id: 'came', data: raw([T0 - M, T0 + 30_000], [1, 99]) }), pen({ id: 'waits', loading: true }),
+                pen({ id: 'bound', apart: true, data: raw([T0, T0 + 20_000, T0 + 40_000], [10, 10, 10]) })] });
+        expect(groups[0].outside).toBe(false);
+        expect(groups[0].rows.map((r) => r.id)).toEqual(['waits', 'bound']);
+        expect(groups[0].rows[1].cells.avg).toBe('10.0');
+        // (Without a partial cover nothing changes: apartHeld is not asked.)
+        expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
+            pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);
+    });
+
     test('a long range\'s quick line, without its quality yet, gives no statistics', () => {
         // (Drawn from provisional slices: its data, what it showed before them, is not drawn either.)
         const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };

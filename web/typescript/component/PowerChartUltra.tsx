@@ -2074,6 +2074,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
                 line: x.line, data: x.data, bars: !!x.data?.ends,
                 loading: !!x.preview || (!!cover && this.waitsForRead(facts.get(x.id)) && !arrived?.has(x.id)), calculated: !!row?.calculated,
+                apart: !this.waitsForRead(facts.get(x.id)) && !row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
@@ -2081,7 +2082,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const real = plan ? (b: { start: number; end: number }, index: number) => viewBrushReal(plan, b, this.state.chart.brushes?.[index]) : undefined;
         const held = plan ? { start: plan.scale.min, end: plan.scale.max } : heldSpan(cover ?? this.state.loaded, chart, now);
         return brushGroups({ brushes: chart.brushes ?? [], columns: shownColumns(chart.brushColumns, this.props.props.brushColumns), pens: list, held, now,
-            ...(!plan && cover ? { partial: { readAt: cover.readAt } } : {}),
+            ...(!plan && cover ? { partial: { readAt: cover.readAt }, apartHeld: heldSpan(this.state.loaded, chart, now) } : {}),
             tz: this.tz, ref: plan ? this.state.chart.end : chart.start, real, ...(plan ? { cuts: plan.scale.cuts } : {}) });
     }
 
