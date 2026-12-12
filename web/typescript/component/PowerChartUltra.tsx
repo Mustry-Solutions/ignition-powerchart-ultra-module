@@ -2065,7 +2065,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const now = plan ? plan.scale.max : Math.floor(Date.now() / 1000) * 1000;
         // (While a read of the range on screen is on its way past what was loaded, the pens whose answer came in it
         // give their rows over what it covers so far; the others say they load, as their readings do, also before
-        // any answer came, and over a part of the range on screen the data held does not reach. Not once the gateway
+        // any answer came, and over a part of the range that read asks the data held does not reach (a zoom into it reads nothing new). Not once the gateway
         // refused that read and none of it was made again since: none is made again for it by itself.)
         const reading = !plan && this.pendingRead() && !this.loader.refusedShown();
         const arrived = reading ? this.loader.arrivedEnds() : undefined;
@@ -2085,7 +2085,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const held = plan ? { start: plan.scale.min, end: plan.scale.max } : heldSpan(cover ?? this.state.loaded, chart, now);
         return brushGroups({ brushes: chart.brushes ?? [], columns: shownColumns(chart.brushColumns, this.props.props.brushColumns), pens: list, held, now,
             ...(!plan && cover ? { partial: { readAt: cover.readAt }, apartHeld: heldSpan(this.state.loaded, chart, now) } : {}),
-            ...(reading ? { asked: { start: chart.start, end: chart.end } } : {}),
+            ...(reading ? { asked: this.loader.askedRange() } : {}),
             tz: this.tz, ref: plan ? this.state.chart.end : chart.start, real, ...(plan ? { cuts: plan.scale.cuts } : {}) });
     }
 

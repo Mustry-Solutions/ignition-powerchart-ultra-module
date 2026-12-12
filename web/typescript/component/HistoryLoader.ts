@@ -308,6 +308,18 @@ export class HistoryLoader {
     }
 
     /**
+     * The range the read on its way asks (a zoom into it reads nothing new, so it stays the read's, not the range on screen),
+     * on to the range's end when it reads up to when it was made (the rest is after now); else, a read about to start, the
+     * range on screen. The brush table's rows of pens that wait for it.
+     */
+    askedRange(): { start: number; end: number } {
+        const { chart } = this.host.view();
+        const r = this.inFlight;
+        if (!r) return { start: chart.start, end: chart.end };
+        return { start: r.start, end: r.end >= this.queryAt ? Math.max(r.end, chart.end) : r.end };
+    }
+
+    /**
      * Whether the gateway refused the read of the range and pens on screen (not TRANSIENT) and no read
      * is on its way or about to start: none is made again for them by itself. A read made again (a
      * pan away and back, a forced read) stands until it answers.

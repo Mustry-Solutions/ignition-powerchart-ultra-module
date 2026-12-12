@@ -1248,6 +1248,30 @@ describe('history reads', () => {
         h.loader.dispose();
     });
 
+    test('the range a read on its way asks stays its own through a zoom into it, on to the range\'s end when it reads to now', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 60 * MIN, end: T0 - 10 * MIN, live: false };
+        // (A read about to start: the range on screen.)
+        h.loader.schedule(true);
+        expect(h.loader.askedRange()).toEqual({ start: T0 - 60 * MIN, end: T0 - 10 * MIN });
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(1);
+        // (Zoomed in a little while it is on its way: covered by it, no new read, and the range asked is still the read's.)
+        h.state.chart = { start: T0 - 45 * MIN, end: T0 - 10 * MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(200);
+        expect(h.ops('history')).toHaveLength(1);
+        expect(h.loader.askedRange()).toEqual({ start: T0 - 60 * MIN, end: T0 - 10 * MIN });
+        h.ops('history')[0].resolve({});
+        await settle();
+        // (A range ending after now, read up to now: asked on to its end, the rest after now.)
+        h.state.chart = { start: T0 - 60 * MIN, end: T0 + 60 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.loader.askedRange()).toEqual({ start: T0 - 60 * MIN, end: T0 + 60 * MIN });
+        h.loader.dispose();
+    });
+
     test('a refresh that did not come through is not read again once the chart shows another range: that range is read as usual', async () => {
         const h = harness();
         h.state.chart = { start: T0 - 3 * 60 * MIN, end: T0 - 2 * 60 * MIN, live: false };
