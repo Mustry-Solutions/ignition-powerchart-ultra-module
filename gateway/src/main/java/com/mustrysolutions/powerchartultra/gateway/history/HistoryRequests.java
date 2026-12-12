@@ -302,6 +302,21 @@ public final class HistoryRequests {
         });
     }
 
+    /**
+     * The historian whose aggregates a read plans by: the one the tag was allowed on, else (none
+     * named in the configuration) read from the tag, empty when its provider cannot say a moment.
+     */
+    private static String historianOf(Access access, Allowed before, long deadline) throws Exception {
+        if (before.historian() != null) {
+            return before.historian();
+        }
+        try {
+            return access.historian(before.tag(), deadline);
+        } catch (Errors.Undecided e) {
+            return "";
+        }
+    }
+
     private Result readPen(Access access, Pen pen, long start, long end, int rawLimit, int buckets, BooleanSupplier superseded,
             long deadline, Consumer<Result> early) {
         if (superseded.getAsBoolean()) {
@@ -320,7 +335,7 @@ public final class HistoryRequests {
             TagRef tag = before.tag();
             HistoryService history = historians.reader(superseded, deadline);
             // (Its share of good per slice read on its historian's own scale.)
-            String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
+            String historian = historianOf(access, before, deadline);
             boolean discrete = pen.discrete() || access.discrete(tag, deadline);
             long gapAfter = access.gapAfter(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
@@ -509,7 +524,7 @@ public final class HistoryRequests {
                     + "the value per bar.");
             }
             // (Above the budget its aggregates, in slices its rollups fit.)
-            String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
+            String historian = historianOf(access, before, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
             HistoryService history = historians.reader(superseded, deadline);
             JsonObject series = new BarReader(history, type).bars(tag, edges, value);

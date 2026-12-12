@@ -20,6 +20,7 @@ import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
@@ -156,13 +157,22 @@ public final class TagInfoReader {
 
     /**
      * The tag's history provider, read from the tag itself now (never the cache): for checks of
-     * the allowed historians before and after a history read. Empty when it cannot be read; a
-     * {@link TimeoutException} when it is not read by {@code deadline}.
+     * the allowed historians before and after a history read. Empty when it cannot be read (the
+     * tag is not there, say); an {@link Errors.Undecided} when its provider could not answer (a
+     * remote provider down, as {@link TagAccess#refusalOf} tells it); a {@link TimeoutException}
+     * when it is not read by {@code deadline}.
      */
     public String historyProvider(TagRef tag, long deadline) throws Exception {
         List<QualifiedValue> v = readAsGateway(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
             .get(waitFor(deadline), TimeUnit.MILLISECONDS);
-        return v.isEmpty() ? "" : str(v.get(0));
+        QualifiedValue qv = v.isEmpty() ? null : v.get(0);
+        if (qv == null || qv.getQuality() == null) {
+            throw new Errors.Undecided(TagAccess.undecided(tag.full(), "no answer"));
+        }
+        if (TagAccess.unanswered(qv.getQuality())) {
+            throw new Errors.Undecided(TagAccess.undecided(tag.full(), qv.getQuality().getName()));
+        }
+        return str(qv);
     }
 
     /** Info per tag, keyed by the lower-case full path, without limits (see {@link #readLimits}). */

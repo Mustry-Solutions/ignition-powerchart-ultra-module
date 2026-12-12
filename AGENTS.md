@@ -525,7 +525,9 @@ Perspective session.
       permission pass of what browse and search collected, `stillReadable`).
     - `TagBrowser`: what browse and search collect.
     - `TagInfoReader`: tag info, capped caches, read as the gateway; every read of a tag info
-      request (info, history settings, limits and their alarms) waits until its deadline at most.
+      request (info, history settings, limits and their alarms) waits until its deadline at most;
+      a history read's check of a tag's historian (`historyProvider`) an `Errors.Undecided` when its
+      provider could not answer (`TagAccess.unanswered`), never an empty name.
     - `TagInfo`: what the chart shows of a tag (names, unit, format, data type, history, range,
       limits once read). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
     - `TagAccess`: whether the session may read a tag by its own read permissions, granted only

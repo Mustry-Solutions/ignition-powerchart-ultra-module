@@ -132,6 +132,19 @@ class TagInfoReaderTest {
     }
 
     @Test
+    void aHistorianItsProviderCannotSayIsUndecidedNotEmpty() throws Exception {
+        // (A remote provider down: its history provider not known, which is no "none".)
+        values.put("[default]tank/level.historyprovider", new BasicQualifiedValue(null, QualityCode.Bad_NotConnected));
+        TagInfoReader r = new TagInfoReader(tags(null));
+        com.mustrysolutions.powerchartultra.gateway.Errors.Undecided e = org.junit.jupiter.api.Assertions.assertThrows(
+            com.mustrysolutions.powerchartultra.gateway.Errors.Undecided.class, () -> r.historyProvider(LEVEL, Long.MAX_VALUE));
+        assertTrue(e.getMessage().contains("Bad_NotConnected"), e.getMessage());
+        // (A tag that is not there: empty, as before.)
+        values.remove("[default]tank/level.historyprovider");
+        assertEquals("", r.historyProvider(LEVEL, Long.MAX_VALUE));
+    }
+
+    @Test
     void theHistorianCheckReadsOneProperty() throws Exception {
         tag("[default]Tank/Level", "%");
         TagInfoReader r = new TagInfoReader(tags(null));

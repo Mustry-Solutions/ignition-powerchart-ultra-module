@@ -354,6 +354,24 @@ describe('a pen read aggregated, provisional first', () => {
         h.loader.dispose();
     });
 
+    test('a pen whose line came empty still gets slices from a read of the same range', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        // (p1 came with nothing stored; values may be stored since, so a read again draws its slices.)
+        h.loader.onSeries(first.payload.seq, 'p1', { mode: 'agg', t: [], v: [], min: [], max: [] });
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const again = h.ops('history')[1];
+        expect(again.payload.pens.map((p: { noQuick?: boolean }) => p.noQuick)).toEqual([undefined, undefined]);
+        first.resolve({});
+        again.resolve({});
+        await settle();
+        h.loader.dispose();
+    });
+
     test('a pen its slices would not be drawn for (hidden, a calculation\'s input) is asked none', () => {
         const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false, noQuick: true }] });
         h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };

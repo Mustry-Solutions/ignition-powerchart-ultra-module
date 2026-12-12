@@ -143,6 +143,16 @@ public final class TagAccess {
         return q == null || refused(q);
     }
 
+    /**
+     * Whether a property read's quality says its provider could not answer it (a remote provider
+     * down: {@code Bad_NotConnected}, and the like): not Good, not {@code Bad_NotFound}, not a
+     * refusal. A property the provider answers from the tag's configuration is Good whatever the
+     * tag's value is (see AGENTS.md).
+     */
+    public static boolean unanswered(QualityCode q) {
+        return !q.isGood() && !q.is(QualityCode.Bad_NotFound) && !refused(q);
+    }
+
     /** The platform's refusal of a read under the session's levels. */
     private static boolean refused(QualityCode q) {
         return q.is(QualityCode.Bad_AccessDenied) || q.is(QualityCode.Bad_Unauthorized);

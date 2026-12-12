@@ -342,6 +342,26 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void aPenWhoseHistorianItsProviderCannotSayAfterItsQuickSlicesLeavesThemOutAndAnswersAsAlways() throws Exception {
+        historianType = HistorianType.CORE;
+        // (Historians named: the tag's historian read again after the quick read, its provider down a moment.)
+        rules.set(rules(List.of(), List.of("Core"), 7));
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
+            .afterFirstAggregateRead(x -> nextHistorianFailure.set(new Errors.Undecided(
+                com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.undecided("[default]Plant/P0", "Bad_NotConnected"))));
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "no provisional series, the pen's own answer alone: " + got);
+        assertFalse(got.get(0).has("provisional"));
+        assertFalse(got.get(0).has("error"), "" + got);
+        assertEquals("agg", got.get(0).get("mode").getAsString());
+    }
+
+    @Test
     void aPenWhoseTagCannotBeReadAgainAMomentAfterItsQuickSlicesLeavesThemOutAndAnswersAsAlways() throws Exception {
         historianType = HistorianType.CORE;
         // (The permission pass after the quick read fails, a provider down a moment: no refusal of its own.)
