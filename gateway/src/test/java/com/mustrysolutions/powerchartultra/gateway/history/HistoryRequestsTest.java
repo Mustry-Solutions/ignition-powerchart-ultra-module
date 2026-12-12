@@ -242,6 +242,51 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void aPenRefusedOnceItsQuickSlicesAreReadIsNotReadFurtherAndSaysWhy() throws Exception {
+        historianType = HistorianType.CORE;
+        // (Its read permission taken away while the quick slices were read.)
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
+            .afterFirstAggregateRead(x -> denied.add("[default]line1/flow0"));
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "no provisional series, the pen's answer alone: " + got);
+        assertEquals("forbidden", got.get(0).get("error").getAsString(), "" + got);
+        assertEquals(1, h.aliasReads.size(), "the quick read alone: " + h.aliasReads);
+    }
+
+    @Test
+    void quickSlicesThatComeOnceThePenHasAnsweredAreNotSent() throws Exception {
+        historianType = HistorianType.CORE;
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        // (The pen times out while its quick slices are read: they come after its answer.)
+        CountDownLatch answered = new CountDownLatch(1);
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
+            .afterFirstAggregateRead(x -> {
+                try {
+                    answered.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> {
+                got.add(series);
+                answered.countDown();
+            });
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 1_500, true)
+            .get(10, TimeUnit.SECONDS);
+        // (Its read goes on after the answer: what it hands over then is dropped.)
+        Thread.sleep(500);
+        assertEquals(1, got.size(), "" + got);
+        assertEquals("timeout", got.get(0).get("error").getAsString(), "" + got);
+    }
+
+    @Test
     void aRequestIsAnsweredWhenItsPensAreReadNotByAWaitingCaller() throws Exception {
         historian.hold = new CountDownLatch(1);
         long before = System.nanoTime();

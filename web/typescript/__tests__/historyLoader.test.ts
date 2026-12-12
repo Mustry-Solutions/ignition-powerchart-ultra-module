@@ -269,6 +269,48 @@ describe('a pen read aggregated, provisional first', () => {
         h.loader.dispose();
     });
 
+    test('slices that come once their read has failed are not drawn', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - 5 * MIN], [1]));
+        first.resolve({});
+        await settle();
+        h.state.chart = { start: T0 - 20 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const second = h.ops('history')[1];
+        second.reject({ code: 'timeout', message: 'No answer.' });
+        await settle();
+        h.loader.onSeries(second.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1.data!.v).toEqual([1]);
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        h.loader.dispose();
+    });
+
+    test('a read that replaces one whose slices are drawn starts from what the pen showed before them', () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - 5 * MIN], [1]));
+        h.state.chart = { start: T0 - 20 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[1].payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1.data!.v).toEqual([3, 3]);
+        // (Given up for a newer read before its answer came: its slices go with it.)
+        h.state.chart = { start: T0 - 30 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.state.data.p1.data!.v).toEqual([1]);
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        h.loader.dispose();
+    });
+
     test('a pen the read sent nothing for after its slices shows the error', async () => {
         const h = harness();
         h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };

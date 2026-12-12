@@ -86,16 +86,56 @@ class ProvisionalReadsTest {
     }
 
     @Test
-    void aGuessOnTheTimescaleHistorianHandsOverItsQuickSlicesAtOnceTheWholeReadsCountsDeciding() throws Exception {
+    void aGuessOnTheTimescaleHistorianReadsNoQuickSlicesTheWholeReadsCountsDeciding() throws Exception {
         AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + 26 * H, 10_000, 4, GOOD);
         long gapAfter = StoreRate.gapAfter(10_000);
         Got got = read(h, DAY + H, DAY + 25 * H, 1000, gapAfter, false);
         HistoryService.Read without = plain(new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + 26 * H, 10_000, 4, GOOD),
             DAY + H, DAY + 25 * H, 1000, gapAfter, false);
+        // (Its quick slices carry no Count: they could not decide, and would come only as the whole read starts.)
+        assertTrue(got.early().isEmpty());
+        assertEquals(without.series().toJson(), got.read().series().toJson());
+        assertEquals(1, h.aliasReads.size(), "the whole read alone: " + h.aliasReads);
+        assertEquals(0, h.countReads.size());
+    }
+
+    @Test
+    void aGuessOnTheCoreHistorianInBetweenIsCountedAndHandsOverTheSlicesItReadOnce() throws Exception {
+        // (8,640 values in the range and over every slice: too few to keep the aggregates by the
+        // slices' counts alone, too many to read raw, so it is counted.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 26 * H, 10_000, 4, GOOD);
+        Got got = read(h, DAY + H, DAY + 25 * H, 8_639, 0, true);
+        HistoryService.Read without = plain(new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 26 * H, 10_000, 4, GOOD),
+            DAY + H, DAY + 25 * H, 8_639, 0, true);
+        assertEquals(Series.Mode.AGGREGATED, got.read().series().mode());
         assertEquals(1, got.early().size());
         assertEquals(without.series().toJson(), got.read().series().toJson());
-        assertEquals(List.of("avg", "min", "max"), h.aliasReads.get(0));
-        assertEquals(0, h.countReads.size());
+        assertEquals(1, h.countReads.size(), "counted");
+        assertEquals(2, h.aliasReads.size(), "the quick read once, and the whole one: " + h.aliasReads);
+    }
+
+    @Test
+    void aQuickReadThatFailedOnAGuessIsNotMadeAgain() throws Exception {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 26 * H, 10_000, 4, GOOD)
+            .failingAggregateReads(2);
+        Got got = read(h, DAY + H, DAY + 25 * H, 8_639, 0, true);
+        assertEquals(Series.Mode.AGGREGATED, got.read().series().mode());
+        assertTrue(got.early().isEmpty());
+        // (Its simple mean and its own average failed; then the guess's wide read and, once counted, the whole one.)
+        assertEquals(4, h.aliasReads.size(), "" + h.aliasReads);
+    }
+
+    @Test
+    void aGatewayThatReadsAggregatesApartReadsNoQuickSlices() throws Exception {
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 26 * H, 10_000, 4, GOOD);
+        List<Series> early = new ArrayList<>();
+        HistoryService.Read r = new HistoryService(h.manager()).aggregatesApart(true).provisional(early::add)
+            .read(TAG, DAY + H, DAY + 25 * H, 1000, 24, false, 0, h.type(), false);
+        assertEquals(Series.Mode.AGGREGATED, r.series().mode());
+        assertTrue(early.isEmpty());
+        AggregatingHistorian alone = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 26 * H, 10_000, 4, GOOD);
+        new HistoryService(alone.manager()).aggregatesApart(true).read(TAG, DAY + H, DAY + 25 * H, 1000, 24, false, 0, alone.type(), false);
+        assertEquals(alone.aliasReads, h.aliasReads, "the reads made without provisional slices, no more");
     }
 
     @Test

@@ -221,6 +221,13 @@ export class ChartCanvas extends React.Component<Props, State> {
         return parts.length ? parts.join(' ') : undefined;
     }
 
+    /** The pens drawn from provisional slices, lighter, until their own answer comes ("p1 p3"), for checks from outside. */
+    private provisionalDrawn(): string | undefined {
+        const series = (this.props.option?.series ?? []) as Array<{ id?: string; pcuProvisional?: boolean }>;
+        const ids = series.filter((x) => x.pcuProvisional && x.id?.startsWith('pen:')).map((x) => x.id!.slice('pen:'.length));
+        return ids.length ? ids.join(' ') : undefined;
+    }
+
     private limitsDrawn(): string | undefined {
         const series = (this.props.option?.series ?? []) as Array<{ id?: string; pcuLimits?: { lines: number[]; bands: number } }>;
         const coloured = new Set(((this.props.option?.visualMap ?? []) as Array<{ seriesIndex: number }>).map((v) => series[v.seriesIndex]?.id ?? ''));
@@ -873,7 +880,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         : this.props.tool === 'brush' ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter marks the start of a range brush there and Enter again its end, Escape cancels it'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
-                    data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
+                    data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-provisional={this.provisionalDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
                     {g && !this.props.cleanNavigation && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle" data-axis={a.axis.key} data-plot={a.axis.plot}
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}

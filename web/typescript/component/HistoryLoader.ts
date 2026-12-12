@@ -384,7 +384,11 @@ export class HistoryLoader {
         for (const id of Object.keys(this.liveArchive)) if (!keep.has(id)) delete this.liveArchive[id];
         for (const id of [...this.drawn]) if (!keep.has(id)) this.drawn.delete(id);
         const data: Record<string, PenResult> = {};
-        Object.entries(this.host.state().data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
+        // (Provisional slices of a read given up go with it: what the pen showed under them stays.)
+        Object.entries(this.host.state().data).forEach(([k, v]) => {
+            const u = underneath(v);
+            if (keep.has(k) && u) data[k] = u;
+        });
         this.dataPath = Object.fromEntries(all.map((p) => [p.id, p.path]));
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
@@ -423,6 +427,7 @@ export class HistoryLoader {
         this.host.update((s) => ({ data, loading: s.loading + 1, loads: asking(abandon(s.loads ?? {}, 'h'), pens, by) }));
         // (The wait counts from here, the request's dispatch: not the drawing that update may start.)
         this.askedAt = { seq, at: monoNow() };
+        this.open = seq;
         try {
             // (On a chart that is not live, a pen read aggregated comes provisional first: see onProvisional.)
             const reply = this.host.request('history', {
@@ -532,12 +537,16 @@ export class HistoryLoader {
             }
         } finally {
             if (seq === this.querySeq) this.inFlight = null;
+            if (this.open === seq) this.open = null;
             // (The pens this read never brought: their spinners stop, unless a newer read waits for them.)
             if (this.host.mounted()) {
                 this.host.update((s) => ({ loading: Math.max(0, s.loading - 1), loads: ended(s.loads ?? {}, pens.map((p) => p.id), by) }));
             }
         }
     }
+
+    /** The read on its way, until its request has answered or failed: provisional slices come only while it is (see onProvisional). */
+    private open: number | null = null;
 
     /** When the read on its way was asked, on the monotonic clock: a pen's whole wait counts from it. */
     private askedAt: { seq: number; at: number } | null = null;
@@ -562,7 +571,8 @@ export class HistoryLoader {
         if (this.compare.onSeries(seq, key, raw)) return;
         if (seq !== this.querySeq) return;
         if ((raw as { provisional?: unknown } | null)?.provisional === true) {
-            this.onProvisional(key, raw);
+            // (Slices that come once their read has answered or failed would stay: dropped.)
+            if (seq === this.open) this.onProvisional(key, raw);
             return;
         }
         const r = readSeries(raw);
@@ -835,7 +845,8 @@ export class HistoryLoader {
                 data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };
             }
             // A pen that started folding live values is no longer raw: zooming in reads again.
-            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && s.data[k]?.data?.mode !== 'agg');
+            // (Against what the pen showed under provisional slices: those were never its own.)
+            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && underneath(s.data[k])?.data?.mode !== 'agg');
             let loaded = s.loaded;
             if (loaded && folded && !loaded.aggregated) loaded = { ...loaded, aggregated: true };
             // Points before keepFrom are dropped: what is loaded starts there now, so panning

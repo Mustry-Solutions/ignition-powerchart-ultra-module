@@ -191,9 +191,12 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   aggregated first gets a quick line (its averages, minimums and maximums, without the share of good
   that tells bad and uncertain data, which is most of the read on the Core historian), drawn lighter
   while its spinner keeps turning; the line with its quality replaces it once read, as it was drawn
-  before. A read that fails puts back what the pen showed.
-  The Core historian's quick read carries the Count, which tells a slice with nothing stored; the
-  TimescaleDB historian's does not need one. A historian of no known type reads as before.
+  before. A read that fails as a whole puts back what the pen showed; a pen whose own answer is an
+  error shows the error. Calculated pens and conditions wait for their inputs' own lines.
+  The Core historian's quick read carries the Count, which tells a slice with nothing stored and
+  decides whether a long range is read aggregated at all; the TimescaleDB historian's needs none, so
+  a line it is likely to aggregate is read in one step as before. A historian of no known type, and a
+  gateway before 8.3.3 (which reads each aggregate on its own), read as before.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

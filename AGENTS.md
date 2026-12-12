@@ -446,7 +446,11 @@ Perspective session.
     - `QuickWriter`: a line's provisional slices (mean, minimum, maximum, the Count only where a
       slice with nothing stored has a row, `HistoryService.quick`), handed over once before the whole
       read of a line read aggregated (`HistoryService.provisional`, `offer`), which answers the same
-      without them; never for a raw, discrete or unknown historian's read.
+      without them; on the Core historian their counts decide a line likely aggregated as the wide
+      read's would (`quickCounts`), on the TimescaleDB historian such a line has none; made once, a
+      failed one not again (`quickTried`); never for a raw, discrete or unknown historian's read, nor
+      where aggregates are read apart (`quickWanted`); the tag refused after them gives the whole read
+      up (`HistoryService.Abandoned`, `HistoryRequests.readPen`).
     - `TallRows`: the tall-row decoding the quiet writers share. `WideWriter`: a line's aggregate
       rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.
       `SliceCount`: the one reading of a slice's Count (known, empty, unusable: one marked bad or
@@ -881,7 +885,9 @@ Perspective session.
     merged with it (a pen's provisional series drawn at once, lighter, while it still loads, on a chart
     that is not live, nothing else of its read taken from it, what the pen showed before kept under it,
     `PenResult.provisional`, its own series merged with that and replacing it, a read that brings none
-    putting it back, a live value drawn on it, `onProvisional`; a range wholly after now empty until it starts, nothing read; each pen's load,
+    putting it back, a live value drawn on it, only while its read is open, `open`, a read that
+    replaces it starting from what was under it, `onProvisional`; calculations from what was under it,
+    `penData.own`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
     `QUERY_DEBOUNCE_MS` (100 ms) after a change of the range or width settles, at once for other
     pens or a forced read; a tag whose last read came aggregated

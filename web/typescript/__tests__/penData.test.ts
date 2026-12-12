@@ -156,6 +156,14 @@ describe('the data a chart draws per pen', () => {
         expect(cmp({ start: T0 - 28 * H, end: null })).toBeUndefined();
     });
 
+    test('a calculation over a pen drawn from provisional slices works from what that pen showed before them', () => {
+        const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{A} * 2', { A: 'p1' })];
+        const slices = { data: { ...raw([1, 2], [7, 7]), provisional: true }, provisional: { was: { data: raw([1, 2], [3, 4]) } } };
+        expect(evaluateCalcs(pens, { p1: slices }, facts()).c1.data!.v).toEqual([6, 8]);
+        // (Slices over a pen that showed nothing yet: as a pen with no data yet.)
+        expect(evaluateCalcs(pens, { p1: { ...slices, provisional: {} } }, facts()).c1.error?.message).toBe('{A} has no data yet.');
+    });
+
     test('calculated pens over their inputs: in order, a missing input, a loop and a cut said', () => {
         const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{A} * 2', { A: 'p1' }), calc('c2', '{X} + {a}', { X: 'c1', A: 'p1' }),
             calc('c3', '{Me} + 1', { Me: 'c3' }), calc('c4', '{Gone} + 1', { Gone: 'p9' }), calc('c5', '{Other} - 1', { A: 'p1' })];

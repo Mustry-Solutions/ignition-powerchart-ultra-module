@@ -560,6 +560,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
+            ...(light < 1 ? { pcuProvisional: true } : {}),
             data: marks ? marks.data : symbols ? unmarked(points, pen.data.drawnOnly) : points,
             animation: false,
             silent: true,

@@ -386,21 +386,50 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
 });
 
 test('a long fixed range draws a quick line first, then the line with its quality', async ({ page }) => {
-    const series: string[] = [];
-    page.on('websocket', (ws) => ws.on('framereceived', (f) => {
-        const s = String(f.payload).replace(/\s+/g, '');
-        if (s.includes('"mode":"agg"')) series.push(s);
-    }));
+    // The pen's own answer to the read its quick line came for (the same load, read and pen) held
+    // back, with everything after it, until the quick line has been looked at.
+    const gate = { quick: null as { loadId: string; seq: number } | null, holding: false, held: [] as Array<string | Buffer>,
+        final: '', release: () => {} };
+    await page.routeWebSocket(/\/system\/pws\//, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((m) => server.send(m));
+        gate.release = () => {
+            gate.holding = false;
+            for (const m of gate.held.splice(0)) ws.send(m);
+        };
+        server.onMessage((m) => {
+            const s = String(m).replace(/\s+/g, '').replace(/\\/g, '');
+            const q = gate.quick;
+            if (!gate.holding && q && s.includes(`"loadId":"${q.loadId}"`) && new RegExp(`"seq":${q.seq}[,}]`).test(s) && s.includes('"key":"p1"')
+                && s.includes('"t":[') && !s.includes('"provisional":true')) {
+                gate.holding = true;
+                gate.final = s;
+            }
+            if (gate.holding) {
+                gate.held.push(m);
+                return;
+            }
+            if (!q && s.includes('"provisional":true') && s.includes('"key":"p1"')) {
+                gate.quick = { loadId: /"loadId":"([^"]+)"/.exec(s)![1], seq: Number(/"seq":(\d+)/.exec(s)![1]) };
+            }
+            ws.send(m);
+        });
+    });
     // Line 2's two-hour fault three days ago (demo data), on a range that is not live.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
     await setRange(page, 'now-30d', 'now-1d');
+    await expect.poll(() => gate.holding, { timeout: 30_000 }).toBe(true);
+    // Drawn lighter at once while the pen still loads.
+    const plot = page.getByTestId('pcu-plot');
+    await expect(plot).toHaveAttribute('data-provisional', 'p1');
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(1);
+    // (The quick line carries no share of good: the fault is told by the line after it.)
+    expect(gate.final).toMatch(/"q":\[[^\]]*2/);
+    gate.release();
+    await expect(plot).not.toHaveAttribute('data-provisional', /.*/);
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(0);
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
-    const quick = () => series.findIndex((s) => s.includes('"provisional":true'));
-    await expect.poll(quick).toBeGreaterThanOrEqual(0);
-    // (The quick line carries no share of good: the fault is told by the line after it.)
-    await expect.poll(() => series.slice(quick() + 1).some((s) => !s.includes('"provisional":true') && /"q":\[[^\]]*2/.test(s)))
-        .toBe(true);
 });
 
 test('a bad value stored once and held shows as bad in an aggregated month view', async ({ page }) => {
@@ -428,7 +457,8 @@ test('a range that ends during a held fault ends on bad quality, at the fault', 
         const frames: string[] = [];
         page.on('websocket', (ws) => ws.on('framereceived', (f) => {
             const s = String(f.payload).replace(/\s+/g, '');
-            if (s.includes('"key":"p1"') && s.includes('"t":[')) frames.push(s);
+            // (The pen's own answer: not the quick line a long range draws first, which carries no quality.)
+            if (s.includes('"key":"p1"') && s.includes('"t":[') && !s.includes('"provisional":true')) frames.push(s);
         }));
         await openChart(page, `/trends#pcu=${link(start, end)}`);
         await expect.poll(() => frames.length, { timeout: 20_000 }).toBeGreaterThan(0);

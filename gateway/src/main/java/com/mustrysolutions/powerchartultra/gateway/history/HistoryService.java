@@ -197,6 +197,24 @@ public final class HistoryService {
     }
 
     /**
+     * The read given up for {@code why}, thrown where its provisional slices go ({@link #provisional}):
+     * what the read would answer is refused already (the tag no longer allowed after its first read),
+     * so the rest is not read, and the pen answers with why.
+     */
+    public static final class Abandoned extends Stop {
+        private final Exception why;
+
+        public Abandoned(Exception why) {
+            super("The read was given up.");
+            this.why = why;
+        }
+
+        public Exception why() {
+            return why;
+        }
+    }
+
+    /**
      * The history path of a tag: through its tag provider ({@code prov:default:/tag:Plant/Flow}), so
      * the platform reads the history of that provider's tag from the historian the tag names. Not
      * {@code QualifiedPathUtils.toPathFromHistoricalString("[default]Plant/Flow")}: that puts the
@@ -260,8 +278,10 @@ public final class HistoryService {
         }
         Series agg = null;
         Wide wide = null;
-        // (Provisional slices read for the guess and not handed over: handed over if the line is aggregated after all.)
+        // (Provisional slices read for the guess and not handed over: handed over if the line is aggregated after all.
+        // A provisional read made once is never made again, also when it gave none.)
         Series quick = null;
+        boolean quickTried = false;
         boolean aggRead = false;
         long count;
         // (Only on a historian whose slices and Count are known, see HistorianType.)
@@ -280,10 +300,14 @@ public final class HistoryService {
             stored = true;
             WideWriter.Counts counts = new WideWriter.Counts(start, end);
             // (With provisional slices that carry their Count, theirs decide, and the whole read comes
-            // once the line is known to be aggregated; without a Count, they are handed over at once,
-            // the whole read's counts deciding.)
-            quick = provisional == null ? null : quick(tag, start, end, buckets, type, counts);
-            if (quick != null && quickCounts(type)) {
+            // once the line is known to be aggregated. Where they carry none, the TimescaleDB
+            // historian's, none are read here: the whole read's counts decide, and once they kept the
+            // line it is read, so slices before it would come too late to help.)
+            if (quickWanted(type) && quickCounts(type)) {
+                quickTried = true;
+                quick = quick(tag, start, end, buckets, type, counts);
+            }
+            if (quick != null) {
                 boolean many = counts.inside > rawLimit + 2L;
                 boolean few = !many && counts.known && counts.all < rawLimit;
                 if (many) {
@@ -291,9 +315,6 @@ public final class HistoryService {
                 }
                 count = many ? counts.inside : few ? counts.all : countPoints(tag, start, end, type);
             } else {
-                if (quick != null) {
-                    offer(quick, start, end, buckets, type, gapAfter, lastStored);
-                }
                 counts.clear();
                 try {
                     wide = readWide(tag, start, end, buckets, type, counts);
@@ -328,9 +349,9 @@ public final class HistoryService {
         if (!discrete) {
             try {
                 if (!aggRead) {
-                    if (provisional != null && !offered && type != HistorianType.UNKNOWN) {
-                        offer(quick != null ? quick : quick(tag, start, end, buckets, type, null), start, end, buckets, type,
-                            gapAfter, lastStored);
+                    if (!offered && quickWanted(type)) {
+                        offer(quick != null || quickTried ? quick : quick(tag, start, end, buckets, type, null), start, end, buckets,
+                            type, gapAfter, lastStored);
                     }
                     agg = readAggregated(tag, start, end, buckets, type);
                 } else if (wide != null) {
@@ -742,6 +763,15 @@ public final class HistoryService {
         return refined(tag, end, type, readWide(tag, start, end, buckets, type, null));
     }
 
+    /**
+     * Whether a line is read provisional first: when asked, on a historian of a known type, and where
+     * its aggregates are read as one read (read apart, before 8.3.3, the slices would take several
+     * reads of their own).
+     */
+    private boolean quickWanted(HistorianType type) {
+        return provisional != null && type != HistorianType.UNKNOWN && !apart;
+    }
+
     /** Whether a line's provisional read carries the Count: where a slice with nothing stored has a row. */
     private static boolean quickCounts(HistorianType type) {
         return !type.omitsEmptySlices();
@@ -1098,8 +1128,9 @@ public final class HistoryService {
      * needs one to tell a slice with nothing stored, and no share of good, so they come in a fraction
      * of the whole read's time (the share of good is most of it on the Core historian, 8.3.6,
      * measured). What {@link #read} answers is the same with or without them. Only on a historian of a
-     * known type, never for a discrete pen or a raw read. A provisional read that fails hands over
-     * nothing, and the line is read as before.
+     * known type whose aggregates are read as one read ({@link #aggregatesApart}), never for a discrete
+     * pen or a raw read. A provisional read that fails hands over nothing, is not made again, and the
+     * line is read as before. {@code to} may throw {@link Abandoned} to give the whole read up.
      */
     public HistoryService provisional(Consumer<Series> to) {
         this.provisional = to;

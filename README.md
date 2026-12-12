@@ -948,9 +948,10 @@ swatch. The arrow keys move through the items, Space or Enter toggles one.
 
 **Loading and load times.** While a pen's data is read, a spinner in its colour takes its
 swatch's place (once the read has taken a quarter of a second, so a quick one does not
-flicker). A long range that is not live draws each pen's line in two steps: first a lighter quick
-line of its averages, minimums and maximums, while the spinner keeps turning, then the line with its
-quality (bad and uncertain data, gaps), which replaces it once read; a calculated pen spins while one of its inputs does, and "+N more" spins while a pen
+flicker). A long range that is not live draws the line of a pen read aggregated on the Core or the
+TimescaleDB historian in two steps: first a lighter quick line of its averages, minimums and maximums
+(gaps already shown), while the spinner keeps turning, then the line with its quality (bad and
+uncertain data), which replaces it once read; a calculated pen spins while one of its inputs does, and "+N more" spins while a pen
 it folds away does. Each item's tooltip says so while it loads, and its last read's times: the whole wait, from asking
 the gateway to the pen's data in the browser, and of it the historian's query on the gateway.
 **Load times** (View menu, or Chart settings; kept in the browser, off at first) also puts them

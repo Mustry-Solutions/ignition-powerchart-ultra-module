@@ -316,22 +316,27 @@ public final class HistoryRequests {
                 // (Its tag read again after the provisional read too, as after any read: its data goes
                 // out only from the historian it was allowed on.)
                 history.provisional(s -> {
+                    Allowed again;
                     try {
-                        JsonObject json = s.toJson();
-                        json.addProperty("provisional", true);
-                        json.addProperty("queryMs", history.queryMs());
-                        early.accept(new Result(json, afterRead(access, start, end, before, deadline), null));
+                        again = afterRead(access, start, end, before, deadline);
                     } catch (HistoryService.Stop e) {
                         throw e;
                     } catch (Exception e) {
-                        // (Not sent: the pen's own answer says what came of its read.)
+                        // (Refused now, as its own data would be after the rest of its read: not read.)
+                        throw new HistoryService.Abandoned(e);
                     }
+                    JsonObject json = s.toJson();
+                    json.addProperty("provisional", true);
+                    json.addProperty("queryMs", history.queryMs());
+                    early.accept(new Result(json, again, null));
                 });
             }
             JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type,
                 pen.wasAggregated()).toJson();
             series.addProperty("queryMs", history.queryMs());
             return new Result(series, afterRead(access, start, end, before, deadline), null);
+        } catch (HistoryService.Abandoned e) {
+            return Result.of(errorOf(e.why()));
         } catch (Exception e) {
             return Result.of(errorOf(e));
         }
