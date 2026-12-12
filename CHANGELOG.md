@@ -5,6 +5,8 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-12
+
 **Upgrade notes.** The check of each configuration's tables after the restart adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table,
 and makes the table `<prefix>chart_view` with its two indexes; nothing is dropped. Each column is added
 in a statement of its own (SQLite takes one at a time). On SQLite no index for reading is added to a table

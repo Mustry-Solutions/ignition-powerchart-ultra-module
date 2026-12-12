@@ -858,6 +858,10 @@ class HistoryRequestsTest {
             new HistoryRequests.BarPen("b2", "[default]Line1/Flow2", 1, "hour", "sum"));
         r.barsArrived("load-a", "chart", 1);
         var first = r.bars(access, "load-a", 1, "chart", START, NOW, "Europe/Brussels", pens);
+        // Hold the only queue slot inside the historian. A worker still starting can skip
+        // the superseded read and let the comparison start before we inspect the queue.
+        untilRunning();
+        assertEquals(1, historian.running.get(), "the first bar read must be held in the historian");
         r.barsArrived("load-a", "compare0", 1);
         var compare = r.bars(access, "load-a", 1, "compare0", START, NOW, "Europe/Brussels", pens.subList(0, 1));
         assertEquals(3, q.load()[1]);
