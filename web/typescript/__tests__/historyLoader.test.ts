@@ -1269,6 +1269,16 @@ describe('history reads', () => {
         h.loader.schedule(true);
         jest.advanceTimersByTime(0);
         expect(h.loader.askedRange()).toEqual({ start: T0 - 60 * MIN, end: T0 + 60 * MIN });
+        // (Zoomed into it while it is on its way, to an end before its own: still on to the end it was made for.)
+        h.state.chart = { start: T0 - 45 * MIN, end: T0 + 10 * MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(200);
+        expect(h.ops('history')).toHaveLength(2);
+        expect(h.loader.askedRange()).toEqual({ start: T0 - 60 * MIN, end: T0 + 60 * MIN });
+        // (Panned on beyond it while it is on its way: the read about to start replaces it, so the range on screen.)
+        h.state.chart = { start: T0 - 200 * MIN, end: T0 - 150 * MIN, live: false };
+        h.loader.schedule(false);
+        expect(h.loader.askedRange()).toEqual({ start: T0 - 200 * MIN, end: T0 - 150 * MIN });
         h.loader.dispose();
     });
 

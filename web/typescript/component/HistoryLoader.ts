@@ -156,6 +156,8 @@ export class HistoryLoader {
     private queryEnd = 0;
     /** When the read on its way was made: what it brings holds what was stored up to then. */
     private queryAt = 0;
+    /** The end of the range the read on its way was made for (askedRange). */
+    private queryChartEnd = 0;
     private prevQueryEnd = -Infinity;
     /** The end of the last history read that completed, for this chart. */
     lastReadEnd = -Infinity;
@@ -309,14 +311,17 @@ export class HistoryLoader {
 
     /**
      * The range the read on its way asks (a zoom into it reads nothing new, so it stays the read's, not the range on screen),
-     * on to the range's end when it reads up to when it was made (the rest is after now); else, a read about to start, the
-     * range on screen. The brush table's rows of pens that wait for it.
+     * on to the end of the range it was made for when it reads up to when it was made (the rest is after now); else, a read
+     * about to start (none on its way, or one waiting for the debounce, which replaces it), the range on screen. The brush
+     * table's rows of pens that wait for it.
      */
     askedRange(): { start: number; end: number } {
         const { chart } = this.host.view();
         const r = this.inFlight;
-        if (!r) return { start: chart.start, end: chart.end };
-        return { start: r.start, end: r.end >= this.queryAt ? Math.max(r.end, chart.end) : r.end };
+        // (A read about to start replaces the one on its way: the range on screen.)
+        if (!r || this.queryTimer !== undefined) return { start: chart.start, end: chart.end };
+        // (On to the end of the range it was made for, not of one zoomed into since.)
+        return { start: r.start, end: r.end >= this.queryAt ? Math.max(r.end, this.queryChartEnd) : r.end };
     }
 
     /**
@@ -498,6 +503,7 @@ export class HistoryLoader {
         this.queryStart = start;
         this.queryEnd = end;
         this.queryAt = now;
+        this.queryChartEnd = chart.end;
         this.queryRawLimit = plan.rawLimit;
         // (The read asked for skipped live values, or any read after it: the gaps known now are its to bring back.)
         if (this.skippedAsked && !only) {
