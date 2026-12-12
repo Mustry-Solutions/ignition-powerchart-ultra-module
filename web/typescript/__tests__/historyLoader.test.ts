@@ -210,7 +210,7 @@ describe('a pen read aggregated, provisional first', () => {
         back.h.loader.dispose();
     });
 
-    test('on a live chart, what a read on its way covers is not held on to now, but reaches the live values drawn since', async () => {
+    test('on a live chart, what a read on its way covers ends where the pens that came end: not at now, live values or a pause', async () => {
         const two = [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }];
         const h = harness({ pens: two });
         h.state.chart = { start: T0 - 10 * MIN, end: T0, live: true };
@@ -219,14 +219,15 @@ describe('a pen read aggregated, provisional first', () => {
         jest.advanceTimersByTime(0);
         const read = h.ops('history')[0];
         h.loader.onSeries(read.payload.seq, 'p1', agg(5));
-        // (No live value yet: its cover ends where the pens that came end, never at now.)
         expect(h.loader.arrivedCover()!.live).toBeUndefined();
         expect(h.loader.arrivedCover()!.end).toBe(T0);
-        // (A live value drawn on p1 while p2 still loads: the cover reaches it. One held for p2 does not count.)
-        const gen = h.ops('live')[0]?.payload.gen;
-        expect(gen).toBeDefined();
-        h.loader.onLive({ p1: raw([T0 + 4000], [7]), p2: raw([T0 + 9000], [8]) }, gen, []);
-        expect(h.loader.arrivedCover()!.end).toBe(T0 + 4000);
+        // (A live value, of a pen that came or one still loading: the cover is every pen's, so it stays.)
+        h.loader.onLive({ p1: raw([T0 + 4000], [7]), p2: raw([T0 + 9000], [8]) }, h.ops('live')[0].payload.gen, []);
+        expect(h.loader.arrivedCover()!.end).toBe(T0);
+        // (Paused meanwhile: not held on to where it froze either.)
+        h.loader.paused(T0 + 15_000);
+        expect(h.loader.arrivedCover()!.coveredUntil).toBeUndefined();
+        expect(h.loader.arrivedCover()!.end).toBe(T0);
         h.loader.onSeries(read.payload.seq, 'p2', agg(5));
         read.resolve({});
         await settle();
