@@ -317,7 +317,8 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     const r = readingOf(p, t, ctx);
     // Beyond a limit: a small mark after the value ("▲ Hi"), in the box's tooltip with the limit.
     const v = r.s?.v;
-    const over = typeof v === 'number' && p.limits && !p.discrete && !pendingFor(p, ctx) ? limitBreach(v, p.limits.levels) : null;
+    // (A bar is its period's value whatever else is read: only a line's reading waits.)
+    const over = typeof v === 'number' && p.limits && !p.discrete && (p.data?.ends || !pendingFor(p, ctx)) ? limitBreach(v, p.limits.levels) : null;
     if (!over) return r;
     const high = over.level === 'hi' || over.level === 'hihi';
     // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)

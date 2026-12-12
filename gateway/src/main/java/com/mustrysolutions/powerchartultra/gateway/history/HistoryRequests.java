@@ -697,11 +697,19 @@ public final class HistoryRequests {
             return all;
         }
         ScheduledFuture<?> at = timer.schedule(() -> {
-            for (Answer a : answers) {
-                a.give(error("timeout", "The historian did not answer in time."), timedOut::incrementAndGet);
+            try {
+                for (Answer a : answers) {
+                    // (One pen's answer that cannot go out leaves the others' to go.)
+                    try {
+                        a.give(error("timeout", "The historian did not answer in time."), timedOut::incrementAndGet);
+                    } catch (RuntimeException e) {
+                        log.warn("A pen's timeout could not be sent", e);
+                    }
+                }
+            } finally {
+                // (Its reads still waiting leave the queue.)
+                reads.purge();
             }
-            // (Its reads still waiting leave the queue.)
-            reads.purge();
         }, Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
         all.whenComplete((v, e) -> at.cancel(false));
         return all;

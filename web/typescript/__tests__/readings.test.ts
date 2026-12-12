@@ -121,6 +121,13 @@ describe('a reading: its value', () => {
         expect(exact.note).not.toMatch(/bad-quality/);
     });
 
+    test('a bar beyond a limit says so while a line pen of the chart is still read', () => {
+        const c = ctx({ pending: true }, { p1: { bound: false, unit: 'm³/h', bars: { every: 1, unit: 'hour', value: 'avg' } } });
+        const p = pen({ mode: 'raw', t: [T0 - H], v: [90], ends: [T0] }, { style: 'bar',
+            limits: { levels: [{ level: 'hi', value: 80, typed: true }], draw: 'both', outside: false } });
+        expect(reading(p, T0 - 30 * MIN, c).limit).toMatchObject({ mark: '▲', name: 'Hi' });
+    });
+
     test('a bar a refresh read whole says nothing of an older read\'s aggregates kept beside it; that bar still does', () => {
         // (Sol, round 29) Hourly bars over three hours, first read from the historian's aggregates;
         // a refresh reads the latest period from its stored values, whole.

@@ -381,6 +381,23 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void aPensTimeoutThatCannotGoOutLeavesTheOthersToGo() throws Exception {
+        historian.hold = new CountDownLatch(1);
+        Timed r = new Timed(new HistoryRequests((cancelled, deadline) -> new HistoryService(historian.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> {
+                if (key.equals("p0")) {
+                    throw new IllegalStateException("The session is gone.");
+                }
+                sent.put(key, series);
+            }), 300);
+        JsonObject out = r.history(access, "", 1, "", START, NOW, 5000, 100, pens(3)).get(5, TimeUnit.SECONDS);
+        assertEquals(3, out.get("timedOut").getAsInt(), sent.toString());
+        assertEquals("timeout", sent.get("p1").get("error").getAsString());
+        assertEquals("timeout", sent.get("p2").get("error").getAsString());
+        historian.hold.countDown();
+    }
+
+    @Test
     void atTheDeadlineThePensStillOutAnswerOnceAsTimedOutAndNoMoreReadsStart() throws Exception {
         historian.hold = new CountDownLatch(1);
         var answer = requests(1, 300).history(access, "", 1, "", START, NOW, 5000, 100, pens(3));
