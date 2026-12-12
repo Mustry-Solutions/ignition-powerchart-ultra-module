@@ -470,7 +470,8 @@ export interface BrushTableInput {
      * With `partial`: what the chart held without that read (brushStats.heldSpan of the last whole read), over which a
      * brush has the rows of the pens apart from that read (`BrushPen.apart`) and of the comparisons, read apart too,
      * where the cover does not reach as well; a pen that came in it has its own row over the cover only, one that waits
-     * for it over the cover, else over this. A row over another part than the group's says which.
+     * for it over the cover, else over this. Rows with numbers over different parts: the group says no part, and each
+     * such row over less than the brush says its own.
      */
     apartHeld?: Brush;
     now: number;
@@ -566,13 +567,8 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         // without it; the pens that came over its cover so far, those that wait over either.)
         const apartPart = r?.hidden ? null : input.partial && input.apartHeld ? heldPart(brush, input.apartHeld, now) : covered;
         const labelPart = covered ?? apartPart;
-        const rows: BrushRow[] = [];
+        const made: Array<{ row: BrushRow; part: Brush }> = [];
         const agg = new Set<string>();
-        const same = (a: Brush, b: Brush | null) => !!b && a.start === b.start && a.end === b.end;
-        const words = (b: Brush) => { const rb = input.real ? input.real(b, index) : null; return brushWords(rb?.brush ?? b, tz, ref); };
-        // (A row with numbers over another part of the brush than the group's says which.)
-        const over = (row: BrushRow, part: Brush) => (row.message || same(part, labelPart) ? row
-            : { ...row, flags: [...row.flags, `over ${words(part)}`] });
         for (const pen of pens) {
             const ownPart = pen.apart ? apartPart : pen.loading ? labelPart : covered;
             const d = pen.data;
@@ -580,19 +576,29 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
             if (ownPart) {
                 // (A pen whose row waits for its read says nothing of how its values were read.)
                 if (aggregated && d && !pen.loading) agg.add(how(d, pen));
-                rows.push(over(rowOf(pen.id, pen.name, pen.color, d, pen, ownPart, now, aggregated, false, ofValues, input.cuts), ownPart));
+                made.push({ row: rowOf(pen.id, pen.name, pen.color, d, pen, ownPart, now, aggregated, false, ofValues, input.cuts), part: ownPart });
             }
             if (!apartPart) continue;
             (pen.compare ?? []).forEach((c, k) => {
                 const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                 if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
                 // (An earlier period's values are drawn up to now plus how far back it reads.)
-                rows.push(over(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, apartPart, now + (c.shift ?? 0), ca, true, ofValues), apartPart));
+                made.push({ row: rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, apartPart, now + (c.shift ?? 0), ca, true, ofValues),
+                    part: apartPart });
             });
         }
+        // (Rows with numbers over different parts of the brush, while a read is on its way: no part said of the group, each
+        // such row over less than the brush saying its own.)
+        const same = (x: Brush, y: Brush) => x.start === y.start && x.end === y.end;
+        const numbered = made.filter((m) => !m.row.message);
+        const mixed = numbered.some((m) => !same(m.part, numbered[0].part));
+        const words = (x: Brush) => { const rx = input.real ? input.real(x, index) : null; return brushWords(rx?.brush ?? x, tz, ref); };
+        const rows = made.map(({ row, part }) => (mixed && !row.message && !same(part, brush)
+            ? { ...row, flags: [...row.flags, `over ${words(part)}`] } : row));
+        const groupPart = mixed ? brush : numbered[0]?.part ?? labelPart;
         // (Beyond the cover with no row to give: outside, as it is once the read is whole.)
-        const shown = covered || rows.length ? labelPart : null;
-        const whole = !!shown && shown.start === brush.start && shown.end === brush.end;
+        const shown = covered || rows.length ? groupPart : null;
+        const whole = !!shown && same(shown, brush);
         const rp = shown && input.real ? input.real(shown, index) : null;
         return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !shown, rows, ...(r?.hidden ? { hidden: true as const } : {}),
             ...(shown && !whole ? { part: brushWords(rp?.brush ?? shown, tz, ref) } : {}), aggregated: [...agg].join('; ') };
