@@ -27,7 +27,9 @@ test('after the network drops for a while, the live chart reads the missed time 
     // Messages come again, and the history of the range is read again once.
     await expect.poll(() => live.filter((l) => l.at >= back).length, { timeout: 20_000 }).toBeGreaterThan(0);
     await expect.poll(() => sent.filter((s) => s.at >= back && s.op === 'history').length, { timeout: 10_000 }).toBe(1);
-    await page.waitForTimeout(8000);
+    // Observe another real live batch beyond the duplicate-read window.
+    const until = Date.now() + 8000;
+    await expect.poll(() => live.some((l) => l.at >= until)).toBe(true);
     expect(sent.filter((s) => s.at >= back && s.op === 'history').length).toBe(1);
     await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
 });

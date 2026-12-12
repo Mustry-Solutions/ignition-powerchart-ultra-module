@@ -133,13 +133,15 @@ ensure_dev_keystore() {
 # --- build & stage --------------------------------------------------------
 # Build the module (signed with the local dev cert) and copy the freshly built
 # .modl into the modules folder (ops/modules) so the gateway can pick it up.
+# CI asks for assemble and runs check in parallel on a separate runner.
 build_and_stage_module() {
+  if [[ $# -eq 0 ]]; then set -- build; fi
   ensure_dev_keystore
   info "Building and signing the module with Gradle (first build downloads dependencies)..."
   # `clean` so the signed .modl is produced fresh and never confused with a stale
   # unsigned artifact. This module is small, so a clean build is quick.
   # (The `+` form keeps an empty array safe under `set -u` on macOS bash 3.2.)
-  ( cd "${PROJECT_ROOT}" && ./gradlew clean build --console plain ${TOOLCHAIN_ARGS[@]+"${TOOLCHAIN_ARGS[@]}"} \
+  ( cd "${PROJECT_ROOT}" && ./gradlew clean "$@" --console plain ${TOOLCHAIN_ARGS[@]+"${TOOLCHAIN_ARGS[@]}"} \
       -Dorg.gradle.java.installations.auto-download=false \
       -Pignition.signing.keystoreFile="${KEYSTORE_FILE}" \
       -Pignition.signing.keystorePassword="${SIGNING_PASS}" \

@@ -208,23 +208,42 @@ test('limits are saved with the chart', async ({ browser }) => {
     await alice.context.close();
 });
 
+function freshReads(page: Page) {
+    let count = 0;
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        if (/"op":"tagInfo"/.test(String(f.payload)) && /"fresh":true/.test(String(f.payload))) count++;
+    }));
+    return () => count;
+}
+
+// A round trip after advancing the clock also lets any queued requests reach the socket.
+async function browseTank(page: Page) {
+    await openTab(page, 'tags');
+    // (The tank folder: its level has four alarms.)
+    await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Tank"]').click();
+    await expect(page.locator(`[data-testid=pcu-tag][data-path="${LEVEL}"]`)).toBeVisible({ timeout: 15_000 });
+}
+
 test('limits from the tag follow it: its info is read again from the tag every 15 seconds, only while shown', async ({ page }) => {
     test.setTimeout(90_000);
-    const fresh: number[] = [];
-    page.on('websocket', (ws) => ws.on('framesent', (f) => {
-        if (/"op":"tagInfo"/.test(String(f.payload)) && /"fresh":true/.test(String(f.payload))) fresh.push(Date.now());
-    }));
+    await page.clock.install();
+    const fresh = freshReads(page);
     await openChart(page, link({}));
     await expect.poll(() => drawn(page), { timeout: 30_000 }).toBe('p1:lines=88/82/42/36;bands=0;coloured');
-    const from = Date.now();
-    await page.waitForTimeout(32_000);
-    expect(fresh.filter((t) => t >= from).length).toBeGreaterThanOrEqual(2);
+    // Advance one interval at a time and observe both requests on the real socket.
+    for (let i = 0; i < 2; i++) {
+        const before = fresh();
+        await page.clock.fastForward(16_000);
+        await expect.poll(fresh, { timeout: 2000 }).toBeGreaterThan(before);
+    }
     // Switched off: no more reads.
     const limits = await openLevelSettings(page);
     await limits.getByTestId('pcu-limits-on').uncheck();
-    const off = Date.now();
-    await page.waitForTimeout(17_000);
-    expect(fresh.filter((t) => t >= off).length).toBe(0);
+    const off = fresh();
+    await page.keyboard.press('Escape');
+    await page.clock.fastForward(17_000);
+    await browseTank(page);
+    expect(fresh()).toBe(off);
 });
 
 test('a tag\'s alarms are read only for pens that show its limits: not to browse, not for other pens', async ({ page }) => {
@@ -236,10 +255,7 @@ test('a tag\'s alarms are read only for pens that show its limits: not to browse
     });
     await openChart(page, link());
     await expect.poll(() => sent.some((f) => /"op":"tagInfo"/.test(f)), { timeout: 30_000 }).toBe(true);
-    await openTab(page, 'tags');
-    // (The tank folder: its level has four alarms.)
-    await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Tank"]').click();
-    await expect(page.locator(`[data-testid=pcu-tag][data-path="${LEVEL}"]`)).toBeVisible({ timeout: 15_000 });
+    await browseTank(page);
     await page.waitForTimeout(1000);
     // (No pen shows limits: every tag info request asks for none, and no reply carries any.)
     expect(sent.filter((f) => /"op":"tagInfo"/.test(f)).every((f) => /\\?"limits\\?":\[\]/.test(f))).toBe(true);
@@ -251,14 +267,13 @@ test('a tag\'s alarms are read only for pens that show its limits: not to browse
 
 test('limits typed at every level do not follow the tag: no reads every 15 seconds', async ({ page }) => {
     test.setTimeout(60_000);
-    const fresh: number[] = [];
-    page.on('websocket', (ws) => ws.on('framesent', (f) => {
-        if (/"op":"tagInfo"/.test(String(f.payload)) && /"fresh":true/.test(String(f.payload))) fresh.push(Date.now());
-    }));
+    await page.clock.install();
+    const fresh = freshReads(page);
     await openChart(page, link({ hihi: 90, hi: 80, lo: 40, lolo: null }));
     await expect.poll(() => drawn(page), { timeout: 30_000 }).toBe('p1:lines=90/80/40;bands=0;coloured');
-    await page.waitForTimeout(17_000);
-    expect(fresh.length).toBe(0);
+    await page.clock.fastForward(17_000);
+    await browseTank(page);
+    expect(fresh()).toBe(0);
 });
 
 test('bars of a count per period do not take the pen\'s limits, and its settings say why', async ({ page }) => {

@@ -286,6 +286,7 @@ test.describe('synchronised charts', () => {
     test('a chart with a shorter maximum range shows the latest part of the group\'s range, also on live ticks', async ({ page }) => {
         test.setTimeout(180_000);
         const DAY = 24 * 3600_000;
+        await page.clock.install();
         const { line1, tank, plantTile } = await charts(page);
         const picker = page.getByTestId('pcu-timerange');
         await picker.getByTestId('pcu-range').click();
@@ -297,8 +298,10 @@ test.describe('synchronised charts', () => {
         await expect(plantTile.getByTestId('pcu-range-tag')).toHaveText('Last 7 days, limited by configuration');
         await expect(plantTile).toHaveAttribute('data-live', 'true');
         // Its next live tick (once a minute at this span) keeps to it, and the gateway reads it.
+        await expect(tank.getByTestId('pcu-loading')).toHaveText('');
         const end = await plantTile.getAttribute('data-end');
-        await expect.poll(() => plantTile.getAttribute('data-end'), { timeout: 100_000 }).not.toBe(end);
+        await page.clock.fastForward(60_000);
+        await expect.poll(() => plantTile.getAttribute('data-end')).not.toBe(end);
         await expect(plantTile).toHaveAttribute('data-span', String(7 * DAY));
         await expect(plantTile).not.toContainText('longer than');
         await expect(plantTile.locator('.pcu-legend__error')).toHaveCount(0);

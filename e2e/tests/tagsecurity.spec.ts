@@ -133,15 +133,23 @@ test('a user whose security levels meet a tag\'s read permissions gets all of it
 test('a live chart whose every pen the gateway refuses expects no live messages: it does not subscribe again and again', async ({ browser }) => {
     test.setTimeout(150_000);
     const { context, page, seen } = await recorded(browser, 'bob');
+    await page.clock.install();
     await openLink(page, seen, true);
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Secure/Dose' })).toContainText('security levels do not allow reading this tag',
         { timeout: 30_000 });
     await expect.poll(() => seen.ops.filter((o) => o === 'live').length, { timeout: 30_000 }).toBeGreaterThan(0);
-    await page.waitForTimeout(3000);
+    await expect.poll(() => seen.received.some((f) => /"subscribed":\s*0/.test(f))).toBe(true);
     const asked = seen.ops.filter((o) => o === 'live').length;
     // The gateway sends nothing for it; before, the silence subscribed again every 20 seconds.
-    await page.waitForTimeout(50_000);
+    const socket = seen.socket;
+    await page.clock.fastForward(25_000);
+    await page.clock.fastForward(25_000);
+    // Verify the same session still exchanges messages before counting what it sent.
+    await openTab(page, 'tags');
+    await page.getByTestId('pcu-search').fill('dose');
+    await expect(page.getByText('No tags match')).toBeVisible();
+    expect(seen.socket).toBe(socket);
     expect(seen.ops.filter((o) => o === 'live').length).toBe(asked);
     await context.close();
 });

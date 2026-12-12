@@ -21,13 +21,16 @@ packages match.
   standalone repository (not the commercial `ignition-modules` monorepo).
 - **Ignition:** 8.3 only, from 8.3.0. The build compiles against the 8.3.0 SDK
   (`module.xml` minimum 8.3.0); a platform API added in a later 8.3 release is
-  reached by name and given a fallback (see `ConfigurationActions`). CI runs the
-  e2e suite on 8.3.3 and 8.3.6 and the gateway tests against the 8.3.6 SDK.
+  reached by name and given a fallback (see `ConfigurationActions`). Full CI runs gateway tests
+  against both 8.3.0 and 8.3.6. Four Playwright shards per gateway (8.3.3 and 8.3.6) each start
+  their own stack with the same dev-signed module. Keep shared fixtures together by file. See
+  RELEASING.md for when a release PR or a merge can reuse a successful run. Manual CI runs in full.
 - **Ignition 2027 beta:** a separate `.modl`, built from the same code against the
   2027 SDK on Java 25 (`ops/ignition-2027.env` names the beta), because Ignition
   gates modules on the year version. It ships only as a GitHub prerelease
-  `BETA for Ignition <sdk>` from a tag `vX.Y.Z-ignition<sdk>` (RELEASING.md). CI runs
-  the e2e suite on it as **E2E Ignition 2027 beta (advisory)**: never a required
+  `BETA for Ignition <sdk>` from a tag `vX.Y.Z-ignition<sdk>` (RELEASING.md). The
+  **Ignition 2027 beta** workflow runs nightly and on demand. Its job
+  **E2E Ignition 2027 beta (advisory)** is never a required
   check while 2027 is in beta, but the beta release reads it. The 8.3 build stays
   the default and must not change for 2027; a 2027 API difference is reached by
   name, as for 8.3 releases.

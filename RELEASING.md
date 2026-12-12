@@ -1,7 +1,15 @@
 # Releasing
 
-Changes reach `main` through pull requests; CI (**Build & test** and **E2E**)
-must pass. Releases are driven by a git tag `vX.Y.Z`.
+Changes reach `main` through pull requests. Wait for **Build & test**, **E2E (Playwright)**
+and **E2E (Playwright, Ignition 8.3.3)**. Both browser checks require every shard on
+both gateways. Each shard starts its own stack with the same dev-signed 8.3 module.
+The Release workflow builds and signs from the tagged source with its own keys.
+
+For a new release section in `CHANGELOG.md` alone, CI checks the notes with the release
+extractor and can reuse successful CI on the exact `main` base. A merge push can also
+reuse a successful pull request run when the assembled Git tree and base commit match.
+The checks keep their names in either case. Missing or ambiguous evidence means a full
+run. Use **Actions > CI > Run workflow** to request a full 8.3 run.
 
 ## Cutting a release
 
@@ -48,7 +56,9 @@ year version, so the same `.modl` cannot load on both 8.3 and 2027.
 To publish one:
 
 1. Pick a commit on `main` where **E2E Ignition 2027 beta (advisory)** passed.
-   It is not a required check, so `main` can be red on it. The workflow stops if
+   **Ignition 2027 beta** runs nightly on `main` at 02:23 UTC. For a new commit, use
+   **Actions > Ignition 2027 beta > Run workflow** on `main` and verify the run's SHA.
+   A successful 8.3 run alone does not qualify a commit. The workflow stops if
    the commit is not on `main`, if the job did not pass, if the tag's SDK is not the
    one in `ops/ignition-2027.env`, or if `X.Y.Z` is not higher than every published
    release, normal or beta. If you tagged before the job finished, wait for it, then
@@ -80,9 +90,9 @@ workflow refuses a lower or equal one, normal or beta), and a release can skip
 numbers that beta builds used.
 
 When Inductive Automation ships a new beta, change the image and SDK in
-`ops/ignition-2027.env` in a pull request, let the advisory job run, and publish a
-new build from a commit where it passed. A beta build may not survive a later
-Ignition beta.
+`ops/ignition-2027.env` in a pull request. After merge, run the advisory workflow
+on `main` or wait for the nightly run. Publish from the exact commit where it passed.
+A beta build may not survive a later Ignition beta.
 
 **When 2027 is released:** build on the final SDK, give that build a higher
 `X.Y.Z` than the last published beta build, make the 2027 job a required check,

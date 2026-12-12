@@ -1883,7 +1883,8 @@ Both stacks bind-mount the same
 `sample/project`, and `build/` and `e2e/test-results` are shared: run one build and one suite at
 a time, and review the diff of anything a 2027 Designer saves into the sample project. To move to
 a new beta, change the image and SDK in `ops/ignition-2027.env` and run `ops/e2e.sh --fresh`.
-CI runs the 2027 suite as an advisory job, **E2E Ignition 2027 beta (advisory)**.
+The **Ignition 2027 beta** workflow runs **E2E Ignition 2027 beta (advisory)** nightly
+on `main` and on demand from GitHub Actions.
 
 `ops/setup.sh` signs the module with a local dev certificate, accepts it and
 the EULA without the wizard, seeds the dev config (file secret provider,
