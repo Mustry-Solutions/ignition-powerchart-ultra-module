@@ -280,6 +280,13 @@ describe('brushGroups', () => {
         const [none] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
             brushes: [{ start: T0 + 15_000, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0 - M, T0 + 30_000], [1, 99]) })] });
         expect([none.outside, none.rows, none.part]).toEqual([true, [], undefined]);
+        // (A brush partly inside the cover: the pen that came over the cover, its comparison over what the chart held, saying so.)
+        const [across] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 - M, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0 - M, T0 - 30_000, T0, T0 + 30_000], [1, 2, 2, 99]),
+                compare: [{ ...cmp, data: raw([T0 - M, T0 + 30_000], [4, 8]) }] })] });
+        expect([across.outside, across.part]).toEqual([false, 'Thu 26 Nov 07:59 to 08:00']);
+        expect(across.rows.map((r) => [r.id, r.cells.max, r.flags])).toEqual([['came', '2.0', []],
+            ['came:0', '8.0', ['over Thu 26 Nov 07:59 to 08:01']]]);
         // (Without a partial cover nothing changes: apartHeld is not asked.)
         expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
             pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);
