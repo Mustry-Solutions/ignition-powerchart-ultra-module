@@ -97,7 +97,16 @@ public final class HistoryRequests {
         HistoryService reader(BooleanSupplier cancelled, long deadline);
     }
 
-    public record Pen(String key, String path, boolean discrete) {}
+    /**
+     * A history pen; {@code wasAggregated}: the browser's last read of it was aggregated over a range no
+     * longer than this one, which allows no more raw points than that read did (a guess that spares a
+     * count, see {@link HistoryService#likelyMore}).
+     */
+    public record Pen(String key, String path, boolean discrete, boolean wasAggregated) {
+        public Pen(String key, String path, boolean discrete) {
+            this(key, path, discrete, false);
+        }
+    }
 
     public record BarPen(String key, String path, int every, String unit, String value) {}
 
@@ -283,9 +292,12 @@ public final class HistoryRequests {
             HistoryService history = historians.reader(superseded, deadline);
             // (Its share of good per slice read on its historian's own scale.)
             String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
-            JsonObject series = history.query(tag, start, end, rawLimit, buckets,
-                pen.discrete() || access.discrete(tag, deadline), access.gapAfter(tag, deadline),
-                historian == null ? HistorianType.UNKNOWN : access.historianType(historian)).toJson();
+            boolean discrete = pen.discrete() || access.discrete(tag, deadline);
+            long gapAfter = access.gapAfter(tag, deadline);
+            HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
+            JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type,
+                pen.wasAggregated()).toJson();
+            series.addProperty("queryMs", history.queryMs());
             return new Result(series, afterRead(access, start, end, before, deadline), null);
         } catch (Exception e) {
             return Result.of(errorOf(e));
@@ -432,7 +444,10 @@ public final class HistoryRequests {
             // (Above the budget its aggregates, in slices its rollups fit.)
             String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
-            JsonObject series = new BarReader(historians.reader(superseded, deadline), type).bars(tag, edges, value);
+            HistoryService history = historians.reader(superseded, deadline);
+            JsonObject series = new BarReader(history, type).bars(tag, edges, value);
+            // (The historian's reads alone, as a line's: the browser shows it beside the whole wait.)
+            series.addProperty("queryMs", history.queryMs());
             Allowed after = afterRead(access, start, end, before, deadline);
             checkBarRead(access.rules(), edges);
             return new Result(series, after, edges);

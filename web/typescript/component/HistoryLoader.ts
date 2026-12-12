@@ -7,6 +7,7 @@
  * request function and what it shows (its view); the loader writes the data into the chart's state
  * through `update`. No React and no browser APIs beyond timers, so its races are tested on their own.
  */
+import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
@@ -49,6 +50,8 @@ export interface LoaderState {
     compare: Record<string, CompareHistory>;
     loading: number;
     loaded: Loaded | null;
+    /** Each pen's load: its spinner and the times of its last read (chart/loadTimes.ts), bar pens' too. */
+    loads?: PenLoads;
 }
 
 export interface LoaderHost {
@@ -191,6 +194,14 @@ export class HistoryLoader {
     private skippedAsked = false;
     /** The start of the current history read. */
     private queryStart = 0;
+    /** The raw points the current history read allowed each pen. */
+    private queryRawLimit = 0;
+    /**
+     * Each tag whose last read came aggregated, with that read's span and raw points allowed: a read
+     * of it over a range no shorter with no more allowed tells the gateway it likely is again
+     * (`wasAggregated`), which spares it the count before the read (`wasAggregatedFor`).
+     */
+    private aggregatedReads = new Map<string, { span: number; rawLimit: number }>();
 
     /**
      * The comparisons changed without the chart (a view's capsules, known once its condition's
@@ -303,7 +314,7 @@ export class HistoryLoader {
         this.queryTimer = setTimeout(() => {
             this.queryTimer = undefined;
             void this.query(key);
-        }, force || keyChanged ? 0 : 200);
+        }, force || keyChanged ? 0 : QUERY_DEBOUNCE_MS);
     }
 
     /**
@@ -381,10 +392,14 @@ export class HistoryLoader {
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
+        // (Each pen's spinner is this read's until its data comes, or another read takes it over; a
+        // read before this one is given up, so its pens no longer wait for it.)
+        const by = `h${seq}`;
         if (!pens.length || future) {
             this.inFlight = null;
             if (future) for (const p of pens) data[p.id] = { data: emptyData() };
-            this.host.update(() => ({ data, loaded: { start, end: Math.max(start, end), asOf: now, aggregated: false, width } }));
+            this.host.update((s) => ({ data, loaded: { start, end: Math.max(start, end), asOf: now, aggregated: false, width },
+                loads: abandon(s.loads ?? {}, 'h') }));
             this.host.afterRead();
             this.compare.readAll();
             return;
@@ -398,17 +413,21 @@ export class HistoryLoader {
         this.queryLive = chart.live;
         this.queryStart = start;
         this.queryEnd = end;
+        this.queryRawLimit = plan.rawLimit;
         // (The read asked for skipped live values, or any read after it: the gaps known now are its to bring back.)
         if (this.skippedAsked && !only) {
             this.skippedAsked = false;
             for (const g of Object.values(this.skipped)) if (g.seq === undefined) g.seq = seq;
         }
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
-        this.host.update((s) => ({ data, loading: s.loading + 1 }));
+        this.host.update((s) => ({ data, loading: s.loading + 1, loads: asking(abandon(s.loads ?? {}, 'h'), pens, by) }));
+        // (The wait counts from here, the request's dispatch: not the drawing that update may start.)
+        this.askedAt = { seq, at: monoNow() };
         try {
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
+                pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
+                    ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}) }))
             });
             // (The comparisons are read beside it, each on its own range: one this read leaves
             // without history, a failure or a refusal, still shows.)
@@ -498,9 +517,15 @@ export class HistoryLoader {
             }
         } finally {
             if (seq === this.querySeq) this.inFlight = null;
-            if (this.host.mounted()) this.host.update((s) => ({ loading: Math.max(0, s.loading - 1) }));
+            // (The pens this read never brought: their spinners stop, unless a newer read waits for them.)
+            if (this.host.mounted()) {
+                this.host.update((s) => ({ loading: Math.max(0, s.loading - 1), loads: ended(s.loads ?? {}, pens.map((p) => p.id), by) }));
+            }
         }
     }
+
+    /** When the read on its way was asked, on the monotonic clock: a pen's whole wait counts from it. */
+    private askedAt: { seq: number; at: number } | null = null;
 
     /** History requests are numbered per load of the component (see LoadCount), as bar reads are. */
     private get loadId(): string {
@@ -523,12 +548,21 @@ export class HistoryLoader {
         if (seq !== this.querySeq) return;
         const r = readSeries(raw);
         if (r.error?.code === 'stale') return;
+        // (Its spinner stops; with data, its times: the whole wait since it was asked, and the historian's read.)
+        const by = `h${seq}`;
+        const total = this.askedAt?.seq === seq ? monoNow() - this.askedAt.at : undefined;
+        this.host.update((s) => ({ loads: r.data && total !== undefined ? arrived(s.loads ?? {}, key, by, total, queryMsOf(raw))
+            : ended(s.loads ?? {}, [key], by) }));
         this.received.add(key);
         if (r.error && TRANSIENT.includes(r.error.code ?? '')) this.transient.add(key);
         else this.transient.delete(key);
         if (r.data) this.drawn.add(key);
         // A reduced discrete lane is re-read when zoomed in, like aggregated data.
         if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
+        const path = this.dataPath[key];
+        if (r.data && path !== undefined) {
+            noteAggregated(this.aggregatedReads, path, r.data.mode === 'agg', this.queryEnd - this.queryStart, this.queryRawLimit);
+        }
         const buffered = this.liveBuffer[key]?.batches;
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
@@ -825,4 +859,26 @@ export class HistoryLoader {
             return { data };
         });
     }
+}
+
+/** How long a read waits for the chart to settle (a wheel zoom, a drag) before it is made. */
+export const QUERY_DEBOUNCE_MS = 100;
+
+/** Tags kept in `aggregatedReads` at most. */
+const AGGREGATED_KEPT = 500;
+
+/** Notes a tag's read as aggregated or not, with its span and raw points allowed. */
+export function noteAggregated(reads: Map<string, { span: number; rawLimit: number }>, path: string, aggregated: boolean,
+    span: number, rawLimit: number): void {
+    reads.delete(path);
+    if (!aggregated) return;
+    reads.set(path, { span, rawLimit });
+    if (reads.size > AGGREGATED_KEPT) reads.delete(reads.keys().next().value as string);
+}
+
+/** Whether a read of a tag over `span` allowing `rawLimit` raw points likely comes aggregated, as its last did. */
+export function wasAggregatedFor(reads: Map<string, { span: number; rawLimit: number }>, path: string, span: number,
+    rawLimit: number): boolean {
+    const r = reads.get(path);
+    return !!r && span >= r.span && rawLimit <= r.rawLimit;
 }

@@ -17,6 +17,9 @@ export interface ChartSettingsProps extends ViewChoice {
     alarms: boolean;
     alarmsAvailable: boolean;
     multiPin: boolean;
+    /** The legend says each pen's load times. */
+    loadTimes: boolean;
+    onLoadTimes(on: boolean): void;
     compare: CompareOffset | null;
     compareCount: number;
     /** Comparisons from other times (typed or from the view). */
@@ -118,6 +121,8 @@ export class ChartSettings extends React.Component<ChartSettingsProps> {
                         {check(p.notes, p.onNotes, 'Notes', { help: 'The pens\' historian annotations, the chart\'s own and the view\'s', testId: 'pcu-settings-notes' })}
                         {check(p.alarms, p.onAlarms, 'Alarms', { help: p.alarmsAvailable ? 'Alarm periods of the pens\' tags'
                             : 'No alarm journal is set in this configuration', disabled: !p.alarmsAvailable, testId: 'pcu-settings-alarms' })}
+                        {check(p.loadTimes, p.onLoadTimes, 'Load times', { help: 'Each pen\'s last read in the legend: the whole wait and the historian\'s query',
+                            testId: 'pcu-settings-load-times' })}
                     </div>
                 </SheetSection>
                 <SheetSection title="Traces">

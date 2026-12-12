@@ -45,6 +45,64 @@ final class WideWriter extends HistoryService.Writer {
      * values are all bad, its Count too, {@code Bad_Failure} (2027.2.0-beta3, Core historian, measured).
      */
     long storedGap = Long.MIN_VALUE;
+    /** Where the slices' counts are summed (null: not). */
+    Counts counts;
+
+    /**
+     * The counts of a read's slices summed, for whether its range holds more stored values than a
+     * pen may draw raw without counting them first ({@code HistoryService.read}): those of the slices
+     * wholly inside [start, end] ({@link #inside}, a lower bound of the values stored in the range,
+     * as a usable count never counts more than is stored), and of every slice ({@link #all}, which
+     * the slices at the edges reach past the range, an upper bound), {@link #known} only while every
+     * slice had a count the historian vouches for. Each bound holds to within one: a value stored
+     * at {@code end} itself, which a historian's count of the range leaves out (the Core and the
+     * TimescaleDB historian's, 8.3.6, measured) and a slice ending after it holds. Not known either
+     * when a slice planned had no row (see {@link #planned}).
+     */
+    static final class Counts {
+        private final long start;
+        private final long end;
+        long inside;
+        long all;
+        boolean known = true;
+        /** The rows counted, usable or not. */
+        private int rows;
+
+        Counts(long start, long end) {
+            this.start = start;
+            this.end = end;
+        }
+
+        void add(long from, long width, long count) {
+            rows++;
+            if (count < 0) {
+                known = false;
+                return;
+            }
+            all += count;
+            if (from >= start && from + width - 1 <= end) {
+                inside += count;
+            }
+        }
+
+        void clear() {
+            inside = 0;
+            all = 0;
+            known = true;
+            rows = 0;
+        }
+
+        /**
+         * The read planned {@code slices} slices: one without a row has values no count summed
+         * here (a read of each aggregate on its own leaves out a time without a Count row), unless
+         * the historian leaves out a slice with nothing stored ({@code omitsEmpty}).
+         */
+        void planned(int slices, boolean omitsEmpty) {
+            if (rows < slices && !omitsEmpty) {
+                known = false;
+            }
+        }
+    }
 
     /**
      * A slice [from, to) drawn as point {@code index} of the series, uncertain; {@code noShare}:
@@ -80,6 +138,9 @@ final class WideWriter extends HistoryService.Writer {
         // as well.)
         // (The count read as every read reads it, see SliceCount.)
         long count = SliceCount.of(row, qualities, 4);
+        if (counts != null && row.length > 0 && row[0] != null) {
+            counts.add(time(row[0]), width, count);
+        }
         boolean wasEmpty = afterEmpty;
         afterEmpty = count == SliceCount.EMPTY;
         boolean mean = row.length > 1 && row[1] instanceof Number avg && Double.isFinite(avg.doubleValue())

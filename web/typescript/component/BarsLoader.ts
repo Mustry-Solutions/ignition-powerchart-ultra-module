@@ -11,6 +11,7 @@
  * state through `update`. No React and no browser APIs beyond timers, so its races are tested on
  * their own.
  */
+import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf, refreshed } from '../chart/loadTimes';
 import { barsEnd, barsRefreshFrom, mergeBars } from '../chart/bars';
 import { Comparison, shiftForward } from '../chart/compare';
 import { CompareBars } from '../chart/penData';
@@ -47,6 +48,8 @@ export interface BarsState {
     barData: Record<string, PenResult & { spec: string }>;
     /** Bar pens' bars of each comparison's earlier period (by its key), moved forward, then per pen. */
     compareBars: Record<string, Record<string, CompareBars>>;
+    /** Each pen's load: its spinner and the times of its last read (chart/loadTimes.ts), history pens' too. */
+    loads?: PenLoads;
 }
 
 export interface BarsHost {
@@ -163,7 +166,11 @@ export class BarsLoader {
         const comparisons = this.comparisons();
         const key = this.keyOf(bars, comparisons);
         if (!bars.length) {
+            // (A read on its way is given up: its bars would show for no bar pen, its pens stop spinning.)
             this.cover = null;
+            const dropped = 'bars' in this.reads;
+            this.reads = {};
+            this.giveUpLoads(dropped);
             this.done = {};
             this.owed = null;
             for (const k of Object.keys(this.owedPens)) this.forgive(k);
@@ -310,6 +317,21 @@ export class BarsLoader {
     }
 
     /**
+     * The chart's own bars read on its way given up: its pens stop spinning. No update when none
+     * did and no read was `dropped` just now: schedule runs from the chart's componentDidUpdate
+     * whenever its `chart` is another object, and while an update of another lane waits (a gateway
+     * event's), React replays a functional update of the chart on each sync render, a new `chart`
+     * every time: any update asked there, one that changes nothing too, renders again, and the
+     * chart looped until React stopped it (error #185, in the brush and sync e2e tests). (A read
+     * dropped updates whatever the state shows: its spinners may be in an update not yet applied.)
+     */
+    private giveUpLoads(dropped = false): void {
+        const was = this.host.state().loads ?? {};
+        if (!dropped && abandon(was, 'b') === was) return;
+        this.host.update((s) => ({ loads: abandon(s.loads ?? {}, 'b') }));
+    }
+
+    /**
      * The bars of the visible range, and each comparison's of its earlier range. Each is one read
      * at a time: while one for the same pens and setting covering the range is on its way (a
      * slow historian, the 30-second refresh coming again), no other starts, and its answer is
@@ -320,6 +342,10 @@ export class BarsLoader {
     private async query(): Promise<void> {
         const { chart, bars: pens, tz } = this.host.view();
         const comparisons = this.comparisons();
+        // (No bar pens since this read was scheduled, with no schedule since: nothing is read, and a
+        // read on its way still lands, its bars and its pens' times with it; the next schedule without
+        // bar pens gives it up. A calculation's input needed as bars only while its editor is open
+        // keeps its bars for when the editor opens again, which reads no bars.)
         if (!pens.length) return;
         const start = chart.start;
         const now = this.host.now();
@@ -358,9 +384,11 @@ export class BarsLoader {
         // bars are empty, nothing is read, and a read of it on its way is dropped; the bars' clock
         // reads it every 30 seconds until it has started.)
         const notYet = (stream: string) => {
+            const dropped = stream in this.reads;
             delete this.reads[stream];
             delete this.done[stream];
             this.forgive(stream);
+            if (stream === 'bars') this.giveUpLoads(dropped);
         };
 
         // The chart's own bars.
@@ -380,13 +408,37 @@ export class BarsLoader {
                 const asked = askedOf(only);
                 let res: Reply | null = null;
                 let failed: unknown = null;
+                // (Each pen's spinner is this read's until its bars come, or another read takes it
+                // over; the read it replaces is given up, so its pens no longer wait for it.)
+                const by = `b${read.seq}`;
+                const ids = asked.map((p) => p.id);
+                this.host.update((s) => ({ loads: asking(abandon(s.loads ?? {}, 'b'), asked, by) }));
+                const at = monoNow();
                 try {
                     res = await ask(read, from ?? start, end, asked);
                 } catch (e) {
                     failed = e;
                 }
-                if (!mine()) return;
+                const total = monoNow() - at;
+                // (A refresh of the periods still open, whatever came of it, keeps the times of the read of
+                // the whole: its bars stay on screen.)
+                const done = (loads: PenLoads) => (from !== null ? ids.reduce((l, id) => refreshed(l, id, by), loads) : ended(loads, ids, by));
+                // (A read given up meanwhile stops its spinners, and says no times: its bars are not shown.)
+                if (!mine()) {
+                    if (this.host.mounted()) this.host.update((s) => ({ loads: done(s.loads ?? {}) }));
+                    return;
+                }
                 const owed = owedOf(asked, res, failed);
+                this.host.update((s) => {
+                    let loads = s.loads ?? {};
+                    if (!failed && from === null) {
+                        for (const id of ids) {
+                            const raw = res?.pens?.[id];
+                            if (readSeries(raw).data) loads = arrived(loads, id, by, total, queryMsOf(raw));
+                        }
+                    }
+                    return { loads: done(loads) };
+                });
                 this.host.update((s) => {
                     // (A read again of some pens leaves the others' bars as they are.)
                     const barData: Record<string, PenResult & { spec: string }> = only ? { ...s.barData } : {};

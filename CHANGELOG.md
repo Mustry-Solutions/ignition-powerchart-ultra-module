@@ -36,6 +36,13 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 
 ### Added
 
+- **A spinner on each loading pen and its load times.** While a pen's data is read, a spinner in
+  its colour takes its legend swatch's place (after a quarter of a second), in place of the
+  toolbar's Loading; "+N more" spins for a pen it folds away. A legend item's tooltip says the
+  whole wait of the pen's last read and the historian's query on the gateway; **View > Load
+  times** (also in Chart settings, kept in the browser) writes them after each pen's unit
+  (`0.42 s · query 0.35 s`), on a phone in the Pens sheet. A pen's series and bars, once read,
+  carry `queryMs`, the historian's reads alone.
 - **Chart tags.** Tags replace folders: a chart carries up to 10, set in the Save, Save a copy
   and Rename dialogs with suggestions (the configuration's tags first, then those in use). A
   configuration offers its own (**Chart Tags**, at most 200, without commas) and can keep users to
@@ -171,6 +178,15 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
 
 ### Changed
 
+- **Fewer historian reads per pen.** A pen that likely has more values than it draws raw (its tag
+  stores often enough, or its last read on this chart came aggregated over a range no longer) is
+  read aggregated at once, without counting its values first: the read's own slice counts decide,
+  and it is still read raw when they show it fits. On the Core historian a raw read takes the
+  minute before its range with it (as long as the range when that is shorter), which gives the value held into the range and what the
+  historian holds up to its end, where two more searches were made before (the TimescaleDB
+  historian gives that value with the range itself). A session now reads up to 6 pens at once (3 before),
+  of the gateway's 8 query threads, and the chart reads its lines 100 ms after a zoom or pan
+  settles (200 before; bars still 200). What a chart draws is the same.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

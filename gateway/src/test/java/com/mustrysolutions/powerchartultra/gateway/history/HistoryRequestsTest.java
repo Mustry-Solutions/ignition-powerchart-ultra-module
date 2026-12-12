@@ -220,6 +220,29 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void eachPenSaysHowLongItsHistorianReadTookWithoutTheTagReadsBeforeIt() throws Exception {
+        // (The tag's historian read before the query waits 300 ms; the query itself is held 200 ms once it runs.)
+        CountDownLatch slowTag = new CountDownLatch(1);
+        historianWait.put("[default]Line1/Flow0", slowTag);
+        historian.hold = new CountDownLatch(1);
+        timer.schedule(slowTag::countDown, 300, TimeUnit.MILLISECONDS);
+        long began = System.nanoTime();
+        var answer = requests(3, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(1));
+        untilRunning();
+        Thread.sleep(200);
+        historian.hold.countDown();
+        answer.get(10, TimeUnit.SECONDS);
+        long whole = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began);
+        long query = sent.get("p0").get("queryMs").getAsLong();
+        assertTrue(query >= 190 && query <= whole - 250, "the historian's read alone: " + query + " ms of " + whole);
+        // Bars say theirs too.
+        JsonObject bars = requests(3, 10_000).bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("b", "[default]Line1/Flow1", 1, "hour", "sum"))).get(10, TimeUnit.SECONDS)
+            .getAsJsonObject("pens").getAsJsonObject("b");
+        assertTrue(bars.get("queryMs").getAsLong() >= 0, bars.toString());
+    }
+
+    @Test
     void aSessionRunsAtMostItsShareOfReadsAtOnce() throws Exception {
         requests(2, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(8)).get(10, TimeUnit.SECONDS);
         assertTrue(historian.mostRunning.get() <= 2, "at most 2 at once, was " + historian.mostRunning.get());

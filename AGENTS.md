@@ -407,10 +407,29 @@ Perspective session.
       `TablePrefix`: a table prefix checked against its strict pattern before any SQL is built.
   - `history/`:
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
-      (`Writer`); a line's slices its aggregates leave unsure told by their stored values within a
-      budget (`settle`); the last value before a range by the historian's type (`lastBefore`: a
+      (`Writer`), the time its platform reads took summed (`queryMs`); a line's slices its aggregates leave unsure told by their stored values within a
+      budget (`settle`); a line's reads (`read`): on a historian of a known type, a pen likely to have
+      more points than it may draw raw (a guess by its store rate, or the browser's `wasAggregated`, `likelyMore`, which changes
+      the reads made, never what is drawn) read aggregated with no count first, its slices' counts
+      deciding (`WideWriter.Counts`: more than two over the raw points allowed inside the range
+      keeps it, as a raw read takes up to two more when the count fails; fewer than allowed over
+      every slice, each with a usable count and a row (`planned`; on a historian that
+      `omitsEmptySlices`, no row is an empty slice), reads it raw; a value stored at
+      the end itself is in one and not the other; else, or when the read failed, it is counted and
+      read as any other; what only an aggregated line reads, its unsure slices told, only once it
+      is kept: `readWide`, `refined`), any other counted first; a raw read takes the minute before
+      its range with it (or as long as the range when shorter, at least a second, `nearBefore`; a historian of no
+      known type, or one that gives bounding values, reads the range alone, as before) for the
+      value before it, and what the historian
+      holds up to its end within a year, the latest whatever the rows' order (on a historian of no
+      known type read by `lastBefore` before the data, as before, its edges' rows not known to be stored), as `lastBefore` finds it
+      (`readRaw`, `NEAR_MS`, the range read alone, as before, when that time would not read; the bounding value the range read alone had takes its place within the
+      limit and in the series, each one, also when it comes after the range's rows, `TallWriter`,
+      `withBounds`: a value before the read, the nearer value of the time before the range after them; a historian that gives them,
+      `HistorianType.givesBoundingValues`, reads the range alone); the last value
+      before a range by the historian's type (`lastBefore`: the nearest minute read raw at once on a historian of a known type, a
       window with no Count row, or only rows of no value, on a historian that `omitsEmptySlices`
-      holds nothing, read no further; each window counted through its last millisecond, `lastIn`);
+      holds nothing, read no further; each wider window counted through its last millisecond, `lastIn`);
       a wide read of several aggregates, for lines and bars alike, made as one read, or on a gateway
       that orders their columns its own way (before 8.3.3 or a version not read,
       `aggregatesApart(Version)`, decided once and logged) one read per aggregate joined by time,
@@ -444,7 +463,9 @@ Perspective session.
       slices its aggregates fit (its rollups, or slices on their own grid since 1970), so it plans
       every aggregate read's slices, a line's on that grid with whole edge slices (`lineSlices`)
       and bars' (`periodSlices`); whether it leaves a slice with nothing stored out
-      (`omitsEmptySlices`, the TimescaleDB historian's), so that no Count row is an empty range.
+      (`omitsEmptySlices`, the TimescaleDB historian's), so that no Count row is an empty range; and
+      whether a raw read gives the last value before its start as a bounding value
+      (`givesBoundingValues`, the TimescaleDB historian's; the Core historian's gives none).
     - `AggregatingHistorian` (tests): answers as the TimescaleDB and the Core historian do, for
       line and bar tests alike.
     - `Buckets`: the bucket fallback. `Gaps`: gap points. `Periods`, `PeriodBars`: bar periods
@@ -462,9 +483,13 @@ Perspective session.
       deadline, its data a timeout when that pass cannot end by then), any other read on the
       queue (`queued`) and a note write (`written`: its `Committed` once made, at its deadline or
       a later failure too; one started and not known to be made times out saying that it may still
-      be, `OverlayRequests.MAY_BE_DONE`).
-    - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
-      work threads for saved charts, browse, search and tag info, each place given back once at
+      be, `OverlayRequests.MAY_BE_DONE`); each pen's series and bars say how long its historian
+      reads took (`queryMs`, `HistoryService.queryMs`: from each platform read's start until the
+      historian has ended it, its last row and its end both, not its place on the query threads, the
+      tag reads or the work on the rows after them).
+    - `ReadQueue`: each session's share of the query threads (`READS_RUNNING`, 6 of 8) with its
+      bounded wait, and of the work threads for saved charts, browse, search and tag info
+      (`RUNNING`, 3), each place given back once at
       its read's end or deadline (a chart that shuts down purges
       what it left waiting, `Sessions.release`; the queue stays the session's while any of its
       places is taken, so a new chart of the session shares that allowance).
@@ -707,7 +732,15 @@ Perspective session.
   - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
     header, the comparisons its head has room for and the earlier bars that failed or left
     periods out (`compareErrors`, `incomplete`), the phone
-    readout's rows, the pen an alarm is on by its whole path (`alarmPen`).
+    readout's rows, the pen an alarm is on by its whole path (`alarmPen`); each pen's spinner and its tooltip's
+    "Loading" (a calculated pen's while an input reads), its load times in its tooltip (but on a clean tile)
+    and, with View > Load times, beside it (`loading`, `load`).
+  - `loadTimes.ts`: each pen's load: whether it is being read and by which read (`asking`, `arrived`,
+    `ended`, a read replaced never ending a newer one's; a loader's reads given up stop spinning at
+    once, `abandon`), its last read's whole wait on the monotonic clock (`monoNow`) and the
+    historian's `queryMs`, kept until the pen's next read comes in or ends without its data (a refresh of bars still open,
+    whatever came of it, keeps them, `refreshed`), a pen's only while it shows the
+    tag they were read for (`loadOf`), and their words (`loadText`, `loadTip`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
     points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`
     reads it and its id, both in lower case as the gateway's `NoteMoves.key`, the one key of its
@@ -841,7 +874,12 @@ Perspective session.
     (`keyOf`); an expression taken from the group, or brought back by Back and
     Reset, moves on in the zone it was kept with, `restored`).
   - `HistoryLoader.ts`: a plain class (no React) that reads history and keeps live values
-    merged with it (a range wholly after now empty until it starts, nothing read), with the
+    merged with it (a range wholly after now empty until it starts, nothing read; each pen's load,
+    `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
+    `QUERY_DEBOUNCE_MS` (100 ms) after a change of the range or width settles, at once for other
+    pens or a forced read; a tag whose last read came aggregated
+    sent `wasAggregated` while the range is no shorter and no more raw points are allowed,
+    `wasAggregatedFor`), with the
     request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
@@ -876,7 +914,8 @@ Perspective session.
     and subscribing again after a silence or a failure (10 s, then up to a minute; a refusal is
     said and not retried).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a stream's range
-    wholly after now empty until it starts, nothing read; a bar read names
+    wholly after now empty until it starts, nothing read; the chart's own bars timed per pen as
+    history is, a read given up saying no times; a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
     reads only the periods still open and adds them to the finished bars it keeps; its own
     clock, `tick` with the time handed in, reads every 30 s while the latest period the chart
@@ -976,7 +1015,10 @@ Perspective session.
     tools (one button each, the one in use pressed; on a phone the brush in the chart menu), the time
     picker and the Plots, View, Export and chart menus; with a condition on the chart, View lists
     Capsule Time under Compare with and Chain View under Time, and a chip beside it says the view on
-    (`ViewChoice`, `renderViewChip`).
+    (`ViewChoice`, `renderViewChip`); View's **Load times** (`PowerChartUltra` `LOAD_TIMES_KEY`, in the
+    browser's storage); a read on its way (history or any pen's) said to a screen reader only once it
+    has run `LOADING_SAID_MS` (`LoadingStatus`), the legend's spinners showing it, and shown there too
+    while a phone's readout takes the legend's place (`loadingSeen`).
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
   - `SidePanel.tsx`: the side panel's Tags (tree and search, then the bound pens), Pens (with
@@ -1051,7 +1093,14 @@ Perspective session.
   - `LegendHead.tsx`: the legend's head with the comparison and alarm lists, plain components
     the chart hands what they show.
   - `Legend.tsx`: the legend with the phone readout, which glides to its cues with its own
-    animation so a new trace's reset to the top stops it.
+    animation so a new trace's reset to the top stops it; a loading pen's spinner in its swatch's
+    place after 250 ms (`LoadSwatch`, also in the phone's Pens sheet, and on "+N more" for a pen it
+    folds away, which its description says) and on a desktop its load times after the unit, room kept for them in every fit so
+    the columns never move (`timesBeside`, `LOAD_TEXT_ROOM`); a phone's in its Pens sheet, opened
+    while they are on and a pen has times to say by a **Load times** button in a free cell, else by
+    "+N more" in its last pen's place (`timesSheet`; the grid's tab stop and the focus kept on what
+    it still shows, `tabStop`); its rows named the same as a read comes and goes, their loading and times their description; that sheet modal for the keyboard (the focus on its Close as it
+    opens, Tab kept in it, `onSheetKey`, and back to its opener as it closes).
   - `ChartSettings.tsx`: the chart's settings sheet (what the Plots and View menus set).
   - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the
     keyboard) and its sections.
@@ -1067,8 +1116,11 @@ Protocol:
 
 - **Messages and numbering.** The browser sends `request` events `{rid, op, ...}`; the
   gateway answers with `response` `{rid, ok, data|error}`, streams history per pen as
-  `series` events (`{loadId, seq, key, series}`: a history request carries `loadId`, a
-  random text per component load, and `seq`, a counter within it; a newer `seq`, or another
+  `series` events (`{loadId, seq, key, series}`, the series with `queryMs`, its historian reads'
+  time on the gateway, as each pen of a bars answer has: a history request carries `loadId`, a
+  random text per component load, and `seq`, a counter within it, and each pen's `key`, `path`,
+  `discrete` and optional `wasAggregated` (a guess that spares a count, never trusted for what is
+  drawn); a newer `seq`, or another
   `loadId`, replaces what came before, so no clock decides; a `bars` request carries
   `stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the
   history streams of the same name, and answers with its `loadId` and `seq`, at most
@@ -1309,7 +1361,8 @@ Protocol:
   (`web/typescript/component/gateway.ts`). These are response deadlines, not the provider's
   runtime: the platform's history API has no timeout or cancel (8.3.6), so a read a
   historian never ends keeps its query thread after its request has answered. Such a read
-  gives its session's place back at its deadline (a session's 3 places are its allowance,
+  gives its session's place back at its deadline (a session's 6 places, `ReadQueue.READS_RUNNING` of
+  the 8 query threads, are its allowance, so a chart's pens are read side by side,
   not the threads), is made up for with a spare query thread (at most 8 over the gateway),
   and a historian holding 2 of them has its new reads refused as `busy` with why, until one
   ends (`QueryThreads`, logged once). Notes reads and writes take their place there by their
@@ -1577,6 +1630,10 @@ Protocol:
   them all), and a slice with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075,
   Minimum 505, SimpleAverage 507.5, all Good) with a share of good from the value held through it
   (8.3.6, measured).
+- A Core historian Count of [start, end] leaves a value stored at `end` itself out (the raw read
+  has it), and counts a value on a slice's start in that slice only: 61 values a minute apart from
+  `start` to `end`, an hour, gave a Count of 60 in one slice and 60 summed over 60 slices of a
+  minute, 12 of five or 7 of their own length (8.3.6, measured 2026-12-11).
 - `system.historian.storeDataPoints` stores a Good_Unspecified (0) quality as Good (192), on the
   Core and the TimescaleDB historian alike (8.3.6, measured): a value below 192 reaches the
   TimescaleDB historian's table only by another route.

@@ -46,6 +46,40 @@ function input(over: Partial<LegendInput> = {}): LegendInput {
 }
 
 describe('the legend\'s pens', () => {
+    test('a pen loading has a spinner, a calculated pen while its inputs load; times in its tooltip, beside it while the legend says them', () => {
+        const loads = { f: { loading: false, totalMs: 420, queryMs: 350, path: '[default]Line1/Flow' }, l: { loading: true, path: '[default]Tank/Level' } };
+        const off = legendPens(input({ loads }));
+        expect(off.map((p) => [p.id, !!p.loading, p.load])).toEqual([['f', false, undefined], ['l', true, undefined], ['s', false, undefined]]);
+        // (The tooltip says a pen's times whether or not the legend does.)
+        expect(off[0].tip).toContain('Total wait 0.42 s');
+        expect(off[0].tip).toContain('Query 0.35 s');
+        // (A loading pen's tooltip, which a screen reader says too, says so; one that is not, not.)
+        expect(off[1].tip).toContain('Loading: its data is on its way.');
+        expect(off[0].tip).not.toContain('Loading');
+        const on = legendPens(input({ loads, showTimes: true }));
+        // (Every pen has the place for its times, empty until its first read came.)
+        expect(on.map((p) => p.load)).toEqual(['0.42 s · query 0.35 s', '', '']);
+        // A clean tile says none.
+        expect(legendPens(input({ loads, clean: true }))[0].tip).not.toContain('Total wait');
+        // A calculation over the level loads while the level does.
+        const base = input();
+        const calc = legendPens(input({ loads, inputsOf: (id) => (id === 's' ? ['l'] : []),
+            chart: { ...base.chart, pens: base.chart.pens.map((x) => (x.id === 's' ? { ...x, kind: 'calc' as const, path: undefined, expr: '{l} * 2' } : x)) } }));
+        expect(calc.find((p) => p.id === 's')!.loading).toBe(true);
+    });
+
+    test('a pen id given to another tag or a bound pen does not take over the times or the spinner of the pen it was', () => {
+        const loads = { f: { loading: true, totalMs: 420, queryMs: 350, path: '[default]Old/Tag' } };
+        const out = legendPens(input({ loads, showTimes: true }));
+        expect(out[0].loading).toBeFalsy();
+        expect(out[0].load).toBe('');
+        expect(out[0].tip).not.toContain('Total wait');
+        const base = input();
+        const bound = legendPens(input({ loads: { f: { loading: false, totalMs: 9, path: '[default]Line1/Flow' } }, showTimes: true,
+            chart: { ...base.chart, pens: base.chart.pens.map((x) => (x.id === 'f' ? { ...x, kind: 'bound' as const, path: undefined, ref: 'lab' } : x)) } }));
+        expect(bound[0].load).toBe('');
+    });
+
     test('lines first and step lanes last, each in its plot\'s group with its units', () => {
         const out = legendPens(input());
         expect(out.map((p) => p.id)).toEqual(['f', 'l', 's']);

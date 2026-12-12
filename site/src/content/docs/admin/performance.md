@@ -51,10 +51,10 @@ Saved charts, share roles, browse, search, tag info and export starts run on a w
 (at most 3 threads per session), so history and live values never wait behind a slow chart database,
 user source or tag provider.
 
-Each session has 3 places on the query threads. A read a historian never ends gives its place back at
-its deadline and is made up for with a spare thread (at most 8 over the gateway). A historian that
-holds 2 such threads has its new reads refused as busy ("The gateway is busy. Try again in a
-moment."), until one ends. The gateway log says so once.
+Each session has 6 places on the query threads (of 8), so a chart's pens are read side by side. A read
+a historian never ends gives its place back at its deadline and is made up for with a spare thread (at
+most 8 over the gateway). A historian that holds 2 such threads has its new reads refused as busy ("The
+gateway is busy. Try again in a moment."), until one ends. The gateway log says so once.
 
 ## Timeouts
 

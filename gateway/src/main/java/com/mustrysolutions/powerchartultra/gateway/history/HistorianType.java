@@ -151,6 +151,15 @@ public final class HistorianType {
     }
 
     /**
+     * Whether a raw read asked for bounding values gives the last value before its start: the
+     * TimescaleDB historian's (read in its source, {@code TimescaleDbQueryEngine}); the Core
+     * historian gives none (see {@code HistoryService.withPrior}).
+     */
+    boolean givesBoundingValues() {
+        return this == TIMESCALEDB;
+    }
+
+    /**
      * Whether a slice with nothing stored has no row in its aggregate reads (the TimescaleDB
      * historian's): then a read that succeeded without a row is a range with nothing stored. Else
      * no row is an answer it could not give.
