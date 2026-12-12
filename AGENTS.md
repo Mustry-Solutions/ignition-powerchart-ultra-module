@@ -892,7 +892,9 @@ Perspective session.
     that is not live, nothing else of its read taken from it, what the pen showed before kept under it,
     `PenResult.provisional`, its own series merged with that and replacing it, a read that brings none
     putting it back, a live value drawn on it, only while its read is open, `open`, a read that
-    replaces it starting from what was under it, `onProvisional`; the component takes its state through
+    replaces it starting from what was under it, `onProvisional`, none over a pen's own line of a range read
+    before at the same resolution, such as the clock's refresh, `ownLine`, an error said on what the pen holds as
+    its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
     `QUERY_DEBOUNCE_MS` (100 ms) after a change of the range or width settles, at once for other

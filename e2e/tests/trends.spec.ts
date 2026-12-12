@@ -375,7 +375,8 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
     const bad: string[] = [];
     page.on('websocket', (ws) => ws.on('framereceived', (f) => {
         const s = String(f.payload).replace(/\s+/g, '');
-        if (s.includes('"mode":"agg"') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
+        // (The pen's own answer: a quick line's slice marked bad is no evidence of the fault.)
+        if (s.includes('"mode":"agg"') && !s.includes('"provisional":true') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
     }));
     // Line 2 had a two-hour fault three days ago (demo data), stored as bad quality.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
@@ -450,7 +451,8 @@ test('a bad value stored once and held shows as bad in an aggregated month view'
     const bad: string[] = [];
     page.on('websocket', (ws) => ws.on('framereceived', (f) => {
         const s = String(f.payload).replace(/\s+/g, '');
-        if (s.includes('"mode":"agg"') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
+        // (The pen's own answer: a quick line's slice marked bad is no evidence of the fault.)
+        if (s.includes('"mode":"agg"') && !s.includes('"provisional":true') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
     }));
     // Line 2 pressure stored one bad sample when its fault began, then nothing for two hours.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Pressure'])}`);

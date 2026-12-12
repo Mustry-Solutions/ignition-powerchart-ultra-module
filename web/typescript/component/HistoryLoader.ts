@@ -94,6 +94,15 @@ export const LIVE_SKIPPED_READ_MS = 5_000;
 export const LIVE_HELD_PEN = 20_000;
 export const LIVE_HELD_CHART = 100_000;
 
+/**
+ * A pen's result with an error said on what it holds as its own: under provisional slices too, which go
+ * with their read, while the error stays with the pen.
+ */
+function withOwnError(r: PenResult | undefined, error: { code: string; message: string }): PenResult {
+    const own = { ...settled(r), error };
+    return r?.provisional ? { ...r, provisional: { was: own } } : own;
+}
+
 export class HistoryLoader {
     constructor(private host: LoaderHost, private count = new LoadCount()) {
         this.live = new LiveSubscription({
@@ -145,6 +154,11 @@ export class HistoryLoader {
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
     private received = new Set<string>();
+    /**
+     * The pens of the read on its way that hold their own line of its range already (a refresh of a
+     * range read before, at the same resolution): no provisional slices are drawn over that line.
+     */
+    private ownLine = new Set<string>();
     /**
      * Pens whose history with data was handed to the chart (an update queued) and not taken away
      * since: a live batch for one of these, or for a pen of `received`, is drawn by its update, as
@@ -390,6 +404,11 @@ export class HistoryLoader {
             if (keep.has(k) && u) data[k] = u;
         });
         this.dataPath = Object.fromEntries(all.map((p) => [p.id, p.path]));
+        // (A read of a range read before at the same resolution, such as the clock's refresh of a range ending after
+        // now: the pens that came in it keep their line, not slices over it, until this read's answer.)
+        const before = this.host.state().loaded;
+        const holds = !!before && before.end > start && !needsQuery(before, start, Math.min(end, before.end), width, false);
+        this.ownLine = new Set(holds ? pens.filter((p) => data[p.id]?.data).map((p) => p.id) : []);
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
         this.received = only ? new Set([...this.received].filter((k) => !only.has(k))) : new Set();
@@ -433,7 +452,7 @@ export class HistoryLoader {
             // Not in a read after one that did not come through: its quick read would take time from the whole.)
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                ...(chart.live || this.failures > 0 ? {} : { provisional: true }),
+                ...(chart.live || this.failures > 0 || pens.every((p) => this.ownLine.has(p.id)) ? {} : { provisional: true }),
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
                     ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}) }))
             });
@@ -672,7 +691,7 @@ export class HistoryLoader {
      */
     private onProvisional(seq: number, key: string, raw: unknown): void {
         const r = readSeries(raw);
-        if (!r.data || this.received.has(key) || this.queryLive || this.liveBuffer[key]) return;
+        if (!r.data || this.received.has(key) || this.ownLine.has(key) || this.queryLive || this.liveBuffer[key]) return;
         const data: PenData = { ...r.data, provisional: true, readAt: Date.now() };
         // (Only while the pen still waits for this read, as the state says: the pen's answer, which comes
         // after, replaces them in its own update.)
@@ -846,7 +865,7 @@ export class HistoryLoader {
                 data[key] = { ...data[key], data: next };
             }
             for (const key of refused) {
-                data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };
+                data[key] = withOwnError(data[key], { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' });
             }
             // A pen that started folding live values is no longer raw: zooming in reads again.
             // (Against what the pen showed under provisional slices: those were never its own.)
@@ -894,9 +913,9 @@ export class HistoryLoader {
             const data = { ...s.data };
             let changed = false;
             for (const key of keys) {
-                const was = data[key]?.error;
+                const was = settled(data[key])?.error;
                 if (was && was.code !== 'liveFailed') continue;
-                data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values are off: this tag is not allowed here.' } };
+                data[key] = withOwnError(data[key], { code: 'forbidden', message: 'Live values are off: this tag is not allowed here.' });
                 changed = true;
             }
             return changed ? { data } : null;

@@ -276,7 +276,6 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
     return result;
 }
 
-
 /** Whether two keys hold the same inputs (each by identity). */
 function sameKey(a: unknown[], b: unknown[]): boolean {
     return a.length === b.length && a.every((k, i) => k === b[i]);

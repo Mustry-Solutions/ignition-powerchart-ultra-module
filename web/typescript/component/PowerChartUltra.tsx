@@ -987,7 +987,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private settled(): { data: Record<string, PenResult>; previews: Record<string, PenData> } {
         const from = this.state.data;
-        if (this.settledCache.from !== from) this.settledCache = { from, data: settledAll(from), previews: previews(from) };
+        if (this.settledCache.from !== from) {
+            this.settledCache = { from, data: settledAll(from, this.settledCache.data), previews: previews(from) };
+        }
         return this.settledCache;
     }
 
@@ -2369,13 +2371,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- rendering -----
 
+    /**
+     * The provisional slices drawn for each pen, by one rule for the chart, the Pens tab and the brush: for a
+     * tag pen drawn as a line on time, never a step lane, bars per period or in a view.
+     */
+    private previewOf(p: PenState, plan: ViewPlan | null): PenData | undefined {
+        return !plan && p.kind === 'tag' && !this.facts().discrete(p) && !this.facts().barsKey(p) ? this.settled().previews[p.id] : undefined;
+    }
+
     private renderPens(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {
         const chart = this.state.chart;
-        const shown = this.settled().previews;
-        // (A read's provisional slices drawn for a tag pen drawn as a line on time: not for a step lane, bars per
-        // period or in a view.)
-        const preview = (p: PenState) => (!plan && p.kind === 'tag' && !this.facts().discrete(p) && !this.facts().barsKey(p)
-            ? shown[p.id] : undefined);
+        const preview = (p: PenState) => this.previewOf(p, plan);
         return chart.pens.map((p) => ({
             id: p.id,
             name: fullLabel(this.labelOf(p.id)),
@@ -2457,7 +2463,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The Pens tab's rows (chart/penRows.ts). */
     private penRows(data: Record<string, PenResult>, layout: AxisLayout | null): PenRow[] {
         const chart = this.state.chart;
-        return penRows({ chart, data, previews: this.settled().previews, layout, tz: this.tz, now: Date.now(), facts: this.facts(),
+        const plan = this.viewPlan();
+        const previews = Object.fromEntries(chart.pens.filter((p) => this.previewOf(p, plan)).map((p) => [p.id, true]));
+        return penRows({ chart, data, previews, layout, tz: this.tz, now: Date.now(), facts: this.facts(),
             name: (pen) => fullLabel(this.labelOf(pen.id)), source: (pen) => this.penSource(pen), calcInputs: (pen) => this.calcInputs(pen) });
     }
 

@@ -1,6 +1,7 @@
 import { Comparison } from '../chart/compare';
 import { HistoryLoader, LIVE_HELD_CHART, QUERY_DEBOUNCE_MS, noteAggregated, wasAggregatedFor, LIVE_HELD_PEN, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
 import { LIVE_LATE_MS } from '../component/LiveSubscription';
+import { settled } from '../chart/series';
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -155,6 +156,39 @@ describe('a pen read aggregated, provisional first', () => {
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
     });
 
+    test('a refresh of a range read before draws none over the line it has, a pen new to it still gets them', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', agg(5));
+        first.resolve({});
+        await settle();
+        // (The clock's refresh of the same range at the same width: the line stays as it is until the answer.)
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const again = h.ops('history')[1];
+        expect(again.payload.provisional).toBeUndefined();
+        h.loader.onSeries(again.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        h.loader.onSeries(again.payload.seq, 'p1', agg(6));
+        again.resolve({});
+        await settle();
+        // (A pen added: it has no line of this range, so its slices are asked for and drawn; the other's are not.)
+        h.setPens([{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }]);
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const added = h.ops('history')[2];
+        expect(added.payload.provisional).toBe(true);
+        h.loader.onSeries(added.payload.seq, 'p1', { ...agg(3), provisional: true });
+        h.loader.onSeries(added.payload.seq, 'p2', { ...agg(4), provisional: true });
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        expect(h.state.data.p2.data!.v).toEqual([4, 4]);
+        h.loader.dispose();
+    });
+
     test('a live chart does not ask for it, and one that comes is not drawn', () => {
         const h = harness();
         h.loader.schedule(true);
@@ -191,7 +225,8 @@ describe('a pen read aggregated, provisional first', () => {
             await settle();
             h.loader.onLive({ p1: raw([T0 + 1000], [9]) }, h.ops('live')[0].payload.gen, []);
             jest.advanceTimersByTime(5000);
-            h.state.chart = { start: T0 - 10 * MIN, end: T0 + 5000, live: false };
+            // (Wider than the live read: one that it covers keeps its line, without slices.)
+            h.state.chart = { start: T0 - 40 * MIN, end: T0 + 5000, live: false };
             h.loader.syncLive();
             h.loader.schedule(true);
             jest.advanceTimersByTime(0);
@@ -1153,6 +1188,20 @@ describe('live values', () => {
         // (Its history stays drawn.)
         expect(h.state.data.p1.data?.v).toEqual([1]);
         expect(h.state.data.p2.error?.message).toBe('Not inside the roots.');
+    });
+
+    test('a pen the subscription refuses while provisional slices are drawn says so on what it holds as its own', async () => {
+        const h = harness();
+        h.loader.syncLive();
+        const first = h.ops('live')[0];
+        h.state.data = { p1: { data: { mode: 'agg', t: [T0 - MIN], v: [3], provisional: true }, provisional: { was: { data: raw([T0 - 2 * MIN], [1]) } } } } as never;
+        first.resolve({ gen: first.payload.gen, applied: true, subscribed: 0, refused: ['p1'] });
+        await settle();
+        // (The slices go with their read: the refusal stays with the pen.)
+        const own = settled(h.state.data.p1);
+        expect(own?.error?.code).toBe('forbidden');
+        expect(own?.data?.v).toEqual([1]);
+        h.loader.dispose();
     });
 
     test('nothing is subscribed while the chart is not live, and leaving ends the subscription', () => {

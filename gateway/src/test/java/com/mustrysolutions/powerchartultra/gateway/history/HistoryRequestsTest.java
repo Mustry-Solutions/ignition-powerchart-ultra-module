@@ -77,6 +77,8 @@ class HistoryRequestsTest {
     private final Map<Clearance, java.util.Set<String>> deniedTo = new ConcurrentHashMap<>();
     /** While set, permission reads of several tags answer only once it completes (a check still pending). */
     private volatile CompletableFuture<Void> permissionsWait;
+    /** The next historian read of a tag fails with this, once. */
+    private final AtomicReference<Exception> nextHistorianFailure = new AtomicReference<>();
     /** The next permission read fails with this, once. */
     private final AtomicReference<RuntimeException> nextPermissionFailure = new AtomicReference<>();
     /** The levels each permission read was made under, in order. */
@@ -125,6 +127,10 @@ class HistoryRequestsTest {
             CountDownLatch wait = historianWait.get(tag.full());
             if (wait != null) {
                 wait.await(10, TimeUnit.SECONDS);
+            }
+            Exception failure = nextHistorianFailure.getAndSet(null);
+            if (failure != null) {
+                throw failure;
             }
             return historianOf.getOrDefault(tag.full(), "Core");
         }
@@ -271,6 +277,25 @@ class HistoryRequestsTest {
         AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
             .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
             .afterFirstAggregateRead(x -> nextPermissionFailure.set(new HistoryService.TimedOut(ReadAuthorization.TOO_LATE)));
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 100_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "no provisional series, the pen's own answer alone: " + got);
+        assertFalse(got.get(0).has("provisional"));
+        assertFalse(got.get(0).has("error"), "" + got);
+        assertEquals("agg", got.get(0).get("mode").getAsString());
+    }
+
+    @Test
+    void aPenWhoseHistorianIsNotReadAgainInTimeAfterItsQuickSlicesLeavesThemOutAndAnswersAsAlways() throws Exception {
+        historianType = HistorianType.CORE;
+        // (Historians named, so the tag's historian is read again after the quick read: not answered in time.)
+        rules.set(rules(List.of(), List.of("Core"), 7));
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD)
+            .afterFirstAggregateRead(x -> nextHistorianFailure.set(new java.util.concurrent.TimeoutException()));
         List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
         HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
             new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));

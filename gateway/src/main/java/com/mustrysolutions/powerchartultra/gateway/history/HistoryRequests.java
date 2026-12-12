@@ -324,13 +324,13 @@ public final class HistoryRequests {
                     Allowed again;
                     try {
                         again = afterRead(access, start, end, before, deadline);
-                    } catch (HistoryService.TimedOut e) {
-                        // (Its tag not read again in time, though the request has time left: the slices
-                        // are left out, and the rest of the read goes on to its own checks.)
+                    } catch (HistoryService.TimedOut | java.util.concurrent.TimeoutException e) {
+                        // (Its tag, its permissions or its historian, not read again in time, though the request
+                        // has time left: the slices are left out, and the rest of the read goes on to its own checks.)
                         if (System.currentTimeMillis() < deadline) {
                             return;
                         }
-                        throw e;
+                        throw e instanceof HistoryService.TimedOut t ? t : new HistoryService.TimedOut();
                     } catch (HistoryService.Stop e) {
                         throw e;
                     } catch (Exception e) {

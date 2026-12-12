@@ -202,7 +202,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   "loading…"), the Pens tab says the pen loads, no limit colour, bad-quality band or value past the axis
   is drawn on it (as bars it is lighter too), a step lane or a view of a condition never shows it, and
   calculations, conditions and the range brush leave it out. A tag check after the quick read that is
-  not answered in time leaves the quick line out and lets the read go on.
+  not answered in time leaves the quick line out and lets the read go on. A refresh of a range already
+  on screen (a range ending later than now, every 30 seconds) keeps its line until the new one comes.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

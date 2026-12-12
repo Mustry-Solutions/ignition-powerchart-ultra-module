@@ -166,6 +166,18 @@ describe('the data a chart draws per pen', () => {
         const first = { p1: { ...slices, provisional: {} } };
         expect(settledAll(first)).toEqual({});
         expect(evaluateCalcs(pens, settledAll(first), facts()).c1.error?.message).toBe('{A} has no data yet.');
+        // (Slices that come change no data: the settled history before, so no calculation is worked out again.)
+        const was = settledAll({ p1: slices });
+        const more = { p1: { ...slices, data: { ...slices.data, v: [8, 8] } } };
+        expect(settledAll(more, was)).toBe(was);
+        const cache = new PenDataCache();
+        const f = facts();
+        const chart = { start: 0, end: 10, live: false, pens } as never;
+        const barData = {};
+        const at = (data: Record<string, PenResult>) => cache.penData({ chart, facts: f, data, barData, coverWanted: 10 });
+        expect(at(settledAll(more, was))).toBe(at(was));
+        // (A pen's own answer is another history.)
+        expect(settledAll({ p1: { data: raw([1, 2], [5, 5]) } }, was)).not.toBe(was);
         // (Nothing provisional: the same object, so nothing worked out again.)
         const plain = { p1: { data: raw([1], [1]) } };
         expect(settledAll(plain)).toBe(plain);

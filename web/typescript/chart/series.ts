@@ -191,16 +191,19 @@ export function settled(r: PenResult | undefined): PenResult | undefined {
 
 /**
  * Every pen as it shows without the provisional slices drawn over it (settled): the chart's data, the
- * one boundary past which no slices of a read still on its way are taken for a pen's values.
+ * one boundary past which no slices of a read still on its way are taken for a pen's values. The
+ * one before (`was`) when every pen's is the same as in it, so slices that come change no data and
+ * nothing worked out from it is worked out again.
  */
-export function settledAll(data: Record<string, PenResult>): Record<string, PenResult> {
+export function settledAll(data: Record<string, PenResult>, was?: Record<string, PenResult>): Record<string, PenResult> {
     if (!Object.values(data).some((r) => r?.provisional)) return data;
     const out: Record<string, PenResult> = {};
     for (const [id, r] of Object.entries(data)) {
         const u = settled(r);
         if (u) out[id] = u;
     }
-    return out;
+    const ids = Object.keys(out);
+    return was && ids.length === Object.keys(was).length && ids.every((id) => was[id] === out[id]) ? was : out;
 }
 
 /** The provisional slices drawn for each pen that has them, apart from its data (see settledAll), for drawing alone. */
