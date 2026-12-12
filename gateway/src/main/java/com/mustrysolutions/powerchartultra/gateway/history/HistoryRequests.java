@@ -231,6 +231,17 @@ public final class HistoryRequests {
      */
     public CompletableFuture<JsonObject> history(Access access, String loadId, long seq, String stream, long start,
             long end, int rawLimit, int buckets, List<Pen> pens, long deadline) {
+        return history(access, loadId, seq, stream, start, end, rawLimit, buckets, pens, deadline, false);
+    }
+
+    /**
+     * As {@link #history(Access, String, long, String, long, long, int, int, List, long)}; {@code provisional}:
+     * a pen whose line is read aggregated is first sent provisional, {@code "provisional": true}, once
+     * its quick slices are read (see {@link HistoryService#provisional}), checked as any series right
+     * before it goes, and never after the pen's own answer; that answer follows as always.
+     */
+    public CompletableFuture<JsonObject> history(Access access, String loadId, long seq, String stream, long start,
+            long end, int rawLimit, int buckets, List<Pen> pens, long deadline, boolean provisional) {
         Rules rules = access.rules();
         checkPens(rules, pens.size());
         // Never past the gateway's own now: a browser clock that runs ahead would otherwise
@@ -253,7 +264,13 @@ public final class HistoryRequests {
                 }
             });
             answers.add(a);
-            reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline)),
+            Consumer<Result> early = !provisional ? null : r -> a.offer(() -> {
+                JsonObject json = publishable(access, start, until, r);
+                if (!json.has("error") && !superseded.getAsBoolean() && !stopped.getAsBoolean()) {
+                    sink.series(loadId, seq, pen.key(), json);
+                }
+            });
+            reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline, early)),
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")), gone,
                 () -> {
                     if (superseded.getAsBoolean()) {
@@ -274,7 +291,7 @@ public final class HistoryRequests {
     }
 
     private Result readPen(Access access, Pen pen, long start, long end, int rawLimit, int buckets, BooleanSupplier superseded,
-            long deadline) {
+            long deadline, Consumer<Result> early) {
         if (superseded.getAsBoolean()) {
             return Result.of(error("stale", "A newer request replaced this one."));
         }
@@ -295,6 +312,22 @@ public final class HistoryRequests {
             boolean discrete = pen.discrete() || access.discrete(tag, deadline);
             long gapAfter = access.gapAfter(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
+            if (early != null) {
+                // (Its tag read again after the provisional read too, as after any read: its data goes
+                // out only from the historian it was allowed on.)
+                history.provisional(s -> {
+                    try {
+                        JsonObject json = s.toJson();
+                        json.addProperty("provisional", true);
+                        json.addProperty("queryMs", history.queryMs());
+                        early.accept(new Result(json, afterRead(access, start, end, before, deadline), null));
+                    } catch (HistoryService.Stop e) {
+                        throw e;
+                    } catch (Exception e) {
+                        // (Not sent: the pen's own answer says what came of its read.)
+                    }
+                });
+            }
             JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type,
                 pen.wasAggregated()).toJson();
             series.addProperty("queryMs", history.queryMs());
@@ -580,14 +613,23 @@ public final class HistoryRequests {
 
         /** {@code first} runs before the answer counts as given (and the request may end). */
         void give(Result r, Runnable first) {
-            if (!given.compareAndSet(false, true)) {
-                return;
+            synchronized (this) {
+                if (!given.compareAndSet(false, true)) {
+                    return;
+                }
             }
             try {
                 first.run();
                 out.accept(r);
             } finally {
                 done.complete(null);
+            }
+        }
+
+        /** {@code send} runs only while the answer is not given, and the answer waits until it has. */
+        synchronized void offer(Runnable send) {
+            if (!given.get()) {
+                send.run();
             }
         }
     }

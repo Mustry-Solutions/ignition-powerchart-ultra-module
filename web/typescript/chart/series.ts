@@ -36,6 +36,8 @@ export interface PenData {
     reduced?: boolean;
     /** Live values came faster than the gateway could buffer: some were skipped. */
     overrun?: boolean;
+    /** A read's provisional slices, drawn lighter until its own answer replaces them. */
+    provisional?: boolean;
     /** Width of the slices live values were folded into, once folding started. */
     foldMs?: number;
     /**
@@ -178,6 +180,11 @@ export interface PenResult {
     error?: { code: string; message: string };
     /** A condition: its periods (its data is then 1 inside, 0 outside). */
     capsules?: Capsule[];
+    /**
+     * Drawn from a read's provisional slices until its own answer comes: what the pen showed
+     * before (`was`), which that answer is merged with and a read that brings none puts back.
+     */
+    provisional?: { was?: PenResult };
 }
 
 export function emptyData(): PenData {

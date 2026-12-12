@@ -816,7 +816,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         return history.history(access(r), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
             lng(req, "start", 0), lng(req, "end", 0), integer(req, "rawLimit", 5000), integer(req, "buckets", 1000), pens,
-            r.deadline());
+            r.deadline(), bool(req, "provisional", false));
     }
 
     private CompletableFuture<JsonObject> bars(JsonObject req, ChartRequest r) throws Exception {

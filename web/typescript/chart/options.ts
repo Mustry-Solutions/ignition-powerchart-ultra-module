@@ -20,6 +20,9 @@ import type { Capsule } from './conditions';
 import { Cut, cutText, ScaleTick } from './timeScale';
 import { chooseStep, labels, ticks } from './timeAxis';
 
+/** How opaque a line drawn from a read's provisional slices is, until the read's own answer comes. */
+export const PROVISIONAL_OPACITY = 0.45;
+
 /** A pen's rows without those a view only draws (held in from before a capsule or on to its end): its points. */
 function storedOnly(d: PenData): [number[], Array<number | string | null>] {
     if (!d.drawnOnly?.length) return [d.t, d.v];
@@ -498,6 +501,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const bad = badPeriods(pen.data, held).map(([a, b]): [number, number] => [a, Math.min(b, pen.data!.heldUntil ?? Infinity)])
             .filter(([a, b]) => b >= start && a <= end && a <= b);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
+        // (A read's provisional slices, lighter until its own answer comes.)
+        const light = pen.data.provisional ? PROVISIONAL_OPACITY : 1;
         // (Not under bars or points: between separate marks the band reads as stray lines.)
         if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max && pen.style !== 'bar' && pen.style !== 'points') {
             // (Not past where its values are held to, as the line.)
@@ -507,7 +512,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, silent: true, animation: false,
                 step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
             series.push({ id: `band:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: span,
-                stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18) },
+                stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18 * light) },
                 blur: { areaStyle: { opacity: 0.2 } },
                 silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
         }
@@ -547,10 +552,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             id: `pen:${pen.id}`,
             name: pen.name,
             ...(style === 'points'
-                    ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { ...own } }
+                    ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { ...own, opacity: light } }
                     : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
-                        connectNulls: false, sampling: undefined, lineStyle: { ...own, width: 2, type: pen.dash },
-                        itemStyle: { ...own, borderColor: ink.surface, borderWidth: 1 },
+                        connectNulls: false, sampling: undefined, lineStyle: { ...own, width: 2, type: pen.dash, opacity: light },
+                        itemStyle: { ...own, borderColor: ink.surface, borderWidth: 1, opacity: light },
                         // An area fills down to the bottom of the plot, lightly, so lines over it still read.
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,

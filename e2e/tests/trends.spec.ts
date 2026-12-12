@@ -385,6 +385,24 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
     await expect.poll(() => bad.length).toBeGreaterThan(0);
 });
 
+test('a long fixed range draws a quick line first, then the line with its quality', async ({ page }) => {
+    const series: string[] = [];
+    page.on('websocket', (ws) => ws.on('framereceived', (f) => {
+        const s = String(f.payload).replace(/\s+/g, '');
+        if (s.includes('"mode":"agg"')) series.push(s);
+    }));
+    // Line 2's two-hour fault three days ago (demo data), on a range that is not live.
+    await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
+    await setRange(page, 'now-30d', 'now-1d');
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
+    const quick = () => series.findIndex((s) => s.includes('"provisional":true'));
+    await expect.poll(quick).toBeGreaterThanOrEqual(0);
+    // (The quick line carries no share of good: the fault is told by the line after it.)
+    await expect.poll(() => series.slice(quick() + 1).some((s) => !s.includes('"provisional":true') && /"q":\[[^\]]*2/.test(s)))
+        .toBe(true);
+});
+
 test('a bad value stored once and held shows as bad in an aggregated month view', async ({ page }) => {
     const bad: string[] = [];
     page.on('websocket', (ws) => ws.on('framereceived', (f) => {

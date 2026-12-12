@@ -137,7 +137,15 @@ class HistoryRequestsTest {
         public long gapAfter(TagRef tag, long deadline) {
             return 0;
         }
+
+        @Override
+        public HistorianType historianType(String historian) {
+            return historianType;
+        }
     };
+
+    /** What is known of every tag's historian (by default nothing). */
+    private volatile HistorianType historianType = HistorianType.UNKNOWN;
 
     /** What a write still running at its deadline says. */
     private static final String LATE_WRITE = "It may still have been made.";
@@ -201,6 +209,36 @@ class HistoryRequestsTest {
         // (Anything else is the chart's own, as for history.)
         assertEquals("bars:chart", HistoryRequests.barStream(null));
         assertEquals("bars:chart", HistoryRequests.barStream("compare9bars"));
+    }
+
+    @Test
+    void aPenReadAggregatedIsSentProvisionalFirstOnlyWhenTheRequestAsksThenAsAlways() throws Exception {
+        historianType = HistorianType.CORE;
+        AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
+            .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD);
+        List<JsonObject> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(h.manager(), cancelled, deadline),
+            new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> got.add(series));
+        r.history(access, "", 1, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(2, got.size(), "provisional, then the pen's own answer: " + got);
+        assertTrue(got.get(0).get("provisional").getAsBoolean());
+        assertEquals("agg", got.get(0).get("mode").getAsString());
+        assertTrue(got.get(0).has("queryMs"));
+        assertFalse(got.get(1).has("provisional"));
+        assertEquals("agg", got.get(1).get("mode").getAsString());
+        got.clear();
+        r.history(access, "", 2, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "not asked: the pen's own answer alone");
+        assertFalse(got.get(0).has("provisional"));
+        // (A pen the session may not read gets no provisional series either: its answer says why.)
+        got.clear();
+        denied.add("[default]line1/flow0");
+        r.history(access, "", 3, "", START, NOW, 1000, 100, pens(1), System.currentTimeMillis() + 10_000, true)
+            .get(10, TimeUnit.SECONDS);
+        assertEquals(1, got.size(), "" + got);
+        assertTrue(got.get(0).has("error"));
     }
 
     @Test

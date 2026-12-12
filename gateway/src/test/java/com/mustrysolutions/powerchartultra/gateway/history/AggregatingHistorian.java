@@ -77,6 +77,8 @@ final class AggregatingHistorian {
     private Runnable afterFirstAggregates;
     /** The mean each read of several aggregates asked for. */
     final List<Object> means = new CopyOnWriteArrayList<>();
+    /** The columns each aggregate read asked for, by their aliases, in order (failed reads too). */
+    final List<List<String>> aliasReads = new CopyOnWriteArrayList<>();
     private boolean bounds;
     private boolean boundsLast;
     private boolean boundsOnEdges;
@@ -232,6 +234,7 @@ final class AggregatingHistorian {
                 long from = p.getStartDate().getTime();
                 long to = p.getEndDate().getTime();
                 if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && !p.getAliases().isEmpty()) {
+                    aliasReads.add(List.copyOf(p.getAliases()));
                     if (aggregatesFail > 0) {
                         aggregatesFail--;
                         w.finishWithError(new IllegalStateException("The historian did not aggregate."));

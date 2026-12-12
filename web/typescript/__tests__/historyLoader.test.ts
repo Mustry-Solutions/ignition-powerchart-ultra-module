@@ -129,6 +129,161 @@ describe('a pen whose last read came aggregated', () => {
     });
 });
 
+describe('a pen read aggregated, provisional first', () => {
+    const agg = (v: number) => ({ mode: 'agg', t: [T0 - 2 * MIN, T0 - MIN], v: [v, v], min: [v, v], max: [v, v] });
+
+    test('on a fixed range it is asked for, drawn at once while the pen still loads, and replaced by the pen\'s answer', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        expect(read.payload.provisional).toBe(true);
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true, queryMs: 20 });
+        expect(h.state.data.p1.data!.v).toEqual([3, 3]);
+        expect(h.state.loads!.p1.loading).toBe(true);
+        expect(h.state.loads!.p1.totalMs).toBeUndefined();
+        jest.advanceTimersByTime(300);
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(5), queryMs: 120 });
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 300, queryMs: 120 });
+        // (One after the pen's answer changes nothing.)
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(7), provisional: true });
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        read.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+    });
+
+    test('a live chart does not ask for it, and one that comes is not drawn', () => {
+        const h = harness();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        expect(read.payload.provisional).toBeUndefined();
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1?.data).toBeUndefined();
+    });
+
+    test('a pen whose answer is an error shows the error, not the provisional slices', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true });
+        h.loader.onSeries(read.payload.seq, 'p1', { error: 'error', message: 'The historian failed.' });
+        expect(h.state.data.p1.data).toBeUndefined();
+        expect(h.state.data.p1.error?.message).toBe('The historian failed.');
+        expect(h.state.loads!.p1.loading).toBe(false);
+    });
+
+    test('a pen that held live values is drawn provisional once the chart left live, and its answer keeps what it would without', async () => {
+        // (Live, then a fixed range over the live value the historian has not stored: with and without the slices first.)
+        const run = async (quick: boolean) => {
+            const h = harness();
+            h.loader.syncLive();
+            h.loader.schedule(true);
+            jest.advanceTimersByTime(0);
+            const first = h.ops('history')[0];
+            h.loader.onSeries(first.payload.seq, 'p1', { ...raw([T0 - 2 * MIN], [1]), stored: T0 - 2 * MIN });
+            first.resolve({});
+            await settle();
+            h.loader.onLive({ p1: raw([T0 + 1000], [9]) }, h.ops('live')[0].payload.gen, []);
+            jest.advanceTimersByTime(5000);
+            h.state.chart = { start: T0 - 10 * MIN, end: T0 + 5000, live: false };
+            h.loader.syncLive();
+            h.loader.schedule(true);
+            jest.advanceTimersByTime(0);
+            const read = h.ops('history')[1];
+            if (quick) {
+                h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true });
+                expect(h.state.data.p1.data!.v).toEqual([3, 3]);
+            }
+            h.loader.onSeries(read.payload.seq, 'p1', { ...agg(5), stored: T0 - MIN });
+            read.resolve({});
+            await settle();
+            const d = h.state.data.p1.data!;
+            h.loader.dispose();
+            return d;
+        };
+        const plain = await run(false);
+        expect(plain.t).toContain(T0 + 1000);
+        expect(await run(true)).toEqual(plain);
+    });
+
+    test.each([false, true])('a read that fails after its slices came puts back what the pen showed before (updates committed later: %s)', async (deferred) => {
+        const h = harness({ deferred });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - 5 * MIN], [1]));
+        first.resolve({});
+        await settle();
+        h.commit();
+        h.state.chart = { start: T0 - 20 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const second = h.ops('history')[1];
+        h.loader.onSeries(second.payload.seq, 'p1', { ...agg(3), provisional: true });
+        if (!deferred) expect(h.state.data.p1.data!.v).toEqual([3, 3]);
+        second.reject({ code: 'timeout', message: 'No answer.' });
+        await settle();
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([1]);
+        // (Read again after the backoff: its own answer, and nothing put back over it.)
+        jest.advanceTimersByTime(70_000);
+        h.commit();
+        const third = h.ops('history')[2];
+        h.loader.onSeries(third.payload.seq, 'p1', { ...agg(3), provisional: true });
+        h.loader.onSeries(third.payload.seq, 'p1', agg(5));
+        third.resolve({});
+        await settle();
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        h.loader.dispose();
+    });
+
+    test('live values that come while slices are drawn go on what the pen showed before them', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - 5 * MIN], [1]));
+        first.resolve({});
+        await settle();
+        h.state.chart = { start: T0 - 20 * MIN, end: T0, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[1].payload.seq, 'p1', { ...agg(3), provisional: true });
+        h.state.chart = { start: T0 - 20 * MIN, end: T0, live: true };
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onLive({ p1: raw([T0 + 1000], [9]) }, h.ops('live')[0].payload.gen, []);
+        expect(h.state.data.p1.data!.v).toEqual([1, 9]);
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        h.loader.dispose();
+    });
+
+    test('a pen the read sent nothing for after its slices shows the error', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true });
+        read.resolve({});
+        await settle();
+        expect(h.state.data.p1.data).toBeUndefined();
+        expect(h.state.data.p1.error?.code).toBe('timeout');
+        h.loader.dispose();
+    });
+});
+
 describe('each pen\'s load: its spinner and times', () => {
     test('a pen loads from its ask to its data, then says its whole wait and the historian\'s query', async () => {
         const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });

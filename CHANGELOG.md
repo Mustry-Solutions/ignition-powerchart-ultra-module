@@ -187,6 +187,13 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   historian gives that value with the range itself). A session now reads up to 6 pens at once (3 before),
   of the gateway's 8 query threads, and the chart reads its lines 100 ms after a zoom or pan
   settles (200 before; bars still 200). What a chart draws is the same.
+- **A long range draws in two steps.** On a range that is not live, a pen whose line is read
+  aggregated first gets a quick line (its averages, minimums and maximums, without the share of good
+  that tells bad and uncertain data, which is most of the read on the Core historian), drawn lighter
+  while its spinner keeps turning; the line with its quality replaces it once read, as it was drawn
+  before. A read that fails puts back what the pen showed.
+  The Core historian's quick read carries the Count, which tells a slice with nothing stored; the
+  TimescaleDB historian's does not need one. A historian of no known type reads as before.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

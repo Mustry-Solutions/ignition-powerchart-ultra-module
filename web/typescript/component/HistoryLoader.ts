@@ -424,8 +424,10 @@ export class HistoryLoader {
         // (The wait counts from here, the request's dispatch: not the drawing that update may start.)
         this.askedAt = { seq, at: monoNow() };
         try {
+            // (On a chart that is not live, a pen read aggregated comes provisional first: see onProvisional.)
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
+                ...(chart.live ? {} : { provisional: true }),
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
                     ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}) }))
             });
@@ -474,6 +476,19 @@ export class HistoryLoader {
             this.host.afterRead();
         } catch (e) {
             if (this.host.mounted() && seq === this.querySeq) {
+                // (A pen drawn from provisional slices of this read: what it showed before is back.)
+                const unanswered = pens.filter((p) => !this.received.has(p.id)).map((p) => p.id);
+                this.host.update((s) => {
+                    if (!unanswered.some((id) => s.data[id]?.provisional)) return null;
+                    const data = { ...s.data };
+                    for (const id of unanswered) {
+                        const p = data[id]?.provisional;
+                        if (!p) continue;
+                        if (p.was) data[id] = p.was;
+                        else delete data[id];
+                    }
+                    return { data };
+                });
                 const wait = backoff(this.failures);
                 this.failure = { span: end - start, at: Date.now(), wait };
                 this.failures++;
@@ -546,6 +561,10 @@ export class HistoryLoader {
         if (!this.host.mounted() || (loadId !== undefined && loadId !== this.loadId)) return;
         if (this.compare.onSeries(seq, key, raw)) return;
         if (seq !== this.querySeq) return;
+        if ((raw as { provisional?: unknown } | null)?.provisional === true) {
+            this.onProvisional(key, raw);
+            return;
+        }
         const r = readSeries(raw);
         if (r.error?.code === 'stale') return;
         // (Its spinner stops; with data, its times: the whole wait since it was asked, and the historian's read.)
@@ -588,7 +607,7 @@ export class HistoryLoader {
                 const liveRead = s.chart.live || this.queryLive;
                 // Live values the historian has not stored yet are also kept aside, so a read of
                 // another range (a zoom while paused) does not lose the only copy of them.
-                const cur = s.data[key]?.data;
+                const cur = underneath(s.data[key])?.data;
                 const kept = this.liveArchive[key];
                 const source = kept ? (cur ? mergePoints(cur, kept) : kept) : cur;
                 let d = since === undefined ? r.data
@@ -631,6 +650,21 @@ export class HistoryLoader {
         }, () => {
             if (archive) this.liveArchive[key] = archive.data;
         });
+    }
+
+    /**
+     * A pen's provisional slices, which the gateway sends before its own answer for a line read
+     * aggregated (mean, minimum and maximum, without the quality that answer tells): drawn at once in
+     * place of what the pen showed, while it is still loading, its spinner on and nothing else of the
+     * read taken from them; its answer replaces them, with the live values it keeps from what the
+     * pen showed before (`PenResult.provisional`, never from the slices). Only on a chart that is not live.
+     */
+    private onProvisional(key: string, raw: unknown): void {
+        const r = readSeries(raw);
+        if (!r.data || this.received.has(key) || this.queryLive || this.liveBuffer[key]) return;
+        const data: PenData = { ...r.data, provisional: true };
+        this.host.update((s) => (s.chart.live || this.received.has(key) ? null
+            : { data: { ...s.data, [key]: { data, provisional: { was: underneath(s.data[key]) } } } }));
     }
 
     // ----- live -----
@@ -772,6 +806,13 @@ export class HistoryLoader {
             // (The newest time a pen dropped points from at its retention bound, see appendLive.)
             let bounded = -Infinity;
             for (const [key, d] of Object.entries(incoming)) {
+                // (Provisional slices still drawn, of a read before live: the values go on what was
+                // there before them, as that read's answer would have them.)
+                const p = data[key]?.provisional;
+                if (p) {
+                    if (p.was) data[key] = p.was;
+                    else delete data[key];
+                }
                 const cur = data[key]?.data;
                 if (!cur) {
                     // History was refused (its historian is not allowed here, say) but the tag's
@@ -881,4 +922,9 @@ export function wasAggregatedFor(reads: Map<string, { span: number; rawLimit: nu
     rawLimit: number): boolean {
     const r = reads.get(path);
     return !!r && span >= r.span && rawLimit <= r.rawLimit;
+}
+
+/** What a pen shows under provisional slices drawn over it, else what it shows. */
+function underneath(r: PenResult | undefined): PenResult | undefined {
+    return r?.provisional ? r.provisional.was : r;
 }

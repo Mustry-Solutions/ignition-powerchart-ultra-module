@@ -5,7 +5,7 @@ import { parseBoundPens } from '../chart/boundPens';
 import { AxisPen, layoutAxes } from '../chart/axes';
 import { PenData } from '../chart/series';
 import { geometry } from '../chart/layout';
-import { buildOption, RenderPen } from '../chart/options';
+import { buildOption, PROVISIONAL_OPACITY, RenderPen } from '../chart/options';
 import { showAsPatch } from '../chart/showAs';
 import { PenFacts } from '../chart/penFacts';
 import { LIMIT_FLAG_ROOM } from '../chart/limits';
@@ -137,6 +137,25 @@ describe('ways to show a pen', () => {
         expect(bandOf('area')).toBe(true);
         expect(bandOf('bar')).toBe(false);
         expect(bandOf('points')).toBe(false);
+    });
+
+    test('a read\'s provisional slices are drawn lighter, line, band and points, until its own answer comes', () => {
+        const optionOf = (provisional: boolean, style?: RenderPen['style']) => {
+            const data = { mode: 'agg' as const, t: [0, 10, 20], v: [1, 3, 2], min: [0, 2, 1], max: [2, 4, 3], ...(provisional ? { provisional } : {}) };
+            const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+                line: 'linear', style, data };
+            const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 30, false, {});
+            const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 30, until: 30,
+                tz: 'UTC', markers: 'auto', band: true, notes: [], alarms: [] }) as any;
+            const of = (id: string) => (option.series as any[]).find((x) => x.id === id);
+            return { line: of('pen:a'), band: of('band:a') };
+        };
+        expect(optionOf(false).line.lineStyle.opacity).toBe(1);
+        expect(optionOf(true).line.lineStyle.opacity).toBe(PROVISIONAL_OPACITY);
+        expect(PROVISIONAL_OPACITY).toBeLessThan(1);
+        expect(optionOf(true).band.areaStyle.color).not.toBe(optionOf(false).band.areaStyle.color);
+        expect(optionOf(true, 'points').line.itemStyle.opacity).toBe(PROVISIONAL_OPACITY);
+        expect(optionOf(false, 'points').line.itemStyle.opacity).toBe(1);
     });
 });
 
