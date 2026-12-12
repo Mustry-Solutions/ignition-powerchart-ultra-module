@@ -1,6 +1,8 @@
 import * as React from 'react';
-import { ChartView, MAX_PLOTS, PenState } from '../chart/state';
+import { PEN_DRAG, penDropped, setPenDrag } from './penDrag';
+import { ChartView, MAX_PLOTS, MAX_REF_NAME, MAX_REF_SPAN, MAX_REFS, PenState, RefPeriod } from '../chart/state';
 import { Capsule, CapsulePick, durationText, LAST_CHOICES, MAX_PICKED, pickedCapsules, togglePick } from '../chart/conditions';
+import { readableRefs, shownCapsules } from '../chart/viewData';
 import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
 import type { NoteRow, PenRow } from '../chart/penRows';
@@ -42,6 +44,8 @@ export interface BoundRow {
 export type Tab = 'tags' | 'pens' | 'charts';
 
 export interface SidePanelProps {
+    /** The chart's own drag scope: a pen dragged from it carries it (penDrag.ts). */
+    dragScope?: string;
     tab: Tab;
     width: number;
     readOnly: boolean;
@@ -143,6 +147,10 @@ export interface SidePanelProps {
     penColors?: string[];
     /** Capsule Time: a colour chosen for a capsule (null: back to its default). */
     onCapsuleColor?(start: number, color: string | null): void;
+    /** Capsule Time: its reference periods changed (pinned, renamed, removed). */
+    onRefs?(refs: RefPeriod[]): void;
+    /** The longest reference period the configuration lets a chart read (its maximum range): a longer one is not drawn. */
+    maxRefSpan?: number;
     /** Opens a pen's settings. */
     onPenEdit(id: string): void;
     /** The pen whose settings are open, marked in the list. */
@@ -166,6 +174,8 @@ export interface SidePanelProps {
 interface State {
     /** Counts the changes of the tag tree and search (TagTreeLoader), so the panel draws them. */
     tagTree: number;
+    /** The capsule (by its start) whose ☆ that cannot pin it was pressed: why is said in its row. */
+    pinWhy?: number | null;
     chartFilter: string;
     /** The filter text the list applies: `chartFilter` once typing pauses (`FILTER_PAUSE_MS`). */
     filterApplied: string;
@@ -213,6 +223,34 @@ const VIS_ICON: Record<string, React.ReactElement> = {
     everyone: <svg {...VIS_SVG}><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12" fill="none" stroke="currentColor" strokeWidth="1.1" /></svg>,
     roles: <svg {...VIS_SVG}><circle cx="6" cy="5.5" r="2.3" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M1.8 13c.4-2.4 2.1-3.6 4.2-3.6s3.8 1.2 4.2 3.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="11.5" cy="6" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M11 9.6c1.8 0 3 1 3.3 3" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
 };
+
+/**
+ * A reference period's name as typed: renamed as the focus leaves it or on Enter, the focus kept; a name the view prop
+ * or a link gives it shown while it is not being typed in.
+ */
+class RefName extends React.Component<{ name: string; label: string; dataRef: string; onRename: (name: string) => string }> {
+    private input = React.createRef<HTMLInputElement>();
+
+    componentDidUpdate(prev: { name: string }): void {
+        const el = this.input.current;
+        if (el && prev.name !== this.props.name && el.value !== this.props.name && el.ownerDocument.activeElement !== el) el.value = this.props.name;
+    }
+
+    /** The name typed, as kept: a blank one refused gives the field its name back, white space squeezed shows so. */
+    private take(el: HTMLInputElement): void {
+        const kept = this.props.onRename(el.value);
+        if (el.value !== kept) el.value = kept;
+    }
+
+    render(): React.ReactNode {
+        return (
+            <input ref={this.input} className="pcu-input pcu-input--small pcu-capsules__refname" defaultValue={this.props.name} maxLength={MAX_REF_NAME}
+                aria-label={this.props.label} data-testid="pcu-ref-name" data-ref={this.props.dataRef}
+                onBlur={(e) => this.take(e.currentTarget)}
+                onKeyDown={(e) => { if (e.key === 'Enter') this.take(e.currentTarget); }} />
+        );
+    }
+}
 
 /**
  * Side panel: tag browser with search (TagTree), the chart's pens, and saved charts with tags.
@@ -591,7 +629,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <li key={r.pen.id} className={`pcu-pen${open ? ' pcu-pen--editing' : ''}`} data-testid="pcu-pen" data-id={r.pen.id} data-plot={r.plot}
                 draggable={!p.readOnly}
                 onDragStart={(e) => {
-                    e.dataTransfer.setData('application/x-pcu-pen', r.pen.id);
+                    setPenDrag(e, p.dragScope ?? '', r.pen.id);
                     // (Dropped into a calculation's expression: that pen, made one of its inputs there.)
                     e.dataTransfer.setData('text/plain', `{#${r.pen.id}}`);
                     e.dataTransfer.effectAllowed = 'copyMove';
@@ -663,6 +701,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const caps = p.viewCapsules ?? [];
         if (!v || !p.onPick) return null;
         const picked = new Set(pickedCapsules(caps, v.pick).map((c) => c.start));
+        // (Picked and not shown: Capsule Time's reference periods take the place of the oldest, viewData.shownCapsules.)
+        const drawn = readableRefs(v, p.maxRefSpan ?? Infinity);
+        const shown = new Set(shownCapsules(drawn, caps).map((c) => c.start));
+        const refs = drawn.mode === 'capsule' ? drawn.refs?.length ?? 0 : 0;
+        const crowded = `Not shown: ${refs === 1 ? 'the reference period takes' : `the ${refs} reference periods take`} the place of the oldest (at most ${MAX_PICKED} periods with them)`;
         const ticked = 'starts' in v.pick;
         const last = 'last' in v.pick ? v.pick.last : 0;
         return (
@@ -671,7 +714,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <label className="pcu-small">Show
                         <select className="pcu-input pcu-input--small" value={ticked ? 'ticked' : String(last)} data-testid="pcu-capsules-last"
                             onChange={(e) => { if (e.target.value !== 'ticked') p.onPick!({ last: Number(e.target.value) }); }}>
-                            {LAST_CHOICES.map((n) => <option key={n} value={n}>the last {n}</option>)}
+                            {/* (A number the view prop or a link gave that is not one of the choices: listed too.) */}
+                            {[...new Set([...LAST_CHOICES, ...(last ? [last] : [])])].sort((a, b) => a - b)
+                                .map((n) => <option key={n} value={n}>{n === 1 ? 'the last one' : `the last ${n}`}</option>)}
                             {ticked && <option value="ticked">those ticked ({picked.size})</option>}
                         </select>
                     </label>
@@ -686,12 +731,103 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                     <input type="checkbox" checked={picked.has(c.start)} onChange={() => p.onPick!(togglePick(caps, v.pick, c.start))}
                                         disabled={!picked.has(c.start) && picked.size >= MAX_PICKED} />
                                     <span className="pcu-capsules__start">{formatLong(c.start, p.tz)}</span>
-                                    <span className="pcu-capsules__dur">{durationText(c.end - c.start)}{c.open ? ', still open' : ''}</span>
+                                    <span className="pcu-capsules__dur" {...(picked.has(c.start) && !shown.has(c.start) ? { title: crowded } : {})}>
+                                        {durationText(c.end - c.start)}{c.open ? ', still open' : ''}{picked.has(c.start) && !shown.has(c.start) ? ', not shown' : ''}</span>
                                 </label>
+                                {this.renderPin(c)}
                             </li>
                         ))}
                     </ul>
                 )}
+                {this.renderRefs()}
+            </div>
+        );
+    }
+
+    /** Capsule Time: a closed period pinned as a reference, kept whatever range the chart shows. */
+    private renderPin(c: Capsule) {
+        const p = this.props;
+        const v = p.view;
+        if (v?.mode !== 'capsule' || !p.onRefs || c.open) return null;
+        const refs = v.refs ?? [];
+        const when = formatLong(c.start, p.tz);
+        if (refs.some((r) => r.start === c.start && r.end === c.end)) {
+            return <span className="pcu-capsules__pinned" role="img" title="A reference period" aria-label={`The period from ${when} is a reference`}>★</span>;
+        }
+        const full = refs.length >= MAX_REFS;
+        // (A chart keeps no longer one: refsOf.)
+        const long = c.end - c.start > MAX_REF_SPAN;
+        // (Only a period with its own edges: not one the range cuts, one that meets a time of no value, nor one whose edges came
+        // from aggregated slices.)
+        const cut = !!(c.before || c.after);
+        const rough = !!c.rough;
+        const why = cut ? 'The chart\'s range cuts this period: show all of it to pin it'
+            : c.unsure ? 'The condition has no value where this period starts or ends (bad quality or a gap): when it turned is not known'
+            : rough ? 'Its edges are known only roughly, from aggregated data: zoom in to pin it'
+            : long ? `A reference period is ${durationText(MAX_REF_SPAN)} at most` : full ? `At most ${MAX_REFS} reference periods` : null;
+        // (One that cannot pin stays focusable and says why, in its name and, once pressed, in its row: a tooltip alone
+        // is not seen by touch or the keyboard.)
+        return (
+            <>
+                <button type="button" className="pcu-icon pcu-capsules__pin" data-testid="pcu-capsule-pin" aria-disabled={why ? true : undefined}
+                    aria-label={`Pin the period from ${when} as a reference${why ? `: not possible. ${why}` : ''}`}
+                    title={why ?? 'Pin as a reference: kept, by its name, whatever range the chart shows'}
+                    onClick={(e) => {
+                        if (why) {
+                            this.setState({ pinWhy: c.start });
+                            return;
+                        }
+                        // (The ☆ becomes the ★ of a reference, which takes no focus: the focus goes to its name to type.)
+                        const row = e.currentTarget.closest('[data-testid=pcu-capsules]');
+                        p.onRefs!([...refs, { name: `Reference ${when}`.slice(0, MAX_REF_NAME), start: c.start, end: c.end }]);
+                        requestAnimationFrame(() => row?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${c.start}:${c.end}"]`)?.focus());
+                    }}>☆</button>
+                {why && this.state.pinWhy === c.start && <span className="pcu-chart__why pcu-capsules__why" role="status" data-testid="pcu-pin-why">{why}</span>}
+            </>
+        );
+    }
+
+    /** Capsule Time: its reference periods, each renamed or removed here. */
+    private renderRefs() {
+        const p = this.props;
+        const v = p.view;
+        const refs = v?.mode === 'capsule' ? v.refs ?? [] : [];
+        if (!refs.length || !p.onRefs) return null;
+        // (The name kept: a blank one keeps the name it had.)
+        const rename = (i: number, name: string): string => {
+            const clean = name.replace(/\s+/g, ' ').trim().slice(0, MAX_REF_NAME);
+            if (!clean) return refs[i].name;
+            if (clean !== refs[i].name) p.onRefs!(refs.map((r, k) => (k === i ? { ...r, name: clean } : r)));
+            return clean;
+        };
+        return (
+            <div className="pcu-capsules__refs" data-testid="pcu-refs">
+                <span className="pcu-small pcu-capsules__refshead">Reference periods, drawn thick and dashed</span>
+                <ul className="pcu-capsules__list">
+                    {refs.map((r, i) => (
+                        // (Keyed by its period: a rename keeps the row, so the focus stays where Tab or a click takes it.)
+                        <li key={`${r.start}:${r.end}`} className="pcu-capsules__row" data-testid="pcu-ref">
+                            <RefName name={r.name} label={`Name of the reference period from ${formatLong(r.start, p.tz)}`}
+                                dataRef={`${r.start}:${r.end}`} onRename={(name) => rename(i, name)} />
+                            <span className="pcu-capsules__dur" title={`From ${formatLong(r.start, p.tz)}${r.end - r.start > (p.maxRefSpan ?? Infinity)
+                                ? '. Not drawn: longer than the maximum range this chart\'s configuration allows' : ''}`}>
+                                {durationText(r.end - r.start)}{r.end - r.start > (p.maxRefSpan ?? Infinity) ? ', not drawn: longer than the maximum range' : ''}</span>
+                            <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={`Remove the reference period ${r.name}`}
+                                onClick={(e) => {
+                                    // (Focus the adjacent name, a pin, or the period selector when there are no pins.)
+                                    const list = e.currentTarget.closest('[data-testid=pcu-capsules]');
+                                    const left = refs.filter((_, k) => k !== i);
+                                    const next = left[Math.min(i, left.length - 1)];
+                                    p.onRefs!(left);
+                                    requestAnimationFrame(() => {
+                                        const name = next && list?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${next.start}:${next.end}"]`);
+                                        (name ?? list?.querySelector<HTMLElement>('[data-testid=pcu-capsule-pin]')
+                                            ?? list?.querySelector<HTMLElement>('[data-testid=pcu-capsules-last]'))?.focus();
+                                    });
+                                }}>×</button>
+                        </li>
+                    ))}
+                </ul>
             </div>
         );
     }
@@ -776,12 +912,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const grouped = showGroups(p.plotCount, groups.length);
         const notesHere = p.notes.length;
         const drop = (plot: number) => !p.readOnly && plot > 0 ? {
-            onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('application/x-pcu-pen')) e.preventDefault(); },
+            onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(PEN_DRAG)) e.preventDefault(); },
             onDrop: (e: React.DragEvent) => {
-                const id = e.dataTransfer.getData('application/x-pcu-pen');
+                const id = penDropped(e, p.dragScope ?? '');
                 // (A step lane or a condition is in no plot: dragged, it is only for an expression.)
                 const row = p.pens.find((r) => r.pen.id === id);
-                if (row && !row.discrete && !row.condition) { e.preventDefault(); p.onPenPlot(id, plot); }
+                if (row && !row.discrete && !row.condition) { e.preventDefault(); p.onPenPlot(row.pen.id, plot); }
             }
         } : {};
         return (
@@ -1473,6 +1609,7 @@ export function penStat(r: PenRow): string {
         return `${plural(r.condition.count, 'period')} in this range${r.condition.open ? ', the last still open' : ''}${r.aggregated
             ? ', from aggregated data: zoom in for raw' : ''}`;
     }
+    if (r.loading) return 'Loading: its values come with their quality in a moment';
     if (r.bars && r.pen.bars) return `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ` (the last one so far${r.bars.beyond ? `: ${r.bars.beyond}` : ''})` : ''}`;
     if (r.points) {
         return `${plural(r.points, 'point')}${r.aggregated

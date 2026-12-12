@@ -253,8 +253,16 @@ class TagAccessTest {
                 QualityCode.Bad_Disabled, QualityCode.Error_TimeoutExpired, QualityCode.Uncertain)) {
             String why = TagAccess.refusalOf(t, new BasicQualifiedValue(null, q));
             assertTrue(why != null && why.contains("could not say") && why.contains(q.getName()), q + ": " + why);
+            // (Told apart from a refusal, so a moment's outage need not stop what goes on without it.)
+            assertTrue(TagAccess.isUndecided(why), why);
+            assertTrue(TagAccess.unanswered(q), q.toString());
         }
         assertTrue(TagAccess.refusalOf(t, null).contains("no answer"));
+        assertTrue(TagAccess.isUndecided(TagAccess.refusalOf(t, null)));
+        assertFalse(TagAccess.isUndecided(TagAccess.refusal("[default]Plant/Flow")));
+        for (QualityCode q : List.of(QualityCode.Good, QualityCode.Bad_NotFound, QualityCode.Bad_AccessDenied, QualityCode.Bad_Unauthorized)) {
+            assertFalse(TagAccess.unanswered(q), q.toString());
+        }
     }
 
     @Test

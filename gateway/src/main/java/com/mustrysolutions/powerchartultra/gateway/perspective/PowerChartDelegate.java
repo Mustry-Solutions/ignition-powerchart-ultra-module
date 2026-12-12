@@ -812,11 +812,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         List<HistoryRequests.Pen> pens = new ArrayList<>();
         for (JsonObject pen : objects(req, "pens")) {
             pens.add(new HistoryRequests.Pen(str(pen, "key", ""), str(pen, "path", ""), bool(pen, "discrete", false),
-                bool(pen, "wasAggregated", false)));
+                bool(pen, "wasAggregated", false), bool(pen, "noQuick", false)));
         }
         return history.history(access(r), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
             lng(req, "start", 0), lng(req, "end", 0), integer(req, "rawLimit", 5000), integer(req, "buckets", 1000), pens,
-            r.deadline());
+            r.deadline(), bool(req, "provisional", false));
     }
 
     private CompletableFuture<JsonObject> bars(JsonObject req, ChartRequest r) throws Exception {

@@ -112,4 +112,114 @@ describe('what a chart draws (chartModel)', () => {
         expect(bottom(tile)).toBeLessThanOrEqual(260);
         expect(bottom(full)).toBeGreaterThan(bottom(tile));
     });
+
+    describe('a read\'s provisional slices (RenderPen.preview)', () => {
+        const quick = (t: number[], v: number[], over: Partial<PenData> = {}): PenData =>
+            ({ mode: 'agg', t, v, min: v, max: v, provisional: true, readAt: T0, ...over });
+        const values = (m: ReturnType<typeof chartModel>, id: string) =>
+            (series(m.option, id).data as Array<[number, number | null]>).map((d) => d[1]).filter((v) => v !== null);
+
+        test('are drawn in the data\'s place, and the axis fits them', () => {
+            const m = chartModel(input([pen('a', '%', { preview: quick([T0 - 2 * H, T0 - H], [50, 60]) })]));
+            // (Its last value held on to when it came, as a read's is.)
+            expect(values(m, 'pen:a')).toEqual([50, 60, 60]);
+            expect((series(m.option, 'pen:a').data as Array<[number, number]>).at(-1)![0]).toBe(T0);
+            expect((m.option.yAxis as Array<{ max: number }>)[0].max).toBeGreaterThanOrEqual(60);
+            expect((series(m.option, 'pen:a') as unknown as { pcuProvisional?: boolean }).pcuProvisional).toBe(true);
+        });
+
+        test('never on a step lane: its states are its data\'s', () => {
+            const lane = pen('s', '', { discrete: true, states: { 0: 'Off', 1: 'On' }, data: line([T0 - 2 * H], [1]),
+                preview: quick([T0 - 2 * H], [0.5]) });
+            const m = chartModel(input([lane]));
+            const segs = series(m.option, 'lane:s').data as unknown[][];
+            expect(segs.map((sg) => sg[3])).toEqual(['On']);
+        });
+
+        test('up to when they came, not the last read\'s time, which is another read\'s', () => {
+            // (The last read made before the range starts: its time would cut every bar of the slices.)
+            const bars = pen('a', '%', { style: 'bar', preview: quick([T0 - 2 * H, T0 - H], [5, 6]) });
+            const m = chartModel(input([bars], { readAt: T0 - 4 * H }));
+            expect(series(m.option, 'pen:a').data.length).toBe(2);
+        });
+
+        test('a pen read since the chart\'s last whole read is held up to when it was read, a step lane too', () => {
+            const held = (readAt: number, chartReadAt: number | undefined) => {
+                const m = chartModel(input([pen('a', '%', { data: { ...line([T0 - 2 * H, T0 - H], [50, 60]), readAt } })],
+                    chartReadAt === undefined ? {} : { readAt: chartReadAt }));
+                return (series(m.option, 'pen:a').data as Array<[number, number]>).at(-1)![0];
+            };
+            // (Its answer came in a read whose other pens are still on their way: the chart's time is the read before's.)
+            expect(held(T0 - 0.5 * H, T0 - 0.9 * H)).toBe(T0 - 0.5 * H);
+            // (An older read of its own: the chart's.)
+            expect(held(T0 - 0.9 * H, T0 - 0.5 * H)).toBe(T0 - 0.5 * H);
+            // (The first read, none whole yet: its own, not the clock.)
+            expect(held(T0 - 0.5 * H, undefined)).toBe(T0 - 0.5 * H);
+            // (A state read after the chart's last whole read is not held on to the range's end.)
+            const lane = pen('s', '', { discrete: true, states: { 0: 'Off', 1: 'On' },
+                data: { ...line([T0 - 2 * H, T0 - 0.6 * H], [0, 1]), readAt: T0 - 0.5 * H } });
+            const m = chartModel(input([lane], { readAt: T0 - 0.9 * H, chart: { end: T0 + H } }));
+            const segs = series(m.option, 'lane:s').data as unknown[][];
+            expect(Math.max(...segs.map((sg) => sg[1] as number))).toBe(T0 - 0.5 * H);
+        });
+
+        test('no bad periods drawn of them, their gaps kept', () => {
+            const bad = { q: [192, 2, 192] };
+            const t = [T0 - 2.5 * H, T0 - 2 * H, T0 - 1.5 * H];
+            const own = chartModel(input([pen('a', '%', { data: { ...line(t, [1, 2, 3]), ...bad } })]));
+            const slices = chartModel(input([pen('a', '%', { preview: quick(t, [1, 2, 3], bad) })]));
+            expect((series(own.option, 'pen:a') as unknown as { markArea?: unknown }).markArea).toBeDefined();
+            expect((series(slices.option, 'pen:a') as unknown as { markArea?: unknown }).markArea).toBeUndefined();
+            expect((series(slices.option, 'pen:a').data as Array<[number, number | null]>)[1][1]).toBeNull();
+        });
+    });
+});
+
+describe('an axis of one pen', () => {
+    type Y = { name: string; nameTextStyle: { color: string; align?: string }; nameRotate?: number; axisLabel: { color: string };
+        axisLine: { lineStyle: { color: string } }; position: string; offset: number };
+    const yAxes = (m: ReturnType<typeof chartModel>) => (m.option.yAxis as Y[]).filter((y) => 'name' in y);
+
+    test('is named after its pen, with its unit and a square in its colour, and wears its colour on its line', () => {
+        const [y] = yAxes(chartModel(input([pen('Flow', 'm³/h', { color: '#aa3300' })])));
+        expect(y.name).toBe('{s0|■} Flow (m³/h)');
+        expect(y.axisLine.lineStyle.color).toBe('#aa3300');
+        // (Its name and labels in the theme's text colour: a light pen colour would not stand out.)
+        expect([y.nameTextStyle.color, y.axisLabel.color]).not.toContain('#aa3300');
+        // (Nearest the plot, in one plot: it runs inward, over the plot, where a name has room.)
+        expect([y.position, y.nameTextStyle.align]).toEqual(['left', 'left']);
+    });
+
+    test('an axis of several pens says its unit with a square in each pen\'s colour, in the axis colours', () => {
+        const [y] = yAxes(chartModel(input([pen('a', '%', { color: '#aa3300' }), pen('b', '%', { color: '#0033aa' })])));
+        expect(y.name).toBe('{s0|■}{s1|■} %');
+        expect(y.nameTextStyle.color).not.toBe('#aa3300');
+        expect(y.axisLabel.color).not.toBe('#aa3300');
+        expect(y.nameTextStyle.align).toBe('right');
+    });
+
+    test('a hidden pen or a step lane on it does not count: the other pen has it alone', () => {
+        const [y] = yAxes(chartModel(input([pen('a', '%'), pen('b', '%', { visible: false })])));
+        expect(y.name).toBe('{s0|■} a (%)');
+    });
+
+    test('a long name is fitted to the room the axis has; with no room for a name beside the unit, the unit alone', () => {
+        const long = 'x'.repeat(200);
+        const [y] = yAxes(chartModel(input([pen(long, '%')])));
+        expect(y.name.endsWith('… (%)')).toBe(true);
+        // (At most 40% of the plot's width, at 6 px a character and 11 px against 10.)
+        expect((y.name.length - '{s0|■} '.length) * 6 * 1.1).toBeLessThanOrEqual(900 * 0.4 + 6);
+        // Three units: the third axis sits outside the first on the left, with a slot's width only.
+        const m = chartModel(input([pen('a', '%'), pen('b', 'bar'), pen('cccccccc', 'kg/h')]));
+        const outer = yAxes(m).find((x) => x.offset > 0)!;
+        expect(outer.name).toBe('kg/h');
+        expect(outer.nameTextStyle.align).toBe(outer.position === 'left' ? 'right' : 'left');
+    });
+
+    test('stacked plots: the name runs along the axis, fitted to the plot\'s height', () => {
+        const m = chartModel(input([pen('Flow', 'm³/h'), pen('Level', '%')], { chart: { stacked: true } }));
+        const ys = yAxes(m);
+        expect(ys.map((y) => y.name).sort()).toEqual(['{s0|■} Flow (m³/h)', '{s0|■} Level (%)']);
+        expect(ys.every((y) => y.nameRotate !== undefined)).toBe(true);
+    });
 });

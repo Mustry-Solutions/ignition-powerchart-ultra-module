@@ -87,7 +87,7 @@ function paint(kind: 'fill' | 'stroke', color: string): { fill?: string; stroke?
  * move. Said to a screen reader by the toolbar's status and the item's tooltip (on a phone's Pens sheet its
  * row's description), not in the item's name, which stays the same.
  */
-export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData' | 'loading'> }) {
+export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'width' | 'style' | 'laneColors' | 'noData' | 'loading'> }) {
     const { pen } = props;
     return (
         <span className={`pcu-legend__swatchbox${pen.loading ? ' pcu-legend__swatchbox--loading' : ''}`}
@@ -99,7 +99,7 @@ export function LoadSwatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'sty
 }
 
 /** A pen's swatch, 20 x 10: its line in its dash, an area, bars, a dot, or a lane's state colours. */
-export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData'>; compareDash?: number[] }) {
+export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'width' | 'style' | 'laneColors' | 'noData'>; compareDash?: number[] }) {
     const { pen, compareDash } = props;
     const c = themedCss(pen.color);
     let inner: React.ReactNode;
@@ -142,7 +142,9 @@ export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' 
     } else if (pen.style === 'points') {
         inner = <circle cx="10" cy="5" r="3.5" {...paint('fill', c)} />;
     } else {
-        inner = <line x1="1.5" y1="5" x2="18.5" y2="5" {...paint('stroke', c)} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={DASH[pen.dash]} />;
+        // (As wide as its line is drawn, against the 2 px of a pen's own.)
+        inner = <line x1="1.5" y1="5" x2="18.5" y2="5" {...paint('stroke', c)} strokeWidth={1.25 * (pen.width ?? 2)} strokeLinecap="round"
+            strokeDasharray={DASH[pen.dash]} />;
     }
     return <svg className="pcu-legend__swatch" viewBox="0 0 20 10" width="20" height="10" aria-hidden="true">{inner}</svg>;
 }

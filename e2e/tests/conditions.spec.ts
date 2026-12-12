@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, openChart, openTab, test } from './helpers';
+import { expect, openChart, openTab, setRange, test } from './helpers';
 
 /** Adds the condition "Running" on the line 2 pump's status from the Pens tab of /pump. */
 async function addRunning(page: Page): Promise<void> {
@@ -100,4 +100,61 @@ test('a hidden input is still read: the condition keeps its periods', async ({ p
     await status.getByRole('checkbox').first().uncheck();
     const row = page.getByTestId('pcu-pen').filter({ hasText: 'Running' });
     await expect(row).toContainText(/\d+ periods in this range/);
+});
+
+test('Capsule Time: a period pinned as a reference, named, in the legend and the link, and removed', async ({ page }) => {
+    await addRunning(page);
+    const row = page.getByTestId('pcu-pen').filter({ hasText: 'Running' });
+    await row.getByTestId('pcu-cond-capsule').click();
+    const root = page.getByTestId('pcu-root');
+    await expect(root).toHaveAttribute('data-view', 'capsule');
+    // The oldest closed period listed, pinned.
+    await page.getByTestId('pcu-capsule-pin').last().click();
+    const ref = page.getByTestId('pcu-ref');
+    await expect(ref).toHaveCount(1);
+    await ref.getByTestId('pcu-ref-name').fill('Golden, product A');
+    await ref.getByTestId('pcu-ref-name').press('Enter');
+    await expect(page.getByTestId('pcu-legend-compare').filter({ hasText: 'Golden, product A' })).toBeVisible();
+    const refsInLink = () => page.evaluate(() => {
+        // (The pump page's chart keeps its state under its urlKey, "pump".)
+        const m = /pump=1\.([A-Za-z0-9_-]+)/.exec(location.hash);
+        if (!m) return null;
+        const json = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+        const state = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0))));
+        return (state.view?.refs ?? []).map((r: { name: string; start: number; end: number }) => [r.name, r.end > r.start]);
+    });
+    await expect.poll(refsInLink).toEqual([['Golden, product A', true]]);
+    // Kept while fewer periods are shown.
+    await page.getByTestId('pcu-capsules-last').selectOption('3');
+    await expect(ref).toHaveCount(1);
+    await expect(page.getByTestId('pcu-legend-compare').filter({ hasText: 'Golden, product A' })).toBeVisible();
+    // Outside the demo history there is no pin to take focus when the last reference goes.
+    await setRange(page, 'now-400d', 'now-399d');
+    await expect(page.getByTestId('pcu-capsule-pin')).toHaveCount(0);
+    await ref.getByTestId('pcu-ref-remove').press('Enter');
+    await expect(page.getByTestId('pcu-capsules-last')).toBeFocused();
+    await expect(ref).toHaveCount(0);
+    await expect.poll(refsInLink).toEqual([]);
+});
+
+test('the view prop opens the latest run in Capsule Time against a golden run, then the last runs in Chain View', async ({ page }) => {
+    // The runs page's buttons set the chart's view prop, as an event list would (pcudemo.runView).
+    const root = await openChart(page, '/runs');
+    await page.getByRole('button', { name: 'Latest run against the golden run' }).click();
+    await expect(root).toHaveAttribute('data-view', 'capsule');
+    await expect(page.getByTestId('pcu-legend-compare').filter({ hasText: 'Golden run' })).toBeVisible();
+    // The condition the prop defines is added, its status tag hidden, and only that run is picked.
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Running' })).toBeVisible();
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'PumpStatus' })).toContainText(/Hidden/);
+    await expect(page.getByTestId('pcu-capsule').locator('input[type="checkbox"]:checked')).toHaveCount(1);
+    await expect(page.getByTestId('pcu-ref')).toHaveCount(1);
+    // A fixed range around that run, not live.
+    await expect(root).toHaveAttribute('data-live', 'false');
+    await page.getByRole('button', { name: 'Last 5 runs end to end' }).click();
+    await expect(root).toHaveAttribute('data-view', 'chain');
+    // (The condition of that name taken again, not added twice.)
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Running' })).toHaveCount(1);
+    // (The last five runs, though the chart showed one run before: the range moved to them.)
+    await expect(page.getByTestId('pcu-capsule').locator('input[type="checkbox"]:checked')).toHaveCount(5);
 });

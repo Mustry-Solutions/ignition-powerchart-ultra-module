@@ -514,3 +514,49 @@ def earlierBatches(output, count=3):
 		return []
 	into = long(start) - system.date.toMillis(rows[0]["started_at"])
 	return [system.date.toMillis(r["started_at"]) + into for r in rows[1:]]
+
+
+# The condition the runs page's buttons ask for (the chart adds it, with the pump's status hidden).
+RUNNING = {"name": "Running", "expression": '{Status} = "Running"',
+	"inputs": {"Status": "[default]PowerChartDemo/Line2/PumpStatus"}}
+
+
+def _pump_runs(now, count, days=3):
+	"""The pump's closed runs before now, newest first, as (start, end) in epoch ms (PUMP_SLOTS)."""
+	slot = 1800000
+	k = long(now) // slot
+	limit = k - days * 48
+	runs = []
+	end = None
+	stopped = False
+	# Back from the slot under way: a run counts once a stop follows it.
+	while k > limit and len(runs) < count:
+		running = PUMP_SLOTS[int(k % 48)] == "R"
+		if running and end is None and stopped:
+			end = (k + 1) * slot
+		if not running:
+			if end is not None:
+				runs.append((long((k + 1) * slot), long(end)))
+				end = None
+			stopped = True
+		k -= 1
+	return runs
+
+
+def runView(which):
+	"""
+	The chart's view prop for the runs page: the latest closed run in Capsule Time against the
+	latest earlier run of six hours (the golden run), or the last five runs in Chain View.
+	"""
+	if which == "chain":
+		# (The runs as periods, so the range moves to them whatever range the chart showed before.)
+		last = _pump_runs(system.date.toMillis(system.date.now()), 5)
+		return {"mode": "chain", "condition": RUNNING,
+			"periods": [{"start": r[0], "end": r[1]} for r in reversed(last)]}
+	runs = _pump_runs(system.date.toMillis(system.date.now()), 12)
+	if not runs:
+		return {}
+	golden = ([r for r in runs[1:] if r[1] - r[0] == 6 * 3600000] or [runs[-1]])[0]
+	return {"mode": "capsule", "condition": RUNNING,
+		"periods": [{"start": runs[0][0], "end": runs[0][1]}],
+		"refs": [{"name": "Golden run", "start": golden[0], "end": golden[1]}]}

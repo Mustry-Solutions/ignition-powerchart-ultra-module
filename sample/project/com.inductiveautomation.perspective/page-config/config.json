@@ -52,6 +52,10 @@
       "title": "Pump runs",
       "viewPath": "Pump"
     },
+    "/runs": {
+      "title": "Pump runs from a list",
+      "viewPath": "Runs"
+    },
     "/sync": {
       "title": "Synchronised charts",
       "viewPath": "Sync"

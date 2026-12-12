@@ -143,6 +143,16 @@ public final class TagAccess {
         return q == null || refused(q);
     }
 
+    /**
+     * Whether a property read's quality says its provider could not answer it (a remote provider
+     * down: {@code Bad_NotConnected}, and the like): not Good, not {@code Bad_NotFound}, not a
+     * refusal. A property the provider answers from the tag's configuration is Good whatever the
+     * tag's value is (see AGENTS.md).
+     */
+    public static boolean unanswered(QualityCode q) {
+        return !q.isGood() && !q.is(QualityCode.Bad_NotFound) && !refused(q);
+    }
+
     /** The platform's refusal of a read under the session's levels. */
     private static boolean refused(QualityCode q) {
         return q.is(QualityCode.Bad_AccessDenied) || q.is(QualityCode.Bad_Unauthorized);
@@ -159,8 +169,23 @@ public final class TagAccess {
      * only, never the provider's own text, which can name another gateway.
      */
     public static String undecided(String path, String quality) {
-        return "The tag provider could not say whether your security levels allow reading this tag (" + quality
-            + "), so it is not read. Try again once the provider is available: " + path;
+        return UNDECIDED + quality + "), so it is not read. Try again once the provider is available: " + path;
+    }
+
+    /**
+     * What the browser is told of a tag whose provider could not say which historian keeps its history
+     * (a remote provider down, say), so its read cannot be checked against the allowed historians.
+     */
+    public static String historianUndecided(String path) {
+        return "The tag provider could not say which historian keeps this tag's history, so it is not read. "
+            + "Try again once the provider is available: " + path;
+    }
+
+    private static final String UNDECIDED = "The tag provider could not say whether your security levels allow reading this tag (";
+
+    /** Whether a refusal of {@link #unreadable} is {@link #undecided}: its provider could not say. */
+    public static boolean isUndecided(String why) {
+        return why.startsWith(UNDECIDED);
     }
 
     /**

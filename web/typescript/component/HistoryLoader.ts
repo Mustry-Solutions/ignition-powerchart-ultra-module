@@ -10,7 +10,7 @@
 import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
-import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
+import { appendLive, emptyData, hasDataIn, hasPointIn, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, settled, sliceData, withLiveTail } from '../chart/series';
 import { CompareHistory } from '../chart/penData';
 import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { CompareLoader } from './CompareLoader';
@@ -23,6 +23,10 @@ export interface LoaderPen {
     id: string;
     path: string;
     discrete: boolean;
+    /** No provisional slices of it are drawn (hidden, such as a calculation's hidden input, a step lane, in a view): none asked. */
+    noQuick?: boolean;
+    /** Drawn as points or bars on its stored points (not a line): a value held in from before the range shows nothing. */
+    marks?: boolean;
 }
 
 /** What the chart shows now, as the loader reads it. */
@@ -52,6 +56,11 @@ export interface LoaderState {
     loaded: Loaded | null;
     /** Each pen's load: its spinner and the times of its last read (chart/loadTimes.ts), bar pens' too. */
     loads?: PenLoads;
+    /**
+     * The read whose answer each pen's data on screen is (its `seq`), set in the update that puts that data there,
+     * so a render sees a pen's answer and its data together (HistoryLoader.arrivedEnds).
+     */
+    answered?: Record<string, number>;
 }
 
 export interface LoaderHost {
@@ -93,6 +102,15 @@ export const LIVE_SKIPPED_READ_MS = 5_000;
  */
 export const LIVE_HELD_PEN = 20_000;
 export const LIVE_HELD_CHART = 100_000;
+
+/**
+ * A pen's result with an error said on what it holds as its own: under provisional slices too, which go
+ * with their read, while the error stays with the pen.
+ */
+function withOwnError(r: PenResult | undefined, error: { code: string; message: string }): PenResult {
+    const own = { ...settled(r), error };
+    return r?.provisional ? { ...r, provisional: { was: own } } : own;
+}
 
 export class HistoryLoader {
     constructor(private host: LoaderHost, private count = new LoadCount()) {
@@ -136,6 +154,10 @@ export class HistoryLoader {
     private liveArchive: Record<string, PenData | undefined> = {};
     /** The end of the range the current history read covers. */
     private queryEnd = 0;
+    /** When the read on its way was made: what it brings holds what was stored up to then. */
+    private queryAt = 0;
+    /** The end of the range the read on its way was made for (askedRange). */
+    private queryChartEnd = 0;
     private prevQueryEnd = -Infinity;
     /** The end of the last history read that completed, for this chart. */
     lastReadEnd = -Infinity;
@@ -144,7 +166,19 @@ export class HistoryLoader {
     private inFlight: Loaded | null = null;
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
-    private received = new Set<string>();
+    /** Counts the times provisional slices were taken away: one whose update was queued before is not drawn. */
+    private drops = 0;
+    /**
+     * The pens whose answer came, each with the end and `seq` of the read it came in (a read of some pens keeps
+     * the others').
+     */
+    private received = new Map<string, { end: number; seq: number }>();
+    /**
+     * The pens of the read on its way that are asked no provisional slices: those they would not be drawn
+     * for (`LoaderPen.noQuick`), and those that hold their own line of its range already (a refresh of a range
+     * read before, at the same resolution), over which none are drawn.
+     */
+    private noQuick = new Set<string>();
     /**
      * Pens whose history with data was handed to the chart (an update queued) and not taken away
      * since: a live batch for one of these, or for a pen of `received`, is drawn by its update, as
@@ -170,7 +204,7 @@ export class HistoryLoader {
      * The last whole read, when the gateway refused it (not TRANSIENT): its range and pens. The
      * chart's clock does not ask that again (clockRead); a read that comes through clears it.
      */
-    private refused: { start: number; end: number; key: string } | null = null;
+    private refused: { start: number; end: number; key: string; shown?: { start: number; end: number } } | null = null;
     /** The host was told the history could not be read (failed), and no read came through since. */
     private failedSaid = false;
     /** Pens of the current read whose series did not come through this time (TRANSIENT, or none came). */
@@ -203,6 +237,11 @@ export class HistoryLoader {
      */
     private aggregatedReads = new Map<string, { span: number; rawLimit: number }>();
 
+    /** The comparisons' clock: a period of their own read only up to now is read again (CompareLoader.tick). */
+    tickComparisons(now: number): void {
+        this.compare.tick(now);
+    }
+
     /**
      * The comparisons changed without the chart (a view's capsules, known once its condition's
      * data is there, or another part of its axis shown): each is read that is not there yet.
@@ -223,7 +262,7 @@ export class HistoryLoader {
         this.inFlight = null;
         this.queryKey = '';
         this.liveBuffer = {};
-        this.received = new Set();
+        this.received = new Map();
         this.drawn = new Set();
         this.live.reset();
         this.failure = null;
@@ -276,6 +315,42 @@ export class HistoryLoader {
     }
 
     /**
+     * The range the read on its way asks (a zoom into it reads nothing new, so it stays the read's, not the range on screen),
+     * on to the end of the range it was made for when it reads up to when it was made (the rest is after now); else, a read
+     * about to start (none on its way, or one waiting for the debounce, which replaces it), the range on screen. The brush
+     * table's rows of pens that wait for it.
+     */
+    askedRange(): { start: number; end: number } {
+        const { chart } = this.host.view();
+        const r = this.inFlight;
+        // (A read about to start replaces the one on its way: the range on screen.)
+        if (!r || this.queryTimer !== undefined) return { start: chart.start, end: chart.end };
+        // Live values extend the read until the chart is paused.
+        if (this.queryLive) return { start: r.start, end: Math.max(r.end, r.coveredUntil ?? chart.end) };
+        // (On to the end of the range it was made for, not of one zoomed into since.)
+        return { start: r.start, end: r.end >= this.queryAt ? Math.max(r.end, this.queryChartEnd) : r.end };
+    }
+
+    /**
+     * Whether the gateway refused the read of the range and pens on screen (not TRANSIENT) and no read
+     * is on its way or about to start: none is made again for them by itself. A read made again (a
+     * pan away and back, a forced read) stands until it answers.
+     */
+    refusedShown(): boolean {
+        return this.inFlight === null && this.queryTimer === undefined && this.refusedOnScreen(true);
+    }
+
+    /** The brush also waits for a read reused by a zoom. The clock skips only the range actually refused. */
+    private refusedOnScreen(includeShown = false): boolean {
+        const r = this.refused;
+        if (!r) return false;
+        const { chart, pens } = this.host.view();
+        const same = r.start === chart.start && r.end === chart.end;
+        const reused = includeShown && r.shown?.start === chart.start && r.shown.end === chart.end;
+        return (same || reused) && r.key === JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
+    }
+
+    /**
      * Reads the visible range's history when it is not loaded (or on its way), or with `force`;
      * else the comparisons, alarms and notes may still want their own read.
      */
@@ -303,6 +378,8 @@ export class HistoryLoader {
         const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
         if (!force && !keyChanged && covered) {
+            // (A range gone back to that was loaded, while a read of another is on its way: its slices are not of it.)
+            if (!this.readShown()) this.dropProvisional();
             // History is there (or on its way); the comparisons may still need their own read.
             this.compare.follow(end);
             this.host.covered(end);
@@ -310,11 +387,17 @@ export class HistoryLoader {
         }
         // Frequent live batches can move the clock before the debounce ever fires.
         if (liveDelivery === 'responsive' && chart.live && this.queryTimer && !force && !keyChanged) return;
+        const redraw = this.queryTimer === undefined && (this.inFlight !== null || this.refusedShown());
         clearTimeout(this.queryTimer);
         this.queryTimer = setTimeout(() => {
             this.queryTimer = undefined;
             void this.query(key);
         }, force || keyChanged ? 0 : QUERY_DEBOUNCE_MS);
+        // The first timer replaces the previous read's range or refusal in the brush table at once.
+        if (redraw) this.host.update(() => ({}));
+        // (The read on its way is no longer of what is shown: its slices, drawn over another range, go now,
+        // not once the debounce fires, which a pan that goes on keeps putting off.)
+        this.dropProvisional();
     }
 
     /**
@@ -325,10 +408,7 @@ export class HistoryLoader {
      * of either, or of the configuration, reads again). True when it read.
      */
     clockRead(): boolean {
-        const { chart, pens } = this.host.view();
-        const key = JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
-        const r = this.refused;
-        if (r && r.start === chart.start && r.end === chart.end && r.key === key) return false;
+        if (this.refusedOnScreen()) return false;
         const f = this.failure;
         if (f && (this.retryTimer !== null || Date.now() < f.at + f.wait)) return false;
         this.schedule(true);
@@ -384,11 +464,29 @@ export class HistoryLoader {
         for (const id of Object.keys(this.liveArchive)) if (!keep.has(id)) delete this.liveArchive[id];
         for (const id of [...this.drawn]) if (!keep.has(id)) this.drawn.delete(id);
         const data: Record<string, PenResult> = {};
-        Object.entries(this.host.state().data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
+        // (Provisional slices of a read given up go with it: what the pen showed under them stays.)
+        Object.entries(this.host.state().data).forEach(([k, v]) => {
+            const u = settled(v);
+            if (keep.has(k) && u) data[k] = u;
+        });
         this.dataPath = Object.fromEntries(all.map((p) => [p.id, p.path]));
+        // (A read of a range read before at the same resolution, such as the clock's refresh of a range ending after
+        // now: the pens that came in it keep their line, not slices over it, until this read's answer.)
+        const before = this.host.state().loaded;
+        const holds = !!before && before.end > start && !needsQuery(before, start, Math.min(end, before.end), width, false);
+        // (Nor a pen whose answer came in the read this one replaces, of that range at that resolution too.)
+        const prev = this.inFlight;
+        const prevHolds = !!prev && prev.end > start && !needsQuery(prev, start, Math.min(end, prev.end), width, false);
+        // (Nor a pen whose slices would not be drawn. A pen with nothing to show in the range gets them, its line empty
+        // or a gap: values may have been stored since.)
+        this.noQuick = new Set(pens.filter((p) => {
+            const own = data[p.id]?.data;
+            const shows = !!own && (p.marks ? hasPointIn(own, start, end) : hasDataIn(own, start, end));
+            return p.noQuick || ((holds || (prevHolds && this.received.has(p.id))) && shows);
+        }).map((p) => p.id));
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
-        this.received = only ? new Set([...this.received].filter((k) => !only.has(k))) : new Set();
+        this.received = only ? new Map([...this.received].filter(([k]) => !only.has(k))) : new Map();
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
@@ -413,6 +511,8 @@ export class HistoryLoader {
         this.queryLive = chart.live;
         this.queryStart = start;
         this.queryEnd = end;
+        this.queryAt = now;
+        this.queryChartEnd = chart.end;
         this.queryRawLimit = plan.rawLimit;
         // (The read asked for skipped live values, or any read after it: the gaps known now are its to bring back.)
         if (this.skippedAsked && !only) {
@@ -423,11 +523,17 @@ export class HistoryLoader {
         this.host.update((s) => ({ data, loading: s.loading + 1, loads: asking(abandon(s.loads ?? {}, 'h'), pens, by) }));
         // (The wait counts from here, the request's dispatch: not the drawing that update may start.)
         this.askedAt = { seq, at: monoNow() };
+        this.open = seq;
         try {
+            // (On a chart that is not live, a pen read aggregated comes provisional first: see onProvisional.
+            // Not in a read after one that did not come through: its quick read would take time from the whole.)
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
+                ...(chart.live || this.failures > 0 || pens.every((p) => this.noQuick.has(p.id)) ? {} : { provisional: true }),
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
-                    ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}) }))
+                    ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}),
+                    // (Its own line of this range is drawn already, or its slices would not be: the gateway reads it none.)
+                    ...(this.noQuick.has(p.id) ? { noQuick: true } : {}) }))
             });
             // (The comparisons are read beside it, each on its own range: one this read leaves
             // without history, a failure or a refusal, still shows.)
@@ -465,7 +571,8 @@ export class HistoryLoader {
                 const paused = liveBreaks !== this.liveBreaks;
                 // (A read of some pens: the points the others dropped while live stay dropped.)
                 const dropped = only && s.loaded?.droppedBefore !== undefined && s.loaded.droppedBefore > start ? s.loaded.droppedBefore : undefined;
-                return { data: next, loaded: { start, end, asOf: now, aggregated: this.pendingAgg, width,
+                // (A read of some pens is no whole read: the chart's read time stays, each of them held to its own.)
+                return { data: next, loaded: { start, end, asOf: only && s.loaded ? s.loaded.asOf : now, aggregated: this.pendingAgg, width,
                     live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined,
                     ...(dropped !== undefined ? { droppedBefore: dropped } : {}) } };
             });
@@ -474,6 +581,19 @@ export class HistoryLoader {
             this.host.afterRead();
         } catch (e) {
             if (this.host.mounted() && seq === this.querySeq) {
+                // (A pen drawn from provisional slices of this read: what it showed before is back.)
+                const unanswered = pens.filter((p) => !this.received.has(p.id)).map((p) => p.id);
+                this.host.update((s) => {
+                    if (!unanswered.some((id) => s.data[id]?.provisional)) return null;
+                    const data = { ...s.data };
+                    for (const id of unanswered) {
+                        const p = data[id]?.provisional;
+                        if (!p) continue;
+                        if (p.was) data[id] = p.was;
+                        else delete data[id];
+                    }
+                    return { data };
+                });
                 const wait = backoff(this.failures);
                 this.failure = { span: end - start, at: Date.now(), wait };
                 this.failures++;
@@ -488,7 +608,9 @@ export class HistoryLoader {
                 // same span of the same pens live; the skipped values this read was to bring back stay
                 // owed to the next read (skippedAsked).
                 const passing = TRANSIENT.includes(codeOf(e));
-                this.refused = passing ? null : { start: chart.start, end: chart.end, key };
+                const shown = this.host.view().chart;
+                this.refused = passing ? null : { start: chart.start, end: chart.end, key,
+                    shown: this.readShown() ? { start: shown.start, end: shown.end } : undefined };
                 if (passing && gen === this.host.generation()) {
                     this.clearRetry();
                     let owed = false;
@@ -517,12 +639,16 @@ export class HistoryLoader {
             }
         } finally {
             if (seq === this.querySeq) this.inFlight = null;
+            if (this.open === seq) this.open = null;
             // (The pens this read never brought: their spinners stop, unless a newer read waits for them.)
             if (this.host.mounted()) {
                 this.host.update((s) => ({ loading: Math.max(0, s.loading - 1), loads: ended(s.loads ?? {}, pens.map((p) => p.id), by) }));
             }
         }
     }
+
+    /** The read on its way, until its request has answered or failed: provisional slices come only while it is (see onProvisional). */
+    private open: number | null = null;
 
     /** When the read on its way was asked, on the monotonic clock: a pen's whole wait counts from it. */
     private askedAt: { seq: number; at: number } | null = null;
@@ -537,6 +663,75 @@ export class HistoryLoader {
         return this.querySeq;
     }
 
+    /** Provisional slices drawn are taken away, what each pen showed under them back (see readShown). */
+    private dropProvisional(): void {
+        // (Slices whose update is still queued are dropped as it applies, see onProvisional.)
+        this.drops++;
+        // (Asked on every schedule, from the component's updates too: an update only when there are slices to take.)
+        if (!Object.values(this.host.state().data).some((r) => r?.provisional)) return;
+        this.host.update((s) => {
+            if (!Object.values(s.data).some((r) => r?.provisional)) return null;
+            const data: Record<string, PenResult> = {};
+            for (const [k, v] of Object.entries(s.data)) {
+                const u = settled(v);
+                if (u) data[k] = u;
+            }
+            return { data };
+        });
+    }
+
+    /**
+     * While the read on its way is of the range shown (readShown), the end of the read the pen's answer came
+     * in (that one, or for a pen a read of some others left out, the read before), else undefined: its data is
+     * a reading of the range while the others still load (readings.ReadingContext.arrived).
+     */
+    arrived(key: string): number | undefined {
+        return this.arrivedEnds()?.get(key);
+    }
+
+    /** arrived for every pen at once, asked once for many readings (the range shown is read once). */
+    arrivedEnds(): ReadonlyMap<string, number> | undefined {
+        if (!this.readShown()) return undefined;
+        // (Only a pen whose data on screen is that answer, as the state the chart draws says: never the read's
+        // end over the data of the read before, whose update may not have applied yet.)
+        const answered = this.host.state().answered ?? {};
+        const ends = new Map<string, number>();
+        for (const [key, r] of this.received) if (answered[key] === r.seq) ends.set(key, r.end);
+        return ends;
+    }
+
+    /**
+     * What the read on its way covers so far, for the pens whose answer came in it (`arrived`): its range up to
+     * the latest of their ends; undefined while none came or it is not of the range on screen. (The brush table's
+     * rows of those pens, as their readings are.) Never past those ends, as a whole read is held on to now, to its
+     * live values or to where a pause froze it (no `asOf`, `live` or `coveredUntil`, brushStats.heldSpan): the cover
+     * is one for every pen, and what came after those ends (stored since, live values, a pen's or another's) is
+     * not known of each of them until the read is whole.
+     */
+    arrivedCover(): (Loaded & { readAt: number }) | undefined {
+        const ends = this.arrivedEnds();
+        if (!ends?.size || !this.inFlight) return undefined;
+        const { asOf, live, coveredUntil, ...read } = this.inFlight;
+        void asOf;
+        void live;
+        void coveredUntil;
+        // (With when it was made: a brush wholly after it holds nothing stored yet, brushStats.heldPart.)
+        return { ...read, end: Math.max(...ends.values()), readAt: this.queryAt };
+    }
+
+    /**
+     * Whether the read on its way is of the range on screen, at its resolution: none other asked meanwhile (a pan, a zoom,
+     * whose read waits for its debounce, or a range gone back to that was loaded): only then is what it
+     * brings, its provisional slices too, of what the chart shows.
+     */
+    private readShown(): boolean {
+        const r = this.inFlight;
+        if (!r || this.open === null || this.queryTimer !== undefined) return false;
+        // (At its resolution too: a wider read's coarser slices are not of a narrower range gone back to.)
+        const { chart, width } = this.host.view();
+        return !needsQuery(r, chart.start, Math.min(chart.end, this.queryAt), width, chart.live);
+    }
+
     /**
      * One pen's history of a read, streamed by the gateway as it is read. `loadId`: the load of
      * the component it was read for, when the gateway says (one of an earlier load is dropped:
@@ -544,6 +739,12 @@ export class HistoryLoader {
      */
     onSeries(seq: number, key: string, raw: unknown, loadId?: string): void {
         if (!this.host.mounted() || (loadId !== undefined && loadId !== this.loadId)) return;
+        if ((raw as { provisional?: unknown } | null)?.provisional === true) {
+            // (Slices that come once their read has answered or failed would stay: dropped. Only the chart's own
+            // read has them: a comparison's, were one to come, is no answer of its read.)
+            if (seq === this.querySeq && seq === this.open && this.readShown()) this.onProvisional(seq, key, raw);
+            return;
+        }
         if (this.compare.onSeries(seq, key, raw)) return;
         if (seq !== this.querySeq) return;
         const r = readSeries(raw);
@@ -553,7 +754,7 @@ export class HistoryLoader {
         const total = this.askedAt?.seq === seq ? monoNow() - this.askedAt.at : undefined;
         this.host.update((s) => ({ loads: r.data && total !== undefined ? arrived(s.loads ?? {}, key, by, total, queryMsOf(raw))
             : ended(s.loads ?? {}, [key], by) }));
-        this.received.add(key);
+        this.received.set(key, { end: this.queryEnd, seq });
         if (r.error && TRANSIENT.includes(r.error.code ?? '')) this.transient.add(key);
         else this.transient.delete(key);
         if (r.data) this.drawn.add(key);
@@ -567,6 +768,7 @@ export class HistoryLoader {
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
         const readStart = this.queryStart;
+        const readAt = this.queryAt;
         const liveFrom = this.prevQueryEnd;
         const gap = this.skipped[key];
         // (Decided here, not in the update: the gap is brought back or not by this read's history.)
@@ -588,7 +790,7 @@ export class HistoryLoader {
                 const liveRead = s.chart.live || this.queryLive;
                 // Live values the historian has not stored yet are also kept aside, so a read of
                 // another range (a zoom while paused) does not lose the only copy of them.
-                const cur = s.data[key]?.data;
+                const cur = settled(s.data[key])?.data;
                 const kept = this.liveArchive[key];
                 const source = kept ? (cur ? mergePoints(cur, kept) : kept) : cur;
                 let d = since === undefined ? r.data
@@ -627,10 +829,37 @@ export class HistoryLoader {
                 for (const b of buffered) d = appendLive(d, b, keepFrom);
                 result = { ...r, data: d };
             }
-            return { data: { ...s.data, [key]: result } };
+            // (Its line reaches when it was read, not the read before's time the chart keeps until every pen came.)
+            if (result.data && !this.queryLive && !s.chart.live) result = { ...result, data: { ...result.data, readAt } };
+            // (Kept only for the pens the data still holds: a pen taken off leaves none behind.)
+            const data = { ...s.data, [key]: result };
+            const answered: Record<string, number> = {};
+            for (const k of Object.keys(s.answered ?? {})) if (k in data) answered[k] = s.answered![k];
+            answered[key] = seq;
+            return { data, answered };
         }, () => {
             if (archive) this.liveArchive[key] = archive.data;
         });
+    }
+
+    /**
+     * A pen's provisional slices, which the gateway sends before its own answer for a line read
+     * aggregated (mean, minimum and maximum, without the quality that answer tells): drawn at once in
+     * place of what the pen showed, while it is still loading, its spinner on and nothing else of the
+     * read taken from them; its answer replaces them, with the live values it keeps from what the
+     * pen showed before (`PenResult.provisional`, never from the slices). Only on a chart that is not live.
+     */
+    private onProvisional(seq: number, key: string, raw: unknown): void {
+        const r = readSeries(raw);
+        if (!r.data || this.received.has(key) || this.noQuick.has(key) || this.queryLive || this.liveBuffer[key]) return;
+        // (Up to the time the read was made, its end on a range ending later: not when they came.)
+        const data: PenData = { ...r.data, provisional: true, readAt: this.queryAt };
+        // (Only while the pen still waits for this read, as the state says: the pen's answer, which comes
+        // after, replaces them in its own update.)
+        const by = `h${seq}`;
+        const drops = this.drops;
+        this.host.update((s) => (s.chart.live || this.drops !== drops || s.loads?.[key]?.by !== by || !s.loads[key].loading ? null
+            : { data: { ...s.data, [key]: { data, provisional: { was: settled(s.data[key]) } } } }));
     }
 
     // ----- live -----
@@ -772,6 +1001,13 @@ export class HistoryLoader {
             // (The newest time a pen dropped points from at its retention bound, see appendLive.)
             let bounded = -Infinity;
             for (const [key, d] of Object.entries(incoming)) {
+                // (Provisional slices still drawn, of a read before live: the values go on what was
+                // there before them, as that read's answer would have them.)
+                const p = data[key]?.provisional;
+                if (p) {
+                    if (p.was) data[key] = p.was;
+                    else delete data[key];
+                }
                 const cur = data[key]?.data;
                 if (!cur) {
                     // History was refused (its historian is not allowed here, say) but the tag's
@@ -791,10 +1027,11 @@ export class HistoryLoader {
                 data[key] = { ...data[key], data: next };
             }
             for (const key of refused) {
-                data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };
+                data[key] = withOwnError(data[key], { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' });
             }
             // A pen that started folding live values is no longer raw: zooming in reads again.
-            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && s.data[k]?.data?.mode !== 'agg');
+            // (Against what the pen showed under provisional slices: those were never its own.)
+            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && settled(s.data[k])?.data?.mode !== 'agg');
             let loaded = s.loaded;
             if (loaded && folded && !loaded.aggregated) loaded = { ...loaded, aggregated: true };
             // Points before keepFrom are dropped: what is loaded starts there now, so panning
@@ -838,9 +1075,9 @@ export class HistoryLoader {
             const data = { ...s.data };
             let changed = false;
             for (const key of keys) {
-                const was = data[key]?.error;
+                const was = settled(data[key])?.error;
                 if (was && was.code !== 'liveFailed') continue;
-                data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values are off: this tag is not allowed here.' } };
+                data[key] = withOwnError(data[key], { code: 'forbidden', message: 'Live values are off: this tag is not allowed here.' });
                 changed = true;
             }
             return changed ? { data } : null;
@@ -852,8 +1089,8 @@ export class HistoryLoader {
         this.host.update((s) => {
             const data = { ...s.data };
             for (const key of keys) {
-                if (!data[key]?.error) {
-                    data[key] = { ...data[key], error: { code: 'liveFailed', message: 'Live values could not be subscribed: trying again.' } };
+                if (!settled(data[key])?.error) {
+                    data[key] = withOwnError(data[key], { code: 'liveFailed', message: 'Live values could not be subscribed: trying again.' });
                 }
             }
             return { data };

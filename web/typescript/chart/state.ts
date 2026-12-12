@@ -6,7 +6,7 @@
 import { CapsulePick, pickOf } from './conditions';
 import { MAX_EXPR, parse, references } from './expr';
 import { NOTE_COLOR } from './ink';
-import { limitsOf, PenLimits } from './limits';
+import { limitPenIds, limitsOf, PenLimits } from './limits';
 import { KEPT_ABSOLUTE, parseTime } from './timeRange';
 
 /** A tag, a bound pen, a calculated pen, or a condition (the periods where an expression is true). */
@@ -35,6 +35,46 @@ export interface ChartView {
     cond: string;
     /** Which of its capsules are shown. */
     pick: CapsulePick;
+    /**
+     * Capsule Time: fixed periods drawn from the same start as references, wherever they are (a
+     * golden batch from months ago), each by its name.
+     */
+    refs?: RefPeriod[];
+}
+
+/** A reference period of a view: its name and its own times. */
+export interface RefPeriod {
+    name: string;
+    start: number;
+    end: number;
+}
+
+/** Most reference periods a view keeps. */
+export const MAX_REFS = 3;
+/** The longest name of a reference period, in characters. */
+export const MAX_REF_NAME = 60;
+/** The longest reference period: a year. */
+export const MAX_REF_SPAN = 366 * 86_400_000;
+
+/**
+ * Reference periods as kept: a name (white space squeezed, cut to MAX_REF_NAME), a start and a later
+ * end within the times any chart shows (as timeModel's EARLIEST and LATEST) and at most MAX_REF_SPAN
+ * apart, each period once, at most MAX_REFS; else none.
+ */
+export function refsOf(raw: unknown): RefPeriod[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const out: RefPeriod[] = [];
+    for (const r of raw) {
+        if (out.length >= MAX_REFS) break;
+        if (!isObj(r) || typeof r.name !== 'string' || typeof r.start !== 'number' || typeof r.end !== 'number') continue;
+        const name = r.name.replace(/\s+/g, ' ').trim().slice(0, MAX_REF_NAME).trim();
+        const start = Math.round(r.start);
+        const end = Math.round(r.end);
+        if (!name || !(start >= Date.UTC(1970, 1, 1)) || !(end <= Date.UTC(9999, 11, 31)) || end <= start || end - start > MAX_REF_SPAN) continue;
+        if (out.some((o) => o.start === start && o.end === end)) continue;
+        out.push({ name, start, end });
+    }
+    return out.length ? out : undefined;
 }
 
 /** Most capsule colours a chart keeps. */
@@ -114,6 +154,10 @@ export interface PenState {
     line: LineMode;
     /** How it is drawn when it is not a step lane. Unset: as its binding asks, else a line. */
     style?: PenStyle;
+    /** Its line's width in pixels, one of LINE_WIDTHS. Unset: 2. */
+    width?: number;
+    /** Its line's dash. Unset: solid, or dashed and dotted for the second and third pen of one colour (penDash). */
+    dash?: PenDash;
     /** Shown as bars: one bar per period (unset: a bar per point as the chart reads it). */
     bars?: BarSpec;
     /** Draw as a step lane (booleans, states, text). Unset: from the data type. */
@@ -196,7 +240,7 @@ export interface ChartState {
 }
 
 /** The statistics the brush table can show, in its order (chart/brushStats.ts says them). */
-export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'delta', 'first', 'last'] as const;
+export const STAT_KEYS = ['min', 'max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'count', 'beyond', 'delta', 'first', 'last'] as const;
 export type StatKey = typeof STAT_KEYS[number];
 
 /**
@@ -253,8 +297,15 @@ export function nextColor(pens: PenState[]): string {
     return free ?? PALETTE[pens.length % PALETTE.length];
 }
 
-/** Dash pattern for the n-th pen with a given colour: solid first, then dashed. */
-export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | 'dotted' {
+export type PenDash = 'solid' | 'dashed' | 'dotted';
+export const PEN_DASHES: PenDash[] = ['solid', 'dashed', 'dotted'];
+/** The line widths a pen may have, in pixels; 2 is a pen's own. */
+export const LINE_WIDTHS = [1, 2, 3, 4] as const;
+export const DEFAULT_LINE_WIDTH = 2;
+
+/** A pen's dash: its own when set, else solid for the first pen with a colour, then dashed, then dotted. */
+export function penDash(pens: PenState[], pen: PenState): PenDash {
+    if (pen.dash) return pen.dash;
     const same = pens.filter((p) => p.color.toLowerCase() === pen.color.toLowerCase());
     const i = same.indexOf(pen);
     return i <= 0 ? 'solid' : i === 1 ? 'dashed' : 'dotted';
@@ -294,6 +345,8 @@ export function newPenId(pens: PenState[], prefix = 'p'): string {
         take(p.id);
         used.add(p.id);
         p.inputs?.forEach((i) => { take(i.pen); used.add(i.pen); });
+        // (Also while its limits are off: they follow these pens again once switched on.)
+        limitPenIds(p, true).forEach((id) => { take(id); used.add(id); });
     });
     // (Numbers of more than nine digits, from a hand-made link, are not counted; the loop
     // still steps past any id in use.)
@@ -474,10 +527,17 @@ function penTexts(pen: PenState, raw: Record<string, unknown>): void {
     }
 }
 
+/** A pen's line width and dash as kept: one of LINE_WIDTHS but 2, one of PEN_DASHES; else unset. */
+function penLine(pen: PenState, raw: Record<string, unknown>): void {
+    if (typeof raw.width === 'number' && raw.width !== DEFAULT_LINE_WIDTH && (LINE_WIDTHS as readonly number[]).includes(raw.width)) pen.width = raw.width;
+    if (typeof raw.dash === 'string' && (PEN_DASHES as string[]).includes(raw.dash)) pen.dash = raw.dash as PenDash;
+}
+
 /**
  * A tag pen of the view's own chart (props.initial.pens) by the rules a chart state's pens follow
  * (normalizeState): its path as the gateway reads it, a name, unit and format only as text, a
- * colour only in a colour's form (else the next one free); null without a path. Its limits are
+ * colour only in a colour's form (else the next one free), a line width and dash as a chart keeps
+ * them; null without a path. Its limits are
  * the chart's to add.
  */
 export function viewPen(raw: unknown, pens: PenState[]): PenState | null {
@@ -488,6 +548,7 @@ export function viewPen(raw: unknown, pens: PenState[]): PenState | null {
     const pen: PenState = { id: newPenId(pens), kind: 'tag', path: tag, color: color(raw.color, nextColor(pens)), visible: true,
         axis: 'auto', line: 'linear' };
     penTexts(pen, raw);
+    penLine(pen, raw);
     return pen;
 }
 
@@ -585,7 +646,8 @@ function legacyName(p: PenState): string | undefined {
 function viewOf(raw: unknown, pens: PenState[]): ChartView | undefined {
     if (!isObj(raw) || (raw.mode !== 'chain' && raw.mode !== 'capsule') || typeof raw.cond !== 'string') return undefined;
     const cond = pens.find((p) => p.id === raw.cond && p.kind === 'cond');
-    return cond ? { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick) } : undefined;
+    const refs = refsOf(raw.refs);
+    return cond ? { mode: raw.mode, cond: cond.id, pick: pickOf(raw.pick), ...(refs ? { refs } : {}) } : undefined;
 }
 
 /** Capsule colours as kept: a start in ms (as text) to a colour, at most MAX_CAPSULE_COLORS; else none. */
@@ -661,6 +723,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             }
         }
         penTexts(pen, p);
+        penLine(pen, p);
         if (typeof p.discrete === 'boolean') {
             pen.discrete = p.discrete;
         }
@@ -771,6 +834,22 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 p.inputs = inputs;
                 p.expr = expr;
             }
+        }
+    }
+    // (A limit taken from a pen names it as an input does: by the id it has here, of a pen's form.)
+    for (const p of pens) {
+        const from = p.limits?.pens;
+        if (!from) continue;
+        const kept: NonNullable<PenLimits['pens']> = {};
+        for (const [level, id] of Object.entries(from) as Array<[keyof typeof from, string]>) {
+            const to = renamed.get(id) ?? id;
+            if (PEN_ID.test(to) && to !== p.id) kept[level] = to;
+        }
+        if (Object.keys(kept).length) p.limits = { ...p.limits, pens: kept };
+        else {
+            const { pens: _gone, ...rest } = p.limits!;
+            void _gone;
+            p.limits = rest;
         }
     }
     const view = viewOf(raw.view, pens);

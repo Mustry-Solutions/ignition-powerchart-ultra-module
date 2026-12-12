@@ -3,7 +3,7 @@ import { colorFor } from '../chart/discrete';
 import { Comparison, comparisonsOf } from '../chart/compare';
 import { CalcTooLarge, coverStates, compareData, evaluateCalcs, heldTo, penData, PenDataCache, withinCover } from '../chart/penData';
 import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
-import { PenData, PenResult } from '../chart/series';
+import { PenData, PenResult, previews, settledAll } from '../chart/series';
 import { PenState } from '../chart/state';
 
 const H = 3_600_000;
@@ -154,6 +154,41 @@ describe('the data a chart draws per pen', () => {
             comparisons: [day], compare: {}, compareBars: {} }).p1;
         expect(cmp({ start: T0 - 28 * H, end: T0 })?.[0].data.v.length).toBeGreaterThan(0);
         expect(cmp({ start: T0 - 28 * H, end: null })).toBeUndefined();
+    });
+
+    test('a calculation over a pen drawn from provisional slices works from what that pen showed before them', () => {
+        const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{A} * 2', { A: 'p1' })];
+        const slices = { data: { ...raw([1, 2], [7, 7]), provisional: true }, provisional: { was: { data: raw([1, 2], [3, 4]) } } };
+        // (The chart's data is the history settled: series.settledAll, the slices apart for drawing alone.)
+        expect(evaluateCalcs(pens, settledAll({ p1: slices }), facts()).c1.data!.v).toEqual([6, 8]);
+        expect(previews({ p1: slices }).p1.v).toEqual([7, 7]);
+        // (Slices over a pen that showed nothing yet: as a pen with no data yet.)
+        const first = { p1: { ...slices, provisional: {} } };
+        expect(settledAll(first)).toEqual({});
+        expect(evaluateCalcs(pens, settledAll(first), facts()).c1.error?.message).toBe('{A} has no data yet.');
+        // (Slices that come change no data: the settled history before, so no calculation is worked out again.)
+        const was = settledAll({ p1: slices });
+        const more = { p1: { ...slices, data: { ...slices.data, v: [8, 8] } } };
+        expect(settledAll(more, was)).toBe(was);
+        const cache = new PenDataCache();
+        const f = facts();
+        const chart = { start: 0, end: 10, live: false, pens } as never;
+        const barData = {};
+        const at = (data: Record<string, PenResult>) => cache.penData({ chart, facts: f, data, barData, coverWanted: 10 });
+        expect(at(settledAll(more, was))).toBe(at(was));
+        // (A pen's own answer is another history.)
+        expect(settledAll({ p1: { data: raw([1, 2], [5, 5]) } }, was)).not.toBe(was);
+        // (Nothing provisional: the same object, so nothing worked out again.)
+        const plain = { p1: { data: raw([1], [1]) } };
+        expect(settledAll(plain)).toBe(plain);
+        expect(previews(plain)).toEqual({});
+    });
+
+    test.each(['truncated', 'overrun', 'reduced'])('a calculation cut to its input coverage keeps the %s warning', (mark) => {
+        const pens = [tag('p1', '[x]A'), calc('c1', '{A} * 2', { A: 'p1' }), calc('c2', '{X} + 1', { X: 'c1' })];
+        const data = { ...raw([1, 2, 3, 4, 5], [1, 2, 3, 4, 5]), heldUntil: 3, [mark]: true };
+        const out = evaluateCalcs(pens, { p1: { data } }, facts());
+        expect(out.c2.data).toMatchObject({ t: [1, 2, 3, 4], heldUntil: 3, [mark]: true });
     });
 
     test('calculated pens over their inputs: in order, a missing input, a loop and a cut said', () => {

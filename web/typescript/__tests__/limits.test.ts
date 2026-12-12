@@ -1,11 +1,12 @@
+import { barStrength, PROVISIONAL_OPACITY } from '../chart/draw';
 import * as echarts from 'echarts';
 import { layoutAxes, niceRange } from '../chart/axes';
 import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
     boundLimitsOf, breachWords, checkLimitChange, conflictMarks, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
-    conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
-    limitConflicts, limitExcursions, limitPieces, limitsApply, limitsInView, limitsOf, limitValue,
+    conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach, limitExcursions as excursionsOf,
+    limitConflicts, limitPieces, limitsApply, MAX_TIME_PIECES, limitsInView, limitsOf, limitValue,
     resolveLimits, typedConflicts
 } from '../chart/limits';
 import { buildOption, RenderPen } from '../chart/options';
@@ -186,6 +187,30 @@ describe('limits on the chart', () => {
         expect(line.lineStyle.color).toBeUndefined();
         expect(option.visualMap).toEqual([expect.objectContaining({ type: 'piecewise', seriesIndex: option.series.indexOf(line), dimension: 1,
             outOfRange: { color: '#2a78d6' } })]);
+        // (Provisional slices, which may yet be bad: the limits drawn, the line in its own colour, no excursion.)
+        const quick = build({ data: { ...(data as object), provisional: true } as never, limits: resolveLimits({ draw: 'line' }, tag)! }).option;
+        expect(quick.series.find((s: any) => s.id === 'limits:a').pcuLimits.lines.length).toBeGreaterThan(0);
+        expect(quick.visualMap).toBeUndefined();
+        expect(quick.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBeDefined();
+        expect(quick.series.some((s: any) => /^excursion/.test(String(s.id)))).toBe(false);
+    });
+
+    test('a limit that follows a pen colours the line by its times, up to MAX_TIME_PIECES pieces; past them the excursions only', () => {
+        const stepped = (n: number) => {
+            // (A line across a level that steps every point: one piece per crossing.)
+            const t = Array.from({ length: n }, (_, i) => i * 10 / n);
+            const v = t.map((_, i) => (i % 2 ? 90 : 10));
+            const steps = t.map((x): [number, number] => [x, 50]);
+            const limits = { levels: [{ level: 'hi' as const, value: 50, typed: false, pen: 'p2', penName: 'Setpoint', steps }], draw: 'line' as const, outside: true };
+            return build({ data: { mode: 'raw', t, v } as never, limits }).option;
+        };
+        const few = stepped(40);
+        expect(few.visualMap).toEqual([expect.objectContaining({ dimension: 0 })]);
+        expect(few.visualMap[0].pieces.length).toBeLessThanOrEqual(MAX_TIME_PIECES);
+        const many = stepped(MAX_TIME_PIECES * 3);
+        expect(many.visualMap).toBeUndefined();
+        expect(many.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBe('#2a78d6');
+        expect(many.series.some((s: any) => /^excursion/.test(String(s.id)))).toBe(true);
     });
 
     test('band: shading beyond the limits and no lines; plain keeps the pen\'s colour', () => {
@@ -216,6 +241,36 @@ describe('limits on the chart', () => {
     test('bars beyond a limit are drawn in its colour', () => {
         const { option } = build({ style: 'bar', limits: resolveLimits({}, tag)! });
         expect(option.series.some((s: any) => s.id === 'limits:a')).toBe(true);
+    });
+
+    test('bars of provisional slices are lighter, in the pen\'s colour beyond a limit, with no value written past the axis', () => {
+        // (One bar of 85, above Hi 82, on an axis set to 0 to 50: past its top.)
+        const bar = (provisional: boolean) => {
+            const pens: RenderPen[] = [{ id: 'a', name: 'Level', unit: '%', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+                line: 'linear', format: '0.0', style: 'bar', limits: resolveLimits({}, tag)!,
+                data: { mode: 'agg', t: [0, 5], v: [85, 85], ...(provisional ? { provisional: true } : {}) } as never }];
+            const layout = layoutAxes([{ id: 'a', unit: '%', side: 'auto', visible: true, discrete: false, data: pens[0].data }], 0, 10, false,
+                { '%': { min: 0, max: 50 } } as never);
+            const option = buildOption({ pens, layout, geometry: geometry(800, 400, layout), start: 0, end: 10, until: 10, tz: 'UTC',
+                markers: 'off', band: true, notes: [], alarms: [] }) as any;
+            const s = option.series.find((x: any) => x.id === 'pen:a');
+            const values = [0, 5, 85, 0, 0];
+            const item = s.renderItem({ coordSys: { x: 0, y: 0, width: 800, height: 400 } },
+                { value: (i: number) => values[i], coord: ([x, y]: number[]) => [x * 80, 400 - y * 4] });
+            return { fill: String(item.style.fill), caps: option.series.some((x: any) => String(x.id).startsWith('barcap:')), flag: s.pcuProvisional };
+        };
+        const settled = bar(false);
+        const quick = bar(true);
+        expect(settled.fill).not.toContain('42, 120, 214');
+        expect(quick.fill).toMatch(/42, ?120, ?214|2a78d6/i);
+        expect(settled.caps).toBe(true);
+        expect(quick.caps).toBe(false);
+        // (Said for checks from outside, as a line's is, and lighter by the same rule as the line.)
+        expect(quick.flag).toBe(true);
+        expect(settled.flag).toBeUndefined();
+        expect(barStrength(false, true)).toBeCloseTo(0.85 * PROVISIONAL_OPACITY);
+        expect(barStrength(true, true)).toBeCloseTo(0.4 * PROVISIONAL_OPACITY);
+        expect(barStrength(false, false)).toBe(0.85);
     });
 });
 
@@ -466,6 +521,12 @@ describe('limits typed out of order', () => {
         expect(drawn.apply).toEqual({ draw: 'line', hi: 81 });
         // (Put right: taken on as a whole.)
         expect(checkLimitChange(kept, { ...kept, hihi: 95 }, tag, false)).toEqual({ apply: { ...kept, hihi: 95 }, held: null });
+        // (A level that stops following its pen falls back to its typed value; out of order with another, it
+        // waits too, still following.)
+        const following = { draw: 'both' as const, hi: 100, lo: 150, pens: { hi: 'p2' } };
+        const unfollowed = checkLimitChange(following, { draw: 'both', hi: 100, lo: 150 }, tag, false);
+        expect(unfollowed.apply).toEqual(following);
+        expect(unfollowed.held).toEqual({ draw: 'both', hi: 100, lo: 150 });
         // (A level switched off is in order with anything.)
         expect(checkLimitChange(kept, { ...kept, hihi: null }, tag, false).held).toBeNull();
         // (The engineering range as HiHi under a typed Hi is held too.)
@@ -476,6 +537,11 @@ describe('limits typed out of order', () => {
 describe('the stretches of a line beyond its limits', () => {
     const hi = { level: 'hi' as const, value: 10, typed: true };
     const lo = { level: 'lo' as const, value: 0, typed: true };
+    // (The shapes; their `line` is the line's corners, between a constant limit's two.)
+    const limitExcursions = (...a: Parameters<typeof excursionsOf>) => excursionsOf(...a).map(({ level, points, line }) => {
+        if (!a[1].some((l) => l.steps)) expect(line).toEqual(points.slice(1, -1));
+        return { level, points };
+    });
 
     test('a straight line: from where it crosses the limit to where it crosses back', () => {
         const x = limitExcursions([[0, 5], [10, 15], [20, 15], [30, 5]], [hi]);

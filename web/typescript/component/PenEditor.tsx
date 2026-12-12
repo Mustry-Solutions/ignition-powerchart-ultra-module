@@ -1,13 +1,14 @@
 import * as React from 'react';
 import { derived } from '../chart/calc';
 import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
+import { scaleText, typedScale } from '../chart/axes';
 import { withStateColor } from '../chart/discrete';
 import { EditorBox } from '../chart/editor';
 import { themedCss } from '../chart/ink';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
-import { AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
-import { LimitsEditor } from './LimitsEditor';
+import { AxisScale, AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, DEFAULT_LINE_WIDTH, LINE_WIDTHS, PEN_DASHES, PenDash, PenState } from '../chart/state';
+import { LimitPen, LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
 import { penStat, stateStripes, toHex } from './SidePanel';
 import type { PenRow } from '../chart/penRows';
@@ -33,8 +34,19 @@ export interface PenEditorProps {
     limitsNotApplied?: string;
     /** The chart's range does not reach now: limits read from the tag are its setpoints now (see LimitsEditor). */
     limitsInPast?: boolean;
-    /** Limits typed out of order were dropped as the editor closed: says so. */
-    onLimitsDiscarded?(text: string): void;
+    /** The chart's other pens a level of its limits may follow. */
+    limitPens?: LimitPen[];
+    /** The chart's own drag scope (penDrag.ts). */
+    dragScope?: string;
+    /** A limit or an axis range could not be applied before leaving this pen. */
+    onDiscarded?(text: string): void;
+    /**
+     * The axis the pen is drawn on (none for a step lane, a hidden pen or bars of a count or sum): its
+     * range now, whether it was set by hand, its unit and how many pens it shows.
+     */
+    axis?: { min: number; max: number; manual: boolean; unit: string; pens: number };
+    /** The pen's axis scaled by hand to a scale typed, or (null) back to automatic. */
+    onAxisScale(scale: AxisScale | null): void;
     onChange(patch: Partial<PenState>): void;
     onPlot(plot: number): void;
     onMove(dir: -1 | 1): void;
@@ -45,13 +57,26 @@ export interface PenEditorProps {
     onClose(): void;
 }
 
+const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'Thick', 4: 'Heavy' };
+
+interface PenEditorState {
+    stateRefusal: string | null;
+    /** The ends typed (null: the fields show the axis as it is; an end not typed keeps the axis's own, exactly). */
+    scaleDraft: { min?: string; max?: string } | null;
+    scaleRefusal: string | null;
+}
+
+let editors = 0;
+
 /**
  * A pen's settings, every change applied at once so the chart shows it: colour, how it is shown
  * (with its bars or state colours), its name, unit and format, its plot, axis and place in the
  * list, its limits and, for a calculated pen, its expression.
  */
-export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: string | null }> {
-    state = { stateRefusal: null as string | null };
+export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
+    state: PenEditorState = { stateRefusal: null, scaleDraft: null, scaleRefusal: null };
+    /** Its own ids: two charts on a page may edit a pen of the same id. */
+    private readonly uid = `pcu-pened-${++editors}`;
 
     /** A state's colour set, or taken away (undefined), by the one rule a saved chart keeps (withStateColor). */
     private stateColor(st: NonNullable<PenRow['states']>[number], color: string | undefined) {
@@ -65,7 +90,42 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
     }
 
     componentDidUpdate(prev: PenEditorProps) {
-        if (prev.row.pen.id !== this.props.row.pen.id && this.state.stateRefusal) this.setState({ stateRefusal: null });
+        if (prev.row.pen.id !== this.props.row.pen.id && (this.state.stateRefusal || this.state.scaleDraft || this.state.scaleRefusal)) {
+            this.setState({ stateRefusal: null, scaleDraft: null, scaleRefusal: null });
+        }
+    }
+
+    /** The scale fields as typed: applied as the focus leaves the two of them or Enter is pressed, refused with why. */
+    private applyScale(leaving = false) {
+        const p = this.props;
+        const draft = this.state.scaleDraft;
+        if (!draft || !p.axis) return;
+        const shown = this.scaleShown();
+        // (An end typed as it is shown is no change, unless the field shows it rounded and the number typed is another:
+        // 1 typed over a minimum of 1.0000001 shown as 1 sets 1.)
+        const same = (end: 'min' | 'max') => {
+            const typed = draft[end];
+            return typed === undefined || (typed === shown[end] && (typed === '' || Number(typed) === p.axis![end]));
+        };
+        if (same('min') && same('max')) {
+            this.setState({ scaleDraft: null, scaleRefusal: null });
+            return;
+        }
+        // (An end not typed is the axis's own, not its six digits in the field.)
+        const r = typedScale(draft.min ?? '', draft.max ?? '', p.axis);
+        if ('refusal' in r) {
+            if (leaving) p.onDiscarded?.(`Axis of ${p.row.name} unchanged. ${r.refusal}`);
+            else this.setState({ scaleRefusal: r.refusal });
+            return;
+        }
+        this.setState({ scaleDraft: null, scaleRefusal: null });
+        p.onAxisScale(r.scale);
+    }
+
+    /** What the scale fields show when nothing is typed: a scale set by hand, else nothing (the range now in grey). */
+    private scaleShown(): { min: string; max: string } {
+        const a = this.props.axis;
+        return a?.manual ? { min: scaleText(a.min), max: scaleText(a.max) } : { min: '', max: '' };
     }
 
     render() {
@@ -92,9 +152,15 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
             </div>
         );
         const limits = this.renderLimits();
+        // Keyboard navigation can close or switch the editor without a blur on the scale fields.
+        const leave = (dir?: -1 | 1) => {
+            this.applyScale(true);
+            if (dir) p.onStep(dir);
+            else p.onClose();
+        };
         return (
-            <EditorSheet title="Pen settings" box={p.box} onClose={p.onClose} testId="pcu-pen-editor" head={head}
-                nav={{ index: p.index, count: p.count, noun: 'pen', onPrev: () => p.onStep(-1), onNext: () => p.onStep(1) }}
+            <EditorSheet title="Pen settings" box={p.box} onClose={() => leave()} testId="pcu-pen-editor" head={head}
+                nav={{ index: p.index, count: p.count, noun: 'pen', onPrev: () => leave(-1), onNext: () => leave(1) }}
                 returnFocus={(opener) => {
                     // Back to the pen now edited, where the editor was opened from: its row or legend entry.
                     const root = opener?.closest('.pcu');
@@ -107,7 +173,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                     <button type="button" className="pcu-btn pcu-btn--quiet-danger" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>Remove from chart</button>
                     <span className="pcu-spacer" />
                     <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">Changes show on the chart at once.</span>
-                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={p.onClose}>Done</button>
+                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={() => leave()}>Done</button>
                 </>}>
                 <SheetSection title="Appearance">
                     <div className="pcu-pened__pair">
@@ -131,6 +197,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                             {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select></label>
                     {r.showAs === 'bar' && this.renderBars()}
+                    {!r.discrete && ['line', 'step', 'area'].includes(r.showAs ?? 'line') && this.renderLine()}
                     {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
                     {lane && (
                         <fieldset className="pcu-states" data-testid="pcu-pen-states">
@@ -179,6 +246,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                                 <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
                             </select></label>
                     </div>
+                    {p.axis && this.renderScale(p.axis)}
                     <div className="pcu-pened__order">
                         <span className="pcu-pened__label">In the legend</span>
                         <button type="button" className="pcu-btn" disabled={p.index === 0} data-testid="pcu-pen-up" onClick={() => p.onMove(-1)}>Move up</button>
@@ -199,6 +267,80 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
     }
 
     /**
+     * A line's width and dash. Its dash left Automatic is solid, or dashed and dotted for the second
+     * and third pen of one colour, so colour is never the only cue (state.penDash).
+     */
+    private renderLine(): React.ReactNode {
+        const p = this.props;
+        const pen = p.row.pen;
+        return (
+            <div className="pcu-pened__pair" data-testid="pcu-pen-line">
+                <label className="pcu-pened__field">Line width
+                    <select className="pcu-input" value={pen.width ?? DEFAULT_LINE_WIDTH} data-testid="pcu-pen-width"
+                        onChange={(e) => {
+                            const w = parseInt(e.target.value, 10);
+                            p.onChange({ width: w === DEFAULT_LINE_WIDTH ? undefined : w });
+                        }}>
+                        {LINE_WIDTHS.map((w) => <option key={w} value={w}>{LINE_WIDTH_WORDS[w]} ({w} px)</option>)}
+                    </select></label>
+                <label className="pcu-pened__field">Dash
+                    <select className="pcu-input" value={pen.dash ?? 'auto'} data-testid="pcu-pen-dash"
+                        onChange={(e) => p.onChange({ dash: e.target.value === 'auto' ? undefined : e.target.value as PenDash })}>
+                        <option value="auto">Automatic</option>
+                        {PEN_DASHES.map((d) => <option key={d} value={d}>{d[0].toUpperCase() + d.slice(1)}</option>)}
+                    </select></label>
+            </div>
+        );
+    }
+
+    /**
+     * The pen's axis typed: Min and Max (empty while the axis is automatic, its range now in grey),
+     * applied once the focus leaves both fields or on Enter, and Automatic to give the axis back its own range.
+     */
+    private renderScale(axis: NonNullable<PenEditorProps['axis']>): React.ReactNode {
+        const shown = this.scaleShown();
+        const draft = this.state.scaleDraft ?? {};
+        const refusalId = `${this.uid}-scale-refusal`;
+        const field = (end: 'min' | 'max', label: string) => (
+            <label className="pcu-pened__field">{label}
+                <input className="pcu-input pcu-mono" inputMode="decimal" spellCheck={false} value={draft[end] ?? shown[end]}
+                    placeholder={scaleText(axis[end])} data-testid={`pcu-pen-scale-${end}`}
+                    aria-invalid={!!this.state.scaleRefusal || undefined}
+                    {...(this.state.scaleRefusal ? { 'aria-describedby': refusalId } : {})}
+                    onChange={(e) => this.setState({ scaleDraft: { ...draft, [end]: e.target.value } })}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            this.applyScale();
+                        }
+                    }} /></label>
+        );
+        const others = axis.pens - 1;
+        return (
+            <div className="pcu-pened__scale" data-testid="pcu-pen-scale">
+                {/* (Applied as the focus leaves both fields: Min typed above the old Max is not refused before Max is.) */}
+                <div className="pcu-pened__pair" onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) this.applyScale();
+                }}>
+                    {field('min', 'Axis min')}
+                    {field('max', 'Axis max')}
+                </div>
+                {this.state.scaleRefusal && <p className="pcu-error" role="alert" id={refusalId} data-testid="pcu-pen-scale-refusal">{this.state.scaleRefusal}</p>}
+                <p className="pcu-pened__help" data-testid="pcu-pen-scale-help">
+                    {axis.manual ? 'Set by hand' : 'Automatic'}: the axis{axis.unit ? ` of ${axis.unit}` : ''}
+                    {others > 0 ? `, with ${others === 1 ? 'one other pen' : `${others} other pens`} on it` : ''}.
+                    {' '}One end left empty keeps where it is.
+                    {axis.manual && <> <button type="button" className="pcu-link" data-testid="pcu-pen-scale-auto"
+                        onClick={() => {
+                            this.setState({ scaleDraft: null, scaleRefusal: null });
+                            this.props.onAxisScale(null);
+                        }}>Automatic</button></>}
+                </p>
+            </div>
+        );
+    }
+
+    /**
      * The pen's limits (HiHi, Hi, Lo, LoLo), between Place and Calculation. None for a step lane:
      * its states have no levels.
      */
@@ -208,7 +350,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
             unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} inPast={p.limitsInPast}
-            onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} />;
+            onDiscarded={(why) => p.onDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} pens={p.limitPens} dragScope={p.dragScope} />;
     }
 
     /**
@@ -227,7 +369,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
         return (
             <fieldset className="pcu-bars" data-testid="pcu-pen-bars">
                 <legend>Bars</legend>
-                <label htmlFor={`pcu-bars-unit-${r.pen.id}`}>One bar per</label>
+                <label htmlFor={`${this.uid}-bars-unit`}>One bar per</label>
                 <span className="pcu-bars__per">
                     {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={MAX_EVERY[spec.unit]} value={spec.every}
                         aria-label="How many per bar" data-testid="pcu-bars-every"
@@ -235,7 +377,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                             const n = Math.round(Number(e.target.value));
                             if (Number.isFinite(n) && n >= 1 && n <= MAX_EVERY[spec.unit]) set({ every: n });
                         }} />}
-                    <select id={`pcu-bars-unit-${r.pen.id}`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
+                    <select id={`${this.uid}-bars-unit`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
                         onChange={(e) => set(e.target.value === 'auto' ? null
                             : { unit: e.target.value as BarUnit, every: everyFor(e.target.value as BarUnit, spec?.every ?? 1) })}>
                         <option value="auto">Automatic</option>

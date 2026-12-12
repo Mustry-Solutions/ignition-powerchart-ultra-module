@@ -187,7 +187,7 @@ test('from the keyboard: with the range brush, Enter marks its start and Enter a
     await expect(page.getByTestId('pcu-brush')).toHaveCount(1);
 });
 
-test('the Columns menu adds Median, Std dev, LCL, UCL and Sum and takes columns away; the pick travels in the link', async ({ page }) => {
+test('the Columns menu adds Median, Std dev, LCL, UCL, Sum and Count and takes columns away; the pick travels in the link', async ({ page }) => {
     await openChart(page, `/trends#pcu=${stateOf([FLOW])}`);
     await page.getByTestId('pcu-tool-brush').click();
     await dragAcross(page, 0.2, 0.7);
@@ -196,7 +196,7 @@ test('the Columns menu adds Median, Std dev, LCL, UCL and Sum and takes columns 
     await page.getByTestId('pcu-brush-columns').click();
     const menu = page.getByTestId('pcu-brush-columns-menu');
     await expect(menu).toBeVisible();
-    for (const k of ['median', 'stddev', 'lcl', 'ucl', 'sum']) {
+    for (const k of ['median', 'stddev', 'lcl', 'ucl', 'sum', 'count']) {
         const item = menu.locator(`[data-stat="${k}"]`);
         await expect(item).toHaveAttribute('aria-checked', 'false');
         await item.click();
@@ -207,7 +207,7 @@ test('the Columns menu adds Median, Std dev, LCL, UCL and Sum and takes columns 
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
     await expect(page.getByTestId('pcu-brush-columns')).toBeFocused();
-    await expect(table.locator('thead th[data-stat]')).toHaveText(['Max', 'Avg', 'Median', 'Std dev', 'LCL', 'UCL', 'Sum', 'Delta', 'First', 'Last']);
+    await expect(table.locator('thead th[data-stat]')).toHaveText(['Max', 'Avg', 'Median', 'Std dev', 'LCL', 'UCL', 'Sum', 'Count', 'Delta', 'First', 'Last']);
     const flow = page.getByTestId('pcu-brush-row').filter({ hasText: 'Line1/Flow' });
     const cell = async (k: string) => num(await flow.locator(`td[data-stat="${k}"]`).innerText());
     await expect(flow.locator('td[data-stat="ucl"]')).toHaveText(/^-?[\d,.]+$/);
@@ -218,14 +218,17 @@ test('the Columns menu adds Median, Std dev, LCL, UCL and Sum and takes columns 
     expect(ucl).toBeGreaterThan(median);
     // Mean ± 3σ: the limits are six standard deviations apart (as rounded to the pen's format).
     expect(Math.abs(ucl - lcl - 6 * sd)).toBeLessThan(1);
+    // How many values are stored in it, grouped by thousands.
+    await expect(flow.locator('td[data-stat="count"]')).toHaveText(/^\d{1,3}(,\d{3})*$/);
+    expect(await cell('count')).toBeGreaterThan(1);
     // A reading, not a change; a link opens with the same columns.
     await expect(page.getByTestId('pcu-changed')).toHaveCount(0);
     // (The address follows the chart at most every 400 ms.)
-    await expect.poll(async () => (await inAddress(page)).brushColumns).toEqual(['max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'delta', 'first', 'last']);
+    await expect.poll(async () => (await inAddress(page)).brushColumns).toEqual(['max', 'avg', 'median', 'stddev', 'lcl', 'ucl', 'sum', 'count', 'delta', 'first', 'last']);
     const url = page.url();
     await page.goto('about:blank');
     await openChart(page, `/trends${new URL(url).hash}`);
-    await expect(page.getByTestId('pcu-brush-table').locator('thead th[data-stat]')).toHaveText(['Max', 'Avg', 'Median', 'Std dev', 'LCL', 'UCL', 'Sum', 'Delta', 'First', 'Last']);
+    await expect(page.getByTestId('pcu-brush-table').locator('thead th[data-stat]')).toHaveText(['Max', 'Avg', 'Median', 'Std dev', 'LCL', 'UCL', 'Sum', 'Count', 'Delta', 'First', 'Last']);
     // The view's columns again.
     await page.getByTestId('pcu-brush-columns').click();
     await page.getByTestId('pcu-brush-columns-reset').click();

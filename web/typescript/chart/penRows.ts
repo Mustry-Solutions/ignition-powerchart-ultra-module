@@ -15,6 +15,8 @@ import { ChartState, Note, PenState, tagPath } from './state';
 
 export interface PenRow {
     pen: PenState;
+    /** Drawn from provisional slices: its values are not said until its own answer comes. */
+    loading?: true;
     /** How it is drawn now (a step lane, or a numeric style), for the "Show as" choice. */
     showAs?: ShowAs;
     /** A step lane's states with their colour, and whether the chart sets that colour itself. */
@@ -104,7 +106,10 @@ export function pointsIn(d: PenData, start: number, end: number): number {
 /** What the rows are made from, beyond the pens. */
 export interface PenRowInput {
     chart: Pick<ChartState, 'pens' | 'start' | 'end'>;
+    /** The pens' data (series.settledAll: never provisional slices). */
     data: Record<string, PenResult>;
+    /** The pens drawn from a read's provisional slices for now (series.previews). */
+    previews?: Record<string, unknown>;
     /** The plots and axes as last drawn. */
     layout: Pick<AxisLayout, 'axes'> | null;
     tz: string;
@@ -124,7 +129,9 @@ export function penRows(input: PenRowInput): PenRow[] {
     const groups = plotGroups(layout);
     return chart.pens.map((pen) => {
         const r = data[pen.id];
-        const d = r?.data;
+        // (Drawn from provisional slices: no values yet, nor those of before, which are no longer drawn: the row says it loads.)
+        const loading = !!input.previews?.[pen.id];
+        const d = loading ? undefined : r?.data;
         const w = d ? windowOf(d.t, chart.start, chart.end) : [0, 0];
         const discrete = facts.discrete(pen);
         const format = facts.format(pen);
@@ -146,6 +153,7 @@ export function penRows(input: PenRowInput): PenRow[] {
         const style = facts.style(pen);
         const axis = layout?.axes.find((a) => a.penIds.includes(pen.id));
         return {
+            ...(loading ? { loading: true as const } : {}),
             showAs: discrete ? 'lane' as const : style !== 'line' ? style : pen.line === 'step' ? 'step' as const : 'line' as const, states,
             // (Named as in the legend, the whole path under it.)
             pen, name: input.name(pen), unit, format, source: input.source(pen), discrete,

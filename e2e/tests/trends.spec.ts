@@ -375,7 +375,8 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
     const bad: string[] = [];
     page.on('websocket', (ws) => ws.on('framereceived', (f) => {
         const s = String(f.payload).replace(/\s+/g, '');
-        if (s.includes('"mode":"agg"') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
+        // (The pen's own answer: a quick line's slice marked bad is no evidence of the fault.)
+        if (s.includes('"mode":"agg"') && !s.includes('"provisional":true') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
     }));
     // Line 2 had a two-hour fault three days ago (demo data), stored as bad quality.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
@@ -385,11 +386,73 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
     await expect.poll(() => bad.length).toBeGreaterThan(0);
 });
 
+/** Whether the gateway under test reads each aggregate of a wide read on its own (before 8.3.3, `HistoryService.aggregatesApart`). */
+function aggregatesApart(): boolean {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(process.env.IGNITION_VERSION ?? '8.3.6');
+    return !!m && +m[1] === 8 && +m[2] === 3 && +m[3] < 3;
+}
+
+test('a long fixed range draws a quick line first, then the line with its quality', async ({ page }) => {
+    // The pen's own answer to the read its quick line came for (the same load, read and pen) held
+    // back, with everything after it, until the quick line has been looked at.
+    const gate = { quick: null as { loadId: string; seq: number } | null, holding: false, held: [] as Array<string | Buffer>,
+        final: '', release: () => {} };
+    await page.routeWebSocket(/\/system\/pws\//, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((m) => server.send(m));
+        gate.release = () => {
+            gate.holding = false;
+            for (const m of gate.held.splice(0)) ws.send(m);
+        };
+        server.onMessage((m) => {
+            const s = String(m).replace(/\s+/g, '').replace(/\\/g, '');
+            const q = gate.quick;
+            if (!gate.holding && q && s.includes(`"loadId":"${q.loadId}"`) && new RegExp(`"seq":${q.seq}[,}]`).test(s) && s.includes('"key":"p1"')
+                && s.includes('"t":[') && !s.includes('"provisional":true')) {
+                gate.holding = true;
+                gate.final = s;
+            }
+            if (gate.holding) {
+                gate.held.push(m);
+                return;
+            }
+            if (!q && s.includes('"provisional":true') && s.includes('"key":"p1"')) {
+                gate.quick = { loadId: /"loadId":"([^"]+)"/.exec(s)![1], seq: Number(/"seq":(\d+)/.exec(s)![1]) };
+            }
+            ws.send(m);
+        });
+    });
+    // Line 2's two-hour fault three days ago (demo data), on a range that is not live.
+    await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
+    await setRange(page, 'now-30d', 'now-1d');
+    if (aggregatesApart()) {
+        // A gateway before 8.3.3 reads each aggregate on its own: no quick line, the line in one step.
+        await openTab(page, 'pens');
+        await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
+        expect(gate.quick).toBeNull();
+        await expect(page.getByTestId('pcu-plot')).not.toHaveAttribute('data-provisional', /.*/);
+        return;
+    }
+    await expect.poll(() => gate.holding, { timeout: 30_000 }).toBe(true);
+    // Drawn lighter at once while the pen still loads.
+    const plot = page.getByTestId('pcu-plot');
+    await expect(plot).toHaveAttribute('data-provisional', 'p1');
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(1);
+    // (The quick line carries no share of good: the fault is told by the line after it.)
+    expect(gate.final).toMatch(/"q":\[[^\]]*2/);
+    gate.release();
+    await expect(plot).not.toHaveAttribute('data-provisional', /.*/);
+    await expect(page.getByTestId('pcu-legend-loading')).toHaveCount(0);
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
+});
+
 test('a bad value stored once and held shows as bad in an aggregated month view', async ({ page }) => {
     const bad: string[] = [];
     page.on('websocket', (ws) => ws.on('framereceived', (f) => {
         const s = String(f.payload).replace(/\s+/g, '');
-        if (s.includes('"mode":"agg"') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
+        // (The pen's own answer: a quick line's slice marked bad is no evidence of the fault.)
+        if (s.includes('"mode":"agg"') && !s.includes('"provisional":true') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
     }));
     // Line 2 pressure stored one bad sample when its fault began, then nothing for two hours.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Pressure'])}`);
@@ -410,7 +473,8 @@ test('a range that ends during a held fault ends on bad quality, at the fault', 
         const frames: string[] = [];
         page.on('websocket', (ws) => ws.on('framereceived', (f) => {
             const s = String(f.payload).replace(/\s+/g, '');
-            if (s.includes('"key":"p1"') && s.includes('"t":[')) frames.push(s);
+            // (The pen's own answer: not the quick line a long range draws first, which carries no quality.)
+            if (s.includes('"key":"p1"') && s.includes('"t":[') && !s.includes('"provisional":true')) frames.push(s);
         }));
         await openChart(page, `/trends#pcu=${link(start, end)}`);
         await expect.poll(() => frames.length, { timeout: 20_000 }).toBeGreaterThan(0);
@@ -531,4 +595,72 @@ test('an unsaved chart built before signing in is still there after it', async (
     await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
     await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
     await expect(page.getByTestId('pcu-save')).toHaveClass(/pcu-btn--primary/);
+});
+
+/** The chart writes its link after editing pauses. The initial link already contains pcu. */
+function linkedSettings(url: string): { axes?: Record<string, { min: number; max: number }>; pens?: { width?: number; dash?: string }[] } {
+    const m = /pcu=1\.([A-Za-z0-9_-]+)/.exec(decodeURIComponent(new URL(url).hash));
+    return m ? JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')) : {};
+}
+
+test('an axis scaled by typing its Min and Max in the pen\'s settings, kept in the link, and back to automatic', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    // Automatic: the fields empty, the axis's range now in grey.
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveValue('');
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveAttribute('placeholder', /^-?[\d.]+$/);
+    await expect(flow.getByTestId('pcu-pen-scale-help')).toContainText('Automatic');
+    // Min above Max is refused with why, and nothing changes.
+    await flow.getByTestId('pcu-pen-scale-min').fill('500');
+    await flow.getByTestId('pcu-pen-scale-min').press('Enter');
+    await expect(flow.getByTestId('pcu-pen-scale-refusal')).toHaveText('Min must be below Max.');
+    await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(0);
+    await flow.getByTestId('pcu-pen-scale-min').fill('0');
+    await flow.getByTestId('pcu-pen-scale-max').fill('300');
+    await flow.getByTestId('pcu-pen-scale-max').press('Enter');
+    await expect(flow.getByTestId('pcu-pen-scale-refusal')).toHaveCount(0);
+    await expect(flow.getByTestId('pcu-pen-scale-help')).toContainText('Set by hand');
+    // The axis is scaled by hand, as a drag on it would: its own Automatic on the chart too.
+    await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(1);
+    await expect(flow.getByTestId('pcu-pen-scale-max')).toHaveValue('300');
+    // A link opens with the same scale.
+    await expect.poll(() => Object.values(linkedSettings(page.url()).axes ?? {})).toContainEqual({ min: 0, max: 300 });
+    const url = page.url();
+    await page.goto('about:blank');
+    await openChart(page, `/trends${new URL(url).hash}`);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveValue('0');
+    await expect(flow.getByTestId('pcu-pen-scale-max')).toHaveValue('300');
+    await flow.getByTestId('pcu-pen-scale-auto').click();
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveValue('');
+    await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(0);
+});
+
+test('a pen\'s line width and dash, set in its settings, drawn in the legend and kept in the link', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    await expect(flow.getByTestId('pcu-pen-width')).toHaveValue('2');
+    await expect(flow.getByTestId('pcu-pen-dash')).toHaveValue('auto');
+    await flow.getByTestId('pcu-pen-width').selectOption('4');
+    await flow.getByTestId('pcu-pen-dash').selectOption('dotted');
+    const swatch = page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' }).locator('svg line');
+    await expect(swatch).toHaveAttribute('stroke-width', '5');
+    await expect(swatch).toHaveAttribute('stroke-dasharray', /\S/);
+    // A setting: the chart is changed, and a link opens with it.
+    await expect.poll(() => linkedSettings(page.url()).pens?.[0]).toMatchObject({ width: 4, dash: 'dotted' });
+    const url = page.url();
+    await page.goto('about:blank');
+    await openChart(page, `/trends${new URL(url).hash}`);
+    await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' }).locator('svg line')).toHaveAttribute('stroke-width', '5');
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    await expect(flow.getByTestId('pcu-pen-dash')).toHaveValue('dotted');
+    // Steps of a lane have no line: no width or dash there.
+    await flow.getByTestId('pcu-pen-show-as').selectOption('lane');
+    await expect(flow.getByTestId('pcu-pen-line')).toHaveCount(0);
 });

@@ -100,11 +100,17 @@ public final class HistoryRequests {
     /**
      * A history pen; {@code wasAggregated}: the browser's last read of it was aggregated over a range no
      * longer than this one, which allows no more raw points than that read did (a guess that spares a
-     * count, see {@link HistoryService#likelyMore}).
+     * count, see {@link HistoryService#likelyMore}); {@code noQuick}: the browser draws no provisional slices
+     * of it (its own line of this range is on screen already, or none would be drawn: a hidden pen, such as
+     * a calculation's hidden input), so none are read or sent for it.
      */
-    public record Pen(String key, String path, boolean discrete, boolean wasAggregated) {
+    public record Pen(String key, String path, boolean discrete, boolean wasAggregated, boolean noQuick) {
         public Pen(String key, String path, boolean discrete) {
-            this(key, path, discrete, false);
+            this(key, path, discrete, false, false);
+        }
+
+        public Pen(String key, String path, boolean discrete, boolean wasAggregated) {
+            this(key, path, discrete, wasAggregated, false);
         }
     }
 
@@ -231,6 +237,17 @@ public final class HistoryRequests {
      */
     public CompletableFuture<JsonObject> history(Access access, String loadId, long seq, String stream, long start,
             long end, int rawLimit, int buckets, List<Pen> pens, long deadline) {
+        return history(access, loadId, seq, stream, start, end, rawLimit, buckets, pens, deadline, false);
+    }
+
+    /**
+     * As {@link #history(Access, String, long, String, long, long, int, int, List, long)}; {@code provisional}:
+     * a pen whose line is read aggregated is first sent provisional, {@code "provisional": true}, once
+     * its quick slices are read (see {@link HistoryService#provisional}), checked as any series right
+     * before it goes, and never after the pen's own answer; that answer follows as always.
+     */
+    public CompletableFuture<JsonObject> history(Access access, String loadId, long seq, String stream, long start,
+            long end, int rawLimit, int buckets, List<Pen> pens, long deadline, boolean provisional) {
         Rules rules = access.rules();
         checkPens(rules, pens.size());
         // Never past the gateway's own now: a browser clock that runs ahead would otherwise
@@ -253,7 +270,19 @@ public final class HistoryRequests {
                 }
             });
             answers.add(a);
-            reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline)),
+            // (Only on the chart's own stream, and not for a pen whose own line of the range the browser shows already.)
+            Consumer<Result> early = !provisional || !"chart".equals(stream(stream)) || pen.noQuick() ? null : r -> {
+                if (superseded.getAsBoolean() || stopped.getAsBoolean() || System.currentTimeMillis() >= deadline) {
+                    return;
+                }
+                JsonObject json = publishable(access, start, until, r);
+                if (json.has("error")) {
+                    // (Refused at the last check, as its own data would be: not read further.)
+                    throw new Refused(json);
+                }
+                a.offer(() -> sink.series(loadId, seq, pen.key(), json));
+            };
+            reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline, early)),
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")), gone,
                 () -> {
                     if (superseded.getAsBoolean()) {
@@ -273,8 +302,23 @@ public final class HistoryRequests {
         });
     }
 
+    /**
+     * The historian whose aggregates a read plans by: the one the tag was allowed on, else (none
+     * named in the configuration) read from the tag, empty when its provider cannot say a moment.
+     */
+    private static String historianOf(Access access, Allowed before, long deadline) throws Exception {
+        if (before.historian() != null) {
+            return before.historian();
+        }
+        try {
+            return access.historian(before.tag(), deadline);
+        } catch (Errors.Undecided e) {
+            return "";
+        }
+    }
+
     private Result readPen(Access access, Pen pen, long start, long end, int rawLimit, int buckets, BooleanSupplier superseded,
-            long deadline) {
+            long deadline, Consumer<Result> early) {
         if (superseded.getAsBoolean()) {
             return Result.of(error("stale", "A newer request replaced this one."));
         }
@@ -291,14 +335,52 @@ public final class HistoryRequests {
             TagRef tag = before.tag();
             HistoryService history = historians.reader(superseded, deadline);
             // (Its share of good per slice read on its historian's own scale.)
-            String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
+            String historian = historianOf(access, before, deadline);
             boolean discrete = pen.discrete() || access.discrete(tag, deadline);
             long gapAfter = access.gapAfter(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
+            if (early != null) {
+                // (Its tag read again after the provisional read too, as after any read: its data goes
+                // out only from the historian it was allowed on.)
+                history.provisional(s -> {
+                    Allowed again;
+                    try {
+                        again = afterRead(access, start, end, before, deadline);
+                    } catch (HistoryService.TimedOut | java.util.concurrent.TimeoutException e) {
+                        // (Its tag, its permissions or its historian, not read again in time, though the request
+                        // has time left: the slices are left out, and the rest of the read goes on to its own checks.)
+                        if (System.currentTimeMillis() < deadline) {
+                            return;
+                        }
+                        throw e instanceof HistoryService.TimedOut t ? t : new HistoryService.TimedOut();
+                    } catch (HistoryService.Stop e) {
+                        throw e;
+                    } catch (Errors.Undecided e) {
+                        // (Its provider could not say a moment, a remote one down: the slices are left out, and
+                        // the rest of the read goes on to its own checks, which refuse it if that lasts.)
+                        return;
+                    } catch (Errors.Told | SecurityException e) {
+                        // (Refused now, as its own data would be after the rest of its read: not read.)
+                        throw new HistoryService.Abandoned(e);
+                    } catch (Exception e) {
+                        // (A failure of the read again, a provider down a moment: the slices are left out, and the
+                        // rest of the read goes on to its own checks, which refuse it if the failure lasts.)
+                        return;
+                    }
+                    JsonObject json = s.toJson();
+                    json.addProperty("provisional", true);
+                    json.addProperty("queryMs", history.queryMs());
+                    early.accept(new Result(json, again, null));
+                });
+            }
             JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete, gapAfter, type,
                 pen.wasAggregated()).toJson();
             series.addProperty("queryMs", history.queryMs());
             return new Result(series, afterRead(access, start, end, before, deadline), null);
+        } catch (HistoryService.Abandoned e) {
+            return Result.of(errorOf(e.why()));
+        } catch (Refused e) {
+            return Result.of(e.answer);
         } catch (Exception e) {
             return Result.of(errorOf(e));
         }
@@ -442,7 +524,7 @@ public final class HistoryRequests {
                     + "the value per bar.");
             }
             // (Above the budget its aggregates, in slices its rollups fit.)
-            String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
+            String historian = historianOf(access, before, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
             HistoryService history = historians.reader(superseded, deadline);
             JsonObject series = new BarReader(history, type).bars(tag, edges, value);
@@ -558,8 +640,16 @@ public final class HistoryRequests {
 
     /** One pen's answer, given once: the read's, or the timeout's at the deadline, whichever is first. */
     private static final class Answer {
+        /** Nothing given and nothing being sent. */
+        private static final Object OPEN = null;
+        /** An offer's send under way. */
+        private static final Object SENDING = new Object();
+        /** The answer given (or handed to the send under way to give after it). */
+        private static final Object GIVEN = new Object();
+
         private final Consumer<Result> out;
-        private final AtomicBoolean given = new AtomicBoolean();
+        /** OPEN, SENDING, GIVEN, or the answer that waits for the send under way (a Runnable). */
+        private final AtomicReference<Object> state = new AtomicReference<>(OPEN);
         final CompletableFuture<Void> done = new CompletableFuture<>();
 
         Answer(Consumer<Result> out) {
@@ -578,17 +668,61 @@ public final class HistoryRequests {
             give(Result.of(error), first);
         }
 
-        /** {@code first} runs before the answer counts as given (and the request may end). */
+        /**
+         * {@code first} runs before the answer counts as given (and the request may end). Given while an
+         * offer's send is under way, the answer is handed to it and goes out right after it, on that
+         * thread: the deadline's thread, which every request shares, never waits.
+         */
         void give(Result r, Runnable first) {
-            if (!given.compareAndSet(false, true)) {
+            Runnable answer = () -> {
+                try {
+                    first.run();
+                    out.accept(r);
+                } finally {
+                    done.complete(null);
+                }
+            };
+            while (true) {
+                Object s = state.get();
+                if (s == OPEN && state.compareAndSet(OPEN, GIVEN)) {
+                    answer.run();
+                    return;
+                }
+                if (s == SENDING && state.compareAndSet(SENDING, answer)) {
+                    return;
+                }
+                if (s != OPEN && s != SENDING) {
+                    return;
+                }
+            }
+        }
+
+        /**
+         * {@code send} runs only while the answer is not given, and before it: an answer given meanwhile
+         * goes out once the send is done (its checks are made before, outside), so nothing of a pen goes
+         * out after its answer.
+         */
+        void offer(Runnable send) {
+            if (!state.compareAndSet(OPEN, SENDING)) {
                 return;
             }
             try {
-                first.run();
-                out.accept(r);
+                send.run();
             } finally {
-                done.complete(null);
+                if (!state.compareAndSet(SENDING, OPEN)) {
+                    ((Runnable) state.getAndSet(GIVEN)).run();
+                }
             }
+        }
+    }
+
+    /** A pen's provisional slices refused at the last check before they go: its read is given up with that answer. */
+    private static final class Refused extends HistoryService.Stop {
+        final JsonObject answer;
+
+        Refused(JsonObject answer) {
+            super("Refused at the last check.");
+            this.answer = answer;
         }
     }
 
@@ -600,11 +734,19 @@ public final class HistoryRequests {
             return all;
         }
         ScheduledFuture<?> at = timer.schedule(() -> {
-            for (Answer a : answers) {
-                a.give(error("timeout", "The historian did not answer in time."), timedOut::incrementAndGet);
+            try {
+                for (Answer a : answers) {
+                    // (One pen's answer that cannot go out leaves the others' to go.)
+                    try {
+                        a.give(error("timeout", "The historian did not answer in time."), timedOut::incrementAndGet);
+                    } catch (RuntimeException e) {
+                        log.warn("A pen's timeout could not be sent", e);
+                    }
+                }
+            } finally {
+                // (Its reads still waiting leave the queue.)
+                reads.purge();
             }
-            // (Its reads still waiting leave the queue.)
-            reads.purge();
         }, Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
         all.whenComplete((v, e) -> at.cancel(false));
         return all;

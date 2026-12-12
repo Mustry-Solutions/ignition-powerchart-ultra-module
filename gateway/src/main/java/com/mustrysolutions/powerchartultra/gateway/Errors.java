@@ -49,6 +49,18 @@ public final class Errors {
         }
     }
 
+    /**
+     * A refusal because a tag's provider could not answer what decides the read (a remote provider
+     * down, say): whether the session may read the tag ({@code TagAccess.undecided}), or which
+     * historian keeps its history ({@code TagAccess.historianUndecided}). Told as any {@link Refused}, and
+     * apart from one only where a moment's outage need not stop what goes on without it.
+     */
+    public static final class Undecided extends Refused {
+        public Undecided(String message) {
+            super(message);
+        }
+    }
+
     /** The exception's message, or its kind when it has none (for the gateway log, or a message of the module's own). */
     public static String messageOf(Throwable e) {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

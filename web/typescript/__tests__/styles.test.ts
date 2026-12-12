@@ -1,11 +1,11 @@
 import { colorFor, parseStateColors, stateColor, STATE_PALETTE } from '../chart/discrete';
-import { normalizeState } from '../chart/state';
+import { normalizeState, penDash, viewPen } from '../chart/state';
 import { compact } from '../chart/urlState';
 import { parseBoundPens } from '../chart/boundPens';
 import { AxisPen, layoutAxes } from '../chart/axes';
 import { PenData } from '../chart/series';
 import { geometry } from '../chart/layout';
-import { buildOption, RenderPen } from '../chart/options';
+import { buildOption, PROVISIONAL_OPACITY, RenderPen } from '../chart/options';
 import { showAsPatch } from '../chart/showAs';
 import { PenFacts } from '../chart/penFacts';
 import { LIMIT_FLAG_ROOM } from '../chart/limits';
@@ -138,6 +138,71 @@ describe('ways to show a pen', () => {
         expect(bandOf('bar')).toBe(false);
         expect(bandOf('points')).toBe(false);
     });
+
+    test('a read\'s provisional slices are drawn lighter, line, band and points, until its own answer comes', () => {
+        const optionOf = (provisional: boolean, style?: RenderPen['style']) => {
+            const data = { mode: 'agg' as const, t: [0, 10, 20], v: [1, 3, 2], min: [0, 2, 1], max: [2, 4, 3], ...(provisional ? { provisional } : {}) };
+            const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+                line: 'linear', style, data };
+            const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 30, false, {});
+            const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 30, until: 30,
+                tz: 'UTC', markers: 'auto', band: true, notes: [], alarms: [] }) as any;
+            const of = (id: string) => (option.series as any[]).find((x) => x.id === id);
+            return { line: of('pen:a'), band: of('band:a') };
+        };
+        expect(optionOf(false).line.lineStyle.opacity).toBe(1);
+        expect(optionOf(true).line.lineStyle.opacity).toBe(PROVISIONAL_OPACITY);
+        expect(PROVISIONAL_OPACITY).toBeLessThan(1);
+        expect(optionOf(true).band.areaStyle.color).not.toBe(optionOf(false).band.areaStyle.color);
+        expect(optionOf(true, 'points').line.itemStyle.opacity).toBe(PROVISIONAL_OPACITY);
+        expect(optionOf(false, 'points').line.itemStyle.opacity).toBe(1);
+        expect(optionOf(true, 'area').line.areaStyle.color).not.toBe(optionOf(false, 'area').line.areaStyle.color);
+        // (Said for checks from outside, which cannot read the canvas.)
+        expect(optionOf(true).line.pcuProvisional).toBe(true);
+        expect(optionOf(false).line.pcuProvisional).toBeUndefined();
+    });
+});
+
+describe('a pen\'s line width and dash', () => {
+    test('kept as a chart keeps them: a width of 1 to 4 but the own 2, a dash by name; anything else unset', () => {
+        const pens = normalizeState({ pens: [
+            { id: 'a', kind: 'tag', path: '[default]A', color: '#2a78d6', width: 3, dash: 'dotted' },
+            { id: 'b', kind: 'tag', path: '[default]B', color: '#2a78d6', width: 2, dash: 'wavy' },
+            { id: 'c', kind: 'tag', path: '[default]C', color: '#2a78d6', width: 7 },
+            { id: 'd', kind: 'tag', path: '[default]D', color: '#2a78d6', width: '3' }] }, 1000).pens;
+        expect(pens.map((p) => [p.width, p.dash])).toEqual([[3, 'dotted'], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+        // (A link keeps them, and only them.)
+        const again = normalizeState(compact({ ...normalizeState({}, 1000), pens }), 1000).pens;
+        expect(again).toEqual(pens);
+        expect(JSON.stringify(compact({ ...normalizeState({}, 1000), pens: [pens[1]] }))).not.toMatch(/width|dash/);
+    });
+
+    test('a dash set wins over the automatic one, which tells pens of one colour apart', () => {
+        const pens = normalizeState({ pens: [
+            { id: 'a', kind: 'tag', path: '[default]A', color: '#2a78d6' },
+            { id: 'b', kind: 'tag', path: '[default]B', color: '#2a78d6' },
+            { id: 'c', kind: 'tag', path: '[default]C', color: '#2a78d6', dash: 'solid' }] }, 1000).pens;
+        expect(pens.map((p) => penDash(pens, p))).toEqual(['solid', 'dashed', 'solid']);
+    });
+
+    test('a view\'s pen takes them too', () => {
+        expect(viewPen({ path: '[default]A', width: 4, dash: 'dashed' }, [])).toMatchObject({ width: 4, dash: 'dashed' });
+        expect(viewPen({ path: '[default]A', width: 9, dash: 1 }, [])).not.toHaveProperty('width');
+    });
+
+    test('the line is drawn as wide as set, 2 px when unset', () => {
+        const data = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 3, 2] };
+        const widthOf = (width?: number) => {
+            const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'dashed', visible: true, discrete: false,
+                line: 'linear', data, ...(width !== undefined ? { width } : {}) };
+            const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 30, false, {});
+            const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 30, until: 30,
+                tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
+            return (option.series as any[]).find((x) => x.id === 'pen:a').lineStyle;
+        };
+        expect(widthOf()).toMatchObject({ width: 2, type: 'dashed' });
+        expect(widthOf(4)).toMatchObject({ width: 4, type: 'dashed' });
+    });
 });
 
 describe('bars and points', () => {
@@ -244,6 +309,25 @@ describe('bars per period', () => {
         expect(r).toEqual([[0, H, 5, 0, 0], [H, 2 * H, 7, 0, 0], [3 * H, 4 * H, 2, 1, 0]]);
         // (A period that ends before the range starts is left out.)
         expect(barRects({ t: [0, H], v: [1, 2], ends: [H, 2 * H] }, H, 2 * H, Infinity, 800)).toEqual([[H, 2 * H, 2, 0, 0]]);
+    });
+
+    test('a bar centred on its point ends where the values are held to, unless live', () => {
+        const { barRects } = require('../chart/marks') as typeof import('../chart/marks');
+        const H = 3_600_000;
+        // (Points every hour over a day, held to 20:10, say when their read was made, the range ending at midnight.)
+        const t = Array.from({ length: 21 }, (_, k) => k * H);
+        const d = { t, v: t.map((_, k) => k) };
+        const r = barRects(d, 0, 24 * H, 20.17 * H, 800, 20.17 * H);
+        const last = r[r.length - 1];
+        expect(last[0]).toBeLessThan(20 * H);
+        expect(last[1]).toBe(20.17 * H);
+        // (The others whole, centred on their point.)
+        expect(r[0][1] - 0).toBeCloseTo(0 - r[0][0]);
+        // (Each with its point's time, where its limits are read: barSeries, readings.)
+        expect(r.map((x) => x[5])).toEqual(t);
+        // Live: drawn whole as the clock moves on.
+        const live = barRects(d, 0, 24 * H, 20.17 * H, 800, 20.17 * H, 20.17 * H, true);
+        expect(live[live.length - 1][1]).toBeGreaterThan(20.17 * H);
     });
 
     test('a fixed range in the past: its edge bars are cut by the view, left and right alike, none still running', () => {

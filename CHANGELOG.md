@@ -175,6 +175,39 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   restores and replaces nothing on screen; while the deleted chart's copy is still on screen (deleted
   from the chart menu or from its row) it becomes that chart again, edits kept and marked Changed.
   **Restore** in the list does not do that: open the restored chart from the list.
+- **An axis of one pen is named after it.** Its title is the pen's name with its unit
+  (`Flow (m³/h)`), shortened to the room it has, after a square in the pen's colour, as its line has
+  (title and labels keep the theme's text colour, readable whatever the pen's colour); in one plot the axis nearest the plot writes its title inward, over the plot. An axis
+  of several pens still says its unit.
+- **Line width and dash.** A pen's settings set its line's width (1 to 4 px) and dash (solid,
+  dashed or dotted; Automatic as before), drawn on the chart and its legend swatch, kept in the link
+  and a saved chart; a view's `initial.pens` take `width` and `dash` too.
+- **Type an axis's Min and Max.** A pen's settings (Place) have **Axis min** and **Axis max** for
+  the pen's axis. The scale applies when you leave both fields, press Enter, close the editor
+  (including Escape) or switch pens. An empty field keeps its current value. If the range is invalid,
+  the editor explains why. Links and saved charts keep the scale. Choose **Automatic** to reset it.
+- **Count in the range brush.** The table's **Columns** menu offers **Count**: how many values are
+  stored in the brush, bad ones too (`count` in the `brushColumns` prop). Of aggregated data it is
+  left empty with why, as Sum is.
+- **Limits from a pen.** Each level of a pen's limits can follow another pen of the chart: drag it
+  onto the level, or pick it. The level then steps with that pen's values over time, so a bound pen
+  fed by a product table or a setpoint tag with history gives the limit that applied then, not the
+  tag's setpoint now. The pen it follows is hidden, so the chart does not show it twice. The colour
+  beyond a limit, the x-trace's `▲ Hi`, bars and the range brush check against the level at that
+  moment. Kept in the chart state as `limits.pens`.
+- **Reference periods in Capsule Time.** A period of the condition can be pinned as a reference
+  (a golden batch), kept by its name whatever range the chart shows later, and drawn from the same
+  start as a thicker dashed line in each pen's colour. Only a period with its own start and end is
+  pinned: not one the range cuts, one that starts or ends where the condition has no value, or one
+  known only roughly from aggregated data. Up to three per view, kept in the chart state
+  (`view.refs`).
+- **Chain View and Capsule Time from the view's props.** The `view` prop opens a view of a
+  condition from the page (a click in a list of batches): its condition by name or defined there with
+  its tags, the periods to show (the range moves to cover them) or the latest so many, and the
+  reference periods. The sample project's `/runs` page shows it.
+- **Time beyond limits in the range brush.** The **Columns** menu offers **Beyond**: how long the
+  line is past a limit in the brush, its share of it and the outermost level passed (`beyond` in the
+  `brushColumns` prop).
 
 ### Changed
 
@@ -187,6 +220,23 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   historian gives that value with the range itself). A session now reads up to 6 pens at once (3 before),
   of the gateway's 8 query threads, and the chart reads its lines 100 ms after a zoom or pan
   settles (200 before; bars still 200). What a chart draws is the same.
+- **A long range draws in two steps.** On a range that is not live, a pen whose line is read
+  aggregated first gets a quick line (its averages, minimums and maximums, without the share of good
+  that tells bad and uncertain data, which is most of the read on the Core historian), drawn lighter
+  while its spinner keeps turning; the line with its quality replaces it once read, as it was drawn
+  before. A read that fails as a whole puts back what the pen showed; a pen whose own answer is an
+  error shows the error. Calculated pens and conditions wait for their inputs' own lines.
+  The Core historian's quick read carries the Count, which tells a slice with nothing stored and
+  decides whether a long range is read aggregated at all; the TimescaleDB historian's needs none, so
+  a line it is likely to aggregate is read in one step as before. A historian of no known type, and a
+  gateway before 8.3.3 (which reads each aggregate on its own), read as before, as does a read that
+  waited long for its turn or is made again after one that did not come through. Its quick line is
+  only drawn, never read as a value: it has no x-trace box of its own (the phone readout says
+  "loading…"), the Pens tab says the pen loads, no limit colour, bad-quality band or value past the axis
+  is drawn on it (as bars it is lighter too), a step lane or a view of a condition never shows it, and
+  calculations, conditions and the range brush leave it out. A tag check after the quick read that is
+  not answered in time leaves the quick line out and lets the read go on. A refresh of a range already
+  on screen (a range ending later than now, every 30 seconds) keeps its line until the new one comes.
 - Deleting a chart no longer takes the deleting user's own star off: a restore brings every star
   back with the chart.
 - The Charts tab's **By name** and **Most starred** toggle is now the **Sort** choice, and a

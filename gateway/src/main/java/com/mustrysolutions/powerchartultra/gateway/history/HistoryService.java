@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import com.inductiveautomation.ignition.common.BundleUtil;
 import com.inductiveautomation.ignition.common.QualifiedPath;
@@ -59,6 +60,9 @@ public final class HistoryService {
      */
     static final long TIMEOUT_S = 90;
 
+    /** Provisional slices are read only while this much is left of their request (see {@link #provisional}): two thirds of a history request's. */
+    static final long QUICK_TIME_LEFT_MS = 80_000;
+
     private final TagHistoryManager history;
     private final BooleanSupplier cancelled;
     /** No platform read starts after this time (ms); a running one gives up its rows. */
@@ -68,6 +72,12 @@ public final class HistoryService {
     private final AtomicLong queriedNanos = new AtomicLong();
     /** Each aggregate of a read of several read on its own (see {@link #runAggregates}). */
     private boolean apart;
+    /** Where a line's provisional slices go before its whole read (null: none, see {@link #provisional}). */
+    private Consumer<Series> provisional;
+    /** The time that must be left before the deadline for provisional slices to be read (see {@link #provisional}). */
+    private long quickTimeLeft = QUICK_TIME_LEFT_MS;
+    /** Its provisional slices were handed over. */
+    private boolean offered;
 
     /**
      * Whether this gateway gives the columns of a wide read of several aggregates of one tag in an
@@ -192,6 +202,24 @@ public final class HistoryService {
     }
 
     /**
+     * The read given up for {@code why}, thrown where its provisional slices go ({@link #provisional}):
+     * what the read would answer is refused already (the tag no longer allowed after its first read),
+     * so the rest is not read, and the pen answers with why.
+     */
+    public static final class Abandoned extends Stop {
+        private final Exception why;
+
+        public Abandoned(Exception why) {
+            super("The read was given up.");
+            this.why = why;
+        }
+
+        public Exception why() {
+            return why;
+        }
+    }
+
+    /**
      * The history path of a tag: through its tag provider ({@code prov:default:/tag:Plant/Flow}), so
      * the platform reads the history of that provider's tag from the historian the tag names. Not
      * {@code QualifiedPathUtils.toPathFromHistoricalString("[default]Plant/Flow")}: that puts the
@@ -255,6 +283,10 @@ public final class HistoryService {
         }
         Series agg = null;
         Wide wide = null;
+        // (Provisional slices read for the guess and not handed over: handed over if the line is aggregated after all.
+        // A provisional read made once is never made again, also when it gave none.)
+        Series quick = null;
+        boolean quickTried = false;
         boolean aggRead = false;
         long count;
         // (Only on a historian whose slices and Count are known, see HistorianType.)
@@ -272,20 +304,38 @@ public final class HistoryService {
             lastStored = lastBefore(tag, end + 1, type);
             stored = true;
             WideWriter.Counts counts = new WideWriter.Counts(start, end);
-            try {
-                wide = readWide(tag, start, end, buckets, type, counts);
-            } catch (Stop e) {
-                throw e;
-            } catch (Exception e) {
-                // (Not every historian aggregates: counted and read as any other pen.)
+            // (With provisional slices that carry their Count, theirs decide, and the whole read comes
+            // once the line is known to be aggregated. Where they carry none, the TimescaleDB
+            // historian's, none are read here: the whole read's counts decide, and once they kept the
+            // line it is read, so slices before it would come too late to help.)
+            if (quickWanted(type) && quickCounts(type)) {
+                quickTried = true;
+                quick = quick(tag, start, end, buckets, type, counts);
             }
-            // (Kept where its own counts decided, also when the raw read they chose finds more, values
-            // a Count leaves out; where a count decides, it is read again after it, as when not guessed,
-            // so it holds what was stored by then, as that count does.)
-            boolean many = wide != null && counts.inside > rawLimit + 2L;
-            boolean few = wide != null && !many && counts.known && counts.all < rawLimit;
-            aggRead = many || few;
-            count = many ? counts.inside : few ? counts.all : countPoints(tag, start, end, type);
+            if (quick != null) {
+                boolean many = counts.inside > rawLimit + 2L;
+                boolean few = !many && counts.known && counts.all < rawLimit;
+                if (many) {
+                    offer(quick, start, end, buckets, type, gapAfter, lastStored);
+                }
+                count = many ? counts.inside : few ? counts.all : countPoints(tag, start, end, type);
+            } else {
+                counts.clear();
+                try {
+                    wide = readWide(tag, start, end, buckets, type, counts);
+                } catch (Stop e) {
+                    throw e;
+                } catch (Exception e) {
+                    // (Not every historian aggregates: counted and read as any other pen.)
+                }
+                // (Kept where its own counts decided, also when the raw read they chose finds more, values
+                // a Count leaves out; where a count decides, it is read again after it, as when not guessed,
+                // so it holds what was stored by then, as that count does.)
+                boolean many = wide != null && counts.inside > rawLimit + 2L;
+                boolean few = wide != null && !many && counts.known && counts.all < rawLimit;
+                aggRead = many || few;
+                count = many ? counts.inside : few ? counts.all : countPoints(tag, start, end, type);
+            }
         } else {
             // Ask for the number of stored points first, so a pen with too many is not read raw
             // at all (stopping a raw read early makes the platform log an error).
@@ -304,6 +354,10 @@ public final class HistoryService {
         if (!discrete) {
             try {
                 if (!aggRead) {
+                    if (!offered && quickWanted(type)) {
+                        offer(quickTried ? quick : quick(tag, start, end, buckets, type, null), start, end, buckets,
+                            type, gapAfter, lastStored);
+                    }
                     agg = readAggregated(tag, start, end, buckets, type);
                 } else if (wide != null) {
                     agg = refined(tag, end, type, wide);
@@ -714,6 +768,86 @@ public final class HistoryService {
         return refined(tag, end, type, readWide(tag, start, end, buckets, type, null));
     }
 
+    /**
+     * Whether a line is read provisional first: when asked, on a historian of a known type, and where
+     * its aggregates are read as one read (read apart, before 8.3.3, the slices would take several
+     * reads of their own).
+     */
+    private boolean quickWanted(HistorianType type) {
+        return provisional != null && type != HistorianType.UNKNOWN && !apart
+            && (deadline == Long.MAX_VALUE || deadline - System.currentTimeMillis() >= quickTimeLeft);
+    }
+
+    /** Whether a line's provisional read carries the Count: where a slice with nothing stored has a row. */
+    private static boolean quickCounts(HistorianType type) {
+        return !type.omitsEmptySlices();
+    }
+
+    /**
+     * A line's provisional slices (see {@link #provisional}), in the slices its whole read is made in,
+     * their counts summed in {@code counts} (null: not; a read without the Count sums none); null when
+     * the historian did not aggregate them.
+     */
+    Series quick(TagRef tag, long start, long end, int buckets, HistorianType type, WideWriter.Counts counts)
+            throws Exception {
+        boolean withCount = quickCounts(type);
+        QualifiedPath p = qualified(tag);
+        HistorianType.Slices plan = type.lineSlices(start, end, buckets);
+        for (Aggregate mean : List.<Aggregate>of(AggregationMode.SimpleAverage, AggregationMode.Average)) {
+            List<Aggregate> modes = withCount
+                ? List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.Count)
+                : List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum);
+            List<String> aliases = withCount ? List.of("avg", "min", "max", "count") : List.of("avg", "min", "max");
+            BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
+                .paths(modes.stream().map(m -> p).toList())
+                .aliases(aliases)
+                .aggregationModes(modes)
+                .aggregationMode(mean)
+                .startDate(new Date(plan.from()))
+                .endDate(new Date(plan.to()))
+                .returnSize(plan.count())
+                .returnFormat(ReturnFormat.Wide)
+                .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
+                .build();
+            Series out = new Series(Series.Mode.AGGREGATED);
+            QuickWriter w = new QuickWriter(out, type, plan.slice(), plan.to(), withCount);
+            w.counts = counts;
+            try {
+                runAggregates(tag, params, w);
+            } catch (Stop e) {
+                throw e;
+            } catch (Exception e) {
+                // (A historian without the simple mean: its own average; one that does not aggregate: none.)
+                if (counts != null) {
+                    counts.clear();
+                }
+                continue;
+            }
+            if (counts != null && withCount) {
+                counts.planned(plan.count(), type.omitsEmptySlices());
+            }
+            return out;
+        }
+        return null;
+    }
+
+    /** Provisional slices handed over once, their gaps marked as the whole read's are. */
+    private void offer(Series quick, long start, long end, int buckets, HistorianType type, long gapAfter, Point lastStored) {
+        if (quick == null || quick.size() == 0 || offered || provisional == null) {
+            return;
+        }
+        offered = true;
+        long width = type.lineSlices(start, end, buckets).slice();
+        try {
+            provisional.accept(Gaps.mark(quick, gapAfter, width, end, lastStored == null ? null : lastStored.t(), true));
+        } catch (Stop e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // (Slices that could not be handed over change nothing of the read: it goes on as without them.)
+            log.debug("Provisional slices not handed over", e);
+        }
+    }
+
     /** A line's wide read of its slices, before what its aggregates leave unsure is told ({@link #refined}). */
     record Wide(Series out, WideWriter w, long width) {}
 
@@ -998,6 +1132,29 @@ public final class HistoryService {
      */
     public HistoryService aggregatesApart(boolean apart) {
         this.apart = apart;
+        return this;
+    }
+
+    /**
+     * A line read aggregated hands {@code to} its provisional slices first, at most once, before its
+     * whole read ({@link #quick}): mean, minimum and maximum, with the Count only where the historian
+     * needs one to tell a slice with nothing stored, and no share of good, so they come in a fraction
+     * of the whole read's time (the share of good is most of it on the Core historian, 8.3.6,
+     * measured). What {@link #read} answers is the same with or without them. Only on a historian of a
+     * known type whose aggregates are read as one read ({@link #aggregatesApart}), never for a discrete
+     * pen or a raw read. A provisional read that fails hands over nothing, is not made again, and the
+     * line is read as before. {@code to} may throw a {@link Stop} ({@link Abandoned}) to give the whole read
+     * up; anything else it throws is logged and changes nothing. Read only while at least
+     * {@link #QUICK_TIME_LEFT_MS} is left before the deadline: a read that waited long is read in one step.
+     */
+    public HistoryService provisional(Consumer<Series> to) {
+        this.provisional = to;
+        return this;
+    }
+
+    /** Provisional slices read only while {@code ms} is left before the deadline ({@link #QUICK_TIME_LEFT_MS} unless set: tests). */
+    HistoryService quickTimeLeft(long ms) {
+        this.quickTimeLeft = ms;
         return this;
     }
 

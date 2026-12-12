@@ -1687,8 +1687,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-capsules__item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px; cursor: pointer;
     font-variant-numeric: tabular-nums; }
 .pcu-capsules__dur { color: var(--pcu-ink-2); white-space: nowrap; }
-.pcu-capsules__row { display: flex; align-items: center; gap: 4px;
+.pcu-capsules__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
     .pcu-capsules__item { flex: 1; min-width: 0; } }
+// (Why a ☆ cannot pin its capsule, on a line of its own under the row once pressed.)
+.pcu-capsules__why { flex-basis: 100%; padding-left: 22px; }
 // (Capsule Time: each shown capsule's colour, a small swatch to click, and ↺ once one was chosen.)
 .pcu-capsules__color { display: inline-flex; align-items: center; gap: 2px; min-width: 18px;
     input[type="color"] { width: 18px; height: 18px; padding: 0; border: 1px solid var(--pcu-line); border-radius: 4px; background: none; cursor: pointer;
@@ -1697,6 +1699,12 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         &::-moz-color-swatch { border: none; border-radius: 3px; } } }
 .pcu-capsules__own { display: inline-block; width: 18px; height: 18px; border: 1px solid var(--pcu-line); border-radius: 4px; }
 .pcu-capsules__reset { width: 18px; height: 18px; font-size: 12px; line-height: 1; }
+.pcu-capsules__pin, .pcu-capsules__pinned { width: 20px; height: 20px; font-size: 13px; line-height: 1; flex: none; text-align: center; }
+.pcu-capsules__pinned { color: var(--pcu-ink-2); }
+.pcu-capsules__pin[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.pcu-capsules__refs { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--pcu-line); }
+.pcu-capsules__refshead { color: var(--pcu-ink-2); }
+.pcu-capsules__refname { flex: 1; min-width: 0; }
 
 // (Beside View: the condition view that is on, and its ✕.)
 .pcu-viewchip { display: inline-flex; align-items: center; gap: 4px; height: 28px; max-width: 220px; padding: 0 2px 0 8px; border-radius: 14px;
@@ -1718,3 +1726,16 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     color: inherit; cursor: pointer; &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 1px; } }
 .pcu-disclosure__mark { display: inline-block; width: 10px; color: var(--pcu-ink-3); }
 .pcu-deleted__restore { flex: 0 0 auto; font-size: 12px; padding: 2px 8px; }
+
+// A limit level that follows a pen: that pen's chip in the value's place, and the pens to drag onto a level.
+.pcu-limits__pen { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 28px; padding: 0 2px 0 6px;
+    border: 1px solid var(--pcu-line); border-radius: 4px; background: var(--pcu-surface-2); font-size: 12px;
+    .pcu-derived__penname { flex: 1 1 auto; min-width: 0; } }
+.pcu .pcu-limits__unfollow { flex: 0 0 auto; width: 20px; height: 20px; font-size: 13px; }
+.pcu-limits__follow { display: grid; gap: 4px; }
+.pcu-limits__chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none;
+    li { min-width: 0; max-width: 100%; } }
+.pcu .pcu-limits__chip { max-width: 100%; border: 1px solid var(--pcu-line); background: var(--pcu-surface);
+    &--on { border-color: var(--pcu-accent); box-shadow: 0 0 0 1px var(--pcu-accent); } }
+.pcu-limits__pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pcu-limits__swatch { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 2px; }

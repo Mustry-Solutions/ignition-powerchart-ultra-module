@@ -20,6 +20,7 @@ describe('spanStats', () => {
         expect(ofValues([10]).sum).toBe(10);
         expect(s.sum).toBe(10);
         expect(s.max).toBe(10);
+        expect(s.points).toBe(1);
     });
 
     test('Chain View\'s cuts are no time: neither held through nor missing', () => {
@@ -243,7 +244,8 @@ describe('brushGroups', () => {
         const [row, cmp] = groups[0].rows;
         // (Of the values stored inside, 1 and 3: their median, sum, standard deviation and mean ± 3σ.)
         expect(row.cells).toEqual({ min: '1.0', max: '3.0', avg: '2.0', delta: '+2.0', first: '1.0', last: '3.0',
-            median: '2.0', sum: '4.0', stddev: '1.4', lcl: '-2.2', ucl: '6.2' });
+            median: '2.0', sum: '4.0', stddev: '1.4', lcl: '-2.2', ucl: '6.2', count: '2', beyond: '' });
+        expect(row.tips?.beyond).toBe('This pen has no limits');
         expect(row.unit).toBe('m³/h');
         expect(row.flags).toEqual([]);
         expect(cmp).toMatchObject({ id: 'p1:0', name: '1 day earlier', compare: true });
@@ -254,6 +256,14 @@ describe('brushGroups', () => {
         expect(cmp.tips?.stddev).toMatch(/One value/);
     });
 
+    test('a later period laid on x (a reference after the newest capsule, its shift negative) has its rows up to now', () => {
+        const [g] = brushGroups({ ...base, now: T0 + 10 * M, brushes: [{ start: T0 + M, end: T0 + 5 * M }],
+            pens: [pen({ data: raw([T0, T0 + 10 * M], [1, 1]),
+                compare: [{ label: 'Golden', color: '#999', data: raw([T0, T0 + 3 * M], [4, 6]), shift: -60 * M }] })] });
+        expect(g.rows[1].message).toBeUndefined();
+        expect(g.rows[1].cells.max).toBe('6.0');
+    });
+
     test('aggregated data says how it was made; a brush outside the data held has no rows', () => {
         const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };
         const [g, out] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }, { start: T0 - 180 * M, end: T0 - 120 * M }], pens: [pen({ data: d })] });
@@ -261,6 +271,75 @@ describe('brushGroups', () => {
         expect(g.aggregated).toBe('from averages of 1 minute with their min and max');
         expect(out.outside).toBe(true);
         expect(out.rows).toEqual([]);
+    });
+
+    test('beyond what a read on its way covers so far: the rows of the pens apart from it, and of those waiting, never of a pen that came', () => {
+        // (The cover ends at T0, the chart held up to T0 + 60 min without that read; a brush after the cover.)
+        const groups = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 + 15_000, end: T0 + M }],
+            pens: [pen({ id: 'came', data: raw([T0 - M, T0 + 30_000], [1, 99]) }), pen({ id: 'waits', loading: true }),
+                pen({ id: 'bound', apart: true, data: raw([T0, T0 + 20_000, T0 + 40_000], [10, 10, 10]) })] });
+        expect(groups[0].outside).toBe(false);
+        expect(groups[0].rows.map((r) => r.id)).toEqual(['waits', 'bound']);
+        expect(groups[0].rows[1].cells.avg).toBe('10.0');
+        // (A pen that came keeps its comparisons' rows, read apart from that read; with no row at all, outside.)
+        const cmp = { label: '1 day earlier', color: '#999', data: raw([T0, T0 + 30_000], [4, 4]), shift: 86_400_000 };
+        const [withCmp] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 + 15_000, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0 - M, T0 + 30_000], [1, 99]), compare: [cmp] })] });
+        expect(withCmp.rows.map((r) => r.id)).toEqual(['came:0']);
+        const [none] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 + 15_000, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0 - M, T0 + 30_000], [1, 99]) })] });
+        expect([none.outside, none.rows, none.part]).toEqual([true, [], undefined]);
+        // (A brush partly inside the cover: the pen that came over the cover, its comparison over what the chart held; rows over
+        // different parts, so no part is said of the group, and the row over less than the brush says its own.)
+        const [across] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 - M, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0 - M, T0 - 30_000, T0, T0 + 30_000], [1, 2, 2, 99]),
+                compare: [{ ...cmp, data: raw([T0 - M, T0 + 30_000], [4, 8]) }] })] });
+        expect([across.outside, across.part]).toEqual([false, undefined]);
+        expect(across.rows.map((r) => [r.id, r.cells.max, r.flags])).toEqual([['came', '2.0', ['over Thu 26 Nov 07:59 to 08:00']],
+            ['came:0', '8.0', []]]);
+        // (A row that judges its part by a message, bad quality over the part read so far, says that part in it.)
+        const [judged] = brushGroups({ ...base, held: { start: T0, end: T0 + 60 * M }, partial: { readAt: T0 + 60 * M }, apartHeld: held,
+            brushes: [{ start: T0 - M, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0, T0 + 30_000], [null, null], [BAD, BAD]) }),
+                pen({ id: 'bound', apart: true, data: raw([T0 - M, T0, T0 + M], [10, 10, 10]) })] });
+        expect([judged.outside, judged.part]).toEqual([false, undefined]);
+        expect(judged.rows.map((r) => [r.id, r.message ?? r.cells.avg])).toEqual([['came', 'Bad quality in all of Thu 26 Nov 08:00 to 08:01 (2 values stored)'],
+            ['bound', '10.0']]);
+        // (A brush on the range on screen whose read is on its way, beyond the data held and before any answer: its pens
+        // that wait say they load, not outside; one outside the range asked stays outside.)
+        const asked = { start: T0 + 60 * M, end: T0 + 120 * M };
+        const [loads, away] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, asked,
+            brushes: [{ start: T0 + 70 * M, end: T0 + 80 * M }, { start: T0 + 200 * M, end: T0 + 210 * M }], pens: [pen({ id: 'waits', loading: true })] });
+        expect([loads.outside, loads.part, loads.rows.map((r) => r.message)]).toEqual([false, undefined, ['Loading: its values come with their quality in a moment']]);
+        expect(away.outside).toBe(true);
+        // (A pan of a range read before, its brush partly over the data held then: every row loading, over the whole brush the
+        // read asks, so the group says no part of the range before.)
+        const [panned] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, asked: { start: T0 - 30 * M, end: T0 + 30 * M },
+            brushes: [{ start: T0 - 15 * M, end: T0 + 15 * M }], pens: [pen({ id: 'waits', loading: true, data: raw([T0 - 20 * M, T0 - M], [1, 2]) })] });
+        expect([panned.outside, panned.part, panned.rows.map((r) => r.message)]).toEqual([false, undefined, ['Loading: its values come with their quality in a moment']]);
+        // (A brush over the data held, the range on screen panned off it: the pens that wait have no row, nor their
+        // comparisons, and the group is outside, as once the read is whole.)
+        const cmp0 = { label: '1 day earlier', color: '#999', data: raw([T0 - 50 * M, T0 - 40 * M], [1, 2]), shift: 86_400_000 };
+        const [off] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, asked: { start: T0, end: T0 + 60 * M },
+            brushes: [{ start: T0 - 50 * M, end: T0 - 40 * M }], pens: [pen({ id: 'a', loading: true, data: raw([T0 - 50 * M, T0 - 40 * M], [1, 2]), compare: [cmp0] }),
+                pen({ id: 'b', loading: true, data: raw([T0 - 50 * M, T0 - 40 * M], [1, 2]), compare: [cmp0] })] });
+        expect([off.outside, off.rows]).toEqual([true, []]);
+        // (Without a partial cover nothing changes: apartHeld is not asked.)
+        expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
+            pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);
+    });
+
+    test('a long range\'s quick line, without its quality yet, gives no statistics', () => {
+        // (Drawn from provisional slices: its data, what it showed before them, is not drawn either.)
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }], pens: [pen({ data: d, loading: true })] });
+        expect(g.rows[0].message).toBe('Loading: its values come with their quality in a moment');
+        expect(g.rows[0].cells.avg).toBe('');
+        // (Nor does the table say how its values were read: it shows none.)
+        expect(g.aggregated).toBe('');
+        // (Also on a first read, with nothing under the slices.)
+        const [first] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }], pens: [pen({ data: undefined, loading: true })] });
+        expect(first.rows[0].message).toBe('Loading: its values come with their quality in a moment');
     });
 
     test('in a view, a brush it does not show is said by its own times, hidden, without rows', () => {
@@ -279,10 +358,31 @@ describe('brushGroups', () => {
             pen({ id: 'err', error: 'No such tag.' })] });
         expect(g.rows[0].cells).toMatchObject({ first: 'Stopped', last: 'Running', delta: '1 change', min: '', avg: '', median: '' });
         expect(g.rows[0].tips?.median).toMatch(/First, Last and Delta/);
+        expect(g.rows[0].cells.count).toBe('2');
         expect(g.rows[1].message).toBe('Shown as bars per period: hover a bar for its value');
         expect(g.rows[2].message).toBe('No data in the brush');
         expect(g.rows[3].message).toBe('Bad quality in the whole brush');
         expect(g.rows[4].message).toBe('No such tag.');
+    });
+
+    test('values stored in the brush, every one bad: how many, as the Count column says', () => {
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }],
+            pens: [pen({ data: raw([T0 - M, T0 + M, T0 + 2 * M], [null, null, null], [BAD, BAD, BAD]) })] });
+        expect(g.rows[0].message).toBe('Bad quality in the whole brush (2 values stored)');
+        // (A step lane's too.)
+        const [lane] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }],
+            pens: [pen({ discrete: true, line: 'step', data: raw([T0 + M, T0 + 2 * M], [null, null], [BAD, BAD]) })] });
+        expect(lane.rows[0].message).toBe('Bad quality (2 values stored)');
+    });
+
+    test('raw values cut short or live values skipped: the Count is at least the rows held', () => {
+        const d = { ...raw([T0, T0 + M, T0 + 2 * M], [1, 2, 3]), truncated: true };
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ data: d })] });
+        expect(g.rows[0].cells.count).toBe('at least 3');
+        expect(g.rows[0].tips?.count).toMatch(/Not every value stored was read/);
+        // (A calculation over a lane whose changes were reduced: at least as many too.)
+        const [c] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ data: { ...raw([T0, T0 + M, T0 + 2 * M], [1, 2, 3]), reduced: true } })] });
+        expect(c.rows[0].cells.count).toBe('at least 3');
     });
 
     test('missing time and uncertain values are said with the row', () => {
@@ -309,8 +409,19 @@ describe('brushes at the edges of the data held', () => {
         const [g] = brushGroups({ held: { start: T0, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
             brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ discrete: true, line: 'step', data: d })] });
         expect(g.rows[0].cells.delta).toBe('at least 3 changes');
+        // (Reduced: not every value stored is held, so no count, and why.)
+        expect(g.rows[0].cells.count).toBe('');
+        expect(g.rows[0].tips?.count).toMatch(/zoom in/);
         expect(g.rows[0].aggregated).toBe(true);
         expect(g.aggregated).toContain('reduced');
+    });
+
+    test('a step lane over aggregated slices counts no stored values, and says why', () => {
+        const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [0, 1, 0], min: [0, 1, 0], max: [0, 1, 0] };
+        const [g] = brushGroups({ held: { start: T0, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
+            brushes: [{ start: T0, end: T0 + 10 * M }], pens: [pen({ discrete: true, line: 'step', data: d })] });
+        expect(g.rows[0].cells.count).toBe('');
+        expect(g.rows[0].tips?.count).toMatch(/aggregated/);
     });
 
     test('past where a pen\'s data holds its value nothing is known: missing time', () => {
@@ -340,6 +451,14 @@ describe('brushes at the edges of the data held', () => {
         expect(heldSpan(loaded, chart, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 40 * M });
         // (A read of a range ending in the past holds only what it read.)
         expect(heldSpan({ ...loaded, asOf: T0 + 90 * M }, chart, T0 + 90 * M)).toEqual({ start: T0, end: T0 + 30 * M });
+        // (What a read on its way covers for the pens that came, HistoryLoader.arrivedCover: up to their ends only,
+        // what was stored since comes with the others.)
+        const { asOf, ...arrived } = loaded;
+        void asOf;
+        expect(heldSpan(arrived, chart, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 30 * M });
+        // (On a live chart too: its live values come once the read is whole.)
+        const live = { start: T0, end: T0 + 30 * M, live: true };
+        expect(heldSpan({ start: T0, end: T0 + 30 * M, aggregated: false, width: 800 }, live, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 30 * M });
     });
 
     test('a drag from the plot\'s edge stays within the range on screen', () => {
@@ -351,6 +470,22 @@ describe('brushes at the edges of the data held', () => {
         const held = { start: T0, end: T0 + 60 * M };
         expect(heldPart({ start: T0 - 10 * M, end: T0 + 10 * M }, held, T0 + 60 * M)).toEqual({ start: T0, end: T0 + 10 * M });
         expect(heldPart({ start: T0 - 20 * M, end: T0 - 10 * M }, held, T0 + 60 * M)).toBeNull();
+        // (A second's leeway at an edge only: a brush wholly in the second after the data, or before it, holds none.)
+        expect(heldPart({ start: T0 + 60 * M + 100, end: T0 + 60 * M + 900 }, held, T0 + 90 * M)).toBeNull();
+        expect(heldPart({ start: T0 - 900, end: T0 - 100 }, held, T0 + 90 * M)).toBeNull();
+        // (Nor one that only touches its edge: no time of it is inside.)
+        expect(heldPart({ start: T0 + 60 * M, end: T0 + 60 * M + 1000 }, held, T0 + 90 * M)).toBeNull();
+        expect(heldPart({ start: T0 - 1000, end: T0 }, held, T0 + 90 * M)).toBeNull();
+        // (What a read on its way covers so far is held to its end exactly: a brush across it is cut there, no leeway.)
+        const partial = { readAt: T0 + 60 * M };
+        expect(heldPart({ start: T0 + 60 * M - 100, end: T0 + 60 * M + 900 }, held, T0 + 90 * M, partial)).toEqual({ start: T0 + 60 * M - 100, end: T0 + 60 * M });
+        expect(heldPart({ start: T0 - 100, end: T0 + 900 }, held, T0 + 90 * M, partial)).toEqual({ start: T0, end: T0 + 900 });
+        // (A brush wholly after now, the cover reaching when its read was made: held, nothing is stored there yet.)
+        expect(heldPart({ start: T0 + 91 * M, end: T0 + 92 * M }, held, T0 + 90 * M, partial)).toEqual({ start: T0 + 91 * M, end: T0 + 92 * M });
+        expect(heldPart({ start: T0 + 91 * M, end: T0 + 92 * M }, held, T0 + 90 * M, { readAt: T0 + 70 * M })).toBeNull();
+        // (A brush wholly after now, with the data held up to now: held, nothing is stored there yet.)
+        expect(heldPart({ start: T0 + 61 * M, end: T0 + 62 * M }, held, T0 + 60 * M)).toEqual({ start: T0 + 61 * M, end: T0 + 62 * M });
+        expect(heldPart({ start: T0 + 50 * M, end: T0 + 60 * M + 900 }, held, T0 + 90 * M)).toEqual({ start: T0 + 50 * M, end: T0 + 60 * M + 900 });
         const [g] = brushGroups({ held, now: T0 + 60 * M, tz: 'UTC', ref: T0, brushes: [{ start: T0 - 10 * M, end: T0 + 10 * M }],
             pens: [pen({ data: raw([T0, T0 + 10 * M], [2, 4]) })] });
         expect(g.outside).toBe(false);
@@ -380,6 +515,20 @@ describe('the statistics of the values stored', () => {
         const s = spanStats(d, T0, T0 + 3 * M, step);
         if (s.kind !== 'numeric') throw new Error('numeric');
         expect([s.median, s.sum]).toEqual([2, 4]);
+        // (The count is of every value stored inside, the bad one too; the gap and the value before are none.)
+        expect(s.points).toBe(3);
+    });
+
+    test('the count is grouped by thousands, bad values counted, and said in the row', () => {
+        const t = Array.from({ length: 1200 }, (_, i) => T0 + i * 1000);
+        const v = t.map((_, i) => i);
+        const q = t.map((_, i) => (i === 5 ? BAD : 0));
+        const [g] = brushGroups({ held: { start: T0 - 60 * M, end: T0 + 60 * M }, now: T0 + 60 * M, tz: 'UTC', ref: T0,
+            brushes: [{ start: T0, end: T0 + 1300 * 1000 }], pens: [{ id: 'p1', name: 'Flow', color: '#000', unit: '', format: '#,##0.0',
+                discrete: false, line: 'step', bars: false, calculated: false, fromAggregated: false, data: raw(t, v, q) }] });
+        expect(g.rows[0].cells.count).toBe('1,200');
+        expect(STAT_COLUMNS.find((c) => c.key === 'count')).toMatchObject({ label: 'Count', name: 'Count' });
+        expect(STAT_KEYS).toContain('count');
     });
 
     test('of aggregated data the sum is left out with why: a sum of averages is no sum of the values', () => {
@@ -394,6 +543,9 @@ describe('the statistics of the values stored', () => {
         // which would fall inside the band the min and max say.)
         expect([g.rows[0].cells.stddev, g.rows[0].cells.lcl, g.rows[0].cells.ucl]).toEqual(['', '', '']);
         expect(g.rows[0].tips?.ucl).toMatch(/spread/);
+        // (Nor how many values: a slice does not say how many it holds.)
+        expect(g.rows[0].cells.count).toBe('');
+        expect(g.rows[0].tips?.count).toMatch(/how many values/);
     });
 });
 

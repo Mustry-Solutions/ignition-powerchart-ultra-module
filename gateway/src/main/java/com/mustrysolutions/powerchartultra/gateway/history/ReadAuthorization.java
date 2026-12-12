@@ -159,11 +159,14 @@ public final class ReadAuthorization {
             return refused.containsKey(key(t));
         }
 
-        /** A {@link Errors.Refused} saying why the pass refuses the tag, when it does. */
+        /**
+         * A {@link Errors.Refused} saying why the pass refuses the tag, when it does; an
+         * {@link Errors.Undecided} when its provider could not say.
+         */
         public void check(TagRef t) {
             String why = refused.get(key(t));
             if (why != null) {
-                throw new Errors.Refused(why);
+                throw TagAccess.isUndecided(why) ? new Errors.Undecided(why) : new Errors.Refused(why);
             }
         }
 
@@ -341,6 +344,10 @@ public final class ReadAuthorization {
             : access.historians(tags, deadline);
         for (TagRef t : tags) {
             String h = historians.get(key(t));
+            if (h == null) {
+                // (Its provider could not say: told as such, as a tag read alone is.)
+                throw new Errors.Undecided(TagAccess.historianUndecided(t.full()));
+            }
             if (!rules.paths().allowsHistorian(h)) {
                 throw new Errors.Refused("This tag's historian is not allowed here: " + t.full());
             }

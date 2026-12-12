@@ -4,33 +4,23 @@
  * Built from plain data so it can be checked without a browser.
  */
 import { AxisLayout } from './axes';
-import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
+import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips, REF_DASH } from './compare';
 import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
-import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
+import { levelsAt, LIMIT_FLAG_ROOM, limitBreach, limitExcursions, limitInk, limitPieces, limitTimePieces, layoutLimitLabels, MAX_TIME_PIECES, ResolvedLimits, stepped } from './limits';
 import { barOverflows } from './bars';
 import { barSeries, capSeries, compareBarSeries } from './barSeries';
-import { alpha, BLUR, EMPHASIS, group } from './draw';
+import { alpha, BLUR, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
 import { fadeOf, Ink, LIGHT_INK, themed } from './ink';
 import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limitSeries';
-import { barRects, spacedMarks } from './marks';
-import { badPeriods, PenData, windowOf } from './series';
+import { barRects, spacedMarks, storedOnly } from './marks';
+import { badPeriods, ownRead, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
 import type { Capsule } from './conditions';
 import { Cut, cutText, ScaleTick } from './timeScale';
 import { chooseStep, labels, ticks } from './timeAxis';
 
-/** A pen's rows without those a view only draws (held in from before a capsule or on to its end): its points. */
-function storedOnly(d: PenData): [number[], Array<number | string | null>] {
-    if (!d.drawnOnly?.length) return [d.t, d.v];
-    const skip = new Set(d.drawnOnly);
-    const t: number[] = [];
-    const v: Array<number | string | null> = [];
-    d.t.forEach((x, i) => {
-        if (!skip.has(x)) { t.push(x); v.push(d.v[i]); }
-    });
-    return [t, v];
-}
+export { PROVISIONAL_OPACITY };
 
 /** A line's points with no marker on the rows a view only draws (held in from before a capsule or on to its end). */
 function unmarked(points: Array<[number, number | null]>, drawnOnly: number[] | undefined): Array<[number, number | null] | { value: [number, number | null]; symbol: 'none' }> {
@@ -46,12 +36,21 @@ export interface RenderPen {
     format?: string;
     color: string;
     dash: 'solid' | 'dashed' | 'dotted';
+    /** Its line's width in pixels; unset: 2. */
+    width?: number;
     visible: boolean;
     discrete: boolean;
     line: 'linear' | 'step';
     /** How a numeric pen is drawn. Unset: a line. */
     style?: 'line' | 'area' | 'bar' | 'points';
+    /** Its data (never provisional slices: see preview). */
     data?: PenData;
+    /**
+     * A read's provisional slices drawn in its data's place until the read's own answer comes
+     * (series.previews): only the chart's drawing takes them (chartModel), anything that says or works out
+     * a value has its data, and a pen with one says it loads.
+     */
+    preview?: PenData;
     /** Its comparison curves, one per comparison that has data for it. */
     compare?: CompareCurve[];
     states?: Record<string, string>;
@@ -91,13 +90,24 @@ export function sameRenderPens(a: readonly RenderPen[], b: readonly RenderPen[])
         const p = a[i];
         const q = b[i];
         if (p.id !== q.id || p.name !== q.name || p.unit !== q.unit || p.format !== q.format || p.color !== q.color
-            || p.dash !== q.dash || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
-            || p.style !== q.style || p.data !== q.data || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules
+            || p.dash !== q.dash || p.width !== q.width || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
+            || p.style !== q.style || p.data !== q.data || p.preview !== q.preview || p.compare !== q.compare || p.condition?.capsules !== q.condition?.capsules
             || p.condition?.row !== q.condition?.row) return false;
-        if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || json(p.limits) !== json(q.limits)
+        if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || !sameLimits(p.limits, q.limits)
             || json(p.laneHead) !== json(q.laneHead)) return false;
     }
     return true;
+}
+
+/**
+ * Two pens' limits the same: by content, a level that follows a pen by its steps' identity (made once
+ * per data, see PowerChartUltra's limitSteps, and as long as a pen's data).
+ */
+function sameLimits(a: ResolvedLimits | undefined, b: ResolvedLimits | undefined): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.levels.length !== b.levels.length) return false;
+    const plain = (r: ResolvedLimits) => JSON.stringify({ ...r, levels: r.levels.map(({ steps: _s, ...l }) => l) });
+    return a.levels.every((l, i) => l.steps === b.levels[i].steps) && plain(a) === plain(b);
 }
 
 export interface AlarmEvent {
@@ -111,6 +121,16 @@ export interface AlarmEvent {
     clear?: number;
 }
 
+/**
+ * Where a pen's last value is held to: on a chart that is not live and no view, up to when its own read was made
+ * when that is newer than the chart's last whole read (series.ownRead: the chart's is the read before's until every
+ * pen came, and none on the first), provisional slices alike; else the chart's `until`.
+ */
+export function heldTo(d: PenData, input: Pick<RenderInput, 'until' | 'readAsOf' | 'now' | 'live' | 'scale'>, end: number): number {
+    if (input.scale || input.live || !ownRead(d, input.readAsOf)) return input.until;
+    return Math.min(end, input.now ?? d.readAt, d.readAt);
+}
+
 export interface RenderInput {
     pens: RenderPen[];
     layout: AxisLayout;
@@ -119,6 +139,8 @@ export interface RenderInput {
     end: number;
     /** Where the last value of a pen is held to: now for a live chart, else the end. */
     until: number;
+    /** When the chart's last whole read was made (none before the first): a pen read since is held to its own (heldTo). */
+    readAsOf?: number;
     /** The clock (a bar holding it is still filling); `until` when not given. */
     now?: number;
     /** The view's end follows the clock. */
@@ -132,6 +154,22 @@ export interface RenderInput {
     ink?: Ink;
     /** Chain View or Capsule Time: the axis's own ticks, and the cuts between capsules (grey bands that say how long). */
     scale?: { ticks: ScaleTick[]; cuts: Cut[] };
+    /**
+     * The title of an axis that shows one pen (its label fitted to the room it has, with its unit:
+     * chartModel's axisTitles), by yAxisId; an axis not named here says its unit.
+     */
+    axisTitles?: Record<string, string>;
+}
+
+/** The one key of a y axis among the plots: its plot and its key there. */
+export function yAxisId(a: { plot: number; key: string }): string {
+    return `${a.plot}\u0000${a.key}`;
+}
+
+/** The pen an axis shows alone (visible, not a step lane), if it shows one alone. */
+export function soloPen<P extends { id: string; visible: boolean; discrete: boolean }>(pens: P[], a: { penIds: string[] }): P | undefined {
+    const shown = pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
+    return shown.length === 1 ? shown[0] : undefined;
 }
 
 /** Alarm colours from the status palette, by Ignition priority (0 diagnostic .. 4 critical). */
@@ -307,18 +345,21 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         axisPointer: { show: true, label: { show: false } }
     }));
 
-    const soloColor = (a: { penIds: string[] }) => {
-        const shown = input.pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
-        return shown.length === 1 ? shown[0].color : undefined;
-    };
+    const soloColor = (a: { penIds: string[] }) => soloPen(input.pens, a)?.color;
     const sharedPens = (a: { penIds: string[] }) => input.pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
     const swatches = (a: { penIds: string[] }) => Object.fromEntries(sharedPens(a).map((p, k) =>
         [`s${k}`, { color: p.color, fontSize: 10, padding: [0, 2, 0, 0] }]));
     const yAxis: Record<string, unknown>[] = [];
     // One y axis per unit per plot: the same unit can sit in two plots (a plot per pen).
     const axisIndex = new Map<string, number>();
-    const axisId = (a: { plot: number; key: string }) => `${a.plot}\u0000${a.key}`;
+    const axisId = yAxisId;
     layout.axes.forEach((a) => {
+        // (An axis of one pen is named after it, a square in its colour before the name, and wears that colour on its
+        // line; its name and labels keep the theme's text colour, which any pen colour may not stand out against. In one
+        // plot, the one nearest the plot runs inward, over the plot, where there is room for a name.)
+        const solo = soloColor(a);
+        const title = solo ? input.axisTitles?.[axisId(a)] : undefined;
+        const inward = !!title && layout.plots === 1 && a.slot === 0;
         axisIndex.set(axisId(a), yAxis.length);
         const splits = Math.max(2, Math.min(6, Math.floor((g.plots[a.plot]?.height ?? 200) / 32)));
         const decimals = axisDecimals(a.max - a.min, splits);
@@ -333,7 +374,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             // About one label per 32 px of plot height: a short plot on a phone gets two or three, not seven.
             splitNumber: splits,
             // Several pens on one axis: a square in each pen's colour before the unit (strokes ran into one).
-            name: (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
+            name: title !== undefined ? `{s0|■} ${title}` : (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
             // Stacked plots sit close together: the unit runs along the axis, so it never
             // lands on the labels of the plot above.
             ...(layout.plots > 1
@@ -341,7 +382,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     nameTextStyle: { color: ink.secondary, fontSize: 11, rich: swatches(a) } }
                 // (Above the conditions' rows, which sit between it and its plot.)
                 : { nameLocation: 'end', nameGap: 8 + (g.conditions.length ? g.plots[0].top - g.conditions[0].top : 0),
-                    nameTextStyle: { color: ink.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left', rich: swatches(a) } }),
+                    nameTextStyle: { color: ink.secondary, fontSize: 11,
+                        align: (a.side === 'left') !== inward ? 'right' : 'left', rich: swatches(a) } }),
             // An axis of one pen wears that pen's colour on its line, so it is clear whose it is.
             axisLine: { show: true, lineStyle: { color: soloColor(a) ?? (a.manual ? ink.primary : ink.muted), width: a.manual || soloColor(a) ? 2 : 1 } },
             axisTick: { show: true, lineStyle: { color: ink.muted } },
@@ -367,7 +409,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         if (!axis || (!pen.data && !pen.compare?.length)) continue;
         // (Several pens on its plot, on one axis or two: each label says whose it is.)
         const onPlot = input.pens.filter((p) => p.visible && !p.discrete && layout.axes.some((a) => a.plot === axis.plot && a.penIds.includes(p.id)));
-        limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, onPlot.length > 1, g.plotWidth * 0.3));
+        limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, onPlot.length > 1, g.plotWidth * 0.3,
+            { start, end }));
     }
     // (Note flags as the chart puts them: a note on a pen on that pen's plot, any other on the first;
     // per plot, pixels from its left.)
@@ -416,7 +459,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const split = curves.length > 0 && strips !== null;
             const laneOf = (id: string, d: PenData, top: number, bottom: number, opacity: number,
                 name: string) => {
-                const segs = segments(d, start, end, Math.min(input.until, d.heldUntil ?? Infinity), pen.states, pen.format);
+                const segs = segments(d, start, end, Math.min(heldTo(d, input, end), d.heldUntil ?? Infinity), pen.states, pen.format);
                 return {
                     id,
                     name,
@@ -477,27 +520,66 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const yi = axisIndex.get(axisId(axis))!;
         const lim = pen.limits?.levels.length ? pen.limits : undefined;
         // (Beyond a limit the line takes the limit's colour: a piecewise visual map on its values.)
-        const pieces = lim?.outside ? limitPieces(lim.levels, [axis.min, axis.max], ink) : [];
+        // (Not on provisional slices, which may yet be bad: the line keeps its colour until its own answer.
+        // Limits that change over time, a level following a pen: on its times instead, see below.)
+        const provisional = !!pen.data?.provisional;
+        const overTime = !!lim && stepped(lim.levels);
+        const pieces = lim?.outside && !overTime && !provisional ? limitPieces(lim.levels, [axis.min, axis.max], ink) : [];
         // A bar pen's comparisons are bars of the earlier periods (read with the pen's own period and
         // value), never a line of earlier values beside them.
         // (An earlier bar is never still filling: drawn as of the end of time.)
         const compareBar = (c: CompareCurve) => compareBarSeries(pen, c, axis.plot, yi,
             barRects(c.data, start, end, input.until, g.plotWidth, Infinity, Infinity, false));
         const compareBars = () => curves.filter((c) => c.data.ends).map(compareBar);
+        // Capsule Time: each older period a solid line in its own colour (the capsule's, the same on every pen);
+        // a reference period thicker and dashed, in the pen's own colour.
+        const curveSeries = (c: CompareCurve): Record<string, unknown> => {
+            const capsule = c.source === 'capsule';
+            return {
+                // (The first keeps the id it always had.)
+                id: c.ref ? `ref${c.index}:${pen.id}` : capsule ? `cap${c.index}:${pen.id}` : c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
+                name: `${pen.name} (${c.label})`,
+                type: 'line',
+                xAxisIndex: axis.plot,
+                yAxisIndex: yi,
+                // Not drawn past what was read (or what its binding covers).
+                data: clipPoints(linePoints(c.data, start, end, Math.min(end, c.data.heldUntil ?? Infinity)),
+                    c.data.heldUntil ?? Infinity, pen.line !== 'step'),
+                showSymbol: false,
+                step: pen.line === 'step' ? 'end' : false,
+                connectNulls: false,
+                animation: false,
+                silent: true,
+                // Each comparison its own dash and a lighter shade of the pen's colour.
+                lineStyle: c.ref ? { color: pen.color, width: (pen.width ?? 1.5) + 1.5, type: REF_DASH, opacity: 0.85 }
+                    : capsule ? { color: c.color ?? pen.color, width: 1.5, type: 'solid', opacity: 1 }
+                    : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
+                emphasis: EMPHASIS,
+                blur: BLUR,
+                z: 2
+            };
+        };
+
+        // (In a view, its older capsules and reference periods as their lines, as for any pen: viewData lays them.)
+        const viewCurves = () => curves.filter((c) => !c.data.ends && (c.source === 'capsule' || c.ref)).map(curveSeries);
         if (pen.style === 'bar' && !pen.data) {
-            series.push(...compareBars());
+            series.push(...compareBars(), ...viewCurves());
             continue;
         }
         if (pen.data) {
-        const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
+        const until = heldTo(pen.data, input, end);
+        const held = Math.min(until, pen.data.heldUntil ?? Infinity);
         // (Cut where its values are held to, such as a calculation over a comparison.)
         const points = pen.data.heldUntil !== undefined
             ? clipPoints(linePoints(pen.data, start, end, held), pen.data.heldUntil, pen.line !== 'step')
             : linePoints(pen.data, start, end, held);
-        // (Bad periods end where the values are held to, as the line does.)
-        const bad = badPeriods(pen.data, held).map(([a, b]): [number, number] => [a, Math.min(b, pen.data!.heldUntil ?? Infinity)])
+        // (Bad periods end where the values are held to, as the line does. None of provisional slices: a slice's
+        // quality is not where in it a fault began, which the read's own answer says; its gaps break the line still.)
+        const bad = pen.data.provisional ? [] : badPeriods(pen.data, held).map(([a, b]): [number, number] => [a, Math.min(b, pen.data!.heldUntil ?? Infinity)])
             .filter(([a, b]) => b >= start && a <= end && a <= b);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
+        // (A read's provisional slices, lighter until its own answer comes.)
+        const light = pen.data.provisional ? PROVISIONAL_OPACITY : 1;
         // (Not under bars or points: between separate marks the band reads as stray lines.)
         if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max && pen.style !== 'bar' && pen.style !== 'points') {
             // (Not past where its values are held to, as the line.)
@@ -507,7 +589,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, silent: true, animation: false,
                 step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
             series.push({ id: `band:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: span,
-                stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18) },
+                stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18 * light) },
                 blur: { areaStyle: { opacity: 0.2 } },
                 silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
         }
@@ -516,13 +598,14 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // spacing, so a live tail of close values draws as the history before it. Bars likewise, as
         // rectangles in time: see barRects.)
         const marks = style === 'points' ? spacedMarks(...storedOnly(pen.data), start, end, held, g.plotWidth) : null;
-        const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
+        const rects = style === 'bar' ? barRects(pen.data, start, end, until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
         if (rects) {
-            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : [], ink));
-            const caps = barOverflows(rects, axis.min, axis.max);
+            // (Provisional slices: no limit colour and no value written past the axis, as they may yet be bad.)
+            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside && !pen.data.provisional ? lim.levels : [], ink));
+            const caps = pen.data.provisional ? [] : barOverflows(rects, axis.min, axis.max);
             if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot), ink));
             if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
-            series.push(...compareBars());
+            series.push(...compareBars(), ...viewCurves());
             continue;
         }
         // (A colour set here would win over the visual map's: left out when the limits colour the line.
@@ -533,13 +616,23 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // by more than the line's colour, also on a pen whose own colour is close to the limit's.)
         // (Its stitch goes over the pen's line, after it.)
         let stitch: Record<string, unknown> | undefined;
-        if (pieces.length && !whole && style !== 'points') {
+        // (Limits that change over time colour the line by its times: where it is beyond the limits as they were then.)
+        // (Points: each its own colour, against the levels at its own time, as its x-trace says; no pieces between them.)
+        const timePieces = lim?.outside && overTime && !provisional && style !== 'points' ? limitTimePieces(points, lim.levels, pen.line === 'step', ink) : [];
+        const pointInk = lim?.outside && overTime && !provisional && style === 'points' ? limitInk(ink) : null;
+        if (((pieces.length && !whole) || timePieces.length) && style !== 'points') {
             const [shade, over] = excursionSeries(pen, limitExcursions(points, lim!.levels, pen.line === 'step'), axis, yi, start, ink);
             series.push(shade);
             stitch = over;
         }
-        const own = pieces.length && !whole ? {} : { color: whole ? pieces[0].color : pen.color };
-        if (pieces.length && !whole) {
+        // (Past MAX_TIME_PIECES the line keeps its own colour: its excursions are shaded still.)
+        const byTime = timePieces.length > 0 && timePieces.length <= MAX_TIME_PIECES;
+        const mapped = (pieces.length && !whole) || byTime;
+        const own = mapped ? {} : { color: whole ? pieces[0].color : pen.color };
+        if (byTime) {
+            visualMaps.push({ type: 'piecewise', show: false, seriesIndex: series.length, dimension: 0, pieces: timePieces,
+                outOfRange: { color: pen.color } });
+        } else if (pieces.length && !whole) {
             visualMaps.push({ type: 'piecewise', show: false, seriesIndex: series.length, dimension: 1, pieces,
                 outOfRange: { color: pen.color } });
         }
@@ -547,15 +640,19 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             id: `pen:${pen.id}`,
             name: pen.name,
             ...(style === 'points'
-                    ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { ...own } }
+                    ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { ...own, opacity: light } }
                     : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
-                        connectNulls: false, sampling: undefined, lineStyle: { ...own, width: 2, type: pen.dash },
-                        itemStyle: { ...own, borderColor: ink.surface, borderWidth: 1 },
+                        connectNulls: false, sampling: undefined, lineStyle: { ...own, width: pen.width ?? 2, type: pen.dash, opacity: light },
+                        itemStyle: { ...own, borderColor: ink.surface, borderWidth: 1, opacity: light },
                         // An area fills down to the bottom of the plot, lightly, so lines over it still read.
-                        ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
+                        ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22 * light), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
-            data: marks ? marks.data : symbols ? unmarked(points, pen.data.drawnOnly) : points,
+            ...(light < 1 ? { pcuProvisional: true } : {}),
+            data: marks ? (pointInk ? marks.data.map(([t, v]) => {
+                const over = typeof v === 'number' ? limitBreach(v, levelsAt(lim!.levels, t)) : null;
+                return over ? { value: [t, v], itemStyle: { color: pointInk[over.level] } } : [t, v];
+            }) : marks.data) : symbols ? unmarked(points, pen.data.drawnOnly) : points,
             animation: false,
             silent: true,
             emphasis: EMPHASIS,
@@ -572,36 +669,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         }
         // (Bars have theirs pushed with them, above.)
         if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
-        for (const c of curves) {
-            if (c.data.ends) {
-                series.push(compareBar(c));
-                continue;
-            }
-            // Capsule Time: each older period a solid line in its own colour (the capsule's, the same on every pen).
-            const capsule = c.source === 'capsule';
-            series.push({
-                // (The first keeps the id it always had.)
-                id: capsule ? `cap${c.index}:${pen.id}` : c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
-                name: `${pen.name} (${c.label})`,
-                type: 'line',
-                xAxisIndex: axis.plot,
-                yAxisIndex: yi,
-                // Not drawn past what was read (or what its binding covers).
-                data: clipPoints(linePoints(c.data, start, end, Math.min(end, c.data.heldUntil ?? Infinity)),
-                    c.data.heldUntil ?? Infinity, pen.line !== 'step'),
-                showSymbol: false,
-                step: pen.line === 'step' ? 'end' : false,
-                connectNulls: false,
-                animation: false,
-                silent: true,
-                // Each comparison its own dash and a lighter shade of the pen's colour.
-                lineStyle: capsule ? { color: c.color ?? pen.color, width: 1.5, type: 'solid', opacity: 1 }
-                    : { color: compareColor(pen.color, c.index), width: 1.5, type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
-                emphasis: EMPHASIS,
-                blur: BLUR,
-                z: 2
-            });
-        }
+        for (const c of curves) series.push(c.data.ends ? compareBar(c) : curveSeries(c));
     }
 
     // Notes and alarms on an empty series per plot and lane, so every plot shows them.

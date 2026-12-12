@@ -20,6 +20,7 @@ import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
@@ -156,13 +157,19 @@ public final class TagInfoReader {
 
     /**
      * The tag's history provider, read from the tag itself now (never the cache): for checks of
-     * the allowed historians before and after a history read. Empty when it cannot be read; a
-     * {@link TimeoutException} when it is not read by {@code deadline}.
+     * the allowed historians before and after a history read. Empty when it cannot be read (the
+     * tag is not there, say); an {@link Errors.Undecided} when its provider could not answer (a
+     * remote provider down, as {@link TagAccess#refusalOf} tells it); a {@link TimeoutException}
+     * when it is not read by {@code deadline}.
      */
     public String historyProvider(TagRef tag, long deadline) throws Exception {
         List<QualifiedValue> v = readAsGateway(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
             .get(waitFor(deadline), TimeUnit.MILLISECONDS);
-        return v.isEmpty() ? "" : str(v.get(0));
+        QualifiedValue qv = v.isEmpty() ? null : v.get(0);
+        if (unanswered(qv)) {
+            throw new Errors.Undecided(TagAccess.historianUndecided(tag.full()));
+        }
+        return str(qv);
     }
 
     /** Info per tag, keyed by the lower-case full path, without limits (see {@link #readLimits}). */
@@ -301,7 +308,8 @@ public final class TagInfoReader {
 
     /**
      * The history providers of these tags, read from the tags now (never the cache), in one read,
-     * waited for at most until {@code deadline}; by lower-case full path, empty when one cannot be read.
+     * waited for at most until {@code deadline}; by lower-case full path, empty when one cannot be read
+     * (the tag is not there, say), null when its provider could not answer (as {@link #historyProvider}).
      */
     public Map<String, String> historyProviders(List<TagRef> refs, long deadline) throws Exception {
         Map<String, String> out = new LinkedHashMap<>();
@@ -314,7 +322,8 @@ public final class TagInfoReader {
         }
         List<QualifiedValue> v = readAsGateway(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
-            out.put(key(refs.get(i)), i < v.size() ? str(v.get(i)) : "");
+            QualifiedValue qv = i < v.size() ? v.get(i) : null;
+            out.put(key(refs.get(i)), unanswered(qv) ? null : str(qv));
         }
         return out;
     }
@@ -543,6 +552,11 @@ public final class TagInfoReader {
         }
         double d = n.doubleValue();
         return Double.isFinite(d) ? d : null;
+    }
+
+    /** Whether a property read was not answered by its provider: no answer, or {@link TagAccess#unanswered}. */
+    private static boolean unanswered(QualifiedValue qv) {
+        return qv == null || qv.getQuality() == null || TagAccess.unanswered(qv.getQuality());
     }
 
     private static String str(QualifiedValue qv) {

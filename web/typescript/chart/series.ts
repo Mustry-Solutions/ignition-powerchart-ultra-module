@@ -36,6 +36,16 @@ export interface PenData {
     reduced?: boolean;
     /** Live values came faster than the gateway could buffer: some were skipped. */
     overrun?: boolean;
+    /**
+     * A read's provisional slices, drawn lighter until its own answer replaces them, up to when their
+     * read was made (`readAt`). Only ever a RenderPen's `preview`: never a pen's data (see previews).
+     */
+    provisional?: boolean;
+    /**
+     * When it was read, the time its last value is held to at least on a chart that is not live (the chart's own
+     * read time is the read before's until every pen came); provisional slices: when their read was made too.
+     */
+    readAt?: number;
     /** Width of the slices live values were folded into, once folding started. */
     foldMs?: number;
     /**
@@ -173,11 +183,64 @@ export interface LiveFold {
     rawBudget: number;
 }
 
+/**
+ * Whether data was read after the chart's last whole read (`asOf`, the read before's until every pen of a read
+ * came; none before the first): then it holds what was stored up to its own `readAt`.
+ */
+export function ownRead(d: PenData, asOf: number | undefined): d is PenData & { readAt: number } {
+    return d.readAt !== undefined && (asOf === undefined || d.readAt >= asOf);
+}
+
+/** The time data holds what was stored up to: its own read's (ownRead), else the chart's last whole read. A read of some pens (a retry) is no whole read. */
+export function readTo(d: PenData, asOf: number | undefined): number | undefined {
+    return ownRead(d, asOf) ? d.readAt : asOf;
+}
+
+/**
+ * What a pen shows under provisional slices still drawn over it (see PenResult.provisional), else what it
+ * shows: the one rule for whatever must not be taken from slices whose read has not answered for them
+ * (a calculation, a condition and its capsules, live values, the next read).
+ */
+export function settled(r: PenResult | undefined): PenResult | undefined {
+    return r?.provisional ? r.provisional.was : r;
+}
+
+/**
+ * Every pen as it shows without the provisional slices drawn over it (settled): the chart's data, the
+ * one boundary past which no slices of a read still on its way are taken for a pen's values. The
+ * one before (`was`) when every pen's is the same as in it, so slices that come change no data and
+ * nothing worked out from it is worked out again.
+ */
+export function settledAll(data: Record<string, PenResult>, was?: Record<string, PenResult>): Record<string, PenResult> {
+    if (!Object.values(data).some((r) => r?.provisional)) return data;
+    const out: Record<string, PenResult> = {};
+    for (const [id, r] of Object.entries(data)) {
+        const u = settled(r);
+        if (u) out[id] = u;
+    }
+    const ids = Object.keys(out);
+    return was && ids.length === Object.keys(was).length && ids.every((id) => was[id] === out[id]) ? was : out;
+}
+
+/** The provisional slices drawn for each pen that has them, apart from its data (see settledAll), for drawing alone. */
+export function previews(data: Record<string, PenResult>): Record<string, PenData> {
+    const out: Record<string, PenData> = {};
+    for (const [id, r] of Object.entries(data)) {
+        if (r?.provisional && r.data) out[id] = r.data;
+    }
+    return out;
+}
+
 export interface PenResult {
     data?: PenData;
     error?: { code: string; message: string };
     /** A condition: its periods (its data is then 1 inside, 0 outside). */
     capsules?: Capsule[];
+    /**
+     * Drawn from a read's provisional slices until its own answer comes: what the pen showed
+     * before (`was`), which that answer is merged with and a read that brings none puts back.
+     */
+    provisional?: { was?: PenResult };
 }
 
 export function emptyData(): PenData {
@@ -594,6 +657,17 @@ export function hasDataIn(d: PenData, start: number, end: number): boolean {
     return false;
 }
 
+/**
+ * Whether the pen has a stored number in [start, end]: what points and bars centred on their points draw
+ * (marks.spacedMarks), which show no value held into the range from before (hasDataIn), nor a gap or a bad point.
+ */
+export function hasPointIn(d: PenData, start: number, end: number): boolean {
+    for (let i = Math.max(0, indexAtOrBefore(d.t, start)); i < d.t.length && d.t[i] <= end; i++) {
+        if (d.t[i] >= start && typeof d.v[i] === 'number' && Number.isFinite(d.v[i])) return true;
+    }
+    return false;
+}
+
 /** Index of the last point at or before t, or -1. */
 export function indexAtOrBefore(t: number[], at: number): number {
     let lo = 0;
@@ -611,15 +685,22 @@ export function indexAtOrBefore(t: number[], at: number): number {
     return ans;
 }
 
-/** Points with a timestamp in [start, end]: [first index, last index + 1). */
+/** Cutting a series to a range cannot make an incomplete count exact. */
+function sliceRows(d: PenData, a: number, b: number): PenData {
+    const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
+    if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
+    if (d.q) out.q = d.q.slice(a, b);
+    if (d.truncated) out.truncated = true;
+    if (d.overrun) out.overrun = true;
+    if (d.reduced) out.reduced = true;
+    return out;
+}
+
 /** The points in [start, end], with the one before start (which draws the line into it) if asked. */
 export function sliceData(d: PenData, start: number, end: number, withPrior = true): PenData {
     const [a0, b] = windowOf(d.t, start, end);
     const a = withPrior ? Math.max(0, a0 - 1) : a0;
-    const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
-    if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
-    if (d.q) out.q = d.q.slice(a, b);
-    return out;
+    return sliceRows(d, a, b);
 }
 
 /**
@@ -631,10 +712,7 @@ export function sliceBracketed(d: PenData, start: number, end: number): PenData 
     const [a0, b0] = windowOf(d.t, start, end);
     const a = a0 > 0 ? a0 - 1 : a0;
     const b = b0 < d.t.length ? b0 + 1 : b0;
-    const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
-    if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
-    if (d.q) out.q = d.q.slice(a, b);
-    return out;
+    return sliceRows(d, a, b);
 }
 
 export function windowOf(t: number[], start: number, end: number): [number, number] {

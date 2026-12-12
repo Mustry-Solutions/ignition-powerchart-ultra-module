@@ -73,9 +73,19 @@
                                 "type": "string",
                                 "description": "Number format, such as #,##0.0. Empty: the tag's."
                             },
+                            "width": {
+                                "type": "integer",
+                                "enum": [1, 2, 3, 4],
+                                "description": "Line width in pixels. Empty: 2."
+                            },
+                            "dash": {
+                                "type": "string",
+                                "enum": ["solid", "dashed", "dotted"],
+                                "description": "Line dash. Empty: solid, or dashed and dotted for the second and third pen of one colour."
+                            },
                             "limits": {
                                 "type": "object",
-                                "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo. See the README."
+                                "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo, \"pens\": {\"hi\": \"p2\"} for a level that follows another of these pens (p1 the first, p2 the second, ...). See the README."
                             }
                         }
                     },
@@ -203,6 +213,48 @@
             },
             "default": []
         },
+        "view": {
+            "type": "object",
+            "description": "Chain View or Capsule Time of a condition, set by the view (a click in an event list that opens this batch against a golden one). Applied to the view's own chart and on each change; empty: the chart's own view stays as it is.",
+            "default": {},
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["", "chain", "capsule"],
+                    "description": "chain: the periods end to end. capsule: the periods over each other from their start."
+                },
+                "condition": {
+                    "description": "The name of a condition on the chart (ignoring case), or one to add when the chart has none of that name: {name, expression, inputs: {Name: tag path}, minimum, bridge} (minimum and bridge in milliseconds; a tag not on the chart is added hidden)."
+                },
+                "last": {
+                    "type": "number",
+                    "description": "Without periods: the latest so many periods (1 to 20)."
+                },
+                "periods": {
+                    "type": "array",
+                    "description": "The periods to show, {start, end} in epoch milliseconds, each picking the condition's period its middle falls in (at most 20). The chart's range moves to cover them, with 5% on each side.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "start": { "type": "number" },
+                            "end": { "type": "number" }
+                        }
+                    }
+                },
+                "refs": {
+                    "type": "array",
+                    "description": "Capsule Time: reference periods drawn from the same start as a dashed line, {name, start, end} in epoch milliseconds, wherever they are (at most 3, each at most a year).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "start": { "type": "number" },
+                            "end": { "type": "number" }
+                        }
+                    }
+                }
+            }
+        },
         "panel": {
             "type": "object",
             "description": "The side panel with the tag browser and pen list.",
@@ -264,12 +316,14 @@
                     "lcl",
                     "ucl",
                     "sum",
+                    "count",
+                    "beyond",
                     "delta",
                     "first",
                     "last"
                 ]
             },
-            "description": "The statistics the range brush table shows by default in this view, in any order (the table keeps its own): min, max, avg, median, stddev, lcl, ucl, sum, delta, first, last. A user's pick in the table's Columns menu goes with their chart (its link and saved chart) and comes first. Empty, or no name it knows: min, max, avg, delta, first, last.",
+            "description": "The statistics the range brush table shows by default in this view, in any order (the table keeps its own): min, max, avg, median, stddev, lcl, ucl, sum, count, beyond (the time beyond the pen's limits), delta, first, last. A user's pick in the table's Columns menu goes with their chart (its link and saved chart) and comes first. Empty, or no name it knows: min, max, avg, delta, first, last.",
             "default": [
                 "min",
                 "max",
