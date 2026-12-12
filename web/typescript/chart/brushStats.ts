@@ -583,7 +583,13 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         // (Each row's part first: whether the rows that judge their part cover different ones decides how each says it.)
         const made: Array<{ make: (within?: string) => BrushRow; part: Brush; judges: boolean }> = [];
         const agg = new Set<string>();
+        // (Pens that wait for a read that does not reach the brush: no row, nor their comparisons' rows under none.)
+        let away = 0;
         for (const pen of pens) {
+            if (!pen.apart && pen.loading && asked && !askedPart) {
+                away++;
+                continue;
+            }
             // (A pen that waits for the read on its way: over what that read asks, which its answer replaces the data
             // held with, not over what the chart held before it.)
             const ownPart = pen.apart ? apartPart : pen.loading ? (asked ? askedPart : labelPart) : covered;
@@ -619,8 +625,9 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         // they cover different ones.)
         const others = made.length && made.every((m) => same(m.part, made[0].part)) ? made[0].part : made.length ? brush : null;
         const groupPart = mixed ? brush : judging[0]?.part ?? others ?? labelPart;
-        // (Beyond the cover with no row to give: outside, as it is once the read is whole.)
-        const shown = covered || rows.length ? groupPart : null;
+        // (Beyond the cover with no row to give, or every row left out for a read that does not reach the brush: outside,
+        // as it is once the read is whole.)
+        const shown = rows.length || (covered && !away) ? groupPart : null;
         const whole = !!shown && same(shown, brush);
         const rp = shown && input.real ? input.real(shown, index) : null;
         return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !shown, rows, ...(r?.hidden ? { hidden: true as const } : {}),

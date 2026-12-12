@@ -307,6 +307,13 @@ describe('brushGroups', () => {
         const [panned] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, asked: { start: T0 - 30 * M, end: T0 + 30 * M },
             brushes: [{ start: T0 - 15 * M, end: T0 + 15 * M }], pens: [pen({ id: 'waits', loading: true, data: raw([T0 - 20 * M, T0 - M], [1, 2]) })] });
         expect([panned.outside, panned.part, panned.rows.map((r) => r.message)]).toEqual([false, undefined, ['Loading: its values come with their quality in a moment']]);
+        // (A brush over the data held, the range on screen panned off it: the pens that wait have no row, nor their
+        // comparisons, and the group is outside, as once the read is whole.)
+        const cmp0 = { label: '1 day earlier', color: '#999', data: raw([T0 - 50 * M, T0 - 40 * M], [1, 2]), shift: 86_400_000 };
+        const [off] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, asked: { start: T0, end: T0 + 60 * M },
+            brushes: [{ start: T0 - 50 * M, end: T0 - 40 * M }], pens: [pen({ id: 'a', loading: true, data: raw([T0 - 50 * M, T0 - 40 * M], [1, 2]), compare: [cmp0] }),
+                pen({ id: 'b', loading: true, data: raw([T0 - 50 * M, T0 - 40 * M], [1, 2]), compare: [cmp0] })] });
+        expect([off.outside, off.rows]).toEqual([true, []]);
         // (Without a partial cover nothing changes: apartHeld is not asked.)
         expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
             pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);
