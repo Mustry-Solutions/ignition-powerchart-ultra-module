@@ -79,6 +79,7 @@ export function chartModel(input: ChartModelInput): ChartModel {
         // (A view draws each capsule to its end: its own reads say how far they reach.)
         pens: headed, layout, geometry: g, start: chart.start, end,
         until: input.scale ? end : chart.live ? end : Math.min(end, now, input.readAt ?? Infinity),
+        ...(input.readAt !== undefined ? { readAsOf: input.readAt } : {}),
         ...(input.scale ? { scale: input.scale } : {}),
         tz: input.tz, now, live: chart.live, markers: chart.markers, band: chart.band, notes: input.notes, alarms: input.alarms,
         ...(input.ink ? { ink: input.ink } : {})

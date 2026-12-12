@@ -100,10 +100,11 @@ public final class HistoryRequests {
     /**
      * A history pen; {@code wasAggregated}: the browser's last read of it was aggregated over a range no
      * longer than this one, which allows no more raw points than that read did (a guess that spares a
-     * count, see {@link HistoryService#likelyMore}); {@code ownLine}: the browser shows the pen's own line
-     * of this range already (a refresh), so no provisional slices are read or sent for it.
+     * count, see {@link HistoryService#likelyMore}); {@code noQuick}: the browser draws no provisional slices
+     * of it (its own line of this range is on screen already, or it is not drawn as a line: hidden, or a
+     * calculation's input), so none are read or sent for it.
      */
-    public record Pen(String key, String path, boolean discrete, boolean wasAggregated, boolean ownLine) {
+    public record Pen(String key, String path, boolean discrete, boolean wasAggregated, boolean noQuick) {
         public Pen(String key, String path, boolean discrete) {
             this(key, path, discrete, false, false);
         }
@@ -270,7 +271,7 @@ public final class HistoryRequests {
             });
             answers.add(a);
             // (Only on the chart's own stream, and not for a pen whose own line of the range the browser shows already.)
-            Consumer<Result> early = !provisional || !"chart".equals(stream(stream)) || pen.ownLine() ? null : r -> {
+            Consumer<Result> early = !provisional || !"chart".equals(stream(stream)) || pen.noQuick() ? null : r -> {
                 if (superseded.getAsBoolean() || stopped.getAsBoolean() || System.currentTimeMillis() >= deadline) {
                     return;
                 }

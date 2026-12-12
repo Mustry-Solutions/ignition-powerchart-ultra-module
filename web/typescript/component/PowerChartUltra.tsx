@@ -1247,9 +1247,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private loaderView(): LoaderView & BarsView {
         const chart = this.state.chart;
         const reads = this.readPens(chart);
+        const plan = this.viewPlan();
         return {
             chart: { start: chart.start, end: chart.end, live: chart.live },
-            pens: reads.history.map((p) => ({ id: p.id, path: p.path!, discrete: this.facts().discrete(p) })),
+            pens: reads.history.map((p) => ({ id: p.id, path: p.path!, discrete: this.facts().discrete(p),
+                // (A read's provisional slices only for a pen they are drawn for: previewOf.)
+                ...(this.drawsPreview(p, plan) ? {} : { noQuick: true }) })),
             bars: reads.bars.map((p) => ({ id: p.id, path: p.path!, spec: this.facts().barsKey(p)!,
                 every: p.bars!.every, unit: p.bars!.unit, value: p.bars!.value })),
             width: this.plotWidth(),
@@ -2375,8 +2378,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * The provisional slices drawn for each pen, by one rule for the chart, the Pens tab and the brush: for a
      * tag pen drawn as a line on time, never a step lane, bars per period or in a view.
      */
+    /** Whether a read's provisional slices are drawn for the pen: a visible tag pen's line (no step lane, bars per period or view). */
+    private drawsPreview(p: PenState, plan: ViewPlan | null): boolean {
+        return !plan && p.visible && p.kind === 'tag' && !this.facts().discrete(p) && !this.facts().barsKey(p);
+    }
+
     private previewOf(p: PenState, plan: ViewPlan | null): PenData | undefined {
-        return !plan && p.kind === 'tag' && !this.facts().discrete(p) && !this.facts().barsKey(p) ? this.settled().previews[p.id] : undefined;
+        return this.drawsPreview(p, plan) ? this.settled().previews[p.id] : undefined;
     }
 
     private renderPens(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {

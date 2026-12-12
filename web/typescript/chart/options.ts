@@ -14,7 +14,7 @@ import { alpha, BLUR, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
 import { fadeOf, Ink, LIGHT_INK, themed } from './ink';
 import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limitSeries';
 import { barRects, spacedMarks } from './marks';
-import { badPeriods, PenData, windowOf } from './series';
+import { badPeriods, ownRead, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
 import type { Capsule } from './conditions';
 import { Cut, cutText, ScaleTick } from './timeScale';
@@ -120,6 +120,16 @@ export interface AlarmEvent {
     clear?: number;
 }
 
+/**
+ * Where a pen's last value is held to: on a chart that is not live and no view, up to when its own read was made
+ * when that is newer than the chart's last whole read (series.ownRead: the chart's is the read before's until every
+ * pen came, and none on the first), provisional slices up to when they came; else the chart's `until`.
+ */
+export function heldTo(d: PenData, input: Pick<RenderInput, 'until' | 'readAsOf' | 'now' | 'live' | 'scale'>, end: number): number {
+    if (input.scale || input.live || !ownRead(d, input.readAsOf)) return input.until;
+    return Math.min(end, input.now ?? d.readAt, d.readAt);
+}
+
 export interface RenderInput {
     pens: RenderPen[];
     layout: AxisLayout;
@@ -128,6 +138,8 @@ export interface RenderInput {
     end: number;
     /** Where the last value of a pen is held to: now for a live chart, else the end. */
     until: number;
+    /** When the chart's last whole read was made (none before the first): a pen read since is held to its own (heldTo). */
+    readAsOf?: number;
     /** The clock (a bar holding it is still filling); `until` when not given. */
     now?: number;
     /** The view's end follows the clock. */
@@ -425,7 +437,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const split = curves.length > 0 && strips !== null;
             const laneOf = (id: string, d: PenData, top: number, bottom: number, opacity: number,
                 name: string) => {
-                const segs = segments(d, start, end, Math.min(input.until, d.heldUntil ?? Infinity), pen.states, pen.format);
+                const segs = segments(d, start, end, Math.min(heldTo(d, input, end), d.heldUntil ?? Infinity), pen.states, pen.format);
                 return {
                     id,
                     name,
@@ -499,10 +511,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             continue;
         }
         if (pen.data) {
-        // (Up to when it was read, provisional slices when they came: the chart's read time is the read
-        // before's until every pen came. Never short of it: a pen's older read time cuts nothing.)
-        const until = pen.data.readAt !== undefined && !input.scale && !input.live
-            ? Math.max(input.until, Math.min(end, input.now ?? pen.data.readAt, pen.data.readAt)) : input.until;
+        const until = heldTo(pen.data, input, end);
         const held = Math.min(until, pen.data.heldUntil ?? Infinity);
         // (Cut where its values are held to, such as a calculation over a comparison.)
         const points = pen.data.heldUntil !== undefined

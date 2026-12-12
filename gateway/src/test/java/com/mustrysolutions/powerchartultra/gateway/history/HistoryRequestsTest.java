@@ -254,7 +254,7 @@ class HistoryRequestsTest {
     }
 
     @Test
-    void quickSlicesOnlyOnTheChartsOwnStreamAndNotForAPenWhoseLineTheBrowserShowsAlready() throws Exception {
+    void quickSlicesOnlyOnTheChartsOwnStreamAndOnlyForAPenTheBrowserDrawsThemFor() throws Exception {
         historianType = HistorianType.CORE;
         AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
             .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD);

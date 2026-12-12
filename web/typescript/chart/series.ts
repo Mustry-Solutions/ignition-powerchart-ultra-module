@@ -188,6 +188,19 @@ export interface LiveFold {
  * shows: the one rule for whatever must not be taken from slices whose read has not answered for them
  * (a calculation, a condition and its capsules, live values, the next read).
  */
+/**
+ * Whether data was read after the chart's last whole read (`asOf`, the read before's until every pen of a read
+ * came; none before the first): then it holds what was stored up to its own `readAt`.
+ */
+export function ownRead(d: PenData, asOf: number | undefined): d is PenData & { readAt: number } {
+    return d.readAt !== undefined && (asOf === undefined || d.readAt >= asOf);
+}
+
+/** The time data holds what was stored up to: its own read's (ownRead), else the chart's last whole read. */
+export function readTo(d: PenData, asOf: number | undefined): number | undefined {
+    return ownRead(d, asOf) ? d.readAt : asOf;
+}
+
 export function settled(r: PenResult | undefined): PenResult | undefined {
     return r?.provisional ? r.provisional.was : r;
 }

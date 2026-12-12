@@ -171,7 +171,7 @@ describe('a pen read aggregated, provisional first', () => {
         const again = h.ops('history')[1];
         expect(again.payload.provisional).toBeUndefined();
         // (Each such pen says so: the gateway reads it none.)
-        expect(again.payload.pens[0].ownLine).toBe(true);
+        expect(again.payload.pens[0].noQuick).toBe(true);
         h.loader.onSeries(again.payload.seq, 'p1', { ...agg(3), provisional: true });
         expect(h.state.data.p1.provisional).toBeUndefined();
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
@@ -184,11 +184,31 @@ describe('a pen read aggregated, provisional first', () => {
         jest.advanceTimersByTime(0);
         const added = h.ops('history')[2];
         expect(added.payload.provisional).toBe(true);
-        expect(added.payload.pens.map((p: { ownLine?: boolean }) => p.ownLine)).toEqual([true, undefined]);
+        expect(added.payload.pens.map((p: { noQuick?: boolean }) => p.noQuick)).toEqual([true, undefined]);
         h.loader.onSeries(added.payload.seq, 'p1', { ...agg(3), provisional: true });
         h.loader.onSeries(added.payload.seq, 'p2', { ...agg(4), provisional: true });
         expect(h.state.data.p1.provisional).toBeUndefined();
         expect(h.state.data.p2.data!.v).toEqual([4, 4]);
+        h.loader.dispose();
+    });
+
+    test('a pen its slices would not be drawn for (hidden, a calculation\'s input) is asked none', () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false, noQuick: true }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        expect(read.payload.provisional).toBeUndefined();
+        expect(read.payload.pens[0].noQuick).toBe(true);
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1?.data).toBeUndefined();
+        // (Beside a pen they are drawn for: asked for the read, not for it.)
+        h.setPens([{ id: 'p1', path: '[default]A', discrete: false, noQuick: true }, { id: 'p2', path: '[default]B', discrete: false }]);
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const both = h.ops('history')[1];
+        expect(both.payload.provisional).toBe(true);
+        expect(both.payload.pens.map((p: { noQuick?: boolean }) => p.noQuick)).toEqual([true, undefined]);
         h.loader.dispose();
     });
 

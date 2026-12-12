@@ -143,16 +143,24 @@ describe('what a chart draws (chartModel)', () => {
             expect(series(m.option, 'pen:a').data.length).toBe(2);
         });
 
-        test('a pen\'s own data is held up to when it was read, never short of the chart\'s read time', () => {
-            const held = (readAt: number, chartReadAt: number) => {
+        test('a pen read since the chart\'s last whole read is held up to when it was read, a step lane too', () => {
+            const held = (readAt: number, chartReadAt: number | undefined) => {
                 const m = chartModel(input([pen('a', '%', { data: { ...line([T0 - 2 * H, T0 - H], [50, 60]), readAt } })],
-                    { readAt: chartReadAt }));
+                    chartReadAt === undefined ? {} : { readAt: chartReadAt }));
                 return (series(m.option, 'pen:a').data as Array<[number, number]>).at(-1)![0];
             };
             // (Its answer came in a read whose other pens are still on their way: the chart's time is the read before's.)
             expect(held(T0 - 0.5 * H, T0 - 0.9 * H)).toBe(T0 - 0.5 * H);
-            // (An older read time of its own cuts nothing.)
+            // (An older read of its own: the chart's.)
             expect(held(T0 - 0.9 * H, T0 - 0.5 * H)).toBe(T0 - 0.5 * H);
+            // (The first read, none whole yet: its own, not the clock.)
+            expect(held(T0 - 0.5 * H, undefined)).toBe(T0 - 0.5 * H);
+            // (A state read after the chart's last whole read is not held on to the range's end.)
+            const lane = pen('s', '', { discrete: true, states: { 0: 'Off', 1: 'On' },
+                data: { ...line([T0 - 2 * H, T0 - 0.6 * H], [0, 1]), readAt: T0 - 0.5 * H } });
+            const m = chartModel(input([lane], { readAt: T0 - 0.9 * H, chart: { end: T0 + H } }));
+            const segs = series(m.option, 'lane:s').data as unknown[][];
+            expect(Math.max(...segs.map((sg) => sg[1] as number))).toBe(T0 - 0.5 * H);
         });
 
         test('no bad periods drawn of them, their gaps kept', () => {

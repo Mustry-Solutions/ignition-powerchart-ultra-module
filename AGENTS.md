@@ -895,7 +895,7 @@ Perspective session.
     `PenResult.provisional`, its own series merged with that and replacing it, a read that brings none
     putting it back, a live value drawn on it, only while its read is open, `open`, a read that
     replaces it starting from what was under it, `onProvisional`, none over a pen's own line of a range read
-    before at the same resolution, such as the clock's refresh, `ownLine` (said to the gateway per pen), each pen's
+    before at the same resolution, such as the clock's refresh, nor for a pen they would not be drawn for (`LoaderPen.noQuick`), said to the gateway per pen, each pen's
     answer marked with when its read was made (`readAt`), an error said on what the pen holds as
     its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,
@@ -1144,7 +1144,7 @@ Protocol:
   time on the gateway, as each pen of a bars answer has: a history request carries `loadId`, a
   random text per component load, and `seq`, a counter within it, and each pen's `key`, `path`,
   `discrete` and optional `wasAggregated` (a guess that spares a count, never trusted for what is
-  drawn) and `ownLine` (its line of this range is on screen already: no quick slices for it);
+  drawn) and `noQuick` (no quick slices for it: its line of this range is on screen already, or none would be drawn);
   with `provisional: true` (the chart's own reads of a range that is not live, stream `chart`), a pen whose
   line is read aggregated on a historian of a known type is first sent as a series with
   `provisional: true`, its quick slices (`HistoryService.provisional`), checked as any series right

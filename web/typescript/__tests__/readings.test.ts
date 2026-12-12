@@ -77,6 +77,15 @@ describe('a reading: its value', () => {
         expect(readAt(p, T0 + 10 * MIN, bound).future).toBeUndefined();
     });
 
+    test('a pen read since the chart\'s last whole read reads on to its own read\'s time, as its line is drawn', () => {
+        const p = pen({ ...raw([T0 - 30 * MIN], [1]), readAt: T0 + 20 * MIN });
+        const c = ctx({ chart: { start: T0 - H, end: T0 + H, live: false }, now: T0 + 30 * MIN });
+        expect(readAt(p, T0 + 10 * MIN, c).future).toBeUndefined();
+        expect(readAt(p, T0 + 25 * MIN, c).future).toBe(true);
+        // (An older read of its own: the chart's time.)
+        expect(readAt(pen({ ...raw([T0 - 30 * MIN], [1]), readAt: T0 - 10 * MIN }), T0 + 10 * MIN, c).future).toBe(true);
+    });
+
     test('while a read for the range is on its way, a tag pen says loading; a bound pen reads on', () => {
         const p = pen(raw([T0 - 30 * MIN], [1]));
         expect(reading(p, T0 - 20 * MIN, ctx({ pending: true })).text).toBe('loading…');

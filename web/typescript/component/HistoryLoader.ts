@@ -23,6 +23,8 @@ export interface LoaderPen {
     id: string;
     path: string;
     discrete: boolean;
+    /** No provisional slices of it are drawn (hidden, a calculation's input, a step lane, in a view): none asked. */
+    noQuick?: boolean;
 }
 
 /** What the chart shows now, as the loader reads it. */
@@ -160,7 +162,8 @@ export class HistoryLoader {
      * The pens of the read on its way that hold their own line of its range already (a refresh of a
      * range read before, at the same resolution): no provisional slices are drawn over that line.
      */
-    private ownLine = new Set<string>();
+    /** The pens of the read on its way that are asked no provisional slices (see query). */
+    private noQuick = new Set<string>();
     /**
      * Pens whose history with data was handed to the chart (an update queued) and not taken away
      * since: a live batch for one of these, or for a pen of `received`, is drawn by its update, as
@@ -410,7 +413,8 @@ export class HistoryLoader {
         // now: the pens that came in it keep their line, not slices over it, until this read's answer.)
         const before = this.host.state().loaded;
         const holds = !!before && before.end > start && !needsQuery(before, start, Math.min(end, before.end), width, false);
-        this.ownLine = new Set(holds ? pens.filter((p) => data[p.id]?.data).map((p) => p.id) : []);
+        // (Nor a pen whose slices would not be drawn.)
+        this.noQuick = new Set(pens.filter((p) => p.noQuick || (holds && data[p.id]?.data)).map((p) => p.id));
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
         this.received = only ? new Set([...this.received].filter((k) => !only.has(k))) : new Set();
@@ -455,11 +459,11 @@ export class HistoryLoader {
             // Not in a read after one that did not come through: its quick read would take time from the whole.)
             const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                ...(chart.live || this.failures > 0 || pens.every((p) => this.ownLine.has(p.id)) ? {} : { provisional: true }),
+                ...(chart.live || this.failures > 0 || pens.every((p) => this.noQuick.has(p.id)) ? {} : { provisional: true }),
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete,
                     ...(wasAggregatedFor(this.aggregatedReads, p.path, end - start, plan.rawLimit) ? { wasAggregated: true } : {}),
-                    // (Its own line of this range is drawn already: the gateway reads it no slices.)
-                    ...(this.ownLine.has(p.id) ? { ownLine: true } : {}) }))
+                    // (Its own line of this range is drawn already, or its slices would not be: the gateway reads it none.)
+                    ...(this.noQuick.has(p.id) ? { noQuick: true } : {}) }))
             });
             // (The comparisons are read beside it, each on its own range: one this read leaves
             // without history, a failure or a refusal, still shows.)
@@ -700,7 +704,7 @@ export class HistoryLoader {
      */
     private onProvisional(seq: number, key: string, raw: unknown): void {
         const r = readSeries(raw);
-        if (!r.data || this.received.has(key) || this.ownLine.has(key) || this.queryLive || this.liveBuffer[key]) return;
+        if (!r.data || this.received.has(key) || this.noQuick.has(key) || this.queryLive || this.liveBuffer[key]) return;
         const data: PenData = { ...r.data, provisional: true, readAt: Date.now() };
         // (Only while the pen still waits for this read, as the state says: the pen's answer, which comes
         // after, replaces them in its own update.)
