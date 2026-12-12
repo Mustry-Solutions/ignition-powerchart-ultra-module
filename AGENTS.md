@@ -648,7 +648,8 @@ Perspective session.
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends, a text value cut for the chart by the gateway's
     rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`), and what a pen holds as its own
-    under provisional slices drawn over it (`settled`, which calculations, brushes and views read).
+    under provisional slices drawn over it (`settled`, which calculations and views read; a brush gives no
+    statistics from provisional slices).
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points and cut text for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
     guessed; time text only a number or ISO 8601, `format.ISO_TIME`, without a zone in the

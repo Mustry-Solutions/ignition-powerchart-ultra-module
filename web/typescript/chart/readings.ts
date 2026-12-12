@@ -304,7 +304,7 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
         : s.v === null ? badText(p.data, s, t, 'bad quality', ctx)
         : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
     // (A sparse pen read from a stored point near the trace: that point's own time.)
-    const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${sampleWhen(s.t, t, ctx)}`, estimated && 'interpolated',
+    const quality = marks([!pending && s && s.q === 1 && 'uncertain', held && s && `held from ${sampleWhen(s.t, t, ctx)}`, estimated && 'interpolated',
         average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
         stored !== null && !pending && `stored ${formatShort(realTime(stored, ctx), ctx.tz, 'none').slice(0, 5)}`,
         heldSince !== undefined && !pending && `held from ${sampleWhen(heldSince, t, ctx)}`]);

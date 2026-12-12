@@ -480,7 +480,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const yi = axisIndex.get(axisId(axis))!;
         const lim = pen.limits?.levels.length ? pen.limits : undefined;
         // (Beyond a limit the line takes the limit's colour: a piecewise visual map on its values.)
-        const pieces = lim?.outside ? limitPieces(lim.levels, [axis.min, axis.max], ink) : [];
+        // (Not on provisional slices, which may yet be bad: the line keeps its colour until its own answer.)
+        const pieces = lim?.outside && !pen.data?.provisional ? limitPieces(lim.levels, [axis.min, axis.max], ink) : [];
         // A bar pen's comparisons are bars of the earlier periods (read with the pen's own period and
         // value), never a line of earlier values beside them.
         // (An earlier bar is never still filling: drawn as of the end of time.)

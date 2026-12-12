@@ -154,6 +154,8 @@ describe('a reading: quality and gaps', () => {
     test('an uncertain value says so', () => {
         const p = pen(raw([T0 - 30 * MIN], [3], [UNCERTAIN]), { line: 'step' });
         expect(reading(p, T0 - 20 * MIN, ctx()).text).toBe('3.0 m³/h (uncertain)');
+        // (Not of provisional slices, which are no reading yet.)
+        expect(reading({ ...p, data: { ...p.data!, provisional: true } }, T0 - 20 * MIN, ctx()).text).toBe('loading…');
     });
 
     test('a bad value says since when the pen has been bad', () => {

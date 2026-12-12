@@ -309,15 +309,20 @@ class HistoryRequestsTest {
         AggregatingHistorian h = new AggregatingHistorian(AggregatingHistorian.Kind.CORE)
             .every(START - 600_000, NOW, 1_000, 4, AggregatingHistorian.GOOD);
         long deadline = System.currentTimeMillis() + 1_500;
-        // (Their send is under way when the deadline comes: the pen's timeout waits for it.)
+        // (Their send is under way when the deadline comes: the pen's timeout follows it, and the
+        // deadline's thread, which every request shares, goes on meanwhile.)
+        List<String> order = new java.util.concurrent.CopyOnWriteArrayList<>();
         HistoryRequests r = new HistoryRequests((cancelled, d) -> new HistoryService(h.manager(), cancelled, d).quickTimeLeft(0),
             new ReadQueue(pool, 3), timer, () -> false, (load, seq, key, series) -> {
                 if (series.has("provisional")) {
+                    timer.schedule(() -> order.add("another timer"), Math.max(0, deadline - System.currentTimeMillis()) + 200,
+                        TimeUnit.MILLISECONDS);
                     try {
-                        Thread.sleep(Math.max(0, deadline - System.currentTimeMillis()) + 500);
+                        Thread.sleep(Math.max(0, deadline - System.currentTimeMillis()) + 800);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
+                    order.add("quick slices sent");
                 }
                 got.add(series);
             });
@@ -326,6 +331,7 @@ class HistoryRequestsTest {
         assertEquals(2, got.size(), "" + got);
         assertTrue(got.get(0).has("provisional"), "the quick slices first: " + got);
         assertEquals("timeout", got.get(1).get("error").getAsString(), "" + got);
+        assertEquals(List.of("another timer", "quick slices sent"), order, "the deadline's thread never waited for the send");
     }
 
     @Test

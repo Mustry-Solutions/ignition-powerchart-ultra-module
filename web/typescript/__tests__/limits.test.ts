@@ -186,6 +186,12 @@ describe('limits on the chart', () => {
         expect(line.lineStyle.color).toBeUndefined();
         expect(option.visualMap).toEqual([expect.objectContaining({ type: 'piecewise', seriesIndex: option.series.indexOf(line), dimension: 1,
             outOfRange: { color: '#2a78d6' } })]);
+        // (Provisional slices, which may yet be bad: the limits drawn, the line in its own colour, no excursion.)
+        const quick = build({ data: { ...(data as object), provisional: true } as never, limits: resolveLimits({ draw: 'line' }, tag)! }).option;
+        expect(quick.series.find((s: any) => s.id === 'limits:a').pcuLimits.lines.length).toBeGreaterThan(0);
+        expect(quick.visualMap).toBeUndefined();
+        expect(quick.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBeDefined();
+        expect(quick.series.some((s: any) => /^excursion/.test(String(s.id)))).toBe(false);
     });
 
     test('band: shading beyond the limits and no lines; plain keeps the pen\'s colour', () => {

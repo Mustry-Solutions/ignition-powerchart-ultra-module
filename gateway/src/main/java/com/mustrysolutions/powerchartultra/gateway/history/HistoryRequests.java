@@ -603,10 +603,16 @@ public final class HistoryRequests {
 
     /** One pen's answer, given once: the read's, or the timeout's at the deadline, whichever is first. */
     private static final class Answer {
+        /** Nothing given and nothing being sent. */
+        private static final Object OPEN = null;
+        /** An offer's send under way. */
+        private static final Object SENDING = new Object();
+        /** The answer given (or handed to the send under way to give after it). */
+        private static final Object GIVEN = new Object();
+
         private final Consumer<Result> out;
-        private final AtomicBoolean given = new AtomicBoolean();
-        /** The order of an offer's send and the answer: whichever takes it first goes out first. */
-        private final Object order = new Object();
+        /** OPEN, SENDING, GIVEN, or the answer that waits for the send under way (a Runnable). */
+        private final AtomicReference<Object> state = new AtomicReference<>(OPEN);
         final CompletableFuture<Void> done = new CompletableFuture<>();
 
         Answer(Consumer<Result> out) {
@@ -625,30 +631,49 @@ public final class HistoryRequests {
             give(Result.of(error), first);
         }
 
-        /** {@code first} runs before the answer counts as given (and the request may end). */
+        /**
+         * {@code first} runs before the answer counts as given (and the request may end). Given while an
+         * offer's send is under way, the answer is handed to it and goes out right after it, on that
+         * thread: the deadline's thread, which every request shares, never waits.
+         */
         void give(Result r, Runnable first) {
-            synchronized (order) {
-                if (!given.compareAndSet(false, true)) {
+            Runnable answer = () -> {
+                try {
+                    first.run();
+                    out.accept(r);
+                } finally {
+                    done.complete(null);
+                }
+            };
+            while (true) {
+                Object s = state.get();
+                if (s == OPEN && state.compareAndSet(OPEN, GIVEN)) {
+                    answer.run();
                     return;
                 }
-            }
-            try {
-                first.run();
-                out.accept(r);
-            } finally {
-                done.complete(null);
+                if (s == SENDING && state.compareAndSet(SENDING, answer)) {
+                    return;
+                }
+                if (s != OPEN && s != SENDING) {
+                    return;
+                }
             }
         }
 
         /**
-         * {@code send} runs only while the answer is not given, and before it: an answer given at the
-         * deadline meanwhile waits for the send it started (its checks are made before, outside), so
-         * nothing of a pen goes out after its answer.
+         * {@code send} runs only while the answer is not given, and before it: an answer given meanwhile
+         * goes out once the send is done (its checks are made before, outside), so nothing of a pen goes
+         * out after its answer.
          */
         void offer(Runnable send) {
-            synchronized (order) {
-                if (!given.get()) {
-                    send.run();
+            if (!state.compareAndSet(OPEN, SENDING)) {
+                return;
+            }
+            try {
+                send.run();
+            } finally {
+                if (!state.compareAndSet(SENDING, OPEN)) {
+                    ((Runnable) state.getAndSet(GIVEN)).run();
                 }
             }
         }
