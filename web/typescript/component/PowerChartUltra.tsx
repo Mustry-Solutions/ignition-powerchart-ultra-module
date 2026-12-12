@@ -69,7 +69,7 @@ import { TagListing, TagNode } from './TagTreeLoader';
 import { noteFixed, noteRows, PenRow, penRows } from '../chart/penRows';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
-import { PenEditor } from './PenEditor';
+import { PenEditor, PenEditorProps } from './PenEditor';
 import { ChartGenerations, ChartScoped, editorBox, editorOn, stepPen } from '../chart/editor';
 import { errorText } from './errors';
 import { ConfigInfo, ConfigLink, ConfigNotice, Init } from './ConfigLink';
@@ -1909,6 +1909,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private onAxisReset = (key: string) => this.setAxisScale(key, null);
 
+    /** The axis a pen is drawn on as the pen editor shows it, if it is on one. */
+    private penAxis(id: string): PenEditorProps['axis'] {
+        const a = this.optionCache.layout?.axes.find((x) => x.penIds.includes(id));
+        if (!a) return undefined;
+        const pens = this.state.chart.pens.filter((p) => a.penIds.includes(p.id) && p.visible).length;
+        return { min: a.min, max: a.max, manual: a.manual, unit: a.unit, pens: Math.max(1, pens) };
+    }
+
     /** One axis's manual scale set or taken away, that axis's only (withAxisScale). */
     private setAxisScale(key: string, scale: AxisScale | null) {
         const c = this.state.chart;
@@ -3106,6 +3114,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}
                 onLimitsDiscarded={(text) => this.mounted && this.toast(text)}
+                axis={this.penAxis(pen.id)} onAxisScale={(scale) => {
+                    const key = this.optionCache.layout?.axes.find((a) => a.penIds.includes(pen.id))?.key;
+                    if (live() && key !== undefined) this.setAxisScale(key, scale);
+                }}
                 onChange={(patch) => live() && this.changePen(d.id, patch)} onPlot={(plot) => live() && this.onPenPlot(d.id, plot)}
                 onMove={(dir) => live() && this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
                 onRemove={() => { if (!live()) return; this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}

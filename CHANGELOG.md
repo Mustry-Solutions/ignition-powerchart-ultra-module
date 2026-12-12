@@ -179,6 +179,10 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   (`Flow (m³/h)`), shortened to the room it has, and its title and labels take the pen's colour, as
   its line did; in one plot the axis nearest the plot writes its title inward, over the plot. An axis
   of several pens still says its unit.
+- **Type an axis's Min and Max.** A pen's settings (Place) have **Axis min** and **Axis max** for
+  the axis the pen is on, applied as you leave a field or press Enter (an end left empty stays where
+  it is; Min above Max is refused with why), and **Automatic** to go back. It is the same manual
+  scale a drag or a scroll on the axis sets, kept in the link and a saved chart.
 - **Count in the range brush.** The table's **Columns** menu offers **Count**: how many values are
   stored in the brush, bad ones too (`count` in the `brushColumns` prop). Of aggregated data it is
   left empty with why, as Sum is.

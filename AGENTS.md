@@ -723,7 +723,8 @@ Perspective session.
   - `timeAxis.ts`: the time axis.
   - `axes.ts`: axes and plot layouts; each manual scale under its plot and unit (`axisKey`; the
     unit alone, as charts kept it before, read where a plot has none of its own, `Axis.scaleKey`),
-    set for one axis only (`withAxisScale`); a pen put in a plot by hand, at most `MAX_PLOTS`
+    set for one axis only (`withAxisScale`), dragged, scrolled or typed (`typedScale`, an end left empty
+    kept, `scaleText`); a pen put in a plot by hand, at most `MAX_PLOTS`
     plots unless the chart shows more already, each plot's scales going with it as the plots are
     numbered again (`placePen`, `newPlotRefusal`).
   - `traceLayout.ts`: trace layout (the hover trace short of room between pinned lines reaching
@@ -1102,7 +1103,8 @@ Perspective session.
     would make a cycle refused; Start from, the Functions reference, the result over the chart's
     data now, and a condition's minimum and bridge).
   - `PenEditor.tsx`: a pen's settings in the editor sheet (a new plot and a state colour by the
-    rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why).
+    rules of `axes.placePen` and `discrete.withStateColor`, a refusal said with why; its axis's Min
+    and Max typed, applied as a field is left or on Enter, by `axes.typedScale`, and Automatic).
   - `LimitsEditor.tsx`: a pen's limits section in it.
   - `errors.ts`: a failed request's text and code, and the codes of a read that did not come
     through this time, read again after the backoff all loaders share (`TRANSIENT`, `backoff`),

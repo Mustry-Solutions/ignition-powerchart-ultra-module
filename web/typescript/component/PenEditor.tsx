@@ -1,12 +1,13 @@
 import * as React from 'react';
 import { derived } from '../chart/calc';
 import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
+import { scaleText, typedScale } from '../chart/axes';
 import { withStateColor } from '../chart/discrete';
 import { EditorBox } from '../chart/editor';
 import { themedCss } from '../chart/ink';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
-import { AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
+import { AxisScale, AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
 import { LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
 import { penStat, stateStripes, toHex } from './SidePanel';
@@ -35,6 +36,13 @@ export interface PenEditorProps {
     limitsInPast?: boolean;
     /** Limits typed out of order were dropped as the editor closed: says so. */
     onLimitsDiscarded?(text: string): void;
+    /**
+     * The axis the pen is drawn on (none for a step lane, a hidden pen or bars of a count or sum): its
+     * range now, whether it was set by hand, its unit and how many pens it shows.
+     */
+    axis?: { min: number; max: number; manual: boolean; unit: string; pens: number };
+    /** The pen's axis scaled by hand to a scale typed, or (null) back to automatic. */
+    onAxisScale(scale: AxisScale | null): void;
     onChange(patch: Partial<PenState>): void;
     onPlot(plot: number): void;
     onMove(dir: -1 | 1): void;
@@ -45,13 +53,20 @@ export interface PenEditorProps {
     onClose(): void;
 }
 
+interface PenEditorState {
+    stateRefusal: string | null;
+    /** The scale fields while they are typed in (null: they show the axis as it is). */
+    scaleDraft: { min: string; max: string } | null;
+    scaleRefusal: string | null;
+}
+
 /**
  * A pen's settings, every change applied at once so the chart shows it: colour, how it is shown
  * (with its bars or state colours), its name, unit and format, its plot, axis and place in the
  * list, its limits and, for a calculated pen, its expression.
  */
-export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: string | null }> {
-    state = { stateRefusal: null as string | null };
+export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
+    state: PenEditorState = { stateRefusal: null, scaleDraft: null, scaleRefusal: null };
 
     /** A state's colour set, or taken away (undefined), by the one rule a saved chart keeps (withStateColor). */
     private stateColor(st: NonNullable<PenRow['states']>[number], color: string | undefined) {
@@ -65,7 +80,34 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
     }
 
     componentDidUpdate(prev: PenEditorProps) {
-        if (prev.row.pen.id !== this.props.row.pen.id && this.state.stateRefusal) this.setState({ stateRefusal: null });
+        if (prev.row.pen.id !== this.props.row.pen.id && (this.state.stateRefusal || this.state.scaleDraft || this.state.scaleRefusal)) {
+            this.setState({ stateRefusal: null, scaleDraft: null, scaleRefusal: null });
+        }
+    }
+
+    /** The scale fields as typed: applied as one leaves them or presses Enter, refused with why. */
+    private applyScale() {
+        const p = this.props;
+        const draft = this.state.scaleDraft;
+        if (!draft || !p.axis) return;
+        const shown = this.scaleShown();
+        if (draft.min === shown.min && draft.max === shown.max) {
+            this.setState({ scaleDraft: null, scaleRefusal: null });
+            return;
+        }
+        const r = typedScale(draft.min, draft.max, p.axis);
+        if ('refusal' in r) {
+            this.setState({ scaleRefusal: r.refusal });
+            return;
+        }
+        this.setState({ scaleDraft: null, scaleRefusal: null });
+        p.onAxisScale(r.scale);
+    }
+
+    /** What the scale fields show when nothing is typed: a scale set by hand, else nothing (the range now in grey). */
+    private scaleShown(): { min: string; max: string } {
+        const a = this.props.axis;
+        return a?.manual ? { min: scaleText(a.min), max: scaleText(a.max) } : { min: '', max: '' };
     }
 
     render() {
@@ -179,6 +221,7 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                                 <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
                             </select></label>
                     </div>
+                    {p.axis && this.renderScale(p.axis)}
                     <div className="pcu-pened__order">
                         <span className="pcu-pened__label">In the legend</span>
                         <button type="button" className="pcu-btn" disabled={p.index === 0} data-testid="pcu-pen-up" onClick={() => p.onMove(-1)}>Move up</button>
@@ -195,6 +238,49 @@ export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: s
                     </SheetSection>
                 )}
             </EditorSheet>
+        );
+    }
+
+    /**
+     * The pen's axis typed: Min and Max (empty while the axis is automatic, its range now in grey),
+     * applied as one leaves a field or presses Enter, and Automatic to give the axis back its own range.
+     */
+    private renderScale(axis: NonNullable<PenEditorProps['axis']>): React.ReactNode {
+        const shown = this.scaleShown();
+        const draft = this.state.scaleDraft ?? shown;
+        const field = (end: 'min' | 'max', label: string) => (
+            <label className="pcu-pened__field">{label}
+                <input className="pcu-input pcu-mono" inputMode="decimal" spellCheck={false} value={draft[end]}
+                    placeholder={scaleText(axis[end])} data-testid={`pcu-pen-scale-${end}`}
+                    aria-invalid={!!this.state.scaleRefusal || undefined}
+                    onChange={(e) => this.setState({ scaleDraft: { ...draft, [end]: e.target.value } })}
+                    onBlur={() => this.applyScale()}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            this.applyScale();
+                        }
+                    }} /></label>
+        );
+        const others = axis.pens - 1;
+        return (
+            <div className="pcu-pened__scale" data-testid="pcu-pen-scale">
+                <div className="pcu-pened__pair">
+                    {field('min', 'Axis min')}
+                    {field('max', 'Axis max')}
+                </div>
+                {this.state.scaleRefusal && <p className="pcu-error" role="alert" data-testid="pcu-pen-scale-refusal">{this.state.scaleRefusal}</p>}
+                <p className="pcu-pened__help" data-testid="pcu-pen-scale-help">
+                    {axis.manual ? 'Set by hand' : 'Automatic'}: the axis{axis.unit ? ` of ${axis.unit}` : ''}
+                    {others > 0 ? `, with ${others === 1 ? 'one other pen' : `${others} other pens`} on it` : ''}.
+                    {' '}One end left empty keeps where it is.
+                    {axis.manual && <> <button type="button" className="pcu-link" data-testid="pcu-pen-scale-auto"
+                        onClick={() => {
+                            this.setState({ scaleDraft: null, scaleRefusal: null });
+                            this.props.onAxisScale(null);
+                        }}>Automatic</button></>}
+                </p>
+            </div>
         );
     }
 

@@ -596,3 +596,39 @@ test('an unsaved chart built before signing in is still there after it', async (
     await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
     await expect(page.getByTestId('pcu-save')).toHaveClass(/pcu-btn--primary/);
 });
+
+test('an axis scaled by typing its Min and Max in the pen\'s settings, kept in the link, and back to automatic', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    // Automatic: the fields empty, the axis's range now in grey.
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveValue('');
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveAttribute('placeholder', /^-?[\d.]+$/);
+    await expect(flow.getByTestId('pcu-pen-scale-help')).toContainText('Automatic');
+    // Min above Max is refused with why, and nothing changes.
+    await flow.getByTestId('pcu-pen-scale-min').fill('500');
+    await flow.getByTestId('pcu-pen-scale-min').press('Enter');
+    await expect(flow.getByTestId('pcu-pen-scale-refusal')).toHaveText('Min must be below Max.');
+    await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(0);
+    await flow.getByTestId('pcu-pen-scale-min').fill('0');
+    await flow.getByTestId('pcu-pen-scale-max').fill('300');
+    await flow.getByTestId('pcu-pen-scale-max').press('Enter');
+    await expect(flow.getByTestId('pcu-pen-scale-refusal')).toHaveCount(0);
+    await expect(flow.getByTestId('pcu-pen-scale-help')).toContainText('Set by hand');
+    // The axis is scaled by hand, as a drag on it would: its own Automatic on the chart too.
+    await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(1);
+    await expect(flow.getByTestId('pcu-pen-scale-max')).toHaveValue('300');
+    // A link opens with the same scale.
+    await expect.poll(() => page.evaluate(() => location.hash)).toContain('pcu=');
+    const url = page.url();
+    await page.goto('about:blank');
+    await openChart(page, `/trends${new URL(url).hash}`);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveValue('0');
+    await expect(flow.getByTestId('pcu-pen-scale-max')).toHaveValue('300');
+    await flow.getByTestId('pcu-pen-scale-auto').click();
+    await expect(flow.getByTestId('pcu-pen-scale-min')).toHaveValue('');
+    await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(0);
+});

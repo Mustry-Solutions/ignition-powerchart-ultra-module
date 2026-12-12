@@ -30,8 +30,9 @@ activation, no fee per gateway.
   only. An axis of one pen is named after it, with its unit (`Flow (m³/h)`), and its title,
   labels and line take the pen's colour; an axis of several pens says its unit with a square in
   each pen's colour. A name too long for the room is shortened as the legend shortens it, and
-  where no name fits beside the unit, the axis says its unit. Drag an axis to move it, scroll on it to scale it, double-click it to go
-  back to automatic. A scale belongs to its plot: with a plot per pen, or plots
+  where no name fits beside the unit, the axis says its unit. Drag an axis to move it, scroll on it to scale it, or type its
+  **Axis min** and **Axis max** in a pen's settings (Place; an end left empty stays where it is);
+  double-click it, or **Automatic** under those fields, to go back to automatic. A scale belongs to its plot: with a plot per pen, or plots
   set by hand, scaling one plot's axis leaves the other plots of that unit as they are.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
   the **Plots** menu in one click. To lay plots out by hand, pick a plot in a

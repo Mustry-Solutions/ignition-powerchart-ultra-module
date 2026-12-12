@@ -1,7 +1,7 @@
 import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, inputTime, isAmbiguous,
     offsetAt, wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
-import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
+import { dragAxis, extent, layoutAxes, niceRange, scaleText, typedScale, zoomAxis } from '../chart/axes';
 import { arrange, BOTTOM, geometry, MIN_PLOT, plotChoice } from '../chart/layout';
 import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BOX_H } from '../chart/traceLayout';
 import { segments, stateColor, TRUE_COLOR } from '../chart/discrete';
@@ -215,6 +215,22 @@ describe('axes', () => {
     test('axis drag moves and wheel zooms around the pointer', () => {
         expect(dragAxis({ min: 0, max: 100 }, 50, 100)).toEqual({ min: 50, max: 150 });
         expect(zoomAxis({ min: 0, max: 100 }, 0.5, 0.5)).toEqual({ min: 25, max: 75 });
+    });
+
+    test('a scale typed: numbers with a dot, an end left empty kept where it is, Min below Max, else why', () => {
+        const now = { min: 3.2, max: 97.5 };
+        expect(typedScale('0', '200', now)).toEqual({ scale: { min: 0, max: 200 } });
+        expect(typedScale(' -12.5 ', '', now)).toEqual({ scale: { min: -12.5, max: 97.5 } });
+        expect(typedScale('', '1e3', now)).toEqual({ scale: { min: 3.2, max: 1000 } });
+        expect(typedScale('.5', '+2', now)).toEqual({ scale: { min: 0.5, max: 2 } });
+        expect(typedScale('1 000', '2 000', now)).toEqual({ scale: { min: 1000, max: 2000 } });
+        expect(typedScale('abc', '10', now)).toEqual({ refusal: expect.stringMatching(/^Min is not a number/) });
+        expect(typedScale('0', '0x10', now)).toEqual({ refusal: expect.stringMatching(/^Max is not a number/) });
+        expect(typedScale('0', '1e999', now)).toEqual({ refusal: expect.stringMatching(/^Max is not a number/) });
+        expect(typedScale('5', '5', now)).toEqual({ refusal: 'Min must be below Max.' });
+        expect(typedScale('100', '', now)).toEqual({ refusal: 'Min must be below Max.' });
+        // (Six significant digits, no trailing zeros, as the fields show an axis's ends.)
+        expect([scaleText(97.5), scaleText(1 / 3), scaleText(1234567), scaleText(-0.000012345678)]).toEqual(['97.5', '0.333333', '1234570', '-0.0000123457']);
     });
 });
 

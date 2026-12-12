@@ -275,6 +275,31 @@ export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked:
  * Dragging an axis: dy pixels (down positive) over an axis of heightPx moves its range;
  * zooming scales it around the pointer (at 0 top .. 1 bottom).
  */
+/**
+ * A scale typed for an axis, its Min and Max as text (a dot for decimals; one left empty keeps that
+ * end where the axis has it now, `now`), or why it is refused: not a number, or Min not below Max.
+ */
+export function typedScale(minText: string, maxText: string, now: AxisScale): { scale: AxisScale } | { refusal: string } {
+    const read = (text: string, own: number): number | null => {
+        const t = text.trim().replace(/\s+/g, '');
+        if (t === '') return own;
+        if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return null;
+        const v = Number(t);
+        return Number.isFinite(v) ? v : null;
+    };
+    const min = read(minText, now.min);
+    if (min === null) return { refusal: 'Min is not a number: type one such as 0 or -12.5.' };
+    const max = read(maxText, now.max);
+    if (max === null) return { refusal: 'Max is not a number: type one such as 100 or 12.5.' };
+    if (!(min < max)) return { refusal: 'Min must be below Max.' };
+    return { scale: { min, max } };
+}
+
+/** An axis end as the scale fields show it: its number in full, to six significant digits. */
+export function scaleText(v: number): string {
+    return String(Number(v.toPrecision(6)));
+}
+
 export function dragAxis(scale: AxisScale, dyPx: number, heightPx: number): AxisScale {
     const per = (scale.max - scale.min) / Math.max(1, heightPx);
     const d = dyPx * per;
