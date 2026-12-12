@@ -147,6 +147,7 @@ describe('a pen read aggregated, provisional first', () => {
         // (Drawn up to when the read was made, not when they came.)
         expect(h.state.data.p1.data!.readAt).toBe(T0);
         expect(h.loader.arrived('p1')).toBeUndefined();
+        expect(h.loader.arrivedCover()).toBeUndefined();
         expect(h.state.loads!.p1.loading).toBe(true);
         expect(h.state.loads!.p1.totalMs).toBeUndefined();
         jest.advanceTimersByTime(300);
@@ -154,6 +155,8 @@ describe('a pen read aggregated, provisional first', () => {
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
         // (The read's end: its averages reach to it.)
         expect(h.loader.arrived('p1')).toBe(T0 - MIN);
+        // (What the read covers so far, for the brush table's rows of the pens that came.)
+        expect(h.loader.arrivedCover()).toMatchObject({ start: T0 - 10 * MIN, end: T0 - MIN, asOf: T0 });
         expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 330, queryMs: 120 });
         // (One after the pen's answer changes nothing.)
         h.loader.onSeries(read.payload.seq, 'p1', { ...agg(7), provisional: true });
@@ -362,6 +365,25 @@ describe('a pen read aggregated, provisional first', () => {
         const first = h.ops('history')[0];
         // (Its last value and the gap after it before the range: nothing drawn in it.)
         h.loader.onSeries(first.payload.seq, 'p1', { mode: 'raw', t: [T0 - 20 * MIN, T0 - 15 * MIN], v: [1, null], q: [0, 3] });
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const again = h.ops('history')[1];
+        expect(again.payload.pens.map((p: { noQuick?: boolean }) => p.noQuick)).toEqual([undefined, undefined]);
+        first.resolve({});
+        again.resolve({});
+        await settle();
+        h.loader.dispose();
+    });
+
+    test('a pen drawn as points with only a value before the range still gets slices from a read of the same range', async () => {
+        const pens = [{ id: 'p1', path: '[default]A', discrete: false, marks: true }, { id: 'p2', path: '[default]B', discrete: false }];
+        const h = harness({ pens });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        // (Its value before the range, held into it: a line draws it, points do not.)
+        h.loader.onSeries(first.payload.seq, 'p1', { mode: 'raw', t: [T0 - 20 * MIN], v: [1], q: [0] });
         h.loader.schedule(true);
         jest.advanceTimersByTime(0);
         const again = h.ops('history')[1];

@@ -10,7 +10,7 @@
 import { abandon, arrived, asking, ended, monoNow, PenLoads, queryMsOf } from '../chart/loadTimes';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
-import { appendLive, emptyData, hasDataIn, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, settled, sliceData, withLiveTail } from '../chart/series';
+import { appendLive, emptyData, hasDataIn, hasPointIn, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, settled, sliceData, withLiveTail } from '../chart/series';
 import { CompareHistory } from '../chart/penData';
 import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { CompareLoader } from './CompareLoader';
@@ -25,6 +25,8 @@ export interface LoaderPen {
     discrete: boolean;
     /** No provisional slices of it are drawn (hidden, such as a calculation's hidden input, a step lane, in a view): none asked. */
     noQuick?: boolean;
+    /** Drawn as points or bars on its stored points (not a line): a value held in from before the range shows nothing. */
+    marks?: boolean;
 }
 
 /** What the chart shows now, as the loader reads it. */
@@ -428,7 +430,8 @@ export class HistoryLoader {
         // or a gap: values may have been stored since.)
         this.noQuick = new Set(pens.filter((p) => {
             const own = data[p.id]?.data;
-            return p.noQuick || ((holds || (prevHolds && this.received.has(p.id))) && !!own && hasDataIn(own, start, end));
+            const shows = !!own && (p.marks ? hasPointIn(own, start, end) : hasDataIn(own, start, end));
+            return p.noQuick || ((holds || (prevHolds && this.received.has(p.id))) && shows);
         }).map((p) => p.id));
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
@@ -635,6 +638,17 @@ export class HistoryLoader {
     /** arrived for every pen at once, asked once for many readings (the range shown is read once). */
     arrivedEnds(): ReadonlyMap<string, number> | undefined {
         return this.readShown() ? this.received : undefined;
+    }
+
+    /**
+     * What the read on its way covers so far, for the pens whose answer came in it (`arrived`): its range up to
+     * the latest of their ends, as of when it was made; undefined while none came or it is not of the range on
+     * screen. (The brush table's rows of those pens, as their readings are.)
+     */
+    arrivedCover(): Loaded | undefined {
+        const ends = this.arrivedEnds();
+        if (!ends?.size || !this.inFlight) return undefined;
+        return { ...this.inFlight, end: Math.max(...ends.values()), asOf: this.queryAt };
     }
 
     /**

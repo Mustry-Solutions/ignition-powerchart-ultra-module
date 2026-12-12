@@ -1252,7 +1252,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             chart: { start: chart.start, end: chart.end, live: chart.live },
             pens: reads.history.map((p) => ({ id: p.id, path: p.path!, discrete: this.facts().discrete(p),
                 // (A read's provisional slices only for a pen they are drawn for: previewOf.)
-                ...(this.drawsPreview(p, plan) ? {} : { noQuick: true }) })),
+                ...(this.drawsPreview(p, plan) ? {} : { noQuick: true }),
+                ...(['points', 'bar'].includes(this.facts().style(p)) ? { marks: true } : {}) })),
             bars: reads.bars.map((p) => ({ id: p.id, path: p.path!, spec: this.facts().barsKey(p)!,
                 every: p.bars!.every, unit: p.bars!.unit, value: p.bars!.value })),
             width: this.plotWidth(),
@@ -2052,16 +2053,23 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (To the second: a brush reaching beyond now is worked out again once a second, not on every
         // hover frame. A view's x is no clock time: its lines end where their values are known.)
         const now = plan ? plan.scale.max : Math.floor(Date.now() / 1000) * 1000;
+        // (While a read of the range on screen is on its way past what was loaded, the pens whose answer came in it
+        // give their rows over what it covers so far; the others say they load, as their readings do.)
+        const reading = !plan && this.pendingRead();
+        const arrived = reading ? this.loader.arrivedEnds() : undefined;
+        const cover = reading ? this.loader.arrivedCover() : undefined;
+        const facts = new Map(this.state.chart.pens.map((p) => [p.id, p]));
         const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
             const row = rows.find((r) => r.pen.id === x.id);
             return { id: x.id, name: row?.name ?? x.name, color: x.color, unit: x.unit, format: x.format, states: x.states, discrete: x.discrete,
-                line: x.line, data: x.data, bars: !!x.data?.ends, loading: !!x.preview, calculated: !!row?.calculated,
+                line: x.line, data: x.data, bars: !!x.data?.ends,
+                loading: !!x.preview || (!!cover && facts.get(x.id)?.kind !== 'bound' && !arrived?.has(x.id)), calculated: !!row?.calculated,
                 fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: c.color ?? compareColor(x.color, c.index), data: c.data, shift: c.shift })) };
         });
         // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)
         const real = plan ? (b: { start: number; end: number }, index: number) => viewBrushReal(plan, b, this.state.chart.brushes?.[index]) : undefined;
-        const held = plan ? { start: plan.scale.min, end: plan.scale.max } : heldSpan(this.state.loaded, chart, now);
+        const held = plan ? { start: plan.scale.min, end: plan.scale.max } : heldSpan(cover ?? this.state.loaded, chart, now);
         return brushGroups({ brushes: chart.brushes ?? [], columns: shownColumns(chart.brushColumns, this.props.props.brushColumns), pens: list, held, now,
             tz: this.tz, ref: plan ? this.state.chart.end : chart.start, real, ...(plan ? { cuts: plan.scale.cuts } : {}) });
     }

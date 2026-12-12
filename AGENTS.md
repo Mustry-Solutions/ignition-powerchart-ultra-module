@@ -899,8 +899,10 @@ Perspective session.
     `PenResult.provisional`, its own series merged with that and replacing it, a read that brings none
     putting it back, a live value drawn on it, only while its read is open, `open`, a read that
     replaces it starting from what was under it, `onProvisional`, none over a pen's own line of a range read
-    before at the same resolution, such as the clock's refresh, nor for a pen they would not be drawn for (`LoaderPen.noQuick`), said to the gateway per pen, each pen's
-    answer marked with when its read was made (`readAt`), an error said on what the pen holds as
+    before at the same resolution, such as the clock's refresh (unless it has nothing to show there, `series.hasDataIn`, for points and bars
+    `hasPointIn`, `LoaderPen.marks`), nor for a pen they would not be drawn for (`LoaderPen.noQuick`), said to the gateway per pen, each pen's
+    answer marked with when its read was made (`readAt`), what the read covers so far for the pens that came
+    (`arrivedCover`, the brush table's rows of those pens, the others loading), an error said on what the pen holds as
     its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made

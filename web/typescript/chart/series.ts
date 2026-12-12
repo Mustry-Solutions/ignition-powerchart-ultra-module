@@ -657,6 +657,17 @@ export function hasDataIn(d: PenData, start: number, end: number): boolean {
     return false;
 }
 
+/**
+ * Whether the pen has a stored point in [start, end] that is not a gap: what points and bars centred on
+ * their points draw, which show no value held into the range from before (hasDataIn).
+ */
+export function hasPointIn(d: PenData, start: number, end: number): boolean {
+    for (let i = Math.max(0, indexAtOrBefore(d.t, start)); i < d.t.length && d.t[i] <= end; i++) {
+        if (d.t[i] >= start && (!d.q || d.q[i] !== GAP)) return true;
+    }
+    return false;
+}
+
 /** Index of the last point at or before t, or -1. */
 export function indexAtOrBefore(t: number[], at: number): number {
     let lo = 0;

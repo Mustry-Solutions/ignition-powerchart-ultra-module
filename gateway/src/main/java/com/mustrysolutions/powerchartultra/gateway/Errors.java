@@ -50,8 +50,9 @@ public final class Errors {
     }
 
     /**
-     * A refusal because a tag's provider could not say whether the session may read the tag (a
-     * remote provider down, say; {@code TagAccess.undecided}): told as any {@link Refused}, and
+     * A refusal because a tag's provider could not answer what decides the read (a remote provider
+     * down, say): whether the session may read the tag ({@code TagAccess.undecided}), or which
+     * historian keeps its history ({@code TagAccess.historianUndecided}). Told as any {@link Refused}, and
      * apart from one only where a moment's outage need not stop what goes on without it.
      */
     public static final class Undecided extends Refused {

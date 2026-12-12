@@ -1,4 +1,4 @@
-import { appendLive, badPeriods, GAP, GOOD, hasDataIn, markGaps, PenData, readSeries, sampleAt, withLiveTail } from '../chart/series';
+import { appendLive, badPeriods, GAP, GOOD, hasDataIn, hasPointIn, markGaps, PenData, readSeries, sampleAt, withLiveTail } from '../chart/series';
 import { linePoints } from '../chart/options';
 import { segments } from '../chart/discrete';
 import { calculate } from '../chart/expr';
@@ -57,6 +57,11 @@ describe('gaps', () => {
         expect(hasDataIn(d, DAY, 2 * DAY)).toBe(true);
         // (A value held into the range from before it.)
         expect(hasDataIn(d, MIN + 1, 3 * MIN)).toBe(true);
+        // (Points and bars on stored points draw no value held in: only a stored point in the range counts.)
+        expect(hasDataIn(d, 2 * MIN + 1, 4 * MIN - 1)).toBe(true);
+        expect(hasPointIn(d, 2 * MIN + 1, 4 * MIN - 1)).toBe(false);
+        expect(hasPointIn(d, DAY, DAY + 3_600_000)).toBe(false);
+        expect(hasPointIn(d, MIN, 3 * MIN)).toBe(true);
     });
 
     test('a step lane is empty in a gap, not bad', () => {
