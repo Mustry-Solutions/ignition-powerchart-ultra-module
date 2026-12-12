@@ -85,7 +85,7 @@
                             },
                             "limits": {
                                 "type": "object",
-                                "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo. See the README."
+                                "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo, \"pens\": {\"hi\": \"p2\"} for a level that follows another of these pens (p1 the first, p2 the second, ...). See the README."
                             }
                         }
                     },

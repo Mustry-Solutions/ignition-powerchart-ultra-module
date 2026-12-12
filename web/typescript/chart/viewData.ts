@@ -40,6 +40,25 @@ export const capsuleKey = (start: number) => `cap:${start}`;
 export const refKey = (r: { start: number; end: number }) => `ref:${r.start}:${r.end}`;
 
 /**
+ * A view with only the reference periods a chart may read: none longer than its configuration's maximum range
+ * (`maxSpan`), whose read the gateway refuses; the view itself when it keeps them all.
+ */
+export function readableRefs(view: ChartView, maxSpan: number): ChartView {
+    const refs = view.refs?.filter((r) => r.end - r.start <= maxSpan);
+    return !view.refs || refs!.length === view.refs.length ? view : { ...view, refs };
+}
+
+/**
+ * The capsules a view shows of those it may (`among`): those it picks, at most MAX_PICKED with Capsule Time's
+ * reference periods, each a read of its own, the newest kept.
+ */
+export function shownCapsules(view: ChartView, among: Capsule[]): Capsule[] {
+    const refs = view.mode === 'capsule' ? view.refs?.length ?? 0 : 0;
+    const picked = pickedCapsules(among, view.pick);
+    return refs ? picked.slice(-(MAX_PICKED - refs)) : picked;
+}
+
+/**
  * The plan of a view of a condition whose capsules are `all`: those it picks, laid on its scale, and
  * the read of each closed one sized so the whole chain (or the longest capsule) fits the plot's
  * width, or the part of it a zoom shows. Null when the condition has no capsule to show.
@@ -49,9 +68,7 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
     const among = viewable(all);
     const since = view.mode === 'capsule';
     const refs = since ? view.refs ?? [] : [];
-    // (Each period shown is a read of its own, at most MAX_PICKED with the references: the newest kept.)
-    const picked = pickedCapsules(among, view.pick);
-    const caps = refs.length ? picked.slice(-(MAX_PICKED - refs.length)) : picked;
+    const caps = shownCapsules(view, among);
     if (!caps.length) return null;
     const base = since ? sinceScale(caps, now) : chainScale(caps, now);
     // (Capsule Time's axis reaches as far as its longest period, a reference's too. Past every capsule only

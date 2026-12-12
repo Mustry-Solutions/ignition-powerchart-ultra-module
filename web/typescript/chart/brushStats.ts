@@ -256,6 +256,10 @@ export interface Beyond {
     ms: number;
     /** The outermost level it passed, the side and level named in the cell. */
     worst: Limit['level'] | null;
+    /** Time the line has a value and no level is known (one that follows a pen in a gap of it), ms: not judged. */
+    unknown: number;
+    /** Time the line has a value and some level is known, ms: what `ms` is judged over. */
+    judged: number;
 }
 
 /**
@@ -269,6 +273,8 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
     const order: Record<Limit['level'], number> = { hi: 1, lo: 1, hihi: 2, lolo: 2 };
     const times = stepTimes(levels, a, b);
     let ms = 0;
+    let unknown = 0;
+    let judged = 0;
     let worst: Limit['level'] | null = null;
     const n = d.t.length;
     const end = Math.min(b, d.heldUntil ?? Infinity);
@@ -296,6 +302,12 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
             const x0 = cutsAt[i];
             const x1 = cutsAt[i + 1];
             const held = levelsAt(levels, x0);
+            const time = Math.max(0, x1 - x0 - cutIn(cuts, x0, x1));
+            if (!held.length) {
+                unknown += time;
+                continue;
+            }
+            judged += time;
             const highs = held.filter((l) => l.level === 'hi' || l.level === 'hihi');
             const lows = held.filter((l) => l.level === 'lo' || l.level === 'lolo');
             const hi = highs.length ? Math.min(...highs.map((l) => l.value)) : Infinity;
@@ -323,15 +335,20 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
             }
         }
     }
-    return { ms, worst };
+    return { ms, worst, unknown, judged };
 }
 
-/** A time beyond limits as a cell says it: "12 min (4%), HiHi", "none". */
+/**
+ * A time beyond limits as a cell says it: "12 min (4%), HiHi", "none"; with the time no level was known said
+ * after it ("none, no level for 5 min"), and nothing at all when no level was known while the line had a value.
+ */
 function beyondText(b: Beyond, span: number): string {
-    if (b.ms <= 0) return 'none';
+    if (b.judged <= 0) return '';
+    const unknown = b.unknown > 0 ? `, no level for ${brushLength({ start: 0, end: b.unknown })}` : '';
+    if (b.ms <= 0) return `none${unknown}`;
     const share = span > 0 ? Math.round((b.ms / span) * 100) : null;
     const shareText = share === null ? '' : share === 0 ? ' (<1%)' : ` (${share}%)`;
-    return `${brushLength({ start: 0, end: b.ms })}${shareText}${b.worst ? `, ${LIMIT_NAMES[b.worst]}` : ''}`;
+    return `${brushLength({ start: 0, end: b.ms })}${shareText}${b.worst ? `, ${LIMIT_NAMES[b.worst]}` : ''}${unknown}`;
 }
 
 /** The median, sum, standard deviation (of a sample) and control limits (mean ± 3σ) of values. */
@@ -494,7 +511,7 @@ export const STAT_COLUMNS = [
     { key: 'lcl', label: 'LCL', name: 'Lower control limit', tip: 'The mean of the values stored in the brush minus three standard deviations' },
     { key: 'ucl', label: 'UCL', name: 'Upper control limit', tip: 'The mean of the values stored in the brush plus three standard deviations' },
     { key: 'sum', label: 'Sum', name: 'Sum', tip: 'The total of the values stored in the brush' },
-    { key: 'count', label: 'Count', name: 'Count', tip: 'How many values are stored in the brush, bad ones too' },
+    { key: 'count', label: 'Count', name: 'Count', tip: 'How many values are stored in the brush, bad ones too; on a live chart each live value as it came, which may be more than the historian keeps' },
     { key: 'beyond', label: 'Beyond', name: 'Time beyond limits', tip: 'How long the line is above a Hi or HiHi or below a Lo or LoLo, against the limit at each moment, and its share of the brush' },
     { key: 'delta', label: 'Delta', name: 'Delta', tip: 'Last minus First (of a step lane: how often its state changed)' },
     { key: 'first', label: 'First', name: 'First', tip: 'The value at the brush\'s start' },
@@ -591,6 +608,7 @@ const TIPS = {
     reduced: 'Changes reduced to two per slice of the chart\'s width: zoom in to count the values stored',
     partial: 'Not every value stored was read (more than the chart reads raw, or live values skipped): at least as many',
     noLimits: 'This pen has no limits',
+    noLevel: 'No level was known in the brush: each follows a pen that has no value here',
     states: 'A step lane has no arithmetic: its states at the edges and how often they changed are under First, Last and Delta'
 };
 
@@ -658,12 +676,13 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     const over = beyondColumn && pen.limits?.length && !compare
         ? beyondTime(d, brush.start, Math.min(brush.end, now), pen.limits, pen.line === 'linear', cuts) : null;
     if (beyondColumn && !over) tips.beyond = compare ? 'Limits are the pen\'s own, not its earlier period\'s' : TIPS.noLimits;
+    else if (over && over.judged <= 0) tips.beyond = TIPS.noLevel;
     // (A level that follows a pen read aggregated: near only, whatever this pen's data is, and said so in the cell.)
-    const roughLevel = !!over && !!pen.limits?.some((l) => l.rough);
+    const roughLevel = !!over && over.judged > 0 && !!pen.limits?.some((l) => l.rough);
     if (roughLevel) tips.beyond = TIPS.roughLevel;
     return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), median: t(s.median),
         stddev: sliced ? '' : t(s.stddev), lcl: sliced ? '' : t(s.lcl), ucl: sliced ? '' : t(s.ucl), sum: sliced ? '' : t(s.sum),
-        count: sliced ? '' : counted(s.points), beyond: over ? `${roughLevel ? '≈ ' : ''}${beyondText(over, s.span)}` : '',
+        count: sliced ? '' : counted(s.points), beyond: over && over.judged > 0 ? `${roughLevel ? '≈ ' : ''}${beyondText(over, s.span)}` : '',
         delta: t(s.delta, true), first: t(s.first), last: t(s.last) }, ...(Object.keys(tips).length ? { tips } : {}), flags };
 }
 

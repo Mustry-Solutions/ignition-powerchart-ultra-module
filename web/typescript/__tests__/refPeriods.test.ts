@@ -6,7 +6,7 @@ import { buildOption, RenderPen } from '../chart/options';
 import { PenData } from '../chart/series';
 import { ChartView, MAX_REF_NAME, MAX_REFS, normalizeState, refsOf } from '../chart/state';
 import { compact } from '../chart/urlState';
-import { headWindows, refKey, viewPens, viewPlan } from '../chart/viewData';
+import { headWindows, readableRefs, refKey, shownCapsules, viewPens, viewPlan } from '../chart/viewData';
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 11, 8, 8, 0);
@@ -35,6 +35,22 @@ describe('a reference period', () => {
         const s = normalizeState({ pens, view: since }, NOW);
         expect(s.view?.refs).toEqual([GOLDEN]);
         expect((compact(s).view as ChartView).refs).toEqual([GOLDEN]);
+    });
+
+    test('takes the place of the oldest capsule picked, at most MAX_PICKED with them; one longer than the maximum range is not read', () => {
+        const many = Array.from({ length: MAX_PICKED }, (_, i) => ({ start: T0 + i * H, end: T0 + i * H + 30 * 60_000 }));
+        const three = { ...since, pick: { last: MAX_PICKED }, refs: [0, 1, 2].map((i) => ({ ...GOLDEN, name: `R${i}`, start: GOLDEN.start + i * 24 * H, end: GOLDEN.end + i * 24 * H })) };
+        expect(shownCapsules(three, many).map((c) => c.start)).toEqual(many.slice(3).map((c) => c.start));
+        // (Chain View draws no reference: every capsule picked.)
+        expect(shownCapsules({ ...three, mode: 'chain' }, many)).toHaveLength(MAX_PICKED);
+        // (A 300-day reference under a maximum range of 30 days: left out of the plan, its axis and its read.)
+        const long = { ...GOLDEN, name: 'Long', end: GOLDEN.start + 300 * 24 * H };
+        const view = { ...since, refs: [GOLDEN, long] };
+        expect(readableRefs(view, 30 * 24 * H).refs).toEqual([GOLDEN]);
+        expect(readableRefs(since, 30 * 24 * H)).toBe(since);
+        const plan = viewPlan(readableRefs(view, 30 * 24 * H), caps, NOW, 1000, 'UTC')!;
+        expect(plan.windows.filter((w) => w.ref).map((w) => w.label)).toEqual([GOLDEN.name]);
+        expect(plan.scale.max - plan.scale.min).toBeLessThan(30 * 24 * H);
     });
 
     test('Capsule Time reads it as a period of its own from the same start, the axis as long as it, named in the head', () => {

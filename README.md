@@ -104,9 +104,11 @@ activation, no fee per gateway.
   First), **First** and **Last**; its **Columns** menu adds **Median**, **Std dev**, **LCL**,
   **UCL**, **Sum** and **Count** (of the values stored in the span: their median, standard deviation
   as of a sample, mean minus and plus three standard deviations, total, and how many there are, bad
-  ones too) and **Beyond** (how long the line is above a Hi or HiHi or below a Lo or LoLo, against
+  ones too; on a live chart each live value as it came, which may be more than the historian keeps)
+  and **Beyond** (how long the line is above a Hi or HiHi or below a Lo or LoLo, against
   each level as it was at that moment, with its share of the span and the outermost level passed:
-  `12 min (4%), HiHi`) or takes any away. The pick
+  `12 min (4%), HiHi`; the time no level was known, one that follows a pen in a gap of it, said after
+  it: `none, no level for 5 min`, and nothing at all when none was known) or takes any away. The pick
   goes with the chart, in its link and saved chart; the view's `brushColumns` prop sets the
   default. The table takes at most about a third of the component's height and scrolls beyond
   that; drag the border between the chart and the table (or focus it and use the arrow keys)

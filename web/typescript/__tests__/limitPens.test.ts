@@ -145,15 +145,15 @@ describe('the time beyond a limit that follows a pen', () => {
     test('is against the limit at each moment, held or straight to where the line crosses it', () => {
         // (A held 18: beyond the Hi of 10 until 100, inside the 20 after it, no limit 200 to 300, beyond 15 after.)
         const held: PenData = { mode: 'raw', t: [0], v: [18] };
-        expect(beyondTime(held, 0, 400, [hi], false)).toEqual({ ms: 100 + 100, worst: 'hi' });
+        expect(beyondTime(held, 0, 400, [hi], false)).toEqual({ ms: 100 + 100, worst: 'hi', unknown: 100, judged: 300 });
         // (Straight from 0 at 0 to 40 at 400: at or under 10 to 100, under the 20 to 200, no limit to 300, above the 15 after.)
         const ramp: PenData = { mode: 'raw', t: [0, 400], v: [0, 40] };
         expect(beyondTime(ramp, 0, 400, [hi], true).ms).toBeCloseTo(100);
         // (A constant Hi and Lo: above the one, below the other, a bad value none.)
         const levels: Limit[] = [{ level: 'hi', value: 10, typed: true }, { level: 'lo', value: 0, typed: true }, { level: 'hihi', value: 20, typed: true }];
         const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [25, 5, -5, 12], q: [0, 0, 0, 2] };
-        expect(beyondTime(d, 0, 40, levels, false)).toEqual({ ms: 20, worst: 'hihi' });
-        expect(beyondTime({ mode: 'raw', t: [0], v: [5] }, 0, 40, levels, false)).toEqual({ ms: 0, worst: null });
+        expect(beyondTime(d, 0, 40, levels, false)).toMatchObject({ ms: 20, worst: 'hihi', unknown: 0 });
+        expect(beyondTime({ mode: 'raw', t: [0], v: [5] }, 0, 40, levels, false)).toEqual({ ms: 0, worst: null, unknown: 0, judged: 40 });
         // (Levels that cross, a Hi of 80 that follows a pen under a Lo of 90: a value of 85 is beyond, its time once.)
         const crossed: Limit[] = [{ level: 'hi', value: 80, typed: false, steps: [[0, 80]] }, { level: 'lo', value: 90, typed: true }];
         expect(beyondTime({ mode: 'raw', t: [0], v: [85] }, 0, 10_000, crossed, false).ms).toBe(10_000);
@@ -187,10 +187,13 @@ describe('the time beyond a limit that follows a pen', () => {
             calculated: false, fromAggregated: false, data: { mode: 'raw' as const, t: [0, 100], v: [18, 18] } };
         const input = { brushes: [{ start: 0, end: 400 }], held: { start: 0, end: 400 }, now: 400, tz: 'UTC', ref: 0 };
         const [withLimits] = brushGroups({ ...input, pens: [{ ...pen, limits: [hi] }] })[0].rows;
-        // (200 ms of 400: said as the brush's own length is, to the second.)
-        expect(withLimits.cells.beyond).toBe('1 s (50%), Hi');
+        // (200 ms of 400: said as the brush's own length is, to the second; the Setpoint has no value 200 to 300, said after it.)
+        expect(withLimits.cells.beyond).toBe('1 s (50%), Hi, no level for 1 s');
+        // (A brush wholly in the Setpoint's gap: no level known, so nothing said of it, with why.)
+        const [unjudged] = brushGroups({ ...input, brushes: [{ start: 200, end: 300 }], pens: [{ ...pen, limits: [hi] }] })[0].rows;
+        expect([unjudged.cells.beyond, unjudged.tips?.beyond]).toEqual(['', 'No level was known in the brush: each follows a pen that has no value here']);
         const inside = { ...pen, limits: [hi], data: { mode: 'raw' as const, t: [0], v: [5] } };
-        expect(brushGroups({ ...input, pens: [inside] })[0].rows[0].cells.beyond).toBe('none');
+        expect(brushGroups({ ...input, pens: [inside] })[0].rows[0].cells.beyond).toBe('none, no level for 1 s');
         const [none] = brushGroups({ ...input, pens: [pen], columns: ['beyond'] })[0].rows;
         expect(none.cells.beyond).toBe('');
         expect(none.tips?.beyond).toBe('This pen has no limits');
@@ -198,7 +201,7 @@ describe('the time beyond a limit that follows a pen', () => {
         expect(brushGroups({ ...input, pens: [{ ...pen, limits: [hi] }], columns: ['min'] })[0].rows[0].cells.beyond).toBe('');
         // (Against a level that follows a pen read aggregated: near only, whatever this pen's data, and said so.)
         const [rough] = brushGroups({ ...input, pens: [{ ...pen, limits: [{ ...hi, rough: true as const }] }] })[0].rows;
-        expect(rough.cells.beyond).toBe('≈ 1 s (50%), Hi');
+        expect(rough.cells.beyond).toBe('≈ 1 s (50%), Hi, no level for 1 s');
         expect(rough.tips?.beyond).toMatch(/^Near only/);
     });
 });

@@ -12,6 +12,11 @@ describe('a condition\'s periods (capsules)', () => {
         expect(capsulesOf(d, none, 50, true)[1]).toEqual({ start: 40, end: 50, open: true });
     });
 
+    test('a row at the range\'s end that is still true turns the period false nowhere; one that is false does', () => {
+        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 1] }, none, 20)).toEqual([{ start: 10, end: 20, after: true }]);
+        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 0] }, none, 20)).toEqual([{ start: 10, end: 20 }]);
+    });
+
     test('bad values and gaps are no part of a period', () => {
         const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [1, 1, null, 1], q: [0, 2, GAP, 0] };
         expect(capsulesOf(d, none, 40)).toEqual([{ start: 0, end: 10 }, { start: 30, end: 40, after: true }]);

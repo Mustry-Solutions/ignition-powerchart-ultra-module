@@ -288,7 +288,26 @@ export function referencesOf(src: string): string[] {
  */
 export function renameReference(src: string, from: string, to: string): string {
     const lower = from.trim().toLowerCase();
-    return src.replace(/\{([^{}]*)\}/g, (all, name: string) => (name.trim().toLowerCase() === lower ? `{${to}}` : all));
+    // (Read as the tokenizer reads it: braces inside a text in quotes are that text, not a reference.)
+    let out = '';
+    let i = 0;
+    while (i < src.length) {
+        const c = src[i];
+        const close = c === '{' ? '}' : c === '"' || c === "'" ? c : null;
+        const j = close ? src.indexOf(close, i + 1) : -1;
+        if (!close) {
+            out += c;
+            i++;
+        } else if (j < 0) {
+            out += src.slice(i);
+            break;
+        } else {
+            const part = src.slice(i, j + 1);
+            out += c === '{' && part.slice(1, -1).trim().toLowerCase() === lower ? `{${to}}` : part;
+            i = j + 1;
+        }
+    }
+    return out;
 }
 
 // ----- evaluation -----

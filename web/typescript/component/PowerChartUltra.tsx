@@ -10,7 +10,7 @@ import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../cha
 import { PenLoads } from '../chart/loadTimes';
 import { unitOf as exprUnit } from '../chart/expr';
 import { DEFAULT_PICK, viewable } from '../chart/conditions';
-import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, movedZoom, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey } from '../chart/viewData';
+import { brushTimes, capsuleColorRows, clampWindow, headWindows, viewAlarms, viewBrushes, viewNotes, viewPens, ViewPlan, viewPlan, viewTraces, ViewWindow, withCapsuleColor, viewBrushReal, movedZoom, NO_ZOOM_BACK, popZoom, pushZoom, ZoomBack, viewAxisKey, readableRefs } from '../chart/viewData';
 import { scaleTicks, scaleTimeText, timeNear, TimeScale } from '../chart/timeScale';
 import {
     compareChip, CompareCurve, curveColor, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
@@ -26,7 +26,7 @@ import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
 import { chartModel } from '../chart/chartModel';
 import { InkFollower } from '../chart/ink';
-import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, ResolvedLimits, stepsOf, unitsAgree, withPenLevels } from '../chart/limits';
+import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, PenLimits, ResolvedLimits, stepsOf, unitsAgree, withPenLevels } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
@@ -43,7 +43,7 @@ import {
 } from '../chart/state';
 import { viewPropKey, viewPropOf, withViewProp } from '../chart/viewProp';
 import {
-    adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
+    adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, longestSpan, pan, pickRange, popHistory,
     pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, viewBlank, zoom, zoomOut
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
@@ -785,13 +785,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private viewChart(now: number): ChartState {
         const init = this.props.props.initial;
         const pens: PenState[] = [];
+        const limited: Array<[number, PenLimits]> = [];
         for (const ip of init.pens) {
             // (By the rules of a chart state's pens: a name or colour of another type never reaches the chart.)
             const pen = viewPen(ip, pens);
             if (!pen) continue;
             const limits = limitsOf(ip.limits);
-            pens.push({ ...pen, ...(limits && !limits.off ? { limits } : {}) });
+            if (limits && !limits.off) limited.push([pens.length, limits]);
+            pens.push(pen);
         }
+        // (Their limits once every pen has its id, p1 for the first: a level that follows a later one names the id it gets.)
+        for (const [i, limits] of limited) pens[i] = { ...pens[i], limits };
         // Bound pens marked visible start on the chart (and ones whose binding answers later
         // join it then, see componentDidUpdate).
         for (const b of this.boundPens()) {
@@ -1087,12 +1091,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Chain View or Capsule Time of a condition, as planned now (chart/viewData.ts); null when neither is on, or its condition has no period. */
     private viewPlan(): ViewPlan | null {
         const s = this.state;
-        const view = s.chart.view;
-        if (!view) return null;
-        const caps = this.penData()[view.cond]?.capsules;
+        const asked = s.chart.view;
+        if (!asked) return null;
+        const caps = this.penData()[asked.cond]?.capsules;
         const colors = s.chart.capsuleColors;
-        const key = [view, caps, Math.round(this.plotWidth()), this.tz, s.viewWindow, colors];
+        const maxSpan = longestSpan(this.maxRange);
+        const key = [asked, caps, Math.round(this.plotWidth()), this.tz, s.viewWindow, colors, maxSpan];
         if (key.every((k, i) => k === this.planCache.key[i])) return this.planCache.value;
+        // (A reference period longer than the configuration's maximum range is not read: the Pens tab says why.)
+        const view = readableRefs(asked, maxSpan);
         // (An open period ends where its data does: the scale moves as live values come, not with the clock.)
         const first = caps?.length ? viewPlan(view, caps, 0, this.plotWidth(), this.tz, null, colors) : null;
         const value = first && s.viewWindow ? viewPlan(view, caps!, 0, this.plotWidth(), this.tz, clampWindow(first.scale, s.viewWindow), colors) : first;
@@ -1421,7 +1428,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A view's capsules are within the chart's range: bindings read no earlier for them; its reference
             // periods may be long before it, as far back as the earliest.)
             const plan = this.viewPlan();
-            const refs = plan && chart.view?.mode === 'capsule' ? chart.view.refs ?? [] : [];
+            const refs = plan?.view.mode === 'capsule' ? plan.view.refs ?? [] : [];
             const shifts = plan ? refs.map((r) => Math.max(0, chart.start - r.start)) : this.comparisons().map((c) => c.shift);
             return { start: chart.start, end: chart.end, live: chart.live, shifts,
                 chartId: saved?.id ?? '', title: saved?.title ?? '', changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0 };
@@ -1768,7 +1775,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const s = this.state;
         const e = s.pointPen ?? (s.cmpPinned !== null ? compareEmphasis(s.cmpPinned) : null);
         const cmp = emphasisedCompare(e);
-        return cmp !== null && cmp >= comparisons.length ? null : e;
+        // (By its index, which a reference period's is past the capsules': MAX_PICKED on.)
+        return cmp !== null && !comparisons.some((c) => c.index === cmp) ? null : e;
     }
 
     /** A comparison pointed at in the legend's head (null: the pointer left it). */
@@ -2213,7 +2221,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onView = (mode: 'chain' | 'capsule' | null, cond?: string) => {
         const c = this.state.chart;
         const same = c.view && c.view.mode === mode && c.view.cond === cond;
-        const view = !mode || !cond || same ? undefined : { mode, cond, pick: c.view?.cond === cond ? c.view.pick : DEFAULT_PICK };
+        // (Of the same condition, its pick and reference periods go with it: a switch to Chain View and back keeps them.)
+        const kept = c.view?.cond === cond ? c.view : undefined;
+        const view = !mode || !cond || same ? undefined
+            : { mode, cond, pick: kept?.pick ?? DEFAULT_PICK, ...(kept?.refs ? { refs: kept.refs } : {}) };
         this.setState({ chart: { ...c, view }, viewWindow: null });
     };
 
@@ -2521,14 +2532,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /**
      * The levels that follow a pen laid on the pens' limits, from that pen as drawn (on time, or laid on
-     * a view's axis as the pen itself is): a numeric pen of the chart, shown or hidden.
+     * a view's axis as the pen itself is): a numeric pen of the chart, shown or hidden. None from a pen whose
+     * answer of the read on its way has not come (its data is of the range before, as its readings say
+     * loading): no value is judged against an earlier setpoint.
      */
     private withLimitPens(pens: RenderPen[]): RenderPen[] {
         if (!pens.some((p) => p.limits?.fromPens)) return pens;
         const byId = new Map(pens.map((p) => [p.id, p]));
+        const real = new Map(this.state.chart.pens.map((x) => [x.id, x]));
+        const pending = this.pendingRead();
+        const arrived = pending ? this.loader.arrivedEnds() : undefined;
         const of = (id: string): LevelPen | undefined => {
             const q = byId.get(id);
-            if (!q?.data || q.discrete || q.condition || q.data.ends) return undefined;
+            if (!q?.data || q.discrete || q.condition || q.data.ends || q.preview) return undefined;
+            if (pending && this.waitsForRead(real.get(id)) && !arrived?.has(id)) return undefined;
             let steps = this.limitSteps.get(q.data);
             if (!steps) {
                 steps = stepsOf(q.data);
@@ -3026,7 +3043,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onRevealTag={(path) => this.revealPen(real.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
                             onRevealBound={(id) => this.revealPen(real.pens.find((x) => x.kind === 'bound' && x.ref === id))}
                             onAddDerived={(penKind) => this.setState({ dialog: { kind: 'calc', penKind, editId: null, gen: this.gens.shown } })}
-                            view={real.view ?? null} viewCapsules={real.view ? viewable(this.penData()[real.view.cond]?.capsules ?? []) : undefined}
+                            view={real.view ?? null} maxRefSpan={longestSpan(this.maxRange)} viewCapsules={real.view ? viewable(this.penData()[real.view.cond]?.capsules ?? []) : undefined}
                             onView={this.onView} onPick={(pick) => real.view && this.setState({ chart: { ...real, view: { ...real.view, pick } } })}
                             onRefs={(refs) => {
                                 if (!real.view) return;

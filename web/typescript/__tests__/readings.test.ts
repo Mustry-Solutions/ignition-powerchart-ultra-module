@@ -238,6 +238,11 @@ describe('a reading: its value', () => {
         expect(reading(later, T0 - 30 * MIN + 14_000, ctx()).text).toContain('bad quality');
         // (A dot of several values is their average in its tooltip too, never "a stored value".)
         expect(reading(dense, T0 - 30 * MIN + 2000, ctx()).note).toMatch(/^The average of \d+ stored values from/);
+        // (An uncertain value past where a binding's rows are known, in the same slot as a dot before it: not that dot's quality.)
+        const step = m.step;
+        const k = t.findIndex((x, j) => j + 1 < t.length && Math.floor(x / step) === Math.floor(t[j + 1] / step));
+        const cut = pen({ ...raw(t, t.map(() => 5), t.map((_, j) => (j === k + 1 ? 1 : 0))), heldUntil: t[k] + 1 }, { style: 'points' });
+        expect(reading(cut, t[k], ctx()).text).not.toContain('uncertain');
         // (Not past what the pen is known to, as its dots are drawn: a binding's cover ends before the second value.)
         const covered = pen({ ...raw([T0 - 30 * MIN, T0 - 10 * MIN], [60, 40]), heldUntil: T0 - 20 * MIN } as never, { style: 'points' });
         expect(reading(covered, T0 - 10 * MIN - 2000, ctx()).s?.v).not.toBe(40);

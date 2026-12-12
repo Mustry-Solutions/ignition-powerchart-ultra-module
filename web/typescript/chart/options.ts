@@ -560,8 +560,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             };
         };
 
+        // (In a view, its older capsules and reference periods as their lines, as for any pen: viewData lays them.)
+        const viewCurves = () => curves.filter((c) => !c.data.ends && (c.source === 'capsule' || c.ref)).map(curveSeries);
         if (pen.style === 'bar' && !pen.data) {
-            series.push(...compareBars());
+            series.push(...compareBars(), ...viewCurves());
             continue;
         }
         if (pen.data) {
@@ -603,9 +605,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const caps = pen.data.provisional ? [] : barOverflows(rects, axis.min, axis.max);
             if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot), ink));
             if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start, ink));
-            series.push(...compareBars());
-            // (In a view, its older capsules and reference periods as their lines, as for any pen: viewData lays them.)
-            series.push(...curves.filter((c) => !c.data.ends && (c.source === 'capsule' || c.ref)).map(curveSeries));
+            series.push(...compareBars(), ...viewCurves());
             continue;
         }
         // (A colour set here would win over the visual map's: left out when the limits colour the line.

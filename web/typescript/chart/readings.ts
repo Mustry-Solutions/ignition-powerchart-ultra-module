@@ -103,10 +103,11 @@ function markNear(d: PenData, t: number, ctx: ReadingContext, until: number): { 
     for (let k = Math.max(0, indexAtOrBefore(d.t, from)); k < d.t.length && d.t[k] <= to; k++) {
         if (d.t[k] !== mt && d.t[k] >= from && bad(k)) return null;
     }
-    // (The stored values it averages: those of its slot, as marksPerPx groups them.)
+    // (The stored values it averages: those of its slot, as marksPerPx groups them, never one past what the pen is known to.)
     const slotEnd = (Math.floor(mt / m.step) + 1) * m.step;
+    const last = Math.min(until, ctx.chart.end);
     let q = 0;
-    for (let k = Math.max(0, indexAtOrBefore(d.t, mt)); k < d.t.length && d.t[k] < slotEnd; k++) {
+    for (let k = Math.max(0, indexAtOrBefore(d.t, mt)); k < d.t.length && d.t[k] < slotEnd && d.t[k] <= last; k++) {
         if (d.t[k] >= mt && typeof d.v[k] === 'number' && d.q?.[k] === 1) q = 1;
     }
     return { t: mt, v, n: m.counts[i] ?? 1, q };

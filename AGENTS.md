@@ -671,7 +671,7 @@ Perspective session.
     and logic and math functions, `FUNCTIONS`, with trend functions of our own: `derivative`,
     `delta`, `previous`, `movingAvg`), its inputs named in braces; over aggregated data each
     slice's lowest and highest value carried through as a band (interval arithmetic); a reference
-    renamed in the text (`renameReference`) and the unit a result has (`exprUnit`); the functions
+    renamed in the text (`renameReference`, never inside a text in quotes) and the unit a result has (`exprUnit`); the functions
     of charts saved before it (`offset`, `scale`, `sum`, `avg`) read as their operators
     (`EARLIER`).
   - `calc.ts`: which pens are calculated pens and conditions (`derived`), their inputs
@@ -680,7 +680,7 @@ Perspective session.
     into history and bar reads; a hidden input still read).
   - `conditions.ts`: a condition's result as periods (capsules: a minimum duration and bridged
     gaps; over aggregated data a slice wholly true, wholly false, or holding an edge; the last one
-    open on a live chart, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
+    open on a live chart, else `after`, unless a row at its end turns it false, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
     at most `MAX_PICKED`, 20, `pickedCapsules`).
   - `timeScale.ts`: the x of a view of a condition's capsules: Chain View's (`chainScale`, the
     capsules end to end from the first one's start, each cut a small share of the closed capsules'
@@ -699,7 +699,8 @@ Perspective session.
     since before the range, `conditions.viewable`, each closed capsule read as a
     comparison of its own, `source: 'capsule'`, with its range along x and its own width; Capsule
     Time's reference periods (`state.ts` `RefPeriod`, `refsOf`, at most `MAX_REFS`) read the same way,
-    `ref: true`, `refKey`, the axis as long as the longest, the periods shown at most `MAX_PICKED` with them; the open
+    `ref: true`, `refKey`, the axis as long as the longest, none longer than the configuration's maximum range,
+    `readableRefs`, the periods shown at most `MAX_PICKED` with them, `shownCapsules`, as the Pens tab says; the open
     one the chart's own live data moved onto x), its zoom (`clampWindow`) and Back through its
     zooms on the same axis (`pushZoom`, `popZoom`, `viewAxisKey`), a capsule's part of a pen
     (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
@@ -730,7 +731,8 @@ Perspective session.
     (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
     (`limitTimePieces`, on time, at most `MAX_TIME_PIECES`, past which the line keeps its colour and its excursions their shading; points and bars each at its own time, `marks.BarRect`, a bar per period at its
     start, each level that follows a pen where it is first known within it, `periodLevels`), the excursions and
-    the x-trace take it at each moment; a level from a pen read aggregated is `rough`, its Beyond near only (≈).
+    the x-trace take it at each moment; a level from a pen read aggregated is `rough`, its Beyond near only (≈); none
+    from a pen whose answer of the read on its way has not come (`PowerChartUltra.withLimitPens`).
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
     earlier bars' quality flags moved with them, `shiftForward`); a capsule's read is a comparison
     with a `range` along x and a `width` of its own (`source: 'capsule'`), on streams `compare0` to
@@ -758,7 +760,7 @@ Perspective session.
     data held reaches over (`heldSpan`, `brushHeld`; a read on its way's cover to its end exactly, `heldPart`'s `partial`, past it the rows of the pens apart from that read over `apartHeld`), a drag's edges on whole steps (`snapBrush`),
     the table's groups and rows in the legend's words (`brushGroups`) and its columns
     (`STAT_COLUMNS`, with `beyond`, the time past the pen's limits at each moment, levels that cross counted once,
-    `beyondTime`; shown: the chart's `brushColumns`, else the view's prop, else
+    the time no level was known said, nothing when none was, `beyondTime`; shown: the chart's `brushColumns`, else the view's prop, else
     `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
   - `readings.ts`: the readings the x-trace and the phone readout both say (a pen drawn from slices still read for their quality, `RenderPen.preview`, said as loading, with no x-trace box of its own, never beyond a limit, `pendingFor`; a points or centred-bar pen
     reads the mark under the pointer as drawn, `marks.marksPerPx`, with its time and how many values it averages, else as held,

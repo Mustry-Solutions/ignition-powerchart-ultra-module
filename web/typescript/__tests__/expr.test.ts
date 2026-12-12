@@ -149,6 +149,9 @@ describe('the expression language (Ignition\'s, with trend functions)', () => {
 
     test('renaming an input renames it in the expression, in any letters, and nothing else', () => {
         expect(renameReference('{Flow} + { flow } * flow + {Flow2}', 'FLOW', 'Pump2/Flow')).toBe('{Pump2/Flow} + {Pump2/Flow} * flow + {Flow2}');
+        // (Braces in a text in quotes are that text: left as they are.)
+        expect(renameReference('{Alias} = "{Alias}" || {Alias} = \'{alias}\'', 'alias', 'Status')).toBe('{Status} = "{Alias}" || {Status} = \'{alias}\'');
+        expect(renameReference('{a} = "open', 'a', 'b')).toBe('{b} = "open');
     });
 
     test('evaluation order puts inputs first and finds cycles', () => {

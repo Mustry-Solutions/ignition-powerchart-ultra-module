@@ -2,6 +2,7 @@ import * as React from 'react';
 import { PEN_DRAG, penDropped, setPenDrag } from './penDrag';
 import { ChartView, MAX_PLOTS, MAX_REF_NAME, MAX_REF_SPAN, MAX_REFS, PenState, RefPeriod } from '../chart/state';
 import { Capsule, CapsulePick, durationText, LAST_CHOICES, MAX_PICKED, pickedCapsules, togglePick } from '../chart/conditions';
+import { readableRefs, shownCapsules } from '../chart/viewData';
 import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
 import type { NoteRow, PenRow } from '../chart/penRows';
@@ -148,6 +149,8 @@ export interface SidePanelProps {
     onCapsuleColor?(start: number, color: string | null): void;
     /** Capsule Time: its reference periods changed (pinned, renamed, removed). */
     onRefs?(refs: RefPeriod[]): void;
+    /** The longest reference period the configuration lets a chart read (its maximum range): a longer one is not drawn. */
+    maxRefSpan?: number;
     /** Opens a pen's settings. */
     onPenEdit(id: string): void;
     /** The pen whose settings are open, marked in the list. */
@@ -696,6 +699,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const caps = p.viewCapsules ?? [];
         if (!v || !p.onPick) return null;
         const picked = new Set(pickedCapsules(caps, v.pick).map((c) => c.start));
+        // (Picked and not shown: Capsule Time's reference periods take the place of the oldest, viewData.shownCapsules.)
+        const drawn = readableRefs(v, p.maxRefSpan ?? Infinity);
+        const shown = new Set(shownCapsules(drawn, caps).map((c) => c.start));
+        const refs = drawn.mode === 'capsule' ? drawn.refs?.length ?? 0 : 0;
+        const crowded = `Not shown: ${refs === 1 ? 'the reference period takes' : `the ${refs} reference periods take`} the place of the oldest (at most ${MAX_PICKED} periods with them)`;
         const ticked = 'starts' in v.pick;
         const last = 'last' in v.pick ? v.pick.last : 0;
         return (
@@ -721,7 +729,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                     <input type="checkbox" checked={picked.has(c.start)} onChange={() => p.onPick!(togglePick(caps, v.pick, c.start))}
                                         disabled={!picked.has(c.start) && picked.size >= MAX_PICKED} />
                                     <span className="pcu-capsules__start">{formatLong(c.start, p.tz)}</span>
-                                    <span className="pcu-capsules__dur">{durationText(c.end - c.start)}{c.open ? ', still open' : ''}</span>
+                                    <span className="pcu-capsules__dur" {...(picked.has(c.start) && !shown.has(c.start) ? { title: crowded } : {})}>
+                                        {durationText(c.end - c.start)}{c.open ? ', still open' : ''}{picked.has(c.start) && !shown.has(c.start) ? ', not shown' : ''}</span>
                                 </label>
                                 {this.renderPin(c)}
                             </li>
@@ -787,7 +796,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         <li key={`${r.start}:${r.end}`} className="pcu-capsules__row" data-testid="pcu-ref">
                             <RefName name={r.name} label={`Name of the reference period from ${formatLong(r.start, p.tz)}`}
                                 dataRef={`${r.start}:${r.end}`} onRename={(name) => rename(i, name)} />
-                            <span className="pcu-capsules__dur" title={`From ${formatLong(r.start, p.tz)}`}>{durationText(r.end - r.start)}</span>
+                            <span className="pcu-capsules__dur" title={`From ${formatLong(r.start, p.tz)}${r.end - r.start > (p.maxRefSpan ?? Infinity)
+                                ? '. Not drawn: longer than the maximum range this chart\'s configuration allows' : ''}`}>
+                                {durationText(r.end - r.start)}{r.end - r.start > (p.maxRefSpan ?? Infinity) ? ', not drawn: longer than the maximum range' : ''}</span>
                             <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={`Remove the reference period ${r.name}`}
                                 onClick={(e) => {
                                     // (Its row goes: the focus to the next reference's ×, else the one before, else the capsules' list.)
