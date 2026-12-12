@@ -2627,6 +2627,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const plan = this.viewPlan();
         const chart = this.shownChart(plan);
         const pens = new Map(chart.pens.map((p) => [p.id, p]));
+        // (Once for every reading the context makes: the range shown is read once.)
+        const arrived = this.loader.arrivedEnds();
         return {
             tz: this.tz,
             chart: { start: chart.start, end: chart.end, live: chart.live },
@@ -2637,7 +2639,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             lastReadEnd: this.loader.lastReadEnd,
             perPx: (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w),
             pending: this.pendingRead(),
-            arrived: (id) => this.loader.arrived(id),
+            arrived: (id) => arrived?.get(id),
             pen: (id) => {
                 const p = pens.get(id);
                 return p && { bound: p.kind === 'bound', bars: p.bars, unit: this.facts().unit(p) };

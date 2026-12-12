@@ -37,13 +37,13 @@ export interface PenData {
     /** Live values came faster than the gateway could buffer: some were skipped. */
     overrun?: boolean;
     /**
-     * A read's provisional slices, drawn lighter until its own answer replaces them, up to when they
-     * came (`readAt`). Only ever a RenderPen's `preview`: never a pen's data (see previews).
+     * A read's provisional slices, drawn lighter until its own answer replaces them, up to when their
+     * read was made (`readAt`). Only ever a RenderPen's `preview`: never a pen's data (see previews).
      */
     provisional?: boolean;
     /**
      * When it was read, the time its last value is held to at least on a chart that is not live (the chart's own
-     * read time is the read before's until every pen came); provisional slices: when they came.
+     * read time is the read before's until every pen came); provisional slices: when their read was made too.
      */
     readAt?: number;
     /** Width of the slices live values were folded into, once folding started. */

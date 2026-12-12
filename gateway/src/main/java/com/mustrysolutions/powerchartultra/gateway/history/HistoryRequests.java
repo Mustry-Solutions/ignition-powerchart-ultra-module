@@ -340,9 +340,13 @@ public final class HistoryRequests {
                         throw e instanceof HistoryService.TimedOut t ? t : new HistoryService.TimedOut();
                     } catch (HistoryService.Stop e) {
                         throw e;
-                    } catch (Exception e) {
+                    } catch (Errors.Told | SecurityException e) {
                         // (Refused now, as its own data would be after the rest of its read: not read.)
                         throw new HistoryService.Abandoned(e);
+                    } catch (Exception e) {
+                        // (A failure of the read again, a provider down a moment: the slices are left out, and the
+                        // rest of the read goes on to its own checks, which refuse it if the failure lasts.)
+                        return;
                     }
                     JsonObject json = s.toJson();
                     json.addProperty("provisional", true);

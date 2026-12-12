@@ -123,7 +123,7 @@ export interface AlarmEvent {
 /**
  * Where a pen's last value is held to: on a chart that is not live and no view, up to when its own read was made
  * when that is newer than the chart's last whole read (series.ownRead: the chart's is the read before's until every
- * pen came, and none on the first), provisional slices up to when they came; else the chart's `until`.
+ * pen came, and none on the first), provisional slices alike; else the chart's `until`.
  */
 export function heldTo(d: PenData, input: Pick<RenderInput, 'until' | 'readAsOf' | 'now' | 'live' | 'scale'>, end: number): number {
     if (input.scale || input.live || !ownRead(d, input.readAsOf)) return input.until;

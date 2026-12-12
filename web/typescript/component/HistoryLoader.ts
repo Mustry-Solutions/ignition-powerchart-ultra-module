@@ -157,6 +157,8 @@ export class HistoryLoader {
     private inFlight: Loaded | null = null;
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
+    /** Counts the times provisional slices were taken away: one whose update was queued before is not drawn. */
+    private drops = 0;
     /** The pens whose answer came, each with the end of the read it came in (a read of some pens keeps the others'). */
     private received = new Map<string, number>();
     /**
@@ -599,6 +601,8 @@ export class HistoryLoader {
 
     /** Provisional slices drawn are taken away, what each pen showed under them back (see readShown). */
     private dropProvisional(): void {
+        // (Slices whose update is still queued are dropped as it applies, see onProvisional.)
+        this.drops++;
         // (Asked on every schedule, from the component's updates too: an update only when there are slices to take.)
         if (!Object.values(this.host.state().data).some((r) => r?.provisional)) return;
         this.host.update((s) => {
@@ -618,7 +622,12 @@ export class HistoryLoader {
      * a reading of the range while the others still load (readings.ReadingContext.arrived).
      */
     arrived(key: string): number | undefined {
-        return this.readShown() ? this.received.get(key) : undefined;
+        return this.arrivedEnds()?.get(key);
+    }
+
+    /** arrived for every pen at once, asked once for many readings (the range shown is read once). */
+    arrivedEnds(): ReadonlyMap<string, number> | undefined {
+        return this.readShown() ? this.received : undefined;
     }
 
     /**
@@ -754,7 +763,8 @@ export class HistoryLoader {
         // (Only while the pen still waits for this read, as the state says: the pen's answer, which comes
         // after, replaces them in its own update.)
         const by = `h${seq}`;
-        this.host.update((s) => (s.chart.live || s.loads?.[key]?.by !== by || !s.loads[key].loading ? null
+        const drops = this.drops;
+        this.host.update((s) => (s.chart.live || this.drops !== drops || s.loads?.[key]?.by !== by || !s.loads[key].loading ? null
             : { data: { ...s.data, [key]: { data, provisional: { was: settled(s.data[key]) } } } }));
     }
 

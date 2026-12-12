@@ -243,6 +243,32 @@ describe('a pen read aggregated, provisional first', () => {
         h.loader.dispose();
     });
 
+    test('slices whose update was still queued as the chart went back are not drawn', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }], deferred: true });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', agg(5));
+        first.resolve({});
+        await settle();
+        h.commit();
+        h.state.chart = { start: T0 - 30 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(100);
+        h.commit();
+        const wide = h.ops('history')[1];
+        // (Their update queued, not committed, as the chart goes back.)
+        h.loader.onSeries(wide.payload.seq, 'p1', { ...agg(3), provisional: true });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(false);
+        h.commit();
+        expect(h.state.data.p1.provisional).toBeUndefined();
+        expect(h.state.data.p1.data!.v).toEqual([5, 5]);
+        h.loader.dispose();
+    });
+
     test('slices drawn go once the chart goes back to a range loaded before', async () => {
         const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }] });
         h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };

@@ -780,7 +780,7 @@ Perspective session.
   - `chartModel.ts`: what the chart draws from what it shows, every input handed in (the clock
     too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option; a pen's
     `preview` (a read's provisional slices) drawn and fitted in its data's place, here only, never on a step
-    lane, up to when it came (`PenData.readAt`), without bad-quality bands; a pen's own data held up to when
+    lane, up to when its read was made (`PenData.readAt`), without bad-quality bands; a pen's own data held up to when
     its read was made (its `readAt`, never short of the chart's read time, which is the read before's until
     every pen came).
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
