@@ -327,6 +327,9 @@ describe('one reading for the x-trace and the phone readout', () => {
         expect(row.value).toBe(box('p1').value);
         expect(row.compare).toEqual([expect.objectContaining({ id: 'p1:cmp', when: 'Previous day', value: '8.0 m³/h', noReading: false })]);
         expect(readoutReading(mode, t, c, '[default]mode')).toMatchObject({ value: 'Cleaning', noReading: false });
+        // (A reference period's row by its name: touch has no tooltip.)
+        const golden = { ...flow, compare: flow.compare!.map((cv) => ({ ...cv, ref: true as const, label: 'Golden' })) };
+        expect(readoutReading(golden, t, c, '[default]p1').compare?.[0].when).toBe('Golden');
         // (Provisional slices: no box of their own, their comparison's kept.)
         const quick = traceView(t, true, [{ ...flow, preview: { ...flow.data!, provisional: true } }, mode], layout, g, c, { label, phone: false });
         expect(quick.boxes.find((b) => b.id === 'p1')).toBeUndefined();

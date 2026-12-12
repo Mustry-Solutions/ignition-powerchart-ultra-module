@@ -120,6 +120,10 @@ describe('the pens as a view draws them', () => {
         const cut = joinParts([{ data: { ...a, heldUntil: 5 }, end: 15 }, { data: b, end: 30 }])!;
         expect(cut.t).toEqual([0, 5, 20, 30]);
         expect(cut.v).toEqual([1, null, 2, 2]);
+        // (A row at that time itself, stored there or the hold row clipTo ends the part with: kept, the gap right after it.)
+        const at = joinParts([{ data: { mode: 'raw', t: [0, 5], v: [10, 90], heldUntil: 5 }, end: 15 }, { data: b, end: 30 }])!;
+        expect(at.t).toEqual([0, 5, 6, 20, 30]);
+        expect(at.v).toEqual([10, 90, null, 2, 2]);
     });
 
     test('Chain View: one line over every capsule, broken at each cut, and no comparison', () => {

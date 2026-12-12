@@ -315,7 +315,7 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
         // last part's ends at its heldUntil below; nothing it holds is carried on.)
         const knownTo = k < shown.length - 1 && d.heldUntil !== undefined && d.heldUntil < p.end ? d.heldUntil : Infinity;
         for (let i = 0; i < d.t.length; i++) {
-            if (d.t[i] >= knownTo) break;
+            if (d.t[i] > knownTo) break;
             if (out.t.length && d.t[i] <= out.t[out.t.length - 1]) continue;
             out.t.push(d.t[i]);
             out.v.push(d.v[i]);
@@ -326,8 +326,9 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
                 max.push(d.max ? d.max[i] : typeof v === 'number' ? v : null);
             }
         }
-        if (Number.isFinite(knownTo) && (!out.t.length || knownTo > out.t[out.t.length - 1])) {
-            out.t.push(knownTo);
+        // (A row at that time itself, a value stored there or the hold row clipTo ends it with, is kept: the gap right after.)
+        if (Number.isFinite(knownTo) && (!out.t.length || knownTo >= out.t[out.t.length - 1])) {
+            out.t.push(out.t.length && out.t[out.t.length - 1] === knownTo ? knownTo + 1 : knownTo);
             out.v.push(null);
             out.q!.push(GAP);
             if (agg) {

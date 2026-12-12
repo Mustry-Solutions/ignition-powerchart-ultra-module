@@ -317,7 +317,10 @@ export function withPenLevels(r: ResolvedLimits, pens: (id: string) => LevelPen 
  */
 export function stepsOf(d: { t: number[]; v: unknown[]; q?: number[]; heldUntil?: number }): LimitSteps {
     const out: LimitSteps = [];
-    for (let i = 0; i < d.t.length && (d.heldUntil === undefined || d.t[i] < d.heldUntil); i++) {
+    let lastRow = -Infinity;
+    // (A value stored at heldUntil itself is known there, as the pen's own reading has it: unknown from right after.)
+    for (let i = 0; i < d.t.length && (d.heldUntil === undefined || d.t[i] <= d.heldUntil); i++) {
+        lastRow = d.t[i];
         const v = d.v[i];
         const ok = d.q ? d.q[i] !== BAD : true;
         const value = ok ? limitValue(v) ?? null : null;
@@ -325,8 +328,8 @@ export function stepsOf(d: { t: number[]; v: unknown[]; q?: number[]; heldUntil?
         if (out.length && out[out.length - 1][1] === value) continue;
         out.push([d.t[i], value]);
     }
-    if (d.heldUntil !== undefined && out.length && out[out.length - 1][1] !== null && out[out.length - 1][0] < d.heldUntil) {
-        out.push([d.heldUntil, null]);
+    if (d.heldUntil !== undefined && out.length && out[out.length - 1][1] !== null) {
+        out.push([lastRow === d.heldUntil ? d.heldUntil + 1 : d.heldUntil, null]);
     }
     return out;
 }

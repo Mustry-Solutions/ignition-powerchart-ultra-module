@@ -661,7 +661,8 @@ export function readoutReading(pen: RenderPen, t: number, ctx: ReadingContext, f
         const c = compareSample(pen, cv, t);
         const was = compareValue(pen, cv, c);
         if (was === null) return [];
-        const tag = compareTraceTag(cv, t, ctx.tz, ctx.chart.start);
+        // (A reference period by its name, as touch has no tooltip; any other by the time it is from.)
+        const tag = cv.ref ? cv.label : compareTraceTag(cv, t, ctx.tz, ctx.chart.start);
         const how = /\s*\(([^()]*)\)$/.exec(was);
         return [{ id: compareBoxId(pen.id, cv), index: cv.index, when: tag, value: how ? was.slice(0, how.index) : was,
             noReading: !c || c.v === null, title: `${compareTitle(cv, t, ctx)} · ${full}: ${was}${compareBarNote(cv, t)}`,

@@ -795,9 +795,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             pens.push(pen);
         }
         // (Their limits once every pen has its id, p1 for the first: a level that follows a later one names the id it gets.)
-        for (const [i, limits] of limited) pens[i] = { ...pens[i], limits };
+        // (A level that names its own pen follows none, as normalizeState has it.)
+        for (const [i, limits] of limited) {
+            const own = pens[i].id;
+            const follows = limits.pens ? Object.entries(limits.pens).filter(([, to]) => to !== own) : [];
+            const { pens: _all, ...rest } = limits;
+            void _all;
+            pens[i] = { ...pens[i], limits: follows.length ? { ...rest, pens: Object.fromEntries(follows) } : rest };
+        }
         // (A pen a level follows starts hidden, as in the editor: the chart would show it twice.)
-        const followed = new Set(limited.flatMap(([, limits]) => limitPenIds({ limits })));
+        const followed = new Set(limited.flatMap(([i]) => limitPenIds(pens[i])));
         for (let i = 0; i < pens.length; i++) if (followed.has(pens[i].id)) pens[i] = { ...pens[i], visible: false };
         // Bound pens marked visible start on the chart (and ones whose binding answers later
         // join it then, see componentDidUpdate).

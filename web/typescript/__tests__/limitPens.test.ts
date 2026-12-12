@@ -34,6 +34,8 @@ describe('a limit that follows a pen', () => {
         expect(stepsOf({ t: [0, 10], v: [5, 6], heldUntil: 25 })).toEqual([[0, 5], [10, 6], [25, null]]);
         // (A row after where the binding answered for, kept for the line's way there, holds nothing.)
         expect(stepsOf({ t: [0, 10, 30], v: [5, 6, 9], heldUntil: 25 })).toEqual([[0, 5], [10, 6], [25, null]]);
+        // (A value stored at heldUntil itself: known there, unknown from right after.)
+        expect(stepsOf({ t: [0, 25], v: [5, 30], heldUntil: 25 })).toEqual([[0, 5], [25, 30], [26, null]]);
     });
 
     test('has its value at each moment: none before its first, none in a gap', () => {

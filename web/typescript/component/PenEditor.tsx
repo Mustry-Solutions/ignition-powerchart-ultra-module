@@ -101,7 +101,13 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         const draft = this.state.scaleDraft;
         if (!draft || !p.axis) return;
         const shown = this.scaleShown();
-        if ((draft.min ?? shown.min) === shown.min && (draft.max ?? shown.max) === shown.max) {
+        // (An end typed as it is shown is no change, unless the field shows it rounded and the number typed is another:
+        // 1 typed over a minimum of 1.0000001 shown as 1 sets 1.)
+        const same = (end: 'min' | 'max') => {
+            const typed = draft[end];
+            return typed === undefined || (typed === shown[end] && (typed === '' || Number(typed) === p.axis![end]));
+        };
+        if (same('min') && same('max')) {
             this.setState({ scaleDraft: null, scaleRefusal: null });
             return;
         }
