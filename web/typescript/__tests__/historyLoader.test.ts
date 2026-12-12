@@ -228,6 +228,21 @@ describe('a pen read aggregated, provisional first', () => {
         h.loader.dispose();
     });
 
+    test('slices drawn go as the chart moves to a range not read yet, not once its read starts', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true });
+        expect(h.state.data.p1.provisional).toBeDefined();
+        h.state.chart = { start: T0 - 30 * MIN, end: T0 - 21 * MIN, live: false };
+        h.loader.schedule(false);
+        expect(h.state.data.p1?.provisional).toBeUndefined();
+        expect(h.state.data.p1?.data).toBeUndefined();
+        h.loader.dispose();
+    });
+
     test('slices drawn go once the chart goes back to a range loaded before', async () => {
         const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }] });
         h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
@@ -682,6 +697,26 @@ describe('history reads', () => {
         expect(h.state.loaded!.asOf).toBe(T0);
         expect(h.state.data.p1.data!.readAt).toBe(T0);
         expect(h.state.data.p2.data!.readAt).toBeGreaterThan(T0);
+        h.loader.dispose();
+    });
+
+    test('a pen a read again of others leaves out keeps the end of the read its answer came in', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - MIN], [1]));
+        h.loader.onSeries(first.payload.seq, 'p2', { error: 'busy', message: 'Busy.' });
+        first.resolve({});
+        await settle();
+        jest.advanceTimersByTime(10_001);
+        const again = h.ops('history')[1];
+        expect(again.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2']);
+        // (Its live values after T0 are no averages of the read again's.)
+        expect(h.loader.arrived('p1')).toBe(T0);
+        expect(h.loader.arrived('p2')).toBeUndefined();
+        h.loader.onSeries(again.payload.seq, 'p2', raw([T0 - MIN], [2]));
+        expect(h.loader.arrived('p2')).toBe(again.payload.end);
         h.loader.dispose();
     });
 

@@ -157,7 +157,8 @@ export class HistoryLoader {
     private inFlight: Loaded | null = null;
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
-    private received = new Set<string>();
+    /** The pens whose answer came, each with the end of the read it came in (a read of some pens keeps the others'). */
+    private received = new Map<string, number>();
     /**
      * The pens of the read on its way that are asked no provisional slices: those they would not be drawn
      * for (`LoaderPen.noQuick`), and those that hold their own line of its range already (a refresh of a range
@@ -242,7 +243,7 @@ export class HistoryLoader {
         this.inFlight = null;
         this.queryKey = '';
         this.liveBuffer = {};
-        this.received = new Set();
+        this.received = new Map();
         this.drawn = new Set();
         this.live.reset();
         this.failure = null;
@@ -336,6 +337,9 @@ export class HistoryLoader {
             this.queryTimer = undefined;
             void this.query(key);
         }, force || keyChanged ? 0 : QUERY_DEBOUNCE_MS);
+        // (The read on its way is no longer of what is shown: its slices, drawn over another range, go now,
+        // not once the debounce fires, which a pan that goes on keeps putting off.)
+        this.dropProvisional();
     }
 
     /**
@@ -419,7 +423,7 @@ export class HistoryLoader {
         this.noQuick = new Set(pens.filter((p) => p.noQuick || (holds && data[p.id]?.data)).map((p) => p.id));
         // (A read of some pens: the others' history stays as it came, aggregated or not.)
         this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
-        this.received = only ? new Set([...this.received].filter((k) => !only.has(k))) : new Set();
+        this.received = only ? new Map([...this.received].filter(([k]) => !only.has(k))) : new Map();
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
@@ -609,11 +613,12 @@ export class HistoryLoader {
     }
 
     /**
-     * The end of the read on its way when the pen's answer of it came, else undefined: its data is of that
-     * read, a reading of its range while the others still load (readings.ReadingContext.arrived).
+     * While the read on its way is of the range shown (readShown), the end of the read the pen's answer came
+     * in (that one, or for a pen a read of some others left out, the read before), else undefined: its data is
+     * a reading of the range while the others still load (readings.ReadingContext.arrived).
      */
     arrived(key: string): number | undefined {
-        return this.received.has(key) && this.readShown() ? this.queryEnd : undefined;
+        return this.readShown() ? this.received.get(key) : undefined;
     }
 
     /**
@@ -651,7 +656,7 @@ export class HistoryLoader {
         const total = this.askedAt?.seq === seq ? monoNow() - this.askedAt.at : undefined;
         this.host.update((s) => ({ loads: r.data && total !== undefined ? arrived(s.loads ?? {}, key, by, total, queryMsOf(raw))
             : ended(s.loads ?? {}, [key], by) }));
-        this.received.add(key);
+        this.received.set(key, this.queryEnd);
         if (r.error && TRANSIENT.includes(r.error.code ?? '')) this.transient.add(key);
         else this.transient.delete(key);
         if (r.data) this.drawn.add(key);
