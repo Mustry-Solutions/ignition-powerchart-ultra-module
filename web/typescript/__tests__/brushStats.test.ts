@@ -358,6 +358,9 @@ describe('brushes at the edges of the data held', () => {
         const { asOf, ...arrived } = loaded;
         void asOf;
         expect(heldSpan(arrived, chart, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 30 * M });
+        // (On a live chart too: its live values come once the read is whole.)
+        const live = { start: T0, end: T0 + 30 * M, live: true };
+        expect(heldSpan({ start: T0, end: T0 + 30 * M, aggregated: false, width: 800 }, live, T0 + 40 * M)).toEqual({ start: T0, end: T0 + 30 * M });
     });
 
     test('a drag from the plot\'s edge stays within the range on screen', () => {

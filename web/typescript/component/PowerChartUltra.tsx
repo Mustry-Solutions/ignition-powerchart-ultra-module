@@ -6,7 +6,7 @@ import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actio
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, newPlotRefusal, placePen, withAxisScale, zoomAxis } from '../chart/axes';
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
-import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
+import { arrivedWithDerived, derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
 import { PenLoads } from '../chart/loadTimes';
 import { unitOf as exprUnit } from '../chart/expr';
 import { DEFAULT_PICK, viewable } from '../chart/conditions';
@@ -2056,7 +2056,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (While a read of the range on screen is on its way past what was loaded, the pens whose answer came in it
         // give their rows over what it covers so far; the others say they load, as their readings do.)
         const reading = !plan && this.pendingRead();
-        const arrived = reading ? this.loader.arrivedEnds() : undefined;
+        const arrived = reading ? this.arrivedEnds() : undefined;
         const cover = reading ? this.loader.arrivedCover() : undefined;
         const facts = new Map(this.state.chart.pens.map((p) => [p.id, p]));
         const list: BrushPen[] = pens.filter((x) => x.visible).map((x) => {
@@ -2630,13 +2630,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return h >= 560 ? 3 : h >= 340 ? 2 : 1;
     }
 
+    /** The loader's arrivedEnds with the calculated pens and conditions whose inputs came (calc.arrivedWithDerived). */
+    private arrivedEnds(): ReadonlyMap<string, number> | undefined {
+        const ends = this.loader.arrivedEnds();
+        return ends && arrivedWithDerived(this.state.chart.pens, ends, (id) => this.loader.waitsFor(id));
+    }
+
     /** What the trace and the readout need to know beyond the pens to say their readings (chart/readings.ts). */
     private readingContext(): ReadingContext {
         const plan = this.viewPlan();
         const chart = this.shownChart(plan);
         const pens = new Map(chart.pens.map((p) => [p.id, p]));
         // (Once for every reading the context makes: the range shown is read once.)
-        const arrived = this.loader.arrivedEnds();
+        const arrived = this.arrivedEnds();
         return {
             tz: this.tz,
             chart: { start: chart.start, end: chart.end, live: chart.live },

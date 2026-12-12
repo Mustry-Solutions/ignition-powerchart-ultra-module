@@ -676,7 +676,8 @@ Perspective session.
   - `calc.ts`: which pens are calculated pens and conditions (`derived`), their inputs
     (`inputIds`), a cycle refused (`wouldCycle`), and the pens a chart needs
     (`calc.penDependencies`, for exports, and `calc.penReads`, its split into history and bar
-    reads; a hidden input still read).
+    reads; a hidden input still read), and a calculation a reading of a read on its way once the pens it uses
+    came (`arrivedWithDerived`, by `HistoryLoader.waitsFor`).
   - `conditions.ts`: a condition's result as periods (capsules: a minimum duration and bridged
     gaps; over aggregated data a slice wholly true, wholly false, or holding an edge; the last one
     open on a live chart, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
@@ -902,7 +903,8 @@ Perspective session.
     before at the same resolution, such as the clock's refresh (unless it has nothing to show there, `series.hasDataIn`, for points and bars
     `hasPointIn`, `LoaderPen.marks`), nor for a pen they would not be drawn for (`LoaderPen.noQuick`), said to the gateway per pen, each pen's
     answer marked with when its read was made (`readAt`), what the read covers so far for the pens that came
-    (`arrivedCover`, the brush table's rows of those pens, never held on to now, the others loading), an error said on what the pen holds as
+    (`arrivedCover`, the brush table's rows of those pens, never held on to now nor live, the others loading; a calculated
+    pen's once the pens it uses came, `calc.arrivedWithDerived`), an error said on what the pen holds as
     its own, `withOwnError`; the component takes its state through
     `series.settledAll` and `previews`; a range wholly after now empty until it starts, nothing read; each pen's load,
     `chart/loadTimes.ts`, timed from the request's dispatch to its `series` event; a read made
