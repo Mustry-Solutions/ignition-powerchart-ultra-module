@@ -568,12 +568,13 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
         const agg = new Set<string>();
         if (part) {
             for (const pen of pens) {
-                if (apartOnly && !pen.apart && !pen.loading) continue;
+                // (Past the cover, a pen that came in the read has no row of its own: its comparisons, read apart, do.)
+                const own = !apartOnly || pen.apart || pen.loading;
                 const d = pen.data;
                 const aggregated = !pen.bars && (d?.mode === 'agg' || !!d?.reduced || pen.fromAggregated);
                 // (A pen whose row waits for its read says nothing of how its values were read.)
-                if (aggregated && d && !pen.loading) agg.add(how(d, pen));
-                rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false, ofValues, input.cuts));
+                if (own && aggregated && d && !pen.loading) agg.add(how(d, pen));
+                if (own) rows.push(rowOf(pen.id, pen.name, pen.color, d, pen, part, now, aggregated, false, ofValues, input.cuts));
                 (pen.compare ?? []).forEach((c, k) => {
                     const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                     if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
@@ -582,9 +583,11 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
                 });
             }
         }
-        const whole = !!part && part.start === brush.start && part.end === brush.end;
-        const rp = part && input.real ? input.real(part, index) : null;
-        return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !part, rows, ...(r?.hidden ? { hidden: true as const } : {}),
-            ...(part && !whole ? { part: brushWords(rp?.brush ?? part, tz, ref) } : {}), aggregated: [...agg].join('; ') };
+        // (Past the cover with no row to give: outside, as it is once the read is whole.)
+        const shown = apartOnly && !rows.length ? null : part;
+        const whole = !!shown && shown.start === brush.start && shown.end === brush.end;
+        const rp = shown && input.real ? input.real(shown, index) : null;
+        return { index, brush, words: brushWords(r?.brush ?? brush, tz, ref), length: r ? shortSpan(r.ms) : brushLength(brush), outside: !shown, rows, ...(r?.hidden ? { hidden: true as const } : {}),
+            ...(shown && !whole ? { part: brushWords(rp?.brush ?? shown, tz, ref) } : {}), aggregated: [...agg].join('; ') };
     });
 }

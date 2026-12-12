@@ -272,6 +272,14 @@ describe('brushGroups', () => {
         expect(groups[0].outside).toBe(false);
         expect(groups[0].rows.map((r) => r.id)).toEqual(['waits', 'bound']);
         expect(groups[0].rows[1].cells.avg).toBe('10.0');
+        // (A pen that came keeps its comparisons' rows, read apart from that read; with no row at all, outside.)
+        const cmp = { label: '1 day earlier', color: '#999', data: raw([T0, T0 + 30_000], [4, 4]), shift: 86_400_000 };
+        const [withCmp] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 + 15_000, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0 - M, T0 + 30_000], [1, 99]), compare: [cmp] })] });
+        expect(withCmp.rows.map((r) => r.id)).toEqual(['came:0']);
+        const [none] = brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, partial: { readAt: T0 }, apartHeld: held,
+            brushes: [{ start: T0 + 15_000, end: T0 + M }], pens: [pen({ id: 'came', data: raw([T0 - M, T0 + 30_000], [1, 99]) })] });
+        expect([none.outside, none.rows, none.part]).toEqual([true, [], undefined]);
         // (Without a partial cover nothing changes: apartHeld is not asked.)
         expect(brushGroups({ ...base, held: { start: T0 - 60 * M, end: T0 }, apartHeld: held, brushes: [{ start: T0 + 15_000, end: T0 + M }],
             pens: [pen({ id: 'bound', apart: true })] })[0].outside).toBe(true);
