@@ -90,6 +90,13 @@ describe('a reading: its value', () => {
         const p = pen(raw([T0 - 30 * MIN], [1]));
         expect(reading(p, T0 - 20 * MIN, ctx({ pending: true })).text).toBe('loading…');
         expect(reading(p, T0 - 30 * MIN, ctx({ pending: true }, { p1: { bound: true, unit: '' } })).text).toBe('1.0 m³/h');
+        // (Its answer of that read came, the others still load: a reading.)
+        expect(reading(p, T0 - 30 * MIN, ctx({ pending: true, arrived: (id) => id === 'p1' })).text).toBe('1.0 m³/h');
+    });
+
+    test('a pen with provisional slices and no data of its own: loading, in the phone readout too', () => {
+        const p = pen(undefined, { preview: { mode: 'agg', t: [T0 - 30 * MIN], v: [1], min: [1], max: [1], provisional: true } });
+        expect(readoutReading(p, T0 - 20 * MIN, ctx(), '[default]p1').value).toBe('loading…');
     });
 
     test('a value from aggregated history says it is an average, and of how long', () => {

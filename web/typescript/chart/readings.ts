@@ -46,6 +46,8 @@ export interface ReadingContext {
     liveData?: boolean;
     /** A history read for the range is on its way and the data at hand does not cover it. */
     pending: boolean;
+    /** The pen's answer of that read came: its data is a reading of the range (absent: none came). */
+    arrived?: (id: string) => boolean;
     pen(id: string): ReadingPen | undefined;
 }
 
@@ -282,10 +284,10 @@ export function barAt(p: RenderPen, t: number, ctx: ReadingContext): Reading {
 
 /**
  * Whether a pen's values at hand are not a reading yet: a read for the range on screen still on its
- * way, or slices drawn while their quality is read (`RenderPen.preview`), which may yet be bad.
+ * way and the pen's answer of it not come (`ReadingContext.arrived`), or slices drawn while their quality is read (`RenderPen.preview`), which may yet be bad.
  */
 function pendingFor(p: RenderPen, ctx: ReadingContext): boolean {
-    return (ctx.pending || !!p.preview) && !ctx.pen(p.id)?.bound;
+    return ((ctx.pending && !ctx.arrived?.(p.id)) || !!p.preview) && !ctx.pen(p.id)?.bound;
 }
 
 /** A pen's reading at a time, without the limit it may be beyond (see reading). */
@@ -549,7 +551,8 @@ export interface ReadoutReading {
  * value on a row under it. `full`: the pen's whole label.
  */
 export function readoutReading(pen: RenderPen, t: number, ctx: ReadingContext, full: string): ReadoutReading {
-    const r = pen.data ? reading(pen, t, ctx) : null;
+    // (Provisional slices without data of its own: loading, as its x-trace says.)
+    const r = pen.data || pen.preview ? reading(pen, t, ctx) : null;
     const how = r ? /\s*\(([^()]*)\)$/.exec(r.text) : null;
     const value = r ? (how ? r.text.slice(0, how.index) : r.text) : 'no data';
     const title = [how?.[1], r?.limit?.words, r?.note].filter(Boolean).join('. ') || undefined;

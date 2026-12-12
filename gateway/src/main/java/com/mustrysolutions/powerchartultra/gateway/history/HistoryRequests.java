@@ -101,8 +101,8 @@ public final class HistoryRequests {
      * A history pen; {@code wasAggregated}: the browser's last read of it was aggregated over a range no
      * longer than this one, which allows no more raw points than that read did (a guess that spares a
      * count, see {@link HistoryService#likelyMore}); {@code noQuick}: the browser draws no provisional slices
-     * of it (its own line of this range is on screen already, or it is not drawn as a line: hidden, or a
-     * calculation's input), so none are read or sent for it.
+     * of it (its own line of this range is on screen already, or none would be drawn: a hidden pen, such as
+     * a calculation's hidden input), so none are read or sent for it.
      */
     public record Pen(String key, String path, boolean discrete, boolean wasAggregated, boolean noQuick) {
         public Pen(String key, String path, boolean discrete) {

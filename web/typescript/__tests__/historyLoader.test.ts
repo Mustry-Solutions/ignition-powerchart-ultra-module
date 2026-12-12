@@ -140,14 +140,19 @@ describe('a pen read aggregated, provisional first', () => {
         jest.advanceTimersByTime(0);
         const read = h.ops('history')[0];
         expect(read.payload.provisional).toBe(true);
+        jest.advanceTimersByTime(30);
         h.loader.onSeries(read.payload.seq, 'p1', { ...agg(3), provisional: true, queryMs: 20 });
         expect(h.state.data.p1.data!.v).toEqual([3, 3]);
+        // (Drawn up to when the read was made, not when they came.)
+        expect(h.state.data.p1.data!.readAt).toBe(T0);
+        expect(h.loader.arrived('p1')).toBe(false);
         expect(h.state.loads!.p1.loading).toBe(true);
         expect(h.state.loads!.p1.totalMs).toBeUndefined();
         jest.advanceTimersByTime(300);
         h.loader.onSeries(read.payload.seq, 'p1', { ...agg(5), queryMs: 120 });
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
-        expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 300, queryMs: 120 });
+        expect(h.loader.arrived('p1')).toBe(true);
+        expect(h.state.loads!.p1).toMatchObject({ loading: false, totalMs: 330, queryMs: 120 });
         // (One after the pen's answer changes nothing.)
         h.loader.onSeries(read.payload.seq, 'p1', { ...agg(7), provisional: true });
         expect(h.state.data.p1.data!.v).toEqual([5, 5]);
@@ -563,6 +568,29 @@ describe('history reads', () => {
         expect(h.state.data.p1.error?.code).toBe('timeout');
     });
 
+    test('a read again of some pens keeps the chart\'s read time: each of them is held to its own read', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.state.chart = { start: T0 - 10 * MIN, end: T0 - MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - 2 * MIN], [1]));
+        h.loader.onSeries(first.payload.seq, 'p2', { error: 'busy', message: 'Busy.' });
+        first.resolve({});
+        await settle();
+        expect(h.state.loaded!.asOf).toBe(T0);
+        jest.advanceTimersByTime(10_001);
+        const again = h.ops('history')[1];
+        expect(again.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2']);
+        h.loader.onSeries(again.payload.seq, 'p2', raw([T0 - 2 * MIN], [2]));
+        again.resolve({});
+        await settle();
+        expect(h.state.loaded!.asOf).toBe(T0);
+        expect(h.state.data.p1.data!.readAt).toBe(T0);
+        expect(h.state.data.p2.data!.readAt).toBeGreaterThan(T0);
+        h.loader.dispose();
+    });
+
     test('pens that streamed busy or timeout are not loaded: read again alone after the backoff, live or not; the others are', async () => {
         for (const live of [true, false]) {
             const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false },
@@ -639,7 +667,7 @@ describe('history reads', () => {
         jest.advanceTimersByTime(5001);
         const again = h.ops('history')[1];
         expect(again.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2']);
-        h.loader.onSeries(again.payload.seq, 'p2', raw([T0 - MIN], [2]));
+        h.loader.onSeries(again.payload.seq, 'p2', raw([T0 - 2 * MIN], [2]));
         again.resolve({});
         await settle();
         expect(h.state.data.p1.data!.v).toEqual([1, 7]);

@@ -23,7 +23,7 @@ export interface LoaderPen {
     id: string;
     path: string;
     discrete: boolean;
-    /** No provisional slices of it are drawn (hidden, a calculation's input, a step lane, in a view): none asked. */
+    /** No provisional slices of it are drawn (hidden, such as a calculation's hidden input, a step lane, in a view): none asked. */
     noQuick?: boolean;
 }
 
@@ -159,10 +159,10 @@ export class HistoryLoader {
     private liveBreaks = 0;
     private received = new Set<string>();
     /**
-     * The pens of the read on its way that hold their own line of its range already (a refresh of a
-     * range read before, at the same resolution): no provisional slices are drawn over that line.
+     * The pens of the read on its way that are asked no provisional slices: those they would not be drawn
+     * for (`LoaderPen.noQuick`), and those that hold their own line of its range already (a refresh of a range
+     * read before, at the same resolution), over which none are drawn.
      */
-    /** The pens of the read on its way that are asked no provisional slices (see query). */
     private noQuick = new Set<string>();
     /**
      * Pens whose history with data was handed to the chart (an update queued) and not taken away
@@ -501,7 +501,8 @@ export class HistoryLoader {
                 const paused = liveBreaks !== this.liveBreaks;
                 // (A read of some pens: the points the others dropped while live stay dropped.)
                 const dropped = only && s.loaded?.droppedBefore !== undefined && s.loaded.droppedBefore > start ? s.loaded.droppedBefore : undefined;
-                return { data: next, loaded: { start, end, asOf: now, aggregated: this.pendingAgg, width,
+                // (A read of some pens is no whole read: the chart's read time stays, each of them held to its own.)
+                return { data: next, loaded: { start, end, asOf: only && s.loaded ? s.loaded.asOf : now, aggregated: this.pendingAgg, width,
                     live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined,
                     ...(dropped !== undefined ? { droppedBefore: dropped } : {}) } };
             });
@@ -588,6 +589,14 @@ export class HistoryLoader {
     private nextSeq(): number {
         this.querySeq = this.count.next();
         return this.querySeq;
+    }
+
+    /**
+     * Whether the pen's answer of the read on its way came: its data is of that read, a reading of its range
+     * while the others still load (readings.ReadingContext.arrived).
+     */
+    arrived(key: string): boolean {
+        return this.open !== null && this.received.has(key);
     }
 
     /**
@@ -705,7 +714,8 @@ export class HistoryLoader {
     private onProvisional(seq: number, key: string, raw: unknown): void {
         const r = readSeries(raw);
         if (!r.data || this.received.has(key) || this.noQuick.has(key) || this.queryLive || this.liveBuffer[key]) return;
-        const data: PenData = { ...r.data, provisional: true, readAt: Date.now() };
+        // (Up to the time the read was made, its end on a range ending later: not when they came.)
+        const data: PenData = { ...r.data, provisional: true, readAt: this.queryAt };
         // (Only while the pen still waits for this read, as the state says: the pen's answer, which comes
         // after, replaces them in its own update.)
         const by = `h${seq}`;

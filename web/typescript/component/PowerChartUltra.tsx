@@ -2374,15 +2374,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- rendering -----
 
-    /**
-     * The provisional slices drawn for each pen, by one rule for the chart, the Pens tab and the brush: for a
-     * tag pen drawn as a line on time, never a step lane, bars per period or in a view.
-     */
     /** Whether a read's provisional slices are drawn for the pen: a visible tag pen's line (no step lane, bars per period or view). */
     private drawsPreview(p: PenState, plan: ViewPlan | null): boolean {
         return !plan && p.visible && p.kind === 'tag' && !this.facts().discrete(p) && !this.facts().barsKey(p);
     }
 
+    /** The provisional slices drawn for the pen, by one rule for the chart, the Pens tab and the brush (drawsPreview). */
     private previewOf(p: PenState, plan: ViewPlan | null): PenData | undefined {
         return this.drawsPreview(p, plan) ? this.settled().previews[p.id] : undefined;
     }
@@ -2640,6 +2637,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             lastReadEnd: this.loader.lastReadEnd,
             perPx: (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w),
             pending: this.pendingRead(),
+            arrived: (id) => this.loader.arrived(id),
             pen: (id) => {
                 const p = pens.get(id);
                 return p && { bound: p.kind === 'bound', bars: p.bars, unit: this.facts().unit(p) };
