@@ -66,6 +66,8 @@ interface PenEditorState {
     scaleRefusal: string | null;
 }
 
+let editors = 0;
+
 /**
  * A pen's settings, every change applied at once so the chart shows it: colour, how it is shown
  * (with its bars or state colours), its name, unit and format, its plot, axis and place in the
@@ -73,6 +75,8 @@ interface PenEditorState {
  */
 export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
     state: PenEditorState = { stateRefusal: null, scaleDraft: null, scaleRefusal: null };
+    /** Its own ids: two charts on a page may edit a pen of the same id. */
+    private readonly uid = `pcu-pened-${++editors}`;
 
     /** A state's colour set, or taken away (undefined), by the one rule a saved chart keeps (withStateColor). */
     private stateColor(st: NonNullable<PenRow['states']>[number], color: string | undefined) {
@@ -283,7 +287,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
     private renderScale(axis: NonNullable<PenEditorProps['axis']>): React.ReactNode {
         const shown = this.scaleShown();
         const draft = this.state.scaleDraft ?? {};
-        const refusalId = `pcu-pen-scale-refusal-${this.props.row.pen.id}`;
+        const refusalId = `${this.uid}-scale-refusal`;
         const field = (end: 'min' | 'max', label: string) => (
             <label className="pcu-pened__field">{label}
                 <input className="pcu-input pcu-mono" inputMode="decimal" spellCheck={false} value={draft[end] ?? shown[end]}
@@ -352,7 +356,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         return (
             <fieldset className="pcu-bars" data-testid="pcu-pen-bars">
                 <legend>Bars</legend>
-                <label htmlFor={`pcu-bars-unit-${r.pen.id}`}>One bar per</label>
+                <label htmlFor={`${this.uid}-bars-unit`}>One bar per</label>
                 <span className="pcu-bars__per">
                     {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={MAX_EVERY[spec.unit]} value={spec.every}
                         aria-label="How many per bar" data-testid="pcu-bars-every"
@@ -360,7 +364,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                             const n = Math.round(Number(e.target.value));
                             if (Number.isFinite(n) && n >= 1 && n <= MAX_EVERY[spec.unit]) set({ every: n });
                         }} />}
-                    <select id={`pcu-bars-unit-${r.pen.id}`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
+                    <select id={`${this.uid}-bars-unit`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
                         onChange={(e) => set(e.target.value === 'auto' ? null
                             : { unit: e.target.value as BarUnit, every: everyFor(e.target.value as BarUnit, spec?.every ?? 1) })}>
                         <option value="auto">Automatic</option>

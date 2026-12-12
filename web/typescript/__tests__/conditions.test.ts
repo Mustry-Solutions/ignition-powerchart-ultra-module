@@ -1,5 +1,5 @@
 import { capsulesOf, capsuleSteps, durationText, pickedCapsules, pickOf, togglePick } from '../chart/conditions';
-import { GAP, PenData } from '../chart/series';
+import { BAD, GAP, PenData } from '../chart/series';
 
 const MIN = 60_000;
 const none = { minMs: 0, bridgeMs: 0 };
@@ -15,6 +15,9 @@ describe('a condition\'s periods (capsules)', () => {
     test('a row at the range\'s end that is still true turns the period false nowhere; one that is false does', () => {
         expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 1] }, none, 20)).toEqual([{ start: 10, end: 20, after: true }]);
         expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 0] }, none, 20)).toEqual([{ start: 10, end: 20 }]);
+        // (A bad value or a gap there: no value known, so not turned false either.)
+        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, null], q: [0, 0, GAP] }, none, 20)).toEqual([{ start: 10, end: 20, after: true }]);
+        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 0], q: [0, 0, BAD] }, none, 20)).toEqual([{ start: 10, end: 20, after: true }]);
     });
 
     test('bad values and gaps are no part of a period', () => {

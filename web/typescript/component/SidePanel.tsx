@@ -174,6 +174,8 @@ export interface SidePanelProps {
 interface State {
     /** Counts the changes of the tag tree and search (TagTreeLoader), so the panel draws them. */
     tagTree: number;
+    /** The capsule (by its start) whose ☆ that cannot pin it was pressed: why is said in its row. */
+    pinWhy?: number | null;
     chartFilter: string;
     /** The filter text the list applies: `chartFilter` once typing pauses (`FILTER_PAUSE_MS`). */
     filterApplied: string;
@@ -758,19 +760,28 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // (Only a period with its own edges: not one the range cuts, nor one whose edges came from aggregated slices.)
         const cut = !!(c.before || c.after);
         const rough = !!c.rough;
+        const why = cut ? 'The chart\'s range cuts this period: show all of it to pin it'
+            : rough ? 'Its edges are known only roughly, from aggregated data: zoom in to pin it'
+            : long ? `A reference period is ${durationText(MAX_REF_SPAN)} at most` : full ? `At most ${MAX_REFS} reference periods` : null;
+        // (One that cannot pin stays focusable and says why, in its name and, once pressed, in its row: a tooltip alone
+        // is not seen by touch or the keyboard.)
         return (
-            <button type="button" className="pcu-icon pcu-capsules__pin" data-testid="pcu-capsule-pin" disabled={full || long || cut || rough}
-                aria-label={`Pin the period from ${when} as a reference`}
-                title={cut ? 'The chart\'s range cuts this period: show all of it to pin it'
-                    : rough ? 'Its edges are known only roughly, from aggregated data: zoom in to pin it'
-                    : long ? `A reference period is ${durationText(MAX_REF_SPAN)} at most` : full ? `At most ${MAX_REFS} reference periods`
-                    : 'Pin as a reference: kept, by its name, whatever range the chart shows'}
-                onClick={(e) => {
-                    // (The ☆ becomes the ★ of a reference, which takes no focus: the focus goes to its name to type.)
-                    const row = e.currentTarget.closest('[data-testid=pcu-capsules]');
-                    p.onRefs!([...refs, { name: `Reference ${when}`.slice(0, MAX_REF_NAME), start: c.start, end: c.end }]);
-                    requestAnimationFrame(() => row?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${c.start}:${c.end}"]`)?.focus());
-                }}>☆</button>
+            <>
+                <button type="button" className="pcu-icon pcu-capsules__pin" data-testid="pcu-capsule-pin" aria-disabled={why ? true : undefined}
+                    aria-label={`Pin the period from ${when} as a reference${why ? `: not possible. ${why}` : ''}`}
+                    title={why ?? 'Pin as a reference: kept, by its name, whatever range the chart shows'}
+                    onClick={(e) => {
+                        if (why) {
+                            this.setState({ pinWhy: c.start });
+                            return;
+                        }
+                        // (The ☆ becomes the ★ of a reference, which takes no focus: the focus goes to its name to type.)
+                        const row = e.currentTarget.closest('[data-testid=pcu-capsules]');
+                        p.onRefs!([...refs, { name: `Reference ${when}`.slice(0, MAX_REF_NAME), start: c.start, end: c.end }]);
+                        requestAnimationFrame(() => row?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${c.start}:${c.end}"]`)?.focus());
+                    }}>☆</button>
+                {why && this.state.pinWhy === c.start && <span className="pcu-chart__why pcu-capsules__why" role="status" data-testid="pcu-pin-why">{why}</span>}
+            </>
         );
     }
 

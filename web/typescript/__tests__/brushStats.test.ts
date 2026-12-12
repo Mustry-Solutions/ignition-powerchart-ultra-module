@@ -256,6 +256,14 @@ describe('brushGroups', () => {
         expect(cmp.tips?.stddev).toMatch(/One value/);
     });
 
+    test('a later period laid on x (a reference after the newest capsule, its shift negative) has its rows up to now', () => {
+        const [g] = brushGroups({ ...base, now: T0 + 10 * M, brushes: [{ start: T0 + M, end: T0 + 5 * M }],
+            pens: [pen({ data: raw([T0, T0 + 10 * M], [1, 1]),
+                compare: [{ label: 'Golden', color: '#999', data: raw([T0, T0 + 3 * M], [4, 6]), shift: -60 * M }] })] });
+        expect(g.rows[1].message).toBeUndefined();
+        expect(g.rows[1].cells.max).toBe('6.0');
+    });
+
     test('aggregated data says how it was made; a brush outside the data held has no rows', () => {
         const d: PenData = { mode: 'agg', t: [T0, T0 + M, T0 + 2 * M], v: [1, 2, 3], min: [0, 1, 2], max: [2, 3, 4] };
         const [g, out] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 2 * M }, { start: T0 - 180 * M, end: T0 - 120 * M }], pens: [pen({ data: d })] });

@@ -6,7 +6,7 @@ import { buildOption, RenderPen } from '../chart/options';
 import { PenData } from '../chart/series';
 import { ChartView, MAX_REF_NAME, MAX_REFS, normalizeState, refsOf } from '../chart/state';
 import { compact } from '../chart/urlState';
-import { headWindows, readableRefs, refKey, shownCapsules, viewPens, viewPlan } from '../chart/viewData';
+import { brushTimes, headWindows, readableRefs, refKey, shownCapsules, viewPens, viewPlan } from '../chart/viewData';
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 11, 8, 8, 0);
@@ -51,6 +51,11 @@ describe('a reference period', () => {
         const plan = viewPlan(readableRefs(view, 30 * 24 * H), caps, NOW, 1000, 'UTC')!;
         expect(plan.windows.filter((w) => w.ref).map((w) => w.label)).toEqual([GOLDEN.name]);
         expect(plan.scale.max - plan.scale.min).toBeLessThan(30 * 24 * H);
+    });
+
+    test('a brush reaching past every capsule into the references\' part keeps its part in the capsule it starts in', () => {
+        const plan = viewPlan(since, caps, NOW, 1000, 'UTC')!;
+        expect(brushTimes(plan.scale, plan.scale.min + H, plan.scale.min + 2.5 * H)).toEqual({ start: T0 + 9 * H, end: NOW });
     });
 
     test('Capsule Time reads it as a period of its own from the same start, the axis as long as it, named in the head', () => {

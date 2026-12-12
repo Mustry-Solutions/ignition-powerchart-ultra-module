@@ -311,7 +311,11 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
     shown.forEach((p, k) => {
         const d = p.data!;
         drawnOnly.push(...(d.drawnOnly ?? []));
+        // (A part before the last known only up to a time inside it (a binding's rows): its line breaks there, as the
+        // last part's ends at its heldUntil below; nothing it holds is carried on.)
+        const knownTo = k < shown.length - 1 && d.heldUntil !== undefined && d.heldUntil < p.end ? d.heldUntil : Infinity;
         for (let i = 0; i < d.t.length; i++) {
+            if (d.t[i] >= knownTo) break;
             if (out.t.length && d.t[i] <= out.t[out.t.length - 1]) continue;
             out.t.push(d.t[i]);
             out.v.push(d.v[i]);
@@ -321,6 +325,16 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
                 min.push(d.min ? d.min[i] : typeof v === 'number' ? v : null);
                 max.push(d.max ? d.max[i] : typeof v === 'number' ? v : null);
             }
+        }
+        if (Number.isFinite(knownTo) && (!out.t.length || knownTo > out.t[out.t.length - 1])) {
+            out.t.push(knownTo);
+            out.v.push(null);
+            out.q!.push(GAP);
+            if (agg) {
+                min.push(null);
+                max.push(null);
+            }
+            return;
         }
         const end = Math.max(p.end, out.t[out.t.length - 1]);
         const next = k < shown.length - 1 ? shown[k + 1].data!.t[0] : end;
@@ -505,9 +519,9 @@ export function viewBrushReal(plan: ViewPlan, b: Brush, own: Brush | undefined):
 export function brushTimes(scale: TimeScale, a: number, b: number): { start: number; end: number } | null {
     const start = timeNear(scale, Math.min(a, b), 1);
     let end = timeNear(scale, Math.max(a, b), -1);
-    // (Capsule Time: a brush reaching into another capsule's part of the axis ends with the one it
-    // starts in.)
+    // (Capsule Time: a brush reaching into another capsule's part of the axis, or past every capsule into the
+    // reference periods' alone, ends with the one it starts in.)
     const seg = start === null ? undefined : scale.segments.find((g) => start >= g.start && start <= g.end);
-    if (scale.kind === 'since' && seg && end !== null && (end < seg.start || end > seg.end)) end = seg.end;
+    if (scale.kind === 'since' && seg && (end === null || end < seg.start || end > seg.end)) end = seg.end;
     return start !== null && end !== null && end > start ? { start, end } : null;
 }

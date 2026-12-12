@@ -680,7 +680,7 @@ Perspective session.
     into history and bar reads; a hidden input still read).
   - `conditions.ts`: a condition's result as periods (capsules: a minimum duration and bridged
     gaps; over aggregated data a slice wholly true, wholly false, or holding an edge; the last one
-    open on a live chart, else `after`, unless a row at its end turns it false, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
+    open on a live chart, else `after`, unless a row at its end turns it false, a good value, never a bad one or a gap, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
     at most `MAX_PICKED`, 20, `pickedCapsules`).
   - `timeScale.ts`: the x of a view of a condition's capsules: Chain View's (`chainScale`, the
     capsules end to end from the first one's start, each cut a small share of the closed capsules'
@@ -706,14 +706,14 @@ Perspective session.
     (`clipTo`: a value stored at its very end left out, its last value held on to the end, never
     past what the pen is known to, that row and one held in from before `drawnOnly` so statistics
     leave them out), the pens as
-    drawn (`viewPens`: Chain View one line through the capsules, broken in each cut; Capsule Time the
+    drawn (`viewPens`: Chain View one line through the capsules, broken in each cut and where a capsule's part is known to, `joinParts`; Capsule Time the
     newest as the line in each pen's own colour and the older ones as solid curves by age, each capsule
     in its colour on every pen, `compare.capsuleColor`: one chosen in the chart's `capsuleColors` by
     its start, found again within its `rough` or after the capsule before it, `chosenColor`, else `CAPSULE_COLORS`, none a pen's; no
     condition row, `row: false`; bars per period none, `periodBars`, a pen's bars on its stored points laid as its line), the Pens tab's capsule colours (`capsuleColorRows`,
     `withCapsuleColor`), the legend head's capsules
     (`headWindows`), and notes, alarms, traces and brushes laid on the scale and back
-    (`viewNotes`, `viewAlarms`, `viewTraces`, `viewBrushes`, `brushTimes`, a brush's real times
+    (`viewNotes`, `viewAlarms`, `viewTraces`, `viewBrushes`, `brushTimes`, in Capsule Time within the capsule it starts in, a brush's real times
     and length for the brush table, `viewBrushReal`, whose statistics leave Chain View's cuts out,
     `brushStats.SpanOptions.cuts`).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant

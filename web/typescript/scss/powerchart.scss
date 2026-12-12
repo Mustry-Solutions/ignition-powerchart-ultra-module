@@ -1687,8 +1687,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-capsules__item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; padding: 2px 0; font-size: 12px; cursor: pointer;
     font-variant-numeric: tabular-nums; }
 .pcu-capsules__dur { color: var(--pcu-ink-2); white-space: nowrap; }
-.pcu-capsules__row { display: flex; align-items: center; gap: 4px;
+.pcu-capsules__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
     .pcu-capsules__item { flex: 1; min-width: 0; } }
+// (Why a ☆ cannot pin its capsule, on a line of its own under the row once pressed.)
+.pcu-capsules__why { flex-basis: 100%; padding-left: 22px; }
 // (Capsule Time: each shown capsule's colour, a small swatch to click, and ↺ once one was chosen.)
 .pcu-capsules__color { display: inline-flex; align-items: center; gap: 2px; min-width: 18px;
     input[type="color"] { width: 18px; height: 18px; padding: 0; border: 1px solid var(--pcu-line); border-radius: 4px; background: none; cursor: pointer;
@@ -1699,6 +1701,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-capsules__reset { width: 18px; height: 18px; font-size: 12px; line-height: 1; }
 .pcu-capsules__pin, .pcu-capsules__pinned { width: 20px; height: 20px; font-size: 13px; line-height: 1; flex: none; text-align: center; }
 .pcu-capsules__pinned { color: var(--pcu-ink-2); }
+.pcu-capsules__pin[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .pcu-capsules__refs { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--pcu-line); }
 .pcu-capsules__refshead { color: var(--pcu-ink-2); }
 .pcu-capsules__refname { flex: 1; min-width: 0; }

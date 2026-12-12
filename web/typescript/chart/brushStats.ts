@@ -499,6 +499,8 @@ export interface BrushPen {
     error?: string;
     /** Its limits as drawn (a level that follows a pen with its steps). */
     limits?: Limit[];
+    /** Some level of its limits follows a pen: with none of them known here, it says so, not that it has no limits. */
+    followsPens?: boolean;
 }
 
 /** The statistics a row can say, in the table's order; `name` in the column chooser. */
@@ -675,7 +677,7 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     // its slices' averages, the row's ≈ saying so.)
     const over = beyondColumn && pen.limits?.length && !compare
         ? beyondTime(d, brush.start, Math.min(brush.end, now), pen.limits, pen.line === 'linear', cuts) : null;
-    if (beyondColumn && !over) tips.beyond = compare ? 'Limits are the pen\'s own, not its earlier period\'s' : TIPS.noLimits;
+    if (beyondColumn && !over) tips.beyond = compare ? 'Limits are the pen\'s own, not its earlier period\'s' : pen.followsPens ? TIPS.noLevel : TIPS.noLimits;
     else if (over && over.judged <= 0) tips.beyond = TIPS.noLevel;
     // (A level that follows a pen read aggregated: near only, whatever this pen's data is, and said so in the cell.)
     const roughLevel = !!over && over.judged > 0 && !!pen.limits?.some((l) => l.rough);
@@ -718,8 +720,9 @@ export function brushGroups(input: BrushTableInput): BrushGroup[] {
                 (pen.compare ?? []).forEach((c, k) => {
                     const ca = !pen.bars && (c.data.mode === 'agg' || !!c.data.reduced);
                     if (ca) agg.add(how(c.data, { ...pen, calculated: false, fromAggregated: false }));
-                    // (An earlier period's values are drawn up to now plus how far back it reads.)
-                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, part, now + (c.shift ?? 0), ca, true, ofValues, undefined, beyond));
+                    // (An earlier period's values are drawn up to now plus how far back it reads; a later one, a reference
+                    // period after the newest capsule in Capsule Time, a closed period laid on x, up to now.)
+                    rows.push(rowOf(`${pen.id}:${k}`, c.label, c.color, c.data, pen, part, now + Math.max(0, c.shift ?? 0), ca, true, ofValues, undefined, beyond));
                 });
             }
         }

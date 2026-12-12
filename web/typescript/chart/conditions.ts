@@ -105,10 +105,13 @@ export function capsulesOf(d: PenData, rules: ConditionRules, until: number, liv
         }
     }
     // (One true up to `until` with no row turning it false there: open on a live chart, else still
-    // true where the range ends, `after`. A row at its end that is still true, or holds an edge, turns it
-    // false nowhere.)
+    // true where the range ends, `after`. A row at its end that is still true, holds an edge, or has a bad
+    // value or a gap (no value known) turns it false nowhere.)
     const closes = new Set<number>();
-    for (let i = 0; i < n; i++) if (states[i] === 'out') closes.add(d.t[i]);
+    for (let i = 0; i < n; i++) {
+        const known = d.v[i] !== null && !(d.q && (d.q[i] === BAD || d.q[i] === GAP));
+        if (states[i] === 'out' && known) closes.add(d.t[i]);
+    }
     return joined.filter((c) => c.end - c.start >= rules.minMs)
         .map((c) => (c.end < until || closes.has(c.end) ? c : live ? { ...c, open: true } : { ...c, after: true }));
 }

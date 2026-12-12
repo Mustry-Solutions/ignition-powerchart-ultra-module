@@ -796,6 +796,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         // (Their limits once every pen has its id, p1 for the first: a level that follows a later one names the id it gets.)
         for (const [i, limits] of limited) pens[i] = { ...pens[i], limits };
+        // (A pen a level follows starts hidden, as in the editor: the chart would show it twice.)
+        const followed = new Set(limited.flatMap(([, limits]) => limitPenIds({ limits })));
+        for (let i = 0; i < pens.length; i++) if (followed.has(pens[i].id)) pens[i] = { ...pens[i], visible: false };
         // Bound pens marked visible start on the chart (and ones whose binding answers later
         // join it then, see componentDidUpdate).
         for (const b of this.boundPens()) {
@@ -1989,6 +1992,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The axis a pen is drawn on as the pen editor shows it, if it is on one. */
     private penAxis(id: string): PenEditorProps['axis'] {
+        // (None for a hidden pen: its unit's axis holds it, but it is drawn on none.)
+        if (!this.state.chart.pens.find((p) => p.id === id)?.visible) return undefined;
         const a = this.optionCache.layout?.axes.find((x) => x.penIds.includes(id));
         if (!a) return undefined;
         const pens = this.state.chart.pens.filter((p) => a.penIds.includes(p.id) && p.visible).length;
@@ -2161,7 +2166,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 line: x.line, data: x.data, bars: !!x.data?.ends,
                 loading: !!x.preview || (!!cover && this.waitsForRead(facts.get(x.id)) && !arrived?.has(x.id)), calculated: !!row?.calculated,
                 apart: !this.waitsForRead(facts.get(x.id)) && !row?.calculated,
-                fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error, limits: x.limits?.levels,
+                fromAggregated: !!row?.calculated && !!row?.aggregated, error: row?.error, limits: x.limits?.levels, followsPens: !!x.limits?.fromPens,
                 compare: (x.compare ?? []).map((c) => ({ label: c.label, color: curveColor(x.color, c), data: c.data, shift: c.shift })) };
         });
         // (A view: a brush is said in real times and the time in capsules it holds; the data drawn covers its axis.)

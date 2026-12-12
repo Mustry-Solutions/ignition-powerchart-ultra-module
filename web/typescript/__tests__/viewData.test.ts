@@ -116,6 +116,10 @@ describe('the pens as a view draws them', () => {
         expect(d.heldUntil).toBeUndefined();
         // (A later part without data yet: the line ends with the last part that has some.)
         expect(joinParts([{ data: a, end: 15 }, { data: undefined, end: 30 }])!.heldUntil).toBe(15);
+        // (A part known only to a time inside it, a binding's rows: its line breaks there, a gap from then, not carried to its end.)
+        const cut = joinParts([{ data: { ...a, heldUntil: 5 }, end: 15 }, { data: b, end: 30 }])!;
+        expect(cut.t).toEqual([0, 5, 20, 30]);
+        expect(cut.v).toEqual([1, null, 2, 2]);
     });
 
     test('Chain View: one line over every capsule, broken at each cut, and no comparison', () => {

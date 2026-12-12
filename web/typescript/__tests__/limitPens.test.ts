@@ -197,6 +197,9 @@ describe('the time beyond a limit that follows a pen', () => {
         const [none] = brushGroups({ ...input, pens: [pen], columns: ['beyond'] })[0].rows;
         expect(none.cells.beyond).toBe('');
         expect(none.tips?.beyond).toBe('This pen has no limits');
+        // (Limits whose levels all follow a pen that gives none here: no level known, not no limits.)
+        const [following] = brushGroups({ ...input, pens: [{ ...pen, limits: [], followsPens: true }], columns: ['beyond'] })[0].rows;
+        expect(following.tips?.beyond).toBe('No level was known in the brush: each follows a pen that has no value here');
         // (Not worked out while the column is not shown.)
         expect(brushGroups({ ...input, pens: [{ ...pen, limits: [hi] }], columns: ['min'] })[0].rows[0].cells.beyond).toBe('');
         // (Against a level that follows a pen read aggregated: near only, whatever this pen's data, and said so.)
