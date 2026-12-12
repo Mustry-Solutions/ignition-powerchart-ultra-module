@@ -3,7 +3,7 @@ import { penDependencies } from '../chart/calc';
 import type { PenData } from '../chart/series';
 import {
     Limit, limitAt, limitConflicts, limitExcursions, limitPenIds, limitsOf, limitTimePieces, limitValuesIn, LIMIT_INK, levelsAt,
-    resolveLimits, stepsOf, stepTimes, unitsAgree, withPenLevels
+    periodLevelTime, resolveLimits, stepsOf, stepTimes, unitsAgree, withPenLevels
 } from '../chart/limits';
 import { limitDrawing, limitSeries } from '../chart/limitSeries';
 import type { RenderPen } from '../chart/options';
@@ -89,6 +89,20 @@ describe('a limit that follows a pen', () => {
         expect(lines).toHaveLength(2);
         expect(lines[0].shape.points.map((p: number[]) => p[0])).toEqual([50, 100, 100, 200]);
         expect(lines[1].shape.points.map((p: number[]) => p[0])).toEqual([300, 350]);
+    });
+});
+
+describe('a bar per period against a level that follows a pen', () => {
+    test('at its start, or where the level is first known within its period (a period cut by the chart\'s start)', () => {
+        expect(periodLevelTime([hi], 50, 150)).toBe(50);
+        // (Known only from 0: a period from -60 is held against it from there.)
+        expect(periodLevelTime([hi], -60, 40)).toBe(0);
+        // (In a gap, known again within the period: from there.)
+        expect(periodLevelTime([hi], 250, 350)).toBe(300);
+        // (Not known within the period at all: its start, where no level is drawn.)
+        expect(periodLevelTime([hi], -200, -100)).toBe(-200);
+        // (A typed level is known everywhere.)
+        expect(periodLevelTime([{ level: 'lo', value: 1, typed: true }], -60, 40)).toBe(-60);
     });
 });
 

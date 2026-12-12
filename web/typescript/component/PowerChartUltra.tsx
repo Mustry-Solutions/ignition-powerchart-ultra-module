@@ -602,6 +602,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (windows !== this.followedWindows) {
             this.followedWindows = windows;
             if (plan) this.loader.followComparisons();
+            // (Bound pens read back as far as its reference periods, known only once the condition's capsules are.)
+            this.output.schedule();
         }
         if (prevState.chart.alarms !== chart.alarms) {
             // The overlay reads alarms only: no history read for it.
@@ -825,8 +827,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState({ notice: { kind: 'info', text: problem } });
             return;
         }
-        // (Within the configuration's pen limit and maximum range, as a link opens.)
-        const { chart: fitted, notice } = this.adapted(chart, 'link');
+        // (Within the configuration's pen limit and maximum range, as a link opens; said as the view's.)
+        const { chart: fitted, notice } = this.adapted(chart, 'view');
         if (notice) this.setState({ notice });
         this.setState({ viewWindow: null });
         this.setChart(fitted);
@@ -1595,19 +1597,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     /**
-     * The chart's pens a level of a pen's limits may follow: the other numeric pens, no condition nor bars per period, with each one's last
-     * value; one of another unit marked so (the editor names it, never offers it).
+     * The chart's pens a level of a pen's limits may follow: the other pens but conditions, with each one's last value; one of another
+     * unit, or shown as bars per period or a step lane, marked so (the editor names it, never offers it: LimitsEditor.notFollowed).
      */
     private limitPens(of: PenState): LimitPen[] {
         const f = this.facts();
         const unit = f.shownUnit(of);
-        // (Not a pen shown as bars per period: a count or a sum per hour is no level of a value.)
-        return this.state.chart.pens.filter((x) => x.id !== of.id && x.kind !== 'cond' && !f.discrete(x) && !f.barsKey(x)).map((x) => {
+        // (A pen shown as bars per period or as a step lane is named, never offered: a count or a sum per hour, or a
+        // state, is no level of a value.)
+        return this.state.chart.pens.filter((x) => x.id !== of.id && x.kind !== 'cond').map((x) => {
             const d = this.state.data[x.id]?.data;
             let latest: number | undefined;
             for (let i = (d?.v.length ?? 0) - 1; i >= 0 && latest === undefined; i--) if (typeof d!.v[i] === 'number') latest = d!.v[i] as number;
             return { id: x.id, name: fullLabel(this.labelOf(x.id)), color: x.color, unit: f.shownUnit(x), ...(latest !== undefined ? { latest } : {}),
-                ...(unitsAgree(unit, f.shownUnit(x)) ? {} : { otherUnit: true }) };
+                ...(unitsAgree(unit, f.shownUnit(x)) ? {} : { otherUnit: true }),
+                ...(f.barsKey(x) ? { notLevel: 'bars' as const } : f.discrete(x) ? { notLevel: 'lane' as const } : {}) };
         });
     }
 

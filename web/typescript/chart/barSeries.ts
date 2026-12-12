@@ -6,7 +6,7 @@ import { COMPARE_DASHES, compareColor, CompareCurve } from './compare';
 import { alpha, barStrength, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
 import { formatValue } from './format';
 import { fadeOf, Ink, LIGHT_INK } from './ink';
-import { levelsAt, Limit, limitBreach, limitInk } from './limits';
+import { levelsAt, Limit, limitBreach, limitInk, periodLevelTime } from './limits';
 import type { RenderPen } from './options';
 import type { BarRect } from './marks';
 
@@ -52,7 +52,8 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: BarRe
             const cut = api.value(4) as number;
             // (Against the limits at the bar's own moment, as its x-trace says: readings.reading.)
             const at = api.value(5);
-            const over = colorOf(api.value(2), typeof at === 'number' && Number.isFinite(at) ? at : api.value(0));
+            // (A bar per period at its start, or where its levels are first known within the period: periodLevelTime.)
+            const over = colorOf(api.value(2), typeof at === 'number' && Number.isFinite(at) ? at : periodLevelTime(limits, api.value(0), api.value(1)));
             const color = over ? limitColors[over] : pen.color;
             // (Provisional slices lighter, as their line is, until the pen's own answer comes.)
             const strong = barStrength(running, !!pen.data?.provisional);

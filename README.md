@@ -1300,8 +1300,9 @@ its limits** (on by default).
 - **Bars of a count or a sum per period** (see [Bars per period](#bars-per-period)) are in other units than the pen, so
   its limits are not drawn on them or named in the x-trace; the Limits section says so, and keeps
   them for another value per period.
-- **From a pen.** Under the levels, **From a pen** lists the chart's other numeric pens: drag one
-  onto a level (from there or from the Pens tab), or click it and pick the level it gives. That
+- **From a pen.** Under the levels, **From a pen** lists the chart's other numeric pens of the same unit (or
+  without one), none shown as bars per period or a step lane: drag one onto a level (from there or from the Pens
+  tab), or click it and pick the level it gives; a pen it may not follow, dropped, is refused with why. That
   level then follows the pen's values over time, each held to the next, so it steps when they
   change: a bound pen fed by a product or equipment table, or a setpoint tag with history, which
   gives the limit that applied then (never called current). The pen is hidden as it starts to give
@@ -1614,8 +1615,9 @@ integrity numbers (where only 192 was good) read differently: map them to
 **Following the visible range.** The component writes the visible range to
 `props.output.start` and `props.output.end`, and `props.output.dataStart`: the
 earliest time it needs, which reaches back to the start of the earliest
-comparison while one is on. Bind your query to `dataStart` and `end` so a bound pen reads
-what is on screen and what the comparison shows. A live chart updates `output`
+comparison while one is on (in Capsule Time, of the earliest reference period). Bind your query to `dataStart` and `end` so a bound pen reads
+what is on screen and what the comparison shows. A reference period that ends after the range has no rows of a
+bound pen past `end`. A live chart updates `output`
 when it has moved a twentieth of its span, not every second.
 
 Give a pen that follows the range `start` and `end` fields (epoch

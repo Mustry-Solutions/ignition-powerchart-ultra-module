@@ -728,7 +728,8 @@ Perspective session.
     values as steps held to the next (`stepsOf`, a bad value or gap none, nothing past `heldUntil`), only of a
     pen of the same unit or one without (`unitsAgree`), laid on as the level
     (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
-    (`limitTimePieces`, on time; points and bars each at its own time, `marks.BarRect`), the excursions and
+    (`limitTimePieces`, on time; points and bars each at its own time, `marks.BarRect`, a bar per period at its
+    start or where its levels are first known within it, `periodLevelTime`), the excursions and
     the x-trace take it at each moment.
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
     earlier bars' quality flags moved with them, `shiftForward`); a capsule's read is a comparison
@@ -758,7 +759,9 @@ Perspective session.
     (`STAT_COLUMNS`, with `beyond`, the time past the pen's limits at each moment, levels that cross counted once,
     `beyondTime`; shown: the chart's `brushColumns`, else the view's prop, else
     `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
-  - `readings.ts`: the readings the x-trace and the phone readout both say (a pen drawn from slices still read for their quality, `RenderPen.preview`, said as loading, with no x-trace box of its own, never beyond a limit, `pendingFor`), with the chart's
+  - `readings.ts`: the readings the x-trace and the phone readout both say (a pen drawn from slices still read for their quality, `RenderPen.preview`, said as loading, with no x-trace box of its own, never beyond a limit, `pendingFor`; a points or centred-bar pen
+    reads the mark under the pointer as drawn, `marks.marksPerPx`, with its time and how many values it averages, else as held,
+    `markNear`), with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's
     quality said of its own period (`compareBarNote`, by `bars.barFlagsAt`).
   - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
@@ -839,7 +842,8 @@ Perspective session.
     also once the list read after a failure took its row away (`restoreFocusTarget`).
   - `layout.ts`: the pixel geometry of plots, lanes and axes, and a condition's row above the
     plots (`CONDITION_ROW`, `Geometry.conditions`).
-  - `marks.ts`: bars and points at one spacing.
+  - `marks.ts`: bars and points at one spacing (`spacedMarks`, by the plot's milliseconds per pixel `marksPerPx`, with
+    how many stored values each averages), from a pen's stored rows only (`storedOnly`, not those a view only draws).
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.

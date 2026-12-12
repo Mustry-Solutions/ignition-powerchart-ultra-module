@@ -217,6 +217,28 @@ const VIS_ICON: Record<string, React.ReactElement> = {
 };
 
 /**
+ * A reference period's name as typed: renamed as the focus leaves it or on Enter, the focus kept; a name the view prop
+ * or a link gives it shown while it is not being typed in.
+ */
+class RefName extends React.Component<{ name: string; label: string; dataRef: string; onRename: (name: string) => void }> {
+    private input = React.createRef<HTMLInputElement>();
+
+    componentDidUpdate(prev: { name: string }): void {
+        const el = this.input.current;
+        if (el && prev.name !== this.props.name && el.value !== this.props.name && el.ownerDocument.activeElement !== el) el.value = this.props.name;
+    }
+
+    render(): React.ReactNode {
+        return (
+            <input ref={this.input} className="pcu-input pcu-input--small pcu-capsules__refname" defaultValue={this.props.name} maxLength={MAX_REF_NAME}
+                aria-label={this.props.label} data-testid="pcu-ref-name" data-ref={this.props.dataRef}
+                onBlur={(e) => this.props.onRename(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') this.props.onRename(e.currentTarget.value); }} />
+        );
+    }
+}
+
+/**
  * Side panel: tag browser with search (TagTree), the chart's pens, and saved charts with tags.
  * It keeps the tag tree and search while it is open, whichever tab shows.
  */
@@ -744,21 +766,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <span className="pcu-small pcu-capsules__refshead">Reference periods, drawn thick and dashed</span>
                 <ul className="pcu-capsules__list">
                     {refs.map((r, i) => (
-                        // (Keyed by its name too: one renamed by the view prop shows its new name.)
-                        <li key={`${r.start}:${r.end}:${r.name}`} className="pcu-capsules__row" data-testid="pcu-ref">
-                            <input className="pcu-input pcu-input--small pcu-capsules__refname" defaultValue={r.name} maxLength={MAX_REF_NAME}
-                                aria-label={`Name of the reference period from ${formatLong(r.start, p.tz)}`} data-testid="pcu-ref-name"
-                                data-ref={`${r.start}:${r.end}`}
-                                onBlur={(e) => rename(i, e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key !== 'Enter') return;
-                                    // (Renamed, its row is drawn anew: the focus stays on its name.)
-                                    const list = e.currentTarget.closest('[data-testid=pcu-capsules]');
-                                    rename(i, e.currentTarget.value);
-                                    if (typeof requestAnimationFrame !== 'undefined') {
-                                        requestAnimationFrame(() => list?.querySelector<HTMLElement>(`[data-testid=pcu-ref-name][data-ref="${r.start}:${r.end}"]`)?.focus());
-                                    }
-                                }} />
+                        // (Keyed by its period: a rename keeps the row, so the focus stays where Tab or a click takes it.)
+                        <li key={`${r.start}:${r.end}`} className="pcu-capsules__row" data-testid="pcu-ref">
+                            <RefName name={r.name} label={`Name of the reference period from ${formatLong(r.start, p.tz)}`}
+                                dataRef={`${r.start}:${r.end}`} onRename={(name) => rename(i, name)} />
                             <span className="pcu-capsules__dur" title={`From ${formatLong(r.start, p.tz)}`}>{durationText(r.end - r.start)}</span>
                             <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={`Remove the reference period ${r.name}`}
                                 onClick={(e) => {

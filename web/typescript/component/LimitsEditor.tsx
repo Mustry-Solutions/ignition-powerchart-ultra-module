@@ -40,6 +40,14 @@ export interface LimitPen {
     latest?: number;
     /** Of another unit than the pen whose limits these are: a level does not follow it (limits.unitsAgree). */
     otherUnit?: boolean;
+    /** Shown as bars per period or as a step lane: a count, a sum or a state is no level of a value, so none follows it. */
+    notLevel?: 'bars' | 'lane';
+}
+
+/** Why a level does not follow a pen the chart has, or none when it may. */
+export function notFollowed(x: LimitPen): string | null {
+    return x.otherUnit ? `its pen is in ${x.unit || 'no unit'}, another unit than this pen's`
+        : x.notLevel === 'bars' ? 'its pen is shown as bars per period' : x.notLevel === 'lane' ? 'its pen is shown as a step lane' : null;
 }
 
 /** What a row of the Pens tab, or a pen here, carries when dragged. */
@@ -58,6 +66,8 @@ interface LimitsEditorState {
     edited: LimitLevel[];
     /** A pen dragged over a level's row: that level. */
     dropping?: LimitLevel | null;
+    /** A pen dropped on a level that may not follow it, with why. */
+    dropRefused?: { level: LimitLevel; text: string } | null;
     /** A pen picked to follow, waiting for the level it gives (keyboard and touch, where dragging is not). */
     picking?: string | null;
 }
@@ -186,6 +196,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
      * kept for when it stops). The chart hides that pen, which it would otherwise show twice.
      */
     private follow(level: LimitLevel, id: string) {
+        this.setState({ dropRefused: null });
         if (!this.choices().some((x) => x.id === id)) return;
         this.touched(level);
         this.setState((s) => ({ drafts: { ...s.drafts, [level]: undefined }, picking: null, dropping: null }));
@@ -217,7 +228,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
 
     /** The pens a level may follow: of the same unit, or one of them without a unit. */
     private choices(): LimitPen[] {
-        return (this.props.pens ?? []).filter((x) => !x.otherUnit);
+        return (this.props.pens ?? []).filter((x) => !notFollowed(x));
     }
 
     /** The pens a level may follow, to drag onto a level or pick one for. */
@@ -228,8 +239,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         return (
             <div className="pcu-limits__follow" data-testid="pcu-limits-pens">
                 <span className="pcu-pened__label" id={`${this.uid}-pens`}>From a pen</span>
-                <span className="pcu-limits__muted">Drag a pen onto a level (from here or the Pens tab), or pick one: the level then follows its
-                    values over time, and the pen is hidden.</span>
+                <span className="pcu-limits__muted">Drag a pen of this pen's unit onto a level (from here or the Pens tab), or pick one: the level then
+                    follows its values over time, and the pen is hidden. A pen shown as bars per period or a step lane is none.</span>
                 <ul className="pcu-limits__chips" aria-labelledby={`${this.uid}-pens`}>
                     {pens.map((x) => (
                         <li key={x.id}>
@@ -366,12 +377,12 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                         const unset = !offLevel && typeof typed !== 'number' && !src;
                         const conflict = notes[level];
                         const from = follows === null ? 'Its pen is no longer on the chart: drag another onto it.'
-                            : follows?.otherUnit ? `Not drawn: its pen is in ${follows.unit}, another unit than this pen's.`
+                            : follows && notFollowed(follows) ? `Not drawn: ${notFollowed(follows)}.`
                             : follows ? `Follows it over time${follows.latest !== undefined ? `, last ${fmt(follows.latest)}${follows.unit ? ` ${follows.unit}` : ''}` : ''}`
                             : offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from
                                 : p.kind === 'calc' ? '' : `${sourceWord === 'the tag' ? 'the tag has' : 'the binding gives'} none`;
                         // (A pen dragged over the row: dropped, the level follows it.)
-                        const drop = this.choices().length ? {
+                        const drop = (p.pens ?? []).length ? {
                             onDragOver: (e: React.DragEvent) => {
                                 if (!e.dataTransfer.types.includes(PEN_DRAG)) return;
                                 e.preventDefault();
@@ -382,11 +393,14 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                             },
                             onDrop: (e: React.DragEvent) => {
                                 const id = e.dataTransfer.getData(PEN_DRAG);
-                                this.setState({ dropping: null });
-                                if (id && this.choices().some((x) => x.id === id)) {
-                                    e.preventDefault();
-                                    this.follow(level, id);
-                                }
+                                this.setState({ dropping: null, dropRefused: null });
+                                const pen = id ? (p.pens ?? []).find((x) => x.id === id) : undefined;
+                                if (!pen) return;
+                                e.preventDefault();
+                                const why = notFollowed(pen);
+                                // (One it may not follow says why, rather than nothing happening.)
+                                if (why) this.setState({ dropRefused: { level, text: `${LIMIT_NAMES[level]} does not follow ${pen.name}: ${why}.` } });
+                                else this.follow(level, id);
                             }
                         } : {};
                         const id = `${this.uid}-${level}`;
@@ -426,6 +440,10 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                     onBlur={() => this.setState((s) => ({ drafts: { ...s.drafts, [level]: bad ? s.drafts[level] : undefined } }))} />}
                                 <span id={noteId} className={`pcu-limits__from${bad || conflict ? ' pcu-limits__from--wrong' : ''}`} title={bad ? undefined : conflict ?? from}
                                     data-testid="pcu-limit-from">{problem ?? conflict ?? from}</span>
+                                {this.state.dropRefused?.level === level && (
+                                    <p className="pcu-limits__from pcu-limits__from--wrong pcu-limits__refused" role="alert" data-testid="pcu-limit-refused">
+                                        {this.state.dropRefused.text}</p>
+                                )}
                             </div>
                         );
                     })}

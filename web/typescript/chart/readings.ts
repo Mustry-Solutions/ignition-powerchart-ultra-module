@@ -12,7 +12,8 @@ import { STATE_PALETTE, stateColor } from './discrete';
 import { formatBoxTime, formatLong, formatShort, formatValue, shortDateParts } from './format';
 import { Geometry, xOf, yOf } from './layout';
 import { themedCss } from './ink';
-import { breachWords, levelsAt, LIMIT_CSS, LIMIT_NAMES, limitBreach } from './limits';
+import { breachWords, levelsAt, LIMIT_CSS, LIMIT_NAMES, limitBreach, periodLevelTime } from './limits';
+import { marksPerPx, Marks, storedOnly } from './marks';
 import { RenderPen } from './options';
 import { BAD, GAP, indexAtOrBefore, PenData, readTo, Sample, sampleAt, typicalStep, Value, windowOf } from './series';
 import { BarSpec } from './state';
@@ -59,16 +60,49 @@ export interface ReadingContext {
     pen(id: string): ReadingPen | undefined;
 }
 
-/** The index of the stored point nearest t that holds a value (a gap holds none), or -1. */
-function nearestPoint(d: PenData, t: number): number {
-    const ok = (i: number) => i >= 0 && i < d.t.length && d.v[i] !== null && (!d.q || d.q[i] !== GAP);
-    let a = indexAtOrBefore(d.t, t);
-    let b = a + 1;
-    while (a >= 0 && !ok(a)) a--;
-    while (b < d.t.length && !ok(b)) b++;
-    if (a < 0) return b < d.t.length ? b : -1;
-    if (b >= d.t.length) return a;
-    return t - d.t[a] <= d.t[b] - t ? a : b;
+const markCache = new WeakMap<PenData, { key: string; m: Marks }>();
+
+/** The marks a points or centred-bar pen is drawn with (marks.spacedMarks, as options.ts draws them), kept per data and range. */
+function marksOf(d: PenData, start: number, end: number, until: number, perPx: number): Marks {
+    const key = `${start}|${end}|${until}|${perPx}`;
+    const kept = markCache.get(d);
+    if (kept?.key === key) return kept.m;
+    const m = marksPerPx(...storedOnly(d), start, end, until, perPx);
+    markCache.set(d, { key, m });
+    return m;
+}
+
+/**
+ * The mark drawn nearest t (a point, or a centred bar, which may average several stored values), when it is within
+ * its spacing (6 px at least) and no gap or bad value lies between it and t: what a points or centred-bar pen reads
+ * there, with how many values it averages and the worst quality of those (uncertain or good). None: the pen reads
+ * as a line read at its stored values would (held, a gap, bad quality).
+ */
+function markNear(d: PenData, t: number, ctx: ReadingContext, until: number): { t: number; v: number; n: number; q: number } | null {
+    const m = marksOf(d, ctx.chart.start, ctx.chart.end, until, ctx.perPx);
+    if (!m.data.length) return null;
+    let lo = 0;
+    let hi = m.data.length - 1;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (m.data[mid][0] < t) lo = mid + 1;
+        else hi = mid;
+    }
+    const i = lo > 0 && Math.abs(m.data[lo - 1][0] - t) <= Math.abs(m.data[lo][0] - t) ? lo - 1 : lo;
+    const [mt, v] = m.data[i];
+    if (Math.abs(mt - t) > Math.max(m.step, 6 * ctx.perPx)) return null;
+    const from = Math.min(mt, t);
+    const to = Math.max(mt, t);
+    for (let k = Math.max(0, indexAtOrBefore(d.t, from)); k < d.t.length && d.t[k] <= to; k++) {
+        if (d.t[k] > from && d.t[k] < to && (d.v[k] === null || d.q?.[k] === GAP || d.q?.[k] === BAD)) return null;
+    }
+    // (The stored values it averages: those of its slot, as marksPerPx groups them.)
+    const slotEnd = (Math.floor(mt / m.step) + 1) * m.step;
+    let q = 0;
+    for (let k = Math.max(0, indexAtOrBefore(d.t, mt)); k < d.t.length && d.t[k] < slotEnd; k++) {
+        if (d.t[k] >= mt && typeof d.v[k] === 'number' && d.q?.[k] === 1) q = 1;
+    }
+    return { t: mt, v, n: m.counts[i] ?? 1, q };
 }
 
 /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
@@ -172,6 +206,8 @@ export interface ReadAt {
     stored: number | null;
     future?: boolean;
     heldSince?: number;
+    /** A points or centred-bar pen's mark that averages more than one stored value: how many, from `stored`. */
+    averaged?: number;
 }
 
 /**
@@ -193,15 +229,15 @@ export function readAt(p: RenderPen, t: number, ctx: ReadingContext, snap = true
     if (t > readUntil + 1000 && !bound) {
         return { s: null, held: false, estimated: false, stored: null, future: true };
     }
-    // (Points and bars centred on their points draw the stored points only: the reading is the one nearest,
-    // the mark under the pointer, never a value read off a line between them; its limits at its own time.)
+    // (Points and bars centred on their points draw the stored points only, at one spacing (marks.spacedMarks): the
+    // reading is the mark under the pointer, said with its time, never a value read off a line between them; its
+    // limits at its own time. Away from every mark it reads as held at its stored values, never interpolated.)
     const marks = !p.discrete && !p.data.ends && (p.style === 'points' || p.style === 'bar');
     if (marks) {
-        const i = nearestPoint(p.data, t);
-        const s = i < 0 ? null : sampleAt(p.data, p.data.t[i], false);
-        return { s, held: false, estimated: false, stored: null };
+        const k = markNear(p.data, t, ctx, readUntil);
+        if (k) return { s: { t: k.t, v: k.v, q: k.q, interpolated: false }, held: false, estimated: false, stored: k.t, ...(k.n > 1 ? { averaged: k.n } : {}) };
     }
-    let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
+    let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete && !marks);
     let estimated = false;
     // The stored point a sparse pen's value was read from, when the trace snapped to it.
     let stored: number | null = null;
@@ -332,7 +368,7 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
     if (p.data?.ends) return barAt(p, t, ctx);
     // (Slices still read for their quality drawn in its data's place: no value at all, so nothing is placed or said by it.)
     if (p.preview) return { s: null, text: 'loading…', muted: true, held: false, note: '', color: p.color };
-    const { s, held: held0, estimated: est0, stored, future, heldSince } = readAt(p, t, ctx);
+    const { s, held: held0, estimated: est0, stored, future, heldSince, averaged } = readAt(p, t, ctx);
     const pending = pendingFor(p, ctx);
     // (A point read from aggregated data is a bucket's average, and says so.)
     // (In a view, the sample's real time against the read's end.)
@@ -347,10 +383,20 @@ export function readingOf(p: RenderPen, t: number, ctx: ReadingContext): Reading
     // (A sparse pen read from a stored point near the trace: that point's own time.)
     const quality = marks([!pending && s && s.q === 1 && 'uncertain', held && s && `held from ${sampleWhen(s.t, t, ctx)}`, estimated && 'interpolated',
         average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
-        stored !== null && !pending && `stored ${formatShort(realTime(stored, ctx), ctx.tz, 'none').slice(0, 5)}`,
+        stored !== null && !pending && (averaged
+            ? `avg of ${averaged} values from ${formatShort(realTime(stored, ctx), ctx.tz, 'none').slice(0, 5)}`
+            : `stored ${formatShort(realTime(stored, ctx), ctx.tz, 'none').slice(0, 5)}`),
         heldSince !== undefined && !pending && `held from ${sampleWhen(heldSince, t, ctx)}`]);
     const color = p.discrete && s && s.v !== null ? themedCss(stateColor(s.v, p.states, STATE_PALETTE, p.stateColors)) : p.color;
     return { s, text: valueText + quality, muted: s === null || s.v === null || held, held, note: pending ? '' : sampleNote(p, t, ctx), color };
+}
+
+/** Where a bar's or a point's levels are read: its own time, for a bar per period as its colour has it (periodLevelTime). */
+function ownLevelTime(p: RenderPen, at: number): number {
+    const d = p.data;
+    if (!d?.ends || !p.limits) return at;
+    const i = indexAtOrBefore(d.t, at);
+    return i >= 0 && d.t[i] === at ? periodLevelTime(p.limits.levels, at, d.ends[i] ?? at) : at;
 }
 
 /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
@@ -358,12 +404,13 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     const r = readingOf(p, t, ctx);
     // Beyond a limit: a small mark after the value ("▲ Hi"), in the box's tooltip with the limit.
     const v = r.s?.v;
-    // (A bar is its period's value whatever else is read: only a line's reading waits. Against the limits as
-    // they were at that moment: a level that follows a pen steps with it; a bar's at its own time, the start
-    // of its period or its point, as it is coloured: barSeries.)
-    const bar = !!p.data?.ends || p.style === 'bar' || p.style === 'points';
-    const over = typeof v === 'number' && p.limits && !p.discrete && (bar || !pendingFor(p, ctx))
-        ? limitBreach(v, levelsAt(p.limits.levels, bar ? r.s?.t ?? t : t)) : null;
+    // (A bar per period is its period's value whatever else is read: any other reading waits, a points pen's too.
+    // Against the limits as they were at that moment: a level that follows a pen steps with it; a bar's or a point's at
+    // its own time, the start of its period or its mark's, as it is coloured: barSeries, options.)
+    const period = !!p.data?.ends;
+    const own = period || p.style === 'bar' || p.style === 'points';
+    const over = typeof v === 'number' && p.limits && !p.discrete && (period || !pendingFor(p, ctx))
+        ? limitBreach(v, levelsAt(p.limits.levels, own ? ownLevelTime(p, r.s?.t ?? t) : t)) : null;
     if (!over) return r;
     const high = over.level === 'hi' || over.level === 'hihi';
     // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)

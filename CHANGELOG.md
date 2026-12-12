@@ -176,8 +176,8 @@ them was not kept: their owner is told "you or an admin". See the manual's Upgra
   from the chart menu or from its row) it becomes that chart again, edits kept and marked Changed.
   **Restore** in the list does not do that: open the restored chart from the list.
 - **An axis of one pen is named after it.** Its title is the pen's name with its unit
-  (`Flow (m³/h)`), shortened to the room it has, and its title and labels take the pen's colour, as
-  its line did; in one plot the axis nearest the plot writes its title inward, over the plot. An axis
+  (`Flow (m³/h)`), shortened to the room it has, after a square in the pen's colour, as its line has
+  (title and labels keep the theme's text colour, readable whatever the pen's colour); in one plot the axis nearest the plot writes its title inward, over the plot. An axis
   of several pens still says its unit.
 - **Line width and dash.** A pen's settings set its line's width (1 to 4 px) and dash (solid,
   dashed or dotted; Automatic as before), drawn on the chart and its legend swatch, kept in the link

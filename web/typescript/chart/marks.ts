@@ -16,19 +16,27 @@ export interface Marks {
     data: Array<[number, number]>;
     /** The time a mark stands for, in ms: what sets a bar's width. */
     step: number;
+    /** How many stored values each mark of `data` averages. */
+    counts: number[];
 }
 
 export function spacedMarks(t: number[], v: Array<number | string | null>, start: number, end: number, until: number,
     plotWidth: number): Marks {
+    return marksPerPx(t, v, start, end, until, Math.max(1, end - start) / Math.max(1, plotWidth));
+}
+
+/** spacedMarks by the milliseconds a pixel of the plot stands for (the x-trace knows those: readings.ReadingContext.perPx). */
+export function marksPerPx(t: number[], v: Array<number | string | null>, start: number, end: number, until: number,
+    msPerPx: number): Marks {
     const pts: Array<[number, number]> = [];
     for (let k = 0; k < t.length; k++) {
         const x = v[k];
         if (typeof x === 'number' && Number.isFinite(x) && t[k] >= start && t[k] <= end && t[k] <= until) pts.push([t[k], x]);
     }
-    const msPerPx = Math.max(1, end - start) / Math.max(1, plotWidth);
     const step = Math.min(MAX_PX * msPerPx, Math.max(usualGap(pts, end - start), MIN_PX * msPerPx));
-    if (pts.length < 2) return { data: pts, step };
+    if (pts.length < 2) return { data: pts, step, counts: pts.map(() => 1) };
     const out: Array<[number, number]> = [];
+    const counts: number[] = [];
     let slot = Math.floor(pts[0][0] / step);
     let first = pts[0][0];
     let sum = 0;
@@ -37,6 +45,7 @@ export function spacedMarks(t: number[], v: Array<number | string | null>, start
         const s = Math.floor(tt / step);
         if (s !== slot && n) {
             out.push([first, sum / n]);
+            counts.push(n);
             sum = 0;
             n = 0;
             first = tt;
@@ -46,8 +55,26 @@ export function spacedMarks(t: number[], v: Array<number | string | null>, start
         sum += x;
         n++;
     }
-    if (n) out.push([first, sum / n]);
-    return { data: out, step };
+    if (n) {
+        out.push([first, sum / n]);
+        counts.push(n);
+    }
+    return { data: out, step, counts };
+}
+
+/**
+ * A pen's stored values without the rows a view only draws (held in from before a capsule or on to its end,
+ * `PenData.drawnOnly`): what its points and centred bars are drawn from.
+ */
+export function storedOnly(d: { t: number[]; v: Array<number | string | null>; drawnOnly?: number[] }): [number[], Array<number | string | null>] {
+    if (!d.drawnOnly?.length) return [d.t, d.v];
+    const skip = new Set(d.drawnOnly);
+    const t: number[] = [];
+    const v: Array<number | string | null> = [];
+    d.t.forEach((x, i) => {
+        if (!skip.has(x)) { t.push(x); v.push(d.v[i]); }
+    });
+    return [t, v];
 }
 
 /**
@@ -88,7 +115,7 @@ function usualGap(pts: Array<[number, number]>, range: number): number {
  */
 export type BarRect = [number, number, number, number, number, number?];
 
-export function barRects(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number,
+export function barRects(d: { t: number[]; v: Array<number | string | null>; ends?: number[]; drawnOnly?: number[] }, start: number, end: number,
     until: number, plotWidth: number, held = Infinity, now = until, live = false): BarRect[] {
     if (d.ends) {
         const out: BarRect[] = [];
@@ -101,7 +128,7 @@ export function barRects(d: { t: number[]; v: Array<number | string | null>; end
         }
         return out;
     }
-    const m = spacedMarks(d.t, d.v, start, end, held, plotWidth);
+    const m = spacedMarks(...storedOnly(d), start, end, held, plotWidth);
     // (Never wider than 24 px.)
     const half = Math.min(m.step * 0.35, (12 * (end - start)) / Math.max(1, plotWidth));
     // (Not past where the values are held to, such as when their read was made, as a line ends there;

@@ -347,6 +347,13 @@ describe('a view\'s line through its capsules', () => {
         expect(clipTo(reduced, T0, T0 + 2 * H).reduced).toBe(true);
         expect(clipTo(hourly(T0, T0 + 3 * H), T0, T0 + 2 * H).reduced).toBeUndefined();
         expect(joinParts([{ data: clipTo(reduced, T0, T0 + H), end: T0 + H }, { data: hourly(T0 + 2 * H, T0 + 3 * H), end: T0 + 3 * H }])!.reduced).toBe(true);
+        // (A read cut short, or live values skipped: the part says so too, so its Count is "at least".)
+        const cut: PenData = { ...hourly(T0, T0 + 3 * H), truncated: true };
+        const skipped: PenData = { ...hourly(T0, T0 + 3 * H), overrun: true };
+        expect(clipTo(cut, T0, T0 + 2 * H).truncated).toBe(true);
+        expect(clipTo(skipped, T0, T0 + 2 * H).overrun).toBe(true);
+        const joined = joinParts([{ data: clipTo(cut, T0, T0 + H), end: T0 + H }, { data: clipTo(skipped, T0 + H, T0 + 2 * H), end: T0 + 2 * H }])!;
+        expect(joined.truncated && joined.overrun).toBe(true);
     });
 
     test('Capsule Time: past every capsule, where only a longer reference reaches, x is no time of the chart\'s', () => {

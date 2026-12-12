@@ -13,7 +13,7 @@ import { barSeries, capSeries, compareBarSeries } from './barSeries';
 import { alpha, BLUR, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
 import { fadeOf, Ink, LIGHT_INK, themed } from './ink';
 import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limitSeries';
-import { barRects, spacedMarks } from './marks';
+import { barRects, spacedMarks, storedOnly } from './marks';
 import { badPeriods, ownRead, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
 import type { Capsule } from './conditions';
@@ -21,18 +21,6 @@ import { Cut, cutText, ScaleTick } from './timeScale';
 import { chooseStep, labels, ticks } from './timeAxis';
 
 export { PROVISIONAL_OPACITY };
-
-/** A pen's rows without those a view only draws (held in from before a capsule or on to its end): its points. */
-function storedOnly(d: PenData): [number[], Array<number | string | null>] {
-    if (!d.drawnOnly?.length) return [d.t, d.v];
-    const skip = new Set(d.drawnOnly);
-    const t: number[] = [];
-    const v: Array<number | string | null> = [];
-    d.t.forEach((x, i) => {
-        if (!skip.has(x)) { t.push(x); v.push(d.v[i]); }
-    });
-    return [t, v];
-}
 
 /** A line's points with no marker on the rows a view only draws (held in from before a capsule or on to its end). */
 function unmarked(points: Array<[number, number | null]>, drawnOnly: number[] | undefined): Array<[number, number | null] | { value: [number, number | null]; symbol: 'none' }> {
@@ -366,8 +354,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const axisIndex = new Map<string, number>();
     const axisId = yAxisId;
     layout.axes.forEach((a) => {
-        // (An axis of one pen is named after it and wears its colour, title and labels; in one plot,
-        // the one nearest the plot runs inward, over the plot, where there is room for a name.)
+        // (An axis of one pen is named after it, a square in its colour before the name, and wears that colour on its
+        // line; its name and labels keep the theme's text colour, which any pen colour may not stand out against. In one
+        // plot, the one nearest the plot runs inward, over the plot, where there is room for a name.)
         const solo = soloColor(a);
         const title = solo ? input.axisTitles?.[axisId(a)] : undefined;
         const inward = !!title && layout.plots === 1 && a.slot === 0;
@@ -385,20 +374,20 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             // About one label per 32 px of plot height: a short plot on a phone gets two or three, not seven.
             splitNumber: splits,
             // Several pens on one axis: a square in each pen's colour before the unit (strokes ran into one).
-            name: title ?? (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
+            name: title !== undefined ? `{s0|■} ${title}` : (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
             // Stacked plots sit close together: the unit runs along the axis, so it never
             // lands on the labels of the plot above.
             ...(layout.plots > 1
                 ? { nameLocation: 'middle', nameRotate: a.side === 'left' ? 90 : -90, nameGap: 44,
-                    nameTextStyle: { color: title ? solo : ink.secondary, fontSize: 11, rich: swatches(a) } }
+                    nameTextStyle: { color: ink.secondary, fontSize: 11, rich: swatches(a) } }
                 // (Above the conditions' rows, which sit between it and its plot.)
                 : { nameLocation: 'end', nameGap: 8 + (g.conditions.length ? g.plots[0].top - g.conditions[0].top : 0),
-                    nameTextStyle: { color: title ? solo : ink.secondary, fontSize: 11,
+                    nameTextStyle: { color: ink.secondary, fontSize: 11,
                         align: (a.side === 'left') !== inward ? 'right' : 'left', rich: swatches(a) } }),
             // An axis of one pen wears that pen's colour on its line, so it is clear whose it is.
             axisLine: { show: true, lineStyle: { color: soloColor(a) ?? (a.manual ? ink.primary : ink.muted), width: a.manual || soloColor(a) ? 2 : 1 } },
             axisTick: { show: true, lineStyle: { color: ink.muted } },
-            axisLabel: { color: solo ?? ink.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
+            axisLabel: { color: ink.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
                 showMinLabel: false, showMaxLabel: false },
             splitLine: { show: a.slot === 0 && a.side === 'left', lineStyle: { color: ink.grid } },
             axisPointer: { show: false }

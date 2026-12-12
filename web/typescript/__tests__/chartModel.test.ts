@@ -180,10 +180,12 @@ describe('an axis of one pen', () => {
         axisLine: { lineStyle: { color: string } }; position: string; offset: number };
     const yAxes = (m: ReturnType<typeof chartModel>) => (m.option.yAxis as Y[]).filter((y) => 'name' in y);
 
-    test('is named after its pen, with its unit, and wears its colour on its title, labels and line', () => {
+    test('is named after its pen, with its unit and a square in its colour, and wears its colour on its line', () => {
         const [y] = yAxes(chartModel(input([pen('Flow', 'm³/h', { color: '#aa3300' })])));
-        expect(y.name).toBe('Flow (m³/h)');
-        expect([y.nameTextStyle.color, y.axisLabel.color, y.axisLine.lineStyle.color]).toEqual(['#aa3300', '#aa3300', '#aa3300']);
+        expect(y.name).toBe('{s0|■} Flow (m³/h)');
+        expect(y.axisLine.lineStyle.color).toBe('#aa3300');
+        // (Its name and labels in the theme's text colour: a light pen colour would not stand out.)
+        expect([y.nameTextStyle.color, y.axisLabel.color]).not.toContain('#aa3300');
         // (Nearest the plot, in one plot: it runs inward, over the plot, where a name has room.)
         expect([y.position, y.nameTextStyle.align]).toEqual(['left', 'left']);
     });
@@ -198,7 +200,7 @@ describe('an axis of one pen', () => {
 
     test('a hidden pen or a step lane on it does not count: the other pen has it alone', () => {
         const [y] = yAxes(chartModel(input([pen('a', '%'), pen('b', '%', { visible: false })])));
-        expect(y.name).toBe('a (%)');
+        expect(y.name).toBe('{s0|■} a (%)');
     });
 
     test('a long name is fitted to the room the axis has; with no room for a name beside the unit, the unit alone', () => {
@@ -206,7 +208,7 @@ describe('an axis of one pen', () => {
         const [y] = yAxes(chartModel(input([pen(long, '%')])));
         expect(y.name.endsWith('… (%)')).toBe(true);
         // (At most 40% of the plot's width, at 6 px a character and 11 px against 10.)
-        expect(y.name.length * 6 * 1.1).toBeLessThanOrEqual(900 * 0.4 + 6);
+        expect((y.name.length - '{s0|■} '.length) * 6 * 1.1).toBeLessThanOrEqual(900 * 0.4 + 6);
         // Three units: the third axis sits outside the first on the left, with a slot's width only.
         const m = chartModel(input([pen('a', '%'), pen('b', 'bar'), pen('cccccccc', 'kg/h')]));
         const outer = yAxes(m).find((x) => x.offset > 0)!;
@@ -217,7 +219,7 @@ describe('an axis of one pen', () => {
     test('stacked plots: the name runs along the axis, fitted to the plot\'s height', () => {
         const m = chartModel(input([pen('Flow', 'm³/h'), pen('Level', '%')], { chart: { stacked: true } }));
         const ys = yAxes(m);
-        expect(ys.map((y) => y.name).sort()).toEqual(['Flow (m³/h)', 'Level (%)']);
+        expect(ys.map((y) => y.name).sort()).toEqual(['{s0|■} Flow (m³/h)', '{s0|■} Level (%)']);
         expect(ys.every((y) => y.nameRotate !== undefined)).toBe(true);
     });
 });

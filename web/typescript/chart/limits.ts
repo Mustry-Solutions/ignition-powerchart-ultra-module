@@ -353,6 +353,22 @@ export function levelsAt(levels: Limit[], t: number): Limit[] {
     return out;
 }
 
+/**
+ * The moment a bar per period [from, to) is held against its levels: its start, unless a level that follows a pen
+ * is not known there (the pen it follows was read from the chart's start, later than a period cut by it) and is
+ * known later in the period: then from where every such level is first known within it, so the part of the period
+ * read is still told, never no level at all.
+ */
+export function periodLevelTime(levels: Limit[], from: number, to: number): number {
+    let at = from;
+    for (const l of levels) {
+        if (!l.steps || limitAt(l, from) !== null) continue;
+        const first = l.steps.find(([t, v]) => t > from && t < to && v !== null);
+        if (first && first[0] > at) at = first[0];
+    }
+    return at;
+}
+
 /** Whether some level follows a pen, so the limits change over time. */
 export function stepped(levels: Limit[]): boolean {
     return levels.some((l) => l.steps);

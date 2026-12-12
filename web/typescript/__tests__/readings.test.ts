@@ -8,6 +8,7 @@ import {
 import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, mergeBars } from '../chart/bars';
 import { shiftForward } from '../chart/compare';
 import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
+import { spacedMarks } from '../chart/marks';
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -181,17 +182,49 @@ describe('a reading: its value', () => {
         expect(quick.s).toBeNull();
     });
 
-    test('points read the stored point nearest, against the limit at its own time, as the dot is coloured', () => {
+    test('points read the mark under the pointer, with its time, against the limit at its own time, as the dot is coloured', () => {
         // (A Hi of 50 that follows a pen, 70 from T0 - 25 min: the dot of 60 at T0 - 30 min is beyond it.)
         const hi = { level: 'hi' as const, value: 70, typed: false, steps: [[T0 - H, 50], [T0 - 25 * MIN, 70]] as Array<[number, number | null]> };
         const p = pen(raw([T0 - 30 * MIN, T0 - 10 * MIN], [60, 40]), { style: 'points',
             limits: { levels: [hi], draw: 'both', outside: true } });
-        // (Nearer the first dot, though the limit stepped up before the pointer.)
-        const r = reading(p, T0 - 23 * MIN, ctx());
+        // (Beside the first dot.)
+        const r = reading(p, T0 - 30 * MIN + 10_000, ctx());
         expect(r.s?.v).toBe(60);
+        expect(r.text).toContain('stored 11:30');
         expect(r.limit).toMatchObject({ name: 'Hi' });
-        // (Nearer the second: its value, never one read off a line between them.)
-        expect(reading(p, T0 - 18 * MIN, ctx()).s?.v).toBe(40);
+        // (Beside the second: its value.)
+        expect(reading(p, T0 - 10 * MIN - 5000, ctx()).s?.v).toBe(40);
+        // (Between them, far from both: the earlier value held, never a later one nor one read off a line.)
+        const between = reading(p, T0 - 18 * MIN, ctx());
+        expect(between.s?.v).toBe(60);
+        expect(between.text).not.toContain('stored');
+        // (Its limit then is the level at that value's time, as for a line.)
+        expect(between.limit).toMatchObject({ name: 'Hi' });
+        // (While a read of the range is on its way and its answer has not come: loading, never beyond a limit.)
+        const waiting = reading(p, T0 - 30 * MIN + 10_000, ctx({ pending: true }));
+        expect(waiting.text).toBe('loading…');
+        expect(waiting.limit).toBeUndefined();
+    });
+
+    test('points: a value before the range is held, a later one is never read, close values are their average', () => {
+        // (Its only value five hours before the range: held from it, said so, as a line says it.)
+        const before = pen(raw([T0 - 5 * H], [60]), { style: 'points' });
+        const r = reading(before, T0 - 29 * MIN, ctx());
+        expect(r.s?.v).toBe(60);
+        expect(r.text).toContain('held from');
+        // (Ten values a second apart drawn as one dot: the trace says their average, how many and from when.)
+        const t = Array.from({ length: 10 }, (_, i) => T0 - 30 * MIN + i * 1000);
+        const dense = pen(raw(t, t.map((_, i) => i)), { style: 'points' });
+        const d = reading(dense, T0 - 30 * MIN + 2000, ctx());
+        // (The dot as drawn: marks.spacedMarks over the plot's 1000 px.)
+        const m = spacedMarks(t, t.map((_, i) => i), T0 - H, T0, T0, 1000);
+        const i = m.data.findIndex(([x]) => x <= T0 - 30 * MIN + 2000 && T0 - 30 * MIN + 2000 - x < m.step);
+        expect(m.counts[i]).toBeGreaterThan(1);
+        expect(d.s?.v).toBe(m.data[i][1]);
+        expect(d.text).toContain(`avg of ${m.counts[i]} values from`);
+        // (A gap between the pointer and the dot: the gap is said, not the dot.)
+        const gapped = pen(raw([T0 - 30 * MIN, T0 - 30 * MIN + 2000], [5, null], [0, GAP]), { style: 'points' });
+        expect(reading(gapped, T0 - 30 * MIN + 5000, ctx()).s?.v ?? null).toBeNull();
     });
 });
 

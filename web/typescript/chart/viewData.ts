@@ -241,8 +241,10 @@ export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
     // after it, so it is left out and the value before held to the end instead; a part whose only
     // row is there has no value in the capsule.)
     const cut = all.t.length && all.t[all.t.length - 1] >= b ? cutLast(all) : all;
-    // (Changes reduced to two per slice stay so in a capsule's part: its rows are no count of what is stored.)
-    const s = d.reduced ? { ...cut, reduced: true } : cut;
+    // (Changes reduced to two per slice stay so in a capsule's part: its rows are no count of what is stored. Nor
+    // are a read cut short or live values skipped: the part keeps saying not every value was read.)
+    const s = { ...cut, ...(d.reduced ? { reduced: true } : {}), ...(d.truncated ? { truncated: true } : {}),
+        ...(d.overrun ? { overrun: true } : {}) };
     const { heldUntil: _h, ...rest } = s;
     void _h;
     if (!s.t.length) return rest;
@@ -283,7 +285,9 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
     if (!shown.length) return undefined;
     const agg = shown.some((p) => p.data!.mode === 'agg' && p.data!.min);
     const out: PenData = { mode: shown.some((p) => p.data!.mode === 'agg') ? 'agg' : 'raw', t: [], v: [], q: [],
-        ...(shown.some((p) => p.data!.reduced) ? { reduced: true } : {}) };
+        ...(shown.some((p) => p.data!.reduced) ? { reduced: true } : {}),
+        ...(shown.some((p) => p.data!.truncated) ? { truncated: true } : {}),
+        ...(shown.some((p) => p.data!.overrun) ? { overrun: true } : {}) };
     const min: Array<number | null> = [];
     const max: Array<number | null> = [];
     const drawnOnly: number[] = [];
