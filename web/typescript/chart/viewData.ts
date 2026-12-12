@@ -54,9 +54,14 @@ export function viewPlan(view: ChartView, all: Capsule[], now: number, plotWidth
     const caps = refs.length ? picked.slice(-(MAX_PICKED - refs.length)) : picked;
     if (!caps.length) return null;
     const base = since ? sinceScale(caps, now) : chainScale(caps, now);
-    // (Capsule Time's axis reaches as far as its longest period, a reference's too.)
+    // (Capsule Time's axis reaches as far as its longest period, a reference's too. Past every capsule only
+    // references are drawn: x there is the time it is, after the newest capsule's start, so a trace pinned
+    // there maps back to it.)
     const longest = refs.reduce((m, r) => Math.max(m, r.end - r.start), 0);
-    const scale = base.min + longest > base.max ? { ...base, max: base.min + longest } : base;
+    const max = base.min + longest;
+    const beyond = (v: number) => (v > base.max && v <= max ? v : null);
+    const scale: TimeScale = max > base.max
+        ? { ...base, max, toX: (t) => base.toX(t) ?? beyond(t), toTime: (x) => base.toTime(x) ?? beyond(x) } : base;
     const span = shown ? Math.max(1, shown.x1 - shown.x0) : Math.max(1, scale.max - scale.min);
     const windows: Comparison[] = [];
     const n = scale.segments.length;
@@ -239,7 +244,9 @@ export function clipTo(d: PenData, a: number, b: number, shift = 0): PenData {
     // (A capsule ends where its condition turns false: a value stored at its very end is the one
     // after it, so it is left out and the value before held to the end instead; a part whose only
     // row is there has no value in the capsule.)
-    const s = all.t.length && all.t[all.t.length - 1] >= b ? cutLast(all) : all;
+    const cut = all.t.length && all.t[all.t.length - 1] >= b ? cutLast(all) : all;
+    // (Changes reduced to two per slice stay so in a capsule's part: its rows are no count of what is stored.)
+    const s = d.reduced ? { ...cut, reduced: true } : cut;
     const { heldUntil: _h, ...rest } = s;
     void _h;
     if (!s.t.length) return rest;
@@ -279,7 +286,8 @@ export function joinParts(parts: Array<{ data: PenData | undefined; end: number 
     const shown = parts.filter((p) => p.data && p.data.t.length);
     if (!shown.length) return undefined;
     const agg = shown.some((p) => p.data!.mode === 'agg' && p.data!.min);
-    const out: PenData = { mode: shown.some((p) => p.data!.mode === 'agg') ? 'agg' : 'raw', t: [], v: [], q: [] };
+    const out: PenData = { mode: shown.some((p) => p.data!.mode === 'agg') ? 'agg' : 'raw', t: [], v: [], q: [],
+        ...(shown.some((p) => p.data!.reduced) ? { reduced: true } : {}) };
     const min: Array<number | null> = [];
     const max: Array<number | null> = [];
     const drawnOnly: number[] = [];

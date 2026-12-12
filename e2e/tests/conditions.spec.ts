@@ -151,4 +151,6 @@ test('the view prop opens the latest run in Capsule Time against a golden run, t
     await expect(root).toHaveAttribute('data-view', 'chain');
     // (The condition of that name taken again, not added twice.)
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Running' })).toHaveCount(1);
+    // (The last five runs, though the chart showed one run before: the range moved to them.)
+    await expect(page.getByTestId('pcu-capsule').locator('input[type="checkbox"]:checked')).toHaveCount(5);
 });

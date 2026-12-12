@@ -29,16 +29,16 @@ export function inputIds(p: { kind: string; inputs?: PenInput[] }): string[] {
  * The pens a chart needs the data of: the visible ones, those `also` names (the condition a view
  * shows), and every pen these use, at any depth (a calculation over a hidden calculation over a
  * hidden tag: a pen used only as an input may be hidden and is still read), and every pen a level
- * of their limits follows (hidden by default, read all the same). The one rule for history reads and
- * exports.
+ * of their limits follows (hidden by default, read all the same), unless `limits` is false (an export,
+ * whose file holds no limits). The one rule for history reads and exports.
  */
-export function penDependencies<P extends DerivedPen>(pens: readonly P[], also: readonly string[] = []): Set<string> {
+export function penDependencies<P extends DerivedPen>(pens: readonly P[], also: readonly string[] = [], { limits = true } = {}): Set<string> {
     const out = new Set<string>();
     const byId = new Map(pens.map((p) => [p.id, p]));
     const visit = (p: P, depth: number) => {
         if (depth > 40 || out.has(p.id)) return;
         out.add(p.id);
-        for (const id of [...inputIds(p), ...limitPenIds(p)]) {
+        for (const id of [...inputIds(p), ...(limits ? limitPenIds(p) : [])]) {
             const t = byId.get(id);
             if (t) visit(t, depth + 1);
         }

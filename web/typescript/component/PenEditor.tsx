@@ -60,7 +60,8 @@ const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'T
 interface PenEditorState {
     stateRefusal: string | null;
     /** The scale fields while they are typed in (null: they show the axis as it is). */
-    scaleDraft: { min: string; max: string } | null;
+    /** The ends typed (an end not typed keeps the axis's own, exactly). */
+    scaleDraft: { min?: string; max?: string } | null;
     scaleRefusal: string | null;
 }
 
@@ -89,17 +90,18 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         }
     }
 
-    /** The scale fields as typed: applied as one leaves them or presses Enter, refused with why. */
+    /** The scale fields as typed: applied as the focus leaves the two of them or Enter is pressed, refused with why. */
     private applyScale() {
         const p = this.props;
         const draft = this.state.scaleDraft;
         if (!draft || !p.axis) return;
         const shown = this.scaleShown();
-        if (draft.min === shown.min && draft.max === shown.max) {
+        if ((draft.min ?? shown.min) === shown.min && (draft.max ?? shown.max) === shown.max) {
             this.setState({ scaleDraft: null, scaleRefusal: null });
             return;
         }
-        const r = typedScale(draft.min, draft.max, p.axis);
+        // (An end not typed is the axis's own, not its six digits in the field.)
+        const r = typedScale(draft.min ?? '', draft.max ?? '', p.axis);
         if ('refusal' in r) {
             this.setState({ scaleRefusal: r.refusal });
             return;
@@ -279,14 +281,15 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
      */
     private renderScale(axis: NonNullable<PenEditorProps['axis']>): React.ReactNode {
         const shown = this.scaleShown();
-        const draft = this.state.scaleDraft ?? shown;
+        const draft = this.state.scaleDraft ?? {};
+        const refusalId = `pcu-pen-scale-refusal-${this.props.row.pen.id}`;
         const field = (end: 'min' | 'max', label: string) => (
             <label className="pcu-pened__field">{label}
-                <input className="pcu-input pcu-mono" inputMode="decimal" spellCheck={false} value={draft[end]}
+                <input className="pcu-input pcu-mono" inputMode="decimal" spellCheck={false} value={draft[end] ?? shown[end]}
                     placeholder={scaleText(axis[end])} data-testid={`pcu-pen-scale-${end}`}
                     aria-invalid={!!this.state.scaleRefusal || undefined}
+                    {...(this.state.scaleRefusal ? { 'aria-describedby': refusalId } : {})}
                     onChange={(e) => this.setState({ scaleDraft: { ...draft, [end]: e.target.value } })}
-                    onBlur={() => this.applyScale()}
                     onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                             e.preventDefault();
@@ -297,11 +300,14 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         const others = axis.pens - 1;
         return (
             <div className="pcu-pened__scale" data-testid="pcu-pen-scale">
-                <div className="pcu-pened__pair">
+                {/* (Applied as the focus leaves both fields: Min typed above the old Max is not refused before Max is.) */}
+                <div className="pcu-pened__pair" onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) this.applyScale();
+                }}>
                     {field('min', 'Axis min')}
                     {field('max', 'Axis max')}
                 </div>
-                {this.state.scaleRefusal && <p className="pcu-error" role="alert" data-testid="pcu-pen-scale-refusal">{this.state.scaleRefusal}</p>}
+                {this.state.scaleRefusal && <p className="pcu-error" role="alert" id={refusalId} data-testid="pcu-pen-scale-refusal">{this.state.scaleRefusal}</p>}
                 <p className="pcu-pened__help" data-testid="pcu-pen-scale-help">
                     {axis.manual ? 'Set by hand' : 'Automatic'}: the axis{axis.unit ? ` of ${axis.unit}` : ''}
                     {others > 0 ? `, with ${others === 1 ? 'one other pen' : `${others} other pens`} on it` : ''}.

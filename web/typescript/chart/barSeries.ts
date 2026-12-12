@@ -8,6 +8,7 @@ import { formatValue } from './format';
 import { fadeOf, Ink, LIGHT_INK } from './ink';
 import { levelsAt, Limit, limitBreach, limitInk } from './limits';
 import type { RenderPen } from './options';
+import type { BarRect } from './marks';
 
 /**
  * A pen's bars, drawn as rectangles in time by the chart itself (a custom series): ECharts' own
@@ -17,7 +18,7 @@ import type { RenderPen } from './options';
  * period the view cuts (at the left or the right edge) fades out towards that edge, as it goes on
  * outside the view. Under the line pens: a line over a bar stays in view.
  */
-export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[number, number, number, number, number]>,
+export function barSeries(pen: RenderPen, plot: number, yi: number, rects: BarRect[],
     bad: Array<[number, number]>, start: number, end: number, limits: Limit[] = [], ink: Ink = LIGHT_INK): Record<string, unknown> {
     // (A bar beyond a limit is in that limit's colour, as a line is.)
     const limitColors = limitInk(ink);
@@ -49,7 +50,9 @@ export function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array
             const gap = w > 6 ? 1.5 : 0;
             const running = api.value(3) === 1;
             const cut = api.value(4) as number;
-            const over = colorOf(api.value(2), api.value(0));
+            // (Against the limits at the bar's own moment, as its x-trace says: readings.reading.)
+            const at = api.value(5);
+            const over = colorOf(api.value(2), typeof at === 'number' && Number.isFinite(at) ? at : api.value(0));
             const color = over ? limitColors[over] : pen.color;
             // (Provisional slices lighter, as their line is, until the pen's own answer comes.)
             const strong = barStrength(running, !!pen.data?.provisional);
@@ -104,7 +107,7 @@ export function capText(v: number, dir: number, running: boolean, format?: strin
  * from its flag to the end of its period (pixels from the plot's left); a label at the top goes below
  * a flag, or a period's title, it would cover.
  */
-export function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<[number, number, number, number, number]>,
+export function capSeries(pen: RenderPen, plot: number, yi: number, caps: BarRect[],
     unit: string | undefined, flags: Array<[number, number]>, ink: Ink = LIGHT_INK): Record<string, unknown> {
     return {
         id: `barcap:${pen.id}`,
@@ -156,7 +159,7 @@ export function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<
  * comparison's shade and dash over the pen's bars, so both read at once.
  */
 export function compareBarSeries(pen: RenderPen, c: CompareCurve, plot: number, yi: number,
-    rects: Array<[number, number, number, number, number]>): Record<string, unknown> {
+    rects: BarRect[]): Record<string, unknown> {
     const color = compareColor(pen.color, c.index);
     return {
         // (The first keeps the id pattern of the other comparison series: barcmp, barcmp1 ...)

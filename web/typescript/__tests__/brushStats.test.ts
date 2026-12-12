@@ -315,6 +315,12 @@ describe('brushGroups', () => {
         expect(g.rows[4].message).toBe('No such tag.');
     });
 
+    test('values stored in the brush, every one bad: how many, as the Count column says', () => {
+        const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 10 * M }],
+            pens: [pen({ data: raw([T0 - M, T0 + M, T0 + 2 * M], [null, null, null], [BAD, BAD, BAD]) })] });
+        expect(g.rows[0].message).toBe('Bad quality in the whole brush (2 values stored)');
+    });
+
     test('missing time and uncertain values are said with the row', () => {
         const [g] = brushGroups({ ...base, brushes: [{ start: T0, end: T0 + 20 * M }],
             pens: [pen({ line: 'step', data: raw([T0, T0 + 10 * M], [1, 2], [UNCERTAIN, BAD]) })] });

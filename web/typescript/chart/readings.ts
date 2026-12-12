@@ -339,9 +339,11 @@ export function reading(p: RenderPen, t: number, ctx: ReadingContext): Reading {
     // Beyond a limit: a small mark after the value ("▲ Hi"), in the box's tooltip with the limit.
     const v = r.s?.v;
     // (A bar is its period's value whatever else is read: only a line's reading waits. Against the limits as
-    // they were at that moment: a level that follows a pen steps with it.)
-    const over = typeof v === 'number' && p.limits && !p.discrete && (p.data?.ends || !pendingFor(p, ctx))
-        ? limitBreach(v, levelsAt(p.limits.levels, t)) : null;
+    // they were at that moment: a level that follows a pen steps with it; a bar's at its own time, the start
+    // of its period or its point, as it is coloured: barSeries.)
+    const bar = !!p.data?.ends || p.style === 'bar';
+    const over = typeof v === 'number' && p.limits && !p.discrete && (bar || !pendingFor(p, ctx))
+        ? limitBreach(v, levelsAt(p.limits.levels, bar ? r.s?.t ?? t : t)) : null;
     if (!over) return r;
     const high = over.level === 'hi' || over.level === 'hihi';
     // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)

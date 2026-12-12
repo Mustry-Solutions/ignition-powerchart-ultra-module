@@ -2,6 +2,7 @@
 import { formatBoxDate, startOfDay, wallTime } from './format';
 import { LIMIT_FLAG_ROOM } from './limits';
 import { BarFlags, GOOD, PenData } from './series';
+import type { BarRect } from './marks';
 import { BAR_VALUES, BarSpec, BarUnit, BarValue, MAX_EVERY } from './state';
 
 const UNIT_WORDS: Record<BarUnit, [string, string, string]> = {
@@ -207,9 +208,9 @@ export function barCutWords(cut: BarCut): string {
  * Bars whose value is beyond the plot (above its top or below its bottom): where the bar is cut,
  * a cap says the value. Each [from, to, value, running (1) or not, above (1) or below (-1)].
  */
-export function barOverflows(rects: Array<[number, number, number, number, ...number[]]>, min: number, max: number):
-    Array<[number, number, number, number, number]> {
-    const out: Array<[number, number, number, number, number]> = [];
+export function barOverflows(rects: ReadonlyArray<readonly [number, number, number, number, ...Array<number | undefined>]>, min: number, max: number):
+    BarRect[] {
+    const out: BarRect[] = [];
     for (const r of rects) {
         if (r[2] > max) out.push([r[0], r[1], r[2], r[3], 1]);
         else if (r[2] < min) out.push([r[0], r[1], r[2], r[3], -1]);

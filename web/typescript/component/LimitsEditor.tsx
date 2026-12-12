@@ -38,6 +38,8 @@ export interface LimitPen {
     color: string;
     unit: string;
     latest?: number;
+    /** Of another unit than the pen whose limits these are: a level does not follow it (limits.unitsAgree). */
+    otherUnit?: boolean;
 }
 
 /** What a row of the Pens tab, or a pen here, carries when dragged. */
@@ -184,11 +186,23 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
      * kept for when it stops). The chart hides that pen, which it would otherwise show twice.
      */
     private follow(level: LimitLevel, id: string) {
-        if (!this.props.pens?.some((x) => x.id === id)) return;
+        if (!this.choices().some((x) => x.id === id)) return;
         this.touched(level);
         this.setState((s) => ({ drafts: { ...s.drafts, [level]: undefined }, picking: null, dropping: null }));
         const own = this.own();
         this.patch({ pens: { ...own.pens, [level]: id }, ...(own[level] === null ? { [level]: undefined } : {}) });
+        // (The pick's buttons are gone: the focus goes to the level's own control, its ×.)
+        this.focusLevel(level, '[data-testid=pcu-limit-unfollow]');
+    }
+
+    /** The focus on a level's control once the row is drawn anew (its field, or `inRow` in its row). */
+    private focusLevel(level: LimitLevel, inRow?: string) {
+        if (typeof requestAnimationFrame === 'undefined') return;
+        requestAnimationFrame(() => {
+            const el = document.getElementById(`${this.uid}-${level}`);
+            const target = inRow ? el?.closest('[data-testid=pcu-limit-row]')?.querySelector<HTMLElement>(inRow) : el;
+            target?.focus();
+        });
     }
 
     /** A level stops following its pen: back to its typed value, or its source's. */
@@ -197,12 +211,18 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         void _gone;
         this.touched(level);
         this.patch({ pens: Object.keys(rest).length ? rest : undefined });
+        // (Its × is gone: the focus goes to the level's field.)
+        this.focusLevel(level);
+    }
+
+    /** The pens a level may follow: of the same unit, or one of them without a unit. */
+    private choices(): LimitPen[] {
+        return (this.props.pens ?? []).filter((x) => !x.otherUnit);
     }
 
     /** The pens a level may follow, to drag onto a level or pick one for. */
     private renderPens(): React.ReactNode {
-        const p = this.props;
-        const pens = p.pens ?? [];
+        const pens = this.choices();
         if (!pens.length) return null;
         const picking = pens.find((x) => x.id === this.state.picking);
         return (
@@ -346,11 +366,12 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                         const unset = !offLevel && typeof typed !== 'number' && !src;
                         const conflict = notes[level];
                         const from = follows === null ? 'Its pen is no longer on the chart: drag another onto it.'
+                            : follows?.otherUnit ? `Not drawn: its pen is in ${follows.unit}, another unit than this pen's.`
                             : follows ? `Follows it over time${follows.latest !== undefined ? `, last ${fmt(follows.latest)}${follows.unit ? ` ${follows.unit}` : ''}` : ''}`
                             : offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from
                                 : p.kind === 'calc' ? '' : `${sourceWord === 'the tag' ? 'the tag has' : 'the binding gives'} none`;
                         // (A pen dragged over the row: dropped, the level follows it.)
-                        const drop = p.pens?.length ? {
+                        const drop = this.choices().length ? {
                             onDragOver: (e: React.DragEvent) => {
                                 if (!e.dataTransfer.types.includes(PEN_DRAG)) return;
                                 e.preventDefault();
@@ -362,7 +383,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                             onDrop: (e: React.DragEvent) => {
                                 const id = e.dataTransfer.getData(PEN_DRAG);
                                 this.setState({ dropping: null });
-                                if (id && p.pens!.some((x) => x.id === id)) {
+                                if (id && this.choices().some((x) => x.id === id)) {
                                     e.preventDefault();
                                     this.follow(level, id);
                                 }
@@ -374,6 +395,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                             <div key={level} className={`pcu-limits__row${offLevel && !followsId ? ' pcu-limits__row--off' : ''}${unset && !followsId ? ' pcu-limits__row--unset' : ''}${conflict ? ' pcu-limits__row--conflict' : ''}${this.state.dropping === level ? ' pcu-derived__drop' : ''}`}
                                 data-testid="pcu-limit-row" data-level={level} data-follows={followsId} {...drop}>
                                 <input type="checkbox" checked={!offLevel || !!followsId} aria-label={`Show ${LIMIT_NAMES[level]}`} data-testid="pcu-limit-shown"
+                                    {...(followsId ? { 'aria-describedby': `${id} ${noteId}` } : {})}
                                     onChange={(e) => {
                                         this.setState((s) => ({ drafts: { ...s.drafts, [level]: undefined } }));
                                         this.touched(level);
@@ -383,7 +405,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                         this.patch({ [level]: e.target.checked ? undefined : null,
                                             ...(followsId && !e.target.checked ? { pens: Object.keys(pens).length ? pens : undefined } : {}) });
                                     }} />
-                                <label htmlFor={id} className="pcu-limits__name">
+                                {/* (A level that follows a pen has no field: its name labels none, the pen and its note describe it.) */}
+                                <label {...(followsId ? {} : { htmlFor: id })} className="pcu-limits__name">
                                     <i className={`pcu-limits__key pcu-limits__key--${level === 'hihi' || level === 'lolo' ? 'outer' : 'inner'}`}
                                         style={{ color: LIMIT_CSS[level] }} aria-hidden="true" />
                                     {LIMIT_NAMES[level]}
@@ -393,7 +416,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                         <span className="pcu-limits__swatch" style={{ background: follows?.color ?? 'var(--pcu-line)' }} aria-hidden="true" />
                                         <span id={id} className="pcu-derived__penname">{follows?.name ?? '(gone)'}</span>
                                         <button type="button" className="pcu-icon pcu-limits__unfollow" data-testid="pcu-limit-unfollow"
-                                            aria-label={`${LIMIT_NAMES[level]} stops following ${follows?.name ?? 'its pen'}`} onClick={() => this.unfollow(level)}>×</button>
+                                            aria-label={`${LIMIT_NAMES[level]} stops following ${follows?.name ?? 'its pen'}`} aria-describedby={noteId}
+                                            onClick={() => this.unfollow(level)}>×</button>
                                     </span>
                                 ) : <input id={id} className={`pcu-input pcu-limits__value${bad || conflict ? ' pcu-invalid' : ''}`} inputMode="decimal" spellCheck={false}
                                     value={offLevel ? '' : value} disabled={offLevel} aria-invalid={bad || !!conflict || undefined} aria-describedby={noteId}

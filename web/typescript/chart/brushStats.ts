@@ -272,6 +272,8 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
     let worst: Limit['level'] | null = null;
     const n = d.t.length;
     const end = Math.min(b, d.heldUntil ?? Infinity);
+    // (The steps are walked once beside the values: the segments come in order of time.)
+    let j = 0;
     for (let k = Math.max(0, indexAtOrBefore(d.t, a)); k < n && d.t[k] < end; k++) {
         const v = numberAt(d, k);
         if (v === null) continue;
@@ -286,7 +288,10 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
         const straight = linear && v2 !== null && next > t;
         const at = (x: number) => (straight ? v + (v2! - v) * ((x - t) / (next - t)) : v);
         // (Split where a level steps: in each piece the levels hold.)
-        const cutsAt = [segA, ...times.filter((x) => x > segA && x < segB), segB];
+        while (j < times.length && times[j] <= segA) j++;
+        const cutsAt = [segA];
+        for (let i = j; i < times.length && times[i] < segB; i++) cutsAt.push(times[i]);
+        cutsAt.push(segB);
         for (let i = 0; i + 1 < cutsAt.length; i++) {
             const x0 = cutsAt[i];
             const x1 = cutsAt[i + 1];
@@ -307,7 +312,9 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
                 const cross = x0 + ((limit - y0) / (y1 - y0)) * (x1 - x0);
                 return in0 ? cross - x0 : x1 - cross;
             };
-            const len = part((y) => y > hi, hi) + part((y) => y < lo, lo);
+            // (Levels that cross, a high one under a low one, which one that follows a pen may: every value
+            // is beyond one of them, and the time is counted once.)
+            const len = hi <= lo ? x1 - x0 : part((y) => y > hi, hi) + part((y) => y < lo, lo);
             if (len <= 0) continue;
             ms += Math.max(0, len - cutIn(cuts, x0, x1) * (len / (x1 - x0)));
             for (const l of held) {
@@ -617,8 +624,11 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
             delta: reduced && s.changes > 0 ? `at least ${changes}` : changes }, tips, flags };
     }
     if (s.min === null && s.avg === null && s.first === null) {
-        return { ...base, cells: EMPTY, message: s.bad && !s.gap ? 'Bad quality in the whole brush' : s.gap && !s.bad ? 'Nothing stored in the brush'
-            : 'No data in the brush', flags: [] };
+        // (Values stored there, all of bad quality: how many, as the Count column says of raw values.)
+        const stored = s.points > 0 && d.mode !== 'agg' && !aggregated
+            ? ` (${countText(s.points)} ${s.points === 1 ? 'value' : 'values'} stored)` : '';
+        return { ...base, cells: EMPTY, message: s.bad && !s.gap ? `Bad quality in the whole brush${stored}` : s.gap && !s.bad ? 'Nothing stored in the brush'
+            : `No data in the brush${stored}`, flags: [] };
     }
     const t = (v: number | null, signed = false) => statText(v, pen.format, '', signed);
     // (Of slices' averages, a sum is no sum of the values stored, and their spread hides the spread

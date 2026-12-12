@@ -111,7 +111,8 @@ function titles(layout: AxisLayout, g: Geometry, pens: RenderPen[], input: Chart
         const unit = a.unit ? ` (${a.unit})` : '';
         const left = room - measure(unit);
         if (left < MIN_NAME_PX) continue;
-        out[yAxisId(a)] = fitLabel(input.label(pen.id), left, measure).text + unit;
+        // (The axis name is rich text: a pen's own braces and bars would read as styles, as in a limit's label.)
+        out[yAxisId(a)] = (fitLabel(input.label(pen.id), left, measure).text + unit).replace(/[{}|]/g, ' ');
     }
     return out;
 }

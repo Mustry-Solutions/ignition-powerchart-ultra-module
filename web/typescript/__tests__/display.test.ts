@@ -229,6 +229,10 @@ describe('axes', () => {
         expect(typedScale('0', '1e999', now)).toEqual({ refusal: expect.stringMatching(/^Max is not a number/) });
         expect(typedScale('5', '5', now)).toEqual({ refusal: 'Min must be below Max.' });
         expect(typedScale('100', '', now)).toEqual({ refusal: 'Min must be below Max.' });
+        // (Ends whose span the axis's ticks cannot hold, such as -1e308 to 1e308: refused.)
+        expect(typedScale('-1e308', '1e308', now)).toEqual({ refusal: expect.stringMatching(/^Min is too large/) });
+        expect(typedScale('0', '2e15', now)).toEqual({ refusal: expect.stringMatching(/^Max is too large/) });
+        expect(typedScale('-1e15', '1e15', now)).toEqual({ scale: { min: -1e15, max: 1e15 } });
         // (Six significant digits, no trailing zeros, as the fields show an axis's ends.)
         expect([scaleText(97.5), scaleText(1 / 3), scaleText(1234567), scaleText(-0.000012345678)]).toEqual(['97.5', '0.333333', '1234570', '-0.0000123457']);
     });

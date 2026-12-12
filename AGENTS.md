@@ -676,8 +676,8 @@ Perspective session.
     (`EARLIER`).
   - `calc.ts`: which pens are calculated pens and conditions (`derived`), their inputs
     (`inputIds`), a cycle refused (`wouldCycle`), and the pens a chart needs
-    (`calc.penDependencies`, for exports, and `calc.penReads`, its split into history and bar
-    reads; a hidden input still read).
+    (`calc.penDependencies`, for exports without the pens a level follows, and `calc.penReads`, its split
+    into history and bar reads; a hidden input still read).
   - `conditions.ts`: a condition's result as periods (capsules: a minimum duration and bridged
     gaps; over aggregated data a slice wholly true, wholly false, or holding an edge; the last one
     open on a live chart, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
@@ -693,7 +693,8 @@ Perspective session.
     condition by name or id ignoring case, else added from its definition with its inputs' tags, hidden
     where the chart has none; its periods picked by their middles, the range covering them with
     `PERIODS_MARGIN`, not live; its references), on the view's own chart and on each change of its text
-    (`viewPropKey`, `PowerChartUltra.applyViewProp`), a condition it names and the chart has not said why.
+    (`viewPropKey`, `PowerChartUltra.applyViewProp`), a condition it names and the chart has not said why, as it
+    starts too (`PowerChartUltra.viewProblem`).
   - `viewData.ts`: what a view reads and draws (`viewPlan`: of the capsules it may show, none true
     since before the range, `conditions.viewable`, each closed capsule read as a
     comparison of its own, `source: 'capsule'`, with its range along x and its own width; Capsule
@@ -724,9 +725,11 @@ Perspective session.
   - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
     they are drawn; a level that follows a pen of the chart (`PenLimits.pens`, `limitPenIds`), its
-    values as steps held to the next (`stepsOf`, a bad value or gap none), laid on as the level
+    values as steps held to the next (`stepsOf`, a bad value or gap none, nothing past `heldUntil`), only of a
+    pen of the same unit or one without (`unitsAgree`), laid on as the level
     (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
-    (`limitTimePieces`, on time), the excursions and the x-trace take it at each moment.
+    (`limitTimePieces`, on time; points and bars each at its own time, `marks.BarRect`), the excursions and
+    the x-trace take it at each moment.
   - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar (an
     earlier bars' quality flags moved with them, `shiftForward`); a capsule's read is a comparison
     with a `range` along x and a `width` of its own (`source: 'capsule'`), on streams `compare0` to
@@ -752,7 +755,8 @@ Perspective session.
     step lane's or text pen's states at the edges and changes; kept per data and span), the time the
     data held reaches over (`heldSpan`, `brushHeld`; a read on its way's cover to its end exactly, `heldPart`'s `partial`, past it the rows of the pens apart from that read over `apartHeld`), a drag's edges on whole steps (`snapBrush`),
     the table's groups and rows in the legend's words (`brushGroups`) and its columns
-    (`STAT_COLUMNS`, with `beyond`, the time past the pen's limits at each moment, `beyondTime`; shown: the chart's `brushColumns`, else the view's prop, else
+    (`STAT_COLUMNS`, with `beyond`, the time past the pen's limits at each moment, levels that cross counted once,
+    `beyondTime`; shown: the chart's `brushColumns`, else the view's prop, else
     `DEFAULT_STAT_COLUMNS`, `shownColumns`; read by `state.ts` `statColumnsOf`).
   - `readings.ts`: the readings the x-trace and the phone readout both say (a pen drawn from slices still read for their quality, `RenderPen.preview`, said as loading, with no x-trace box of its own, never beyond a limit, `pendingFor`), with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's

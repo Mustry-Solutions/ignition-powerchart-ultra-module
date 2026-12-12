@@ -3,7 +3,7 @@ import { penDependencies } from '../chart/calc';
 import type { PenData } from '../chart/series';
 import {
     Limit, limitAt, limitConflicts, limitExcursions, limitPenIds, limitsOf, limitTimePieces, limitValuesIn, LIMIT_INK, levelsAt,
-    resolveLimits, stepsOf, stepTimes, withPenLevels
+    resolveLimits, stepsOf, stepTimes, unitsAgree, withPenLevels
 } from '../chart/limits';
 import { limitDrawing, limitSeries } from '../chart/limitSeries';
 import type { RenderPen } from '../chart/options';
@@ -32,6 +32,8 @@ describe('a limit that follows a pen', () => {
         expect(stepsOf({ t: [0, 10, 20, 30, 40], v: [5, 5, 'x', 7, 8], q: [0, 0, 0, 2, 0] }))
             .toEqual([[0, 5], [20, null], [40, 8]]);
         expect(stepsOf({ t: [0, 10], v: [5, 6], heldUntil: 25 })).toEqual([[0, 5], [10, 6], [25, null]]);
+        // (A row after where the binding answered for, kept for the line's way there, holds nothing.)
+        expect(stepsOf({ t: [0, 10, 30], v: [5, 6, 9], heldUntil: 25 })).toEqual([[0, 5], [10, 6], [25, null]]);
     });
 
     test('has its value at each moment: none before its first, none in a gap', () => {
@@ -95,6 +97,8 @@ describe('the pen a limit follows', () => {
         const pens = [{ id: 'p1', kind: 'tag', visible: true, limits: { pens: { hi: 'p2' } } }, { id: 'p2', kind: 'tag', visible: false },
             { id: 'p3', kind: 'tag', visible: false, limits: { pens: { hi: 'p4' } } }, { id: 'p4', kind: 'tag', visible: false }];
         expect([...penDependencies(pens)].sort()).toEqual(['p1', 'p2']);
+        // (An export's file holds no limits: it reads no pen a level follows.)
+        expect([...penDependencies(pens, [], { limits: false })]).toEqual(['p1']);
     });
 
     test('keeps its id from a link, follows a pen given a new one, and its id is never given to another pen', () => {
@@ -122,6 +126,28 @@ describe('the time beyond a limit that follows a pen', () => {
         const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [25, 5, -5, 12], q: [0, 0, 0, 2] };
         expect(beyondTime(d, 0, 40, levels, false)).toEqual({ ms: 20, worst: 'hihi' });
         expect(beyondTime({ mode: 'raw', t: [0], v: [5] }, 0, 40, levels, false)).toEqual({ ms: 0, worst: null });
+        // (Levels that cross, a Hi of 80 that follows a pen under a Lo of 90: a value of 85 is beyond, its time once.)
+        const crossed: Limit[] = [{ level: 'hi', value: 80, typed: false, steps: [[0, 80]] }, { level: 'lo', value: 90, typed: true }];
+        expect(beyondTime({ mode: 'raw', t: [0], v: [85] }, 0, 10_000, crossed, false).ms).toBe(10_000);
+    });
+
+    test('walks a level of many steps beside many values once (no step list scanned per value)', () => {
+        const n = 30_000;
+        const t = Array.from({ length: n }, (_, i) => i * 1000);
+        const dense: Limit = { level: 'hi', value: 10, typed: false, steps: t.map((x, i) => [x + 500, i % 2 ? 10 : 30] as [number, number]) };
+        const d: PenData = { mode: 'raw', t, v: t.map(() => 20) };
+        const at = Date.now();
+        const r = beyondTime(d, 0, n * 1000, [dense], false);
+        expect(Date.now() - at).toBeLessThan(400);
+        // (Every other second beyond the 10, from half past; the last one cut at the end by half.)
+        expect(r.ms).toBe((n / 2) * 1000 - 500);
+    });
+
+    test('a level follows a pen of the same unit, or where one of them has none', () => {
+        expect(unitsAgree('bar', 'bar')).toBe(true);
+        expect(unitsAgree('bar', 'kPa')).toBe(false);
+        expect(unitsAgree('', 'kPa')).toBe(true);
+        expect(unitsAgree('bar', undefined)).toBe(true);
     });
 
     test('is a brush column with its share and the outermost level, empty with why for a pen without limits', () => {

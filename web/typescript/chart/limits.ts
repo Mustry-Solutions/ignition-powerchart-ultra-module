@@ -8,6 +8,7 @@
 import { alpha } from './draw';
 import { formatValue } from './format';
 import { Ink, LIGHT_INK } from './ink';
+import { BAD } from './series';
 
 export type LimitLevel = 'hihi' | 'hi' | 'lo' | 'lolo';
 /** From the top down, as the editor lists them. */
@@ -272,6 +273,16 @@ export interface LevelPen {
 }
 
 /**
+ * Whether a level of a pen in `own` may follow a pen in `other`: the same unit, or either without one (a number
+ * compared in another unit, kPa against bar, would read as this pen's).
+ */
+export function unitsAgree(own: string | undefined, other: string | undefined): boolean {
+    const a = own?.trim() ?? '';
+    const b = other?.trim() ?? '';
+    return !a || !b || a === b;
+}
+
+/**
  * The levels that follow a pen laid on a pen's limits: each with that pen's values over time (see
  * LimitSteps) and, as its `value`, the latest of them. A level whose pen is not on the chart, not
  * read yet or without a value is not drawn.
@@ -297,14 +308,14 @@ export function withPenLevels(r: ResolvedLimits, pens: (id: string) => LevelPen 
 
 /**
  * A pen's values as a level's steps: each stored value held to the next one; a gap and a value of
- * bad quality hold none; the last value held to `heldUntil` when the pen has one, else on. A value no
- * limit takes (see limitValue) holds none either.
+ * bad quality hold none; the last value held to `heldUntil` when the pen has one (a row after it, kept
+ * for the line's way there, holds nothing), else on. A value no limit takes (see limitValue) holds none either.
  */
 export function stepsOf(d: { t: number[]; v: unknown[]; q?: number[]; heldUntil?: number }): LimitSteps {
     const out: LimitSteps = [];
-    for (let i = 0; i < d.t.length; i++) {
+    for (let i = 0; i < d.t.length && (d.heldUntil === undefined || d.t[i] < d.heldUntil); i++) {
         const v = d.v[i];
-        const ok = d.q ? d.q[i] !== 2 : true;
+        const ok = d.q ? d.q[i] !== BAD : true;
         const value = ok ? limitValue(v) ?? null : null;
         // (A run of one value is its first time only.)
         if (out.length && out[out.length - 1][1] === value) continue;

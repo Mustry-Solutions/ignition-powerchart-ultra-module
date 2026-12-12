@@ -549,7 +549,10 @@ def runView(which):
 	latest earlier run of six hours (the golden run), or the last five runs in Chain View.
 	"""
 	if which == "chain":
-		return {"mode": "chain", "condition": RUNNING, "last": 5}
+		# (The runs as periods, so the range moves to them whatever range the chart showed before.)
+		last = _pump_runs(system.date.toMillis(system.date.now()), 5)
+		return {"mode": "chain", "condition": RUNNING,
+			"periods": [{"start": r[0], "end": r[1]} for r in reversed(last)]}
 	runs = _pump_runs(system.date.toMillis(system.date.now()), 12)
 	if not runs:
 		return {}

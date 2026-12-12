@@ -1,5 +1,6 @@
 import { CapsulePick, DEFAULT_PICK, MAX_PICKED } from './conditions';
 import { ChartState, inputNameOk, MAX_CONDITION_MS, newPenId, nextColor, RefPeriod, refsOf, tagPath } from './state';
+import { MAX_EXPR } from './expr';
 import { EARLIEST, LATEST, MAX_SPAN } from './timeModel';
 
 /**
@@ -56,7 +57,8 @@ function conditionOf(raw: unknown): string | ViewCondition | undefined {
     if (typeof raw === 'string') return text(raw, 200);
     if (!isObj(raw)) return undefined;
     const name = text(raw.name, 200);
-    const expr = text(raw.expression, 10_000);
+    // (As long as a chart keeps one: normalizeState drops a longer condition, and the view with it.)
+    const expr = text(raw.expression, MAX_EXPR);
     if (!name || !expr) return undefined;
     const inputs: ViewCondition['inputs'] = [];
     if (isObj(raw.inputs)) {

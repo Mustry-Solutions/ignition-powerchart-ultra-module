@@ -22,6 +22,8 @@ describe('the view prop', () => {
         expect(p.periods).toEqual([{ start: T0 - 3 * H, end: T0 - 2 * H }, { start: T0, end: T0 + H }]);
         // (A definition without a name or an expression is no condition; inputs as tag paths, by name once.)
         expect(viewPropOf({ mode: 'capsule', condition: { name: 'Running' } })).toBeNull();
+        // (An expression longer than a chart keeps, expr.MAX_EXPR: none, as the chart would drop it.)
+        expect(viewPropOf({ mode: 'capsule', condition: { ...running, expression: `${'1 + '.repeat(600)}1 > 0` } })).toBeNull();
         const d = viewPropOf({ mode: 'capsule', condition: { ...running, inputs: { Status: '[default]A', status: '[default]B', 'x{y': '[default]C' },
             minimum: 60_000, bridge: -1 } })!;
         expect(d.condition).toEqual({ name: 'Running', expr: '{Status} = "Running"', inputs: [{ name: 'Status', path: '[default]A' }], minMs: 60_000 });

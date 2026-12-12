@@ -82,10 +82,16 @@ function usualGap(pts: Array<[number, number]>, range: number): number {
  * the chart itself, so a bar stays on its time exactly.
  * now: the clock (a bar holding it is still running); live: the view's end follows the clock.
  */
+/**
+ * A bar as drawn: from, to, its value, whether still filling (1), its cut edges (1 left, 2 right), and for a bar
+ * centred on its point that point's time (a period's bar is of its start, `from`): the moment its limits are read at.
+ */
+export type BarRect = [number, number, number, number, number, number?];
+
 export function barRects(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number,
-    until: number, plotWidth: number, held = Infinity, now = until, live = false): Array<[number, number, number, number, number]> {
+    until: number, plotWidth: number, held = Infinity, now = until, live = false): BarRect[] {
     if (d.ends) {
-        const out: Array<[number, number, number, number, number]> = [];
+        const out: BarRect[] = [];
         for (let k = 0; k < d.t.length; k++) {
             const x = d.v[k];
             const e = d.ends[k] ?? d.t[k];
@@ -101,5 +107,5 @@ export function barRects(d: { t: number[]; v: Array<number | string | null>; end
     // (Not past where the values are held to, such as when their read was made, as a line ends there;
     // live, the last bar is drawn whole as the clock moves on.)
     const right = live ? Infinity : held;
-    return m.data.map(([t, v]) => [t - half, Math.min(t + half, Math.max(t, right)), v, 0, 0]);
+    return m.data.map(([t, v]) => [t - half, Math.min(t + half, Math.max(t, right)), v, 0, 0, t]);
 }

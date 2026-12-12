@@ -7,7 +7,7 @@ import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips, REF_DASH } from './compare';
 import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
-import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, limitTimePieces, layoutLimitLabels, ResolvedLimits, stepped } from './limits';
+import { levelsAt, LIMIT_FLAG_ROOM, limitBreach, limitExcursions, limitInk, limitPieces, limitTimePieces, layoutLimitLabels, ResolvedLimits, stepped } from './limits';
 import { barOverflows } from './bars';
 import { barSeries, capSeries, compareBarSeries } from './barSeries';
 import { alpha, BLUR, EMPHASIS, group, PROVISIONAL_OPACITY } from './draw';
@@ -597,7 +597,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // (Its stitch goes over the pen's line, after it.)
         let stitch: Record<string, unknown> | undefined;
         // (Limits that change over time colour the line by its times: where it is beyond the limits as they were then.)
-        const timePieces = lim?.outside && overTime && !provisional ? limitTimePieces(points, lim.levels, pen.line === 'step' || style === 'points', ink) : [];
+        // (Points: each its own colour, against the levels at its own time, as its x-trace says; no pieces between them.)
+        const timePieces = lim?.outside && overTime && !provisional && style !== 'points' ? limitTimePieces(points, lim.levels, pen.line === 'step', ink) : [];
+        const pointInk = lim?.outside && overTime && !provisional && style === 'points' ? limitInk(ink) : null;
         if (((pieces.length && !whole) || timePieces.length) && style !== 'points') {
             const [shade, over] = excursionSeries(pen, limitExcursions(points, lim!.levels, pen.line === 'step'), axis, yi, start, ink);
             series.push(shade);
@@ -625,7 +627,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
             ...(light < 1 ? { pcuProvisional: true } : {}),
-            data: marks ? marks.data : symbols ? unmarked(points, pen.data.drawnOnly) : points,
+            data: marks ? (pointInk ? marks.data.map(([t, v]) => {
+                const over = typeof v === 'number' ? limitBreach(v, levelsAt(lim!.levels, t)) : null;
+                return over ? { value: [t, v], itemStyle: { color: pointInk[over.level] } } : [t, v];
+            }) : marks.data) : symbols ? unmarked(points, pen.data.drawnOnly) : points,
             animation: false,
             silent: true,
             emphasis: EMPHASIS,

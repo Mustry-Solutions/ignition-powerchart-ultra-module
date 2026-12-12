@@ -26,7 +26,7 @@ import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
 import { chartModel } from '../chart/chartModel';
 import { InkFollower } from '../chart/ink';
-import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, ResolvedLimits, stepsOf, withPenLevels } from '../chart/limits';
+import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, ResolvedLimits, stepsOf, unitsAgree, withPenLevels } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
@@ -800,8 +800,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart: ChartState = { ...emptyChart(this.props.props.initial, now), pens };
         // (The view's Chain View or Capsule Time, with its periods, part of the view's own chart.)
         const prop = viewPropOf(this.props.props.view);
-        return prop ? withViewProp(chart, prop).chart : chart;
+        if (!prop) {
+            this.viewProblem = null;
+            return chart;
+        }
+        const v = withViewProp(chart, prop);
+        this.viewProblem = v.problem ?? null;
+        return v.chart;
     }
+
+    /** Why the view prop left the view's own chart as it is (a condition named it has not), said as it starts. */
+    private viewProblem: string | null = null;
 
     /**
      * A change of the view prop: its Chain View or Capsule Time put on the chart on screen (its condition
@@ -930,7 +939,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // configuration or a link refused is said before that, startNotice.)
         const again = this.state.phase !== 'starting';
         if (!again) this.viewAt = now;
-        const first = !again ? this.adapted(this.viewChart(now), 'view', config)
+        const viewed = !again ? this.adapted(this.viewChart(now), 'view', config) : null;
+        // (A view prop the view's chart could not take says why, as a change of the prop does: applyViewProp.)
+        const first = viewed ? { ...viewed, notice: viewed.notice ?? (this.viewProblem ? { kind: 'info' as const, text: this.viewProblem } : null) }
             : this.adapted(this.state.chart, 'chart', config);
         // (An unsaved chart the page left as an anonymous session went to sign in comes back as the
         // address's entry, Address.takeKeptEntry.)
@@ -1579,14 +1590,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     };
 
-    /** The chart's pens a level of a pen's limits may follow: the other numeric pens, no condition, with each one's last value. */
+    /**
+     * The chart's pens a level of a pen's limits may follow: the other numeric pens, no condition, with each one's last
+     * value; one of another unit marked so (the editor names it, never offers it).
+     */
     private limitPens(of: PenState): LimitPen[] {
         const f = this.facts();
+        const unit = f.shownUnit(of);
         return this.state.chart.pens.filter((x) => x.id !== of.id && x.kind !== 'cond' && !f.discrete(x)).map((x) => {
             const d = this.state.data[x.id]?.data;
             let latest: number | undefined;
             for (let i = (d?.v.length ?? 0) - 1; i >= 0 && latest === undefined; i--) if (typeof d!.v[i] === 'number') latest = d!.v[i] as number;
-            return { id: x.id, name: fullLabel(this.labelOf(x.id)), color: x.color, unit: f.shownUnit(x), ...(latest !== undefined ? { latest } : {}) };
+            return { id: x.id, name: fullLabel(this.labelOf(x.id)), color: x.color, unit: f.shownUnit(x), ...(latest !== undefined ? { latest } : {}),
+                ...(unitsAgree(unit, f.shownUnit(x)) ? {} : { otherUnit: true }) };
         });
     }
 
@@ -2389,8 +2405,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.toast('Add pens before exporting.');
             return;
         }
-        // (The one dependency set the export reads, waits and calculates for.)
-        const needed = this.neededPens(chart);
+        // (The one dependency set the export reads, waits and calculates for; not the pens limits follow, which
+        // the file does not hold.)
+        const needed = penDependencies(chart.pens, this.alsoRead(chart), { limits: false });
         const tags = chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id)).map((p) => ({ id: p.id, path: p.path! }));
         // (The chart's facts as the export starts: its columns are named and its calculations made
         // over these, whatever chart is opened meanwhile.)
@@ -2508,7 +2525,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             return { name: q.name, steps };
         };
-        return pens.map((p) => (p.limits?.fromPens ? { ...p, limits: withPenLevels(p.limits, of) } : p));
+        // (A pen of another unit gives no level: limits.unitsAgree.)
+        return pens.map((p) => (p.limits?.fromPens
+            ? { ...p, limits: withPenLevels(p.limits, (id) => (unitsAgree(p.unit, byId.get(id)?.unit) ? of(id) : undefined)) } : p));
     }
 
     private penOnView(data: Record<string, PenResult>, plan: ViewPlan | null): RenderPen[] {

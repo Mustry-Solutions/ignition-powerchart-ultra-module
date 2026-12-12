@@ -271,13 +271,13 @@ export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked:
     return { axes, plots: stacked ? Math.max(1, plotsUsed) : 1, lanes };
 }
 
-/**
- * Dragging an axis: dy pixels (down positive) over an axis of heightPx moves its range;
- * zooming scales it around the pointer (at 0 top .. 1 bottom).
- */
+/** The largest axis end typed: beyond it the axis's ticks cannot be worked out. */
+export const MAX_SCALE_END = 1e15;
+
 /**
  * A scale typed for an axis, its Min and Max as text (a dot for decimals; one left empty keeps that
- * end where the axis has it now, `now`), or why it is refused: not a number, or Min not below Max.
+ * end where the axis has it now, `now`), or why it is refused: not a number, beyond MAX_SCALE_END
+ * either way, or Min not below Max.
  */
 export function typedScale(minText: string, maxText: string, now: AxisScale): { scale: AxisScale } | { refusal: string } {
     const read = (text: string, own: number): number | null => {
@@ -287,10 +287,13 @@ export function typedScale(minText: string, maxText: string, now: AxisScale): { 
         const v = Number(t);
         return Number.isFinite(v) ? v : null;
     };
+    const large = 'is too large: an axis reaches 10^15 at most either way.';
     const min = read(minText, now.min);
     if (min === null) return { refusal: 'Min is not a number: type one such as 0 or -12.5.' };
+    if (Math.abs(min) > MAX_SCALE_END) return { refusal: `Min ${large}` };
     const max = read(maxText, now.max);
     if (max === null) return { refusal: 'Max is not a number: type one such as 100 or 12.5.' };
+    if (Math.abs(max) > MAX_SCALE_END) return { refusal: `Max ${large}` };
     if (!(min < max)) return { refusal: 'Min must be below Max.' };
     return { scale: { min, max } };
 }
@@ -300,6 +303,10 @@ export function scaleText(v: number): string {
     return String(Number(v.toPrecision(6)));
 }
 
+/**
+ * Dragging an axis: dy pixels (down positive) over an axis of heightPx moves its range;
+ * zooming scales it around the pointer (at 0 top .. 1 bottom).
+ */
 export function dragAxis(scale: AxisScale, dyPx: number, heightPx: number): AxisScale {
     const per = (scale.max - scale.min) / Math.max(1, heightPx);
     const d = dyPx * per;

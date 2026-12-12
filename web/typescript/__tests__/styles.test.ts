@@ -323,6 +323,8 @@ describe('bars per period', () => {
         expect(last[1]).toBe(20.17 * H);
         // (The others whole, centred on their point.)
         expect(r[0][1] - 0).toBeCloseTo(0 - r[0][0]);
+        // (Each with its point's time, where its limits are read: barSeries, readings.)
+        expect(r.map((x) => x[5])).toEqual(t);
         // Live: drawn whole as the clock moves on.
         const live = barRects(d, 0, 24 * H, 20.17 * H, 800, 20.17 * H, 20.17 * H, true);
         expect(live[live.length - 1][1]).toBeGreaterThan(20.17 * H);
