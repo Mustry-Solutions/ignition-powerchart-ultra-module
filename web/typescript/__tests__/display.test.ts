@@ -233,6 +233,12 @@ describe('axes', () => {
         expect(typedScale('-1e308', '1e308', now)).toEqual({ refusal: expect.stringMatching(/^Min is too large/) });
         expect(typedScale('0', '2e15', now)).toEqual({ refusal: expect.stringMatching(/^Max is too large/) });
         expect(typedScale('-1e15', '1e15', now)).toEqual({ scale: { min: -1e15, max: 1e15 } });
+        // (Ends too close for the labels, which show 8 decimals at most, or for a number's precision: refused.)
+        const close = 'Min and Max are too close: an axis needs at least 0.000001 between them, and a billionth of their size.';
+        expect(typedScale('0', '1e-9', now)).toEqual({ refusal: close });
+        expect(typedScale('0', '1e-30', now)).toEqual({ refusal: close });
+        expect(typedScale('1e12', '1000000000000.5', now)).toEqual({ refusal: close });
+        expect(typedScale('0', '0.000001', now)).toEqual({ scale: { min: 0, max: 0.000001 } });
         // (Six significant digits, no trailing zeros, as the fields show an axis's ends.)
         expect([scaleText(97.5), scaleText(1 / 3), scaleText(1234567), scaleText(-0.000012345678)]).toEqual(['97.5', '0.333333', '1234570', '-0.0000123457']);
     });

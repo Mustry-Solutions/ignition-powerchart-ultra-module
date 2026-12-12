@@ -315,11 +315,13 @@ export function withPenLevels(r: ResolvedLimits, pens: (id: string) => LevelPen 
  * bad quality hold none; the last value held to `heldUntil` when the pen has one (a row after it, kept
  * for the line's way there, holds nothing), else on. A value no limit takes (see limitValue) holds none either.
  */
-export function stepsOf(d: { t: number[]; v: unknown[]; q?: number[]; heldUntil?: number }): LimitSteps {
+export function stepsOf(d: { t: number[]; v: unknown[]; q?: number[]; heldUntil?: number }, readTo?: number): LimitSteps {
     const out: LimitSteps = [];
     let lastRow = -Infinity;
-    // (A value stored at heldUntil itself is known there, as the pen's own reading has it: unknown from right after.)
-    for (let i = 0; i < d.t.length && (d.heldUntil === undefined || d.t[i] <= d.heldUntil); i++) {
+    // (Known up to where its data is held and, read from a historian, to when it was read (`readTo`), as its readings say.)
+    const until = readTo === undefined ? d.heldUntil : Math.min(readTo, d.heldUntil ?? Infinity);
+    // (A value stored at that time itself is known there, as the pen's own reading has it: unknown from right after.)
+    for (let i = 0; i < d.t.length && (until === undefined || d.t[i] <= until); i++) {
         lastRow = d.t[i];
         const v = d.v[i];
         const ok = d.q ? d.q[i] !== BAD : true;
@@ -328,8 +330,8 @@ export function stepsOf(d: { t: number[]; v: unknown[]; q?: number[]; heldUntil?
         if (out.length && out[out.length - 1][1] === value) continue;
         out.push([d.t[i], value]);
     }
-    if (d.heldUntil !== undefined && out.length && out[out.length - 1][1] !== null) {
-        out.push([lastRow === d.heldUntil ? d.heldUntil + 1 : d.heldUntil, null]);
+    if (until !== undefined && out.length && out[out.length - 1][1] !== null) {
+        out.push([lastRow === until ? until + 1 : until, null]);
     }
     return out;
 }
@@ -415,7 +417,8 @@ export function limitValuesIn(levels: Limit[], start: number, end: number): numb
     return out;
 }
 
-const isHigh = (l: LimitLevel) => l === 'hi' || l === 'hihi';
+/** Whether a level is a high one (Hi, HiHi). */
+export const isHigh = (l: LimitLevel): boolean => l === 'hi' || l === 'hihi';
 
 const isOuter = (l: LimitLevel) => l === 'hihi' || l === 'lolo';
 

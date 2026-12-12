@@ -2,7 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { resolveLimits } from '../chart/limits';
 import { PenState } from '../chart/state';
-import { LimitsEditor } from '../component/LimitsEditor';
+import { LimitsEditor, notFollowed } from '../component/LimitsEditor';
 
 const pen: PenState = { id: 'p1', kind: 'tag', path: '[default]Tank/Level', color: '#2a78d6', visible: true, axis: 'auto', line: 'linear',
     limits: {} };
@@ -192,6 +192,15 @@ describe('a level from a pen', () => {
         ed.unfollow('hi');
         expect(changes[changes.length - 1]).toEqual({});
         expect(html()).not.toContain('data-follows=');
+    });
+
+    test('a condition or the pen itself is never offered, and dropped says why', () => {
+        const self = { id: 'p1', name: 'Tank/Level', color: '#2a78d6', unit: '%', notLevel: 'self' as const };
+        const cond = { id: 'k1', name: 'Running', color: '#999', unit: '', notLevel: 'condition' as const };
+        expect([notFollowed(self), notFollowed(cond)]).toEqual(['a level does not follow its own pen', 'a condition gives periods, no value']);
+        const html = renderToStaticMarkup(editor({ pens: [...pens, self, cond] }));
+        expect(html).toContain('Setpoint');
+        expect(html).not.toContain('Running');
     });
 
     test('a level following a pen no longer on the chart says so', () => {

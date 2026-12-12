@@ -766,14 +766,23 @@ export interface EvalOptions {
  */
 export function calculate(src: string | Node, resolve: (name: string) => PenData, opts: EvalOptions = {}): PenData {
     const node = typeof src === 'string' ? parse(src) : src;
-    const r = evaluate(node, resolve, opts.maxPoints ?? MAX_POINTS);
+    // (An input whose values were cut short or skipped, or folded into slices, makes the result so too: its Count says
+    // "at least", as the input's does.)
+    const marks: Pick<PenData, 'truncated' | 'overrun' | 'reduced'> = {};
+    const r = evaluate(node, (name) => {
+        const d = resolve(name);
+        if (d.truncated) marks.truncated = true;
+        if (d.overrun) marks.overrun = true;
+        if (d.reduced) marks.reduced = true;
+        return d;
+    }, opts.maxPoints ?? MAX_POINTS);
     if (r.kind === 'const') {
         const span = opts.span;
         if (!span) throw new ExprError('The expression needs at least one pen.');
         const value: Value = r.v;
         return { mode: 'raw', t: [span.start, span.end], v: [value, value], ...(value === null ? { q: [BAD, BAD] } : {}) };
     }
-    const out: PenData = { mode: r.agg ? 'agg' : 'raw', t: r.t, v: r.v };
+    const out: PenData = { mode: r.agg ? 'agg' : 'raw', t: r.t, v: r.v, ...marks };
     if (r.q.some((x) => x !== GOOD)) out.q = r.q;
     if (r.agg && r.lo && r.hi && r.lo.some((x) => x !== null)) {
         out.min = r.lo;

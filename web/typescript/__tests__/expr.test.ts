@@ -73,6 +73,15 @@ describe('the expression language (Ignition\'s, with trend functions)', () => {
         expect(calculate('min({a}, {b}, 5)', resolve).v).toEqual([0, 1, 1, 2, 2]);
     });
 
+    test('an input whose values were cut short, skipped or reduced makes the result so, so its Count says at least', () => {
+        const d = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 2, 3] };
+        expect(calculate('{a}', () => ({ ...d, overrun: true }))).toMatchObject({ v: [1, 2, 3], overrun: true });
+        expect(calculate('{a} + {b}', (n) => (n === 'b' ? { ...d, truncated: true } : d))).toMatchObject({ truncated: true });
+        expect(calculate('{a}', () => ({ ...d, reduced: true }))).toMatchObject({ reduced: true });
+        const plain = calculate('{a}', () => d);
+        expect([plain.truncated, plain.overrun, plain.reduced]).toEqual([undefined, undefined, undefined]);
+    });
+
     test('trend functions run on the pen\'s own points', () => {
         expect(calculate('derivative({a})', resolve)).toMatchObject({ t: [1000, 2000, 3000], v: [10, 20, 30] });
         expect(calculate('derivative({a}, 3600)', resolve).v).toEqual([36000, 72000, 108000]);

@@ -89,7 +89,8 @@ export function withViewProp(chart: ChartState, prop: ViewProp): { chart: ChartS
         return { chart, problem: `The view asks for the condition "${c}", which this chart does not have.` };
     }
     if (!cond && typeof c !== 'string') {
-        // (A chart keeps one input per pen: a second name for a tag already named is written as the first in the expression.)
+        // (A chart keeps one input per pen: of two names for one tag the shorter is kept, the other written as it in the
+        // expression, so the expression never grows past what the prop's was.)
         let expr = c.expr;
         const inputs: Array<{ pen: string; name: string }> = [];
         for (const i of c.inputs) {
@@ -99,7 +100,10 @@ export function withViewProp(chart: ChartState, prop: ViewProp): { chart: ChartS
                 pens.push(pen);
             }
             const named = inputs.find((x) => x.pen === pen!.id);
-            if (named) expr = renameReference(expr, i.name, named.name);
+            if (named && i.name.length < named.name.length) {
+                expr = renameReference(expr, named.name, i.name);
+                named.name = i.name;
+            } else if (named) expr = renameReference(expr, i.name, named.name);
             else inputs.push({ pen: pen.id, name: i.name });
         }
         cond = { id: newPenId(pens, 'k'), kind: 'cond', expr, name: c.name, inputs, color: nextColor(pens), visible: true,

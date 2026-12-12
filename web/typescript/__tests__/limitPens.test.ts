@@ -36,6 +36,9 @@ describe('a limit that follows a pen', () => {
         expect(stepsOf({ t: [0, 10, 30], v: [5, 6, 9], heldUntil: 25 })).toEqual([[0, 5], [10, 6], [25, null]]);
         // (A value stored at heldUntil itself: known there, unknown from right after.)
         expect(stepsOf({ t: [0, 25], v: [5, 30], heldUntil: 25 })).toEqual([[0, 5], [25, 30], [26, null]]);
+        // (Read from a historian at 20: known to then, also with a planned row of the binding's after it, nor past heldUntil.)
+        expect(stepsOf({ t: [0, 10, 30], v: [5, 6, 9] }, 20)).toEqual([[0, 5], [10, 6], [20, null]]);
+        expect(stepsOf({ t: [0, 10], v: [5, 6], heldUntil: 15 }, 20)).toEqual([[0, 5], [10, 6], [15, null]]);
     });
 
     test('has its value at each moment: none before its first, none in a gap', () => {
@@ -163,6 +166,16 @@ describe('the time beyond a limit that follows a pen', () => {
         const met: Limit[] = [{ level: 'hi', value: 50, typed: false, steps: [[0, 50]] }, { level: 'lo', value: 50, typed: true }];
         expect(beyondTime({ mode: 'raw', t: [0], v: [50] }, 0, 60_000, met, false).ms).toBe(0);
         expect(beyondTime({ mode: 'raw', t: [0], v: [51] }, 0, 60_000, met, false).ms).toBe(60_000);
+        // (A typed Hi of 80 above a HiHi of 50 that follows a pen: 90 is beyond both, and the outermost by value is the
+        // Hi, as the x-trace names it; 60 beyond the HiHi alone; over both, the one past more levels.)
+        const swapped: Limit[] = [{ level: 'hi', value: 80, typed: true }, { level: 'hihi', value: 50, typed: false, steps: [[0, 50]] }];
+        expect(limitBreach(90, swapped)?.level).toBe('hi');
+        expect(beyondTime({ mode: 'raw', t: [0], v: [90] }, 0, 60_000, swapped, false).worst).toBe('hi');
+        expect(beyondTime({ mode: 'raw', t: [0], v: [60] }, 0, 60_000, swapped, false).worst).toBe('hihi');
+        expect(beyondTime({ mode: 'raw', t: [0, 30_000], v: [60, 90] }, 0, 60_000, swapped, false).worst).toBe('hi');
+        // (The tag's setpoint now, over a range reaching further back: said so.)
+        const now: Limit[] = [{ level: 'hi', value: 10, typed: false, current: true }];
+        expect(beyondTime({ mode: 'raw', t: [0], v: [18] }, 0, 100, now, false)).toEqual({ ms: 100, worst: 'hi', worstCurrent: true, current: true, unknown: 0, judged: 100 });
     });
 
     test('walks a level of many steps beside many values once (no step list scanned per value)', () => {
@@ -207,6 +220,10 @@ describe('the time beyond a limit that follows a pen', () => {
         // (Against a level that follows a pen read aggregated: near only, whatever this pen's data, and said so.)
         const [rough] = brushGroups({ ...input, pens: [{ ...pen, limits: [{ ...hi, rough: true as const }] }] })[0].rows;
         expect(rough.cells.beyond).toBe('≈ 1 s (50%), Hi, no level for 1 s');
+        // (The tag's Hi now, over a range reaching further back: the cell and its tip say so, as the plot and the x-trace do.)
+        const [current] = brushGroups({ ...input, pens: [{ ...pen, limits: [{ level: 'hi' as const, value: 10, typed: false, current: true as const }] }] })[0].rows;
+        expect([current.cells.beyond, current.tips?.beyond]).toEqual(['1 s (100%), current Hi',
+            'Against the tag\'s limits now: the chart reaches back further than they are known to have held']);
         expect(rough.tips?.beyond).toMatch(/^Near only/);
     });
 });

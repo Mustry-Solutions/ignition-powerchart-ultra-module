@@ -9,7 +9,7 @@
 import { Loaded } from './aggregation';
 import { formatBoxDate, formatNumber, formatValue, wallTime } from './format';
 import { BAD, GAP, GOOD, indexAtOrBefore, PenData, sampleAt, typicalStep, UNCERTAIN, Value } from './series';
-import { levelsAt, Limit, LIMIT_NAMES, stepTimes } from './limits';
+import { isHigh, levelsAt, Limit, limitBreach, LIMIT_NAMES, stepTimes } from './limits';
 import { Brush, MAX_BRUSHES, StatKey } from './state';
 
 export type { StatKey };
@@ -256,6 +256,10 @@ export interface Beyond {
     ms: number;
     /** The outermost level it passed, the side and level named in the cell. */
     worst: Limit['level'] | null;
+    /** That level is the tag's setpoint now, drawn over a range reaching further back (Limit.current): the cell says so. */
+    worstCurrent?: true;
+    /** Some level judged against is the tag's setpoint now (Limit.current). */
+    current?: true;
     /** Time the line has a value and no level is known (one that follows a pen in a gap of it), ms: not judged. */
     unknown: number;
     /** Time the line has a value and some level is known, ms: what `ms` is judged over. */
@@ -275,7 +279,11 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
     let ms = 0;
     let unknown = 0;
     let judged = 0;
-    let worst: Limit['level'] | null = null;
+    let worst: Limit | null = null;
+    // (How many levels of its side the worst one's value passed: the outermost by value, as the x-trace names it
+    // (limits.limitBreach), and over the brush the one past the most levels.)
+    let worstRank = 0;
+    let current = false;
     const n = d.t.length;
     const end = Math.min(b, d.heldUntil ?? Infinity);
     // (The steps are walked once beside the values: the segments come in order of time.)
@@ -308,6 +316,7 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
                 continue;
             }
             judged += time;
+            if (held.some((l) => l.current)) current = true;
             const highs = held.filter((l) => l.level === 'hi' || l.level === 'hihi');
             const lows = held.filter((l) => l.level === 'lo' || l.level === 'lolo');
             const hi = highs.length ? Math.min(...highs.map((l) => l.value)) : Infinity;
@@ -329,13 +338,19 @@ export function beyondTime(d: PenData, a: number, b: number, levels: Limit[], li
             const len = hi < lo ? x1 - x0 : part((y) => y > hi, hi) + part((y) => y < lo, lo);
             if (len <= 0) continue;
             ms += Math.max(0, len - cutIn(cuts, x0, x1) * (len / (x1 - x0)));
-            for (const l of held) {
-                const passed = (l.level === 'hi' || l.level === 'hihi') ? Math.max(y0, y1) > l.value : Math.min(y0, y1) < l.value;
-                if (passed && (worst === null || order[l.level] > order[worst])) worst = l.level;
+            for (const [side, y] of [[highs, Math.max(y0, y1)], [lows, Math.min(y0, y1)]] as const) {
+                const l = limitBreach(y, side);
+                if (!l) continue;
+                const rank = side.filter((x) => (isHigh(x.level) ? y > x.value : y < x.value)).length;
+                if (worst === null || rank > worstRank || (rank === worstRank && order[l.level] > order[worst.level])) {
+                    worst = l;
+                    worstRank = rank;
+                }
             }
         }
     }
-    return { ms, worst, unknown, judged };
+    return { ms, worst: worst?.level ?? null, ...(worst?.current ? { worstCurrent: true as const } : {}), ...(current ? { current: true as const } : {}),
+        unknown, judged };
 }
 
 /**
@@ -348,7 +363,7 @@ function beyondText(b: Beyond, span: number): string {
     if (b.ms <= 0) return `none${unknown}`;
     const share = span > 0 ? Math.round((b.ms / span) * 100) : null;
     const shareText = share === null ? '' : share === 0 ? ' (<1%)' : ` (${share}%)`;
-    return `${brushLength({ start: 0, end: b.ms })}${shareText}${b.worst ? `, ${LIMIT_NAMES[b.worst]}` : ''}${unknown}`;
+    return `${brushLength({ start: 0, end: b.ms })}${shareText}${b.worst ? `, ${b.worstCurrent ? 'current ' : ''}${LIMIT_NAMES[b.worst]}` : ''}${unknown}`;
 }
 
 /** The median, sum, standard deviation (of a sample) and control limits (mean ± 3σ) of values. */
@@ -605,6 +620,7 @@ const TIPS = {
     sliced: 'Not from aggregated data, whose slices hide the spread within them: zoom in for the stored values',
     sum: 'Not from aggregated data: a total of averages is no total of the values. Zoom in for the stored values',
     one: 'One value stored in the brush: no spread',
+    currentLevel: 'Against the tag\'s limits now: the chart reaches back further than they are known to have held',
     roughLevel: 'Near only: a level follows a pen read as aggregated data (slices\' averages). Zoom in for its stored values',
     count: 'Not from aggregated data: its slices do not say how many values each holds. Zoom in for the stored values',
     reduced: 'Changes reduced to two per slice of the chart\'s width: zoom in to count the values stored',
@@ -682,6 +698,8 @@ function rowOf(id: string, name: string, color: string, d: PenData | undefined, 
     // (A level that follows a pen read aggregated: near only, whatever this pen's data is, and said so in the cell.)
     const roughLevel = !!over && over.judged > 0 && !!pen.limits?.some((l) => l.rough);
     if (roughLevel) tips.beyond = TIPS.roughLevel;
+    // (The tag's setpoints now, over a range reaching further back: as the plot and the x-trace, it says so.)
+    else if (over && over.judged > 0 && over.current) tips.beyond = TIPS.currentLevel;
     return { ...base, cells: { min: t(s.min), max: t(s.max), avg: t(s.avg), median: t(s.median),
         stddev: sliced ? '' : t(s.stddev), lcl: sliced ? '' : t(s.lcl), ucl: sliced ? '' : t(s.ucl), sum: sliced ? '' : t(s.sum),
         count: sliced ? '' : counted(s.points), beyond: over && over.judged > 0 ? `${roughLevel ? '≈ ' : ''}${beyondText(over, s.span)}` : '',

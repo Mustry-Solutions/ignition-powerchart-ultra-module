@@ -55,6 +55,13 @@ describe('the view prop', () => {
         expect(cond.expr).toBe('{A} > 1 && {A} > 2');
         // (Through the state a link and a save keep: the same.)
         expect(normalizeState(JSON.parse(JSON.stringify(r.chart)), 0).pens.find((p) => p.kind === 'cond')).toMatchObject({ expr: cond.expr, inputs: cond.inputs });
+        // (The shorter of the two names is kept, so a long one written over many short ones never makes it longer than a
+        // chart keeps.)
+        const longFirst = { name: 'L', expression: `{${'Long'.repeat(10)}} > 1 || ${Array(20).fill('{S} > 2').join(' || ')}`,
+            inputs: { ['Long'.repeat(10)]: '[default]X', S: '[default]X' } };
+        const l = withViewProp(base(), viewPropOf({ mode: 'capsule', condition: longFirst })!).chart.pens.find((p) => p.kind === 'cond')!;
+        expect(l.inputs).toEqual([expect.objectContaining({ name: 'S' })]);
+        expect(l.expr).toBe(`{S} > 1 || ${Array(20).fill('{S} > 2').join(' || ')}`);
     });
 
     test('a condition by name, in any letters, or why the chart cannot show it', () => {

@@ -28,7 +28,7 @@ export interface LimitsEditorProps {
     notApplied?: string;
     /** Limits typed out of order were left behind as the editor closed (the chart kept its last ones): says why. */
     onDiscarded?(why: string): void;
-    /** The chart's other pens a level may follow (numeric, no condition), each with its last value shown, if any. */
+    /** The chart's pens, each with its last value shown, if any: those a level may follow, and the others marked why not (notFollowed). */
     pens?: LimitPen[];
     /** The chart this editor is of, so a pen dragged from another chart on the page is not taken for one of its own (penDrag.ts). */
     dragScope?: string;
@@ -43,13 +43,17 @@ export interface LimitPen {
     latest?: number;
     /** Of another unit than the pen whose limits these are: a level does not follow it (limits.unitsAgree). */
     otherUnit?: boolean;
-    /** Shown as bars per period or as a step lane: a count, a sum or a state is no level of a value, so none follows it. */
-    notLevel?: 'bars' | 'lane';
+    /**
+     * Shown as bars per period or as a step lane: a count, a sum or a state is no level of a value, so none follows it. A
+     * condition gives periods, no value, and a pen's level does not follow the pen itself.
+     */
+    notLevel?: 'bars' | 'lane' | 'condition' | 'self';
 }
 
 /** Why a level does not follow a pen the chart has, or none when it may. */
 export function notFollowed(x: LimitPen): string | null {
-    return x.otherUnit ? `its pen is in ${x.unit || 'no unit'}, another unit than this pen's`
+    return x.notLevel === 'self' ? 'a level does not follow its own pen' : x.notLevel === 'condition' ? 'a condition gives periods, no value'
+        : x.otherUnit ? `its pen is in ${x.unit || 'no unit'}, another unit than this pen's`
         : x.notLevel === 'bars' ? 'its pen is shown as bars per period' : x.notLevel === 'lane' ? 'its pen is shown as a step lane' : null;
 }
 

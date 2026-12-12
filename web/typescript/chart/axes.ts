@@ -274,6 +274,9 @@ export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked:
 /** The largest axis end typed: beyond it the axis's ticks cannot be worked out. */
 export const MAX_SCALE_END = 1e15;
 
+/** The least span between an axis's ends typed: its labels show 8 decimals at most. */
+export const MIN_SCALE_SPAN = 1e-6;
+
 /**
  * A scale typed for an axis, its Min and Max as text (a dot for decimals; one left empty keeps that
  * end where the axis has it now, `now`), or why it is refused: not a number, beyond MAX_SCALE_END
@@ -295,6 +298,11 @@ export function typedScale(minText: string, maxText: string, now: AxisScale): { 
     if (max === null) return { refusal: 'Max is not a number: type one such as 100 or 12.5.' };
     if (Math.abs(max) > MAX_SCALE_END) return { refusal: `Max ${large}` };
     if (!(min < max)) return { refusal: 'Min must be below Max.' };
+    // (An axis's labels show 8 decimals at most (options.axisDecimals) and its ticks need room in a number's precision:
+    // closer ends would read as one label, or give no ticks at all.)
+    if (max - min < Math.max(MIN_SCALE_SPAN, Math.max(Math.abs(min), Math.abs(max)) * 1e-9)) {
+        return { refusal: 'Min and Max are too close: an axis needs at least 0.000001 between them, and a billionth of their size.' };
+    }
     return { scale: { min, max } };
 }
 

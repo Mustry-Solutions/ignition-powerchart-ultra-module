@@ -36,7 +36,7 @@ import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayS
 import { ChartSummary, SavedChart, SavedCharts, SavedState, RESTORE_DAYS, ShareRoles, UnusedCharts, DeletedCharts } from './SavedCharts';
 import { DialogState, ListedDelete, ListedSave, SavedChartDialogs, SavedDialog, UsageView } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
-import { hasDataIn, PenData, PenResult, previews, settledAll } from '../chart/series';
+import { hasDataIn, PenData, PenResult, previews, readTo, settledAll } from '../chart/series';
 import {
     AxisScale, ChartState, HOUR, inputName, keptView, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
     Note, penLimit, PenLimitSource, PenState, sameChart, viewPen,
@@ -1616,15 +1616,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     /**
-     * The chart's pens a level of a pen's limits may follow: the other pens but conditions, with each one's last value; one of another
-     * unit, or shown as bars per period or a step lane, marked so (the editor names it, never offers it: LimitsEditor.notFollowed).
+     * The chart's pens a level of a pen's limits may follow, with each one's last value; one of another unit, shown as bars per period
+     * or a step lane, a condition or the pen itself marked so (the editor names it, never offers it, and a drop of it says why:
+     * LimitsEditor.notFollowed).
      */
     private limitPens(of: PenState): LimitPen[] {
         const f = this.facts();
         const unit = f.shownUnit(of);
         // (A pen shown as bars per period or as a step lane is named, never offered: a count or a sum per hour, or a
         // state, is no level of a value.)
-        return this.state.chart.pens.filter((x) => x.id !== of.id && x.kind !== 'cond').map((x) => {
+        return this.state.chart.pens.map((x) => {
+            if (x.id === of.id || x.kind === 'cond') {
+                return { id: x.id, name: fullLabel(this.labelOf(x.id)), color: x.color, unit: f.shownUnit(x), notLevel: x.id === of.id ? 'self' as const : 'condition' as const };
+            }
             const d = this.state.data[x.id]?.data;
             let latest: number | undefined;
             for (let i = (d?.v.length ?? 0) - 1; i >= 0 && latest === undefined; i--) if (typeof d!.v[i] === 'number') latest = d!.v[i] as number;
@@ -2539,8 +2543,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return this.withLimitPens(this.penOnView(data, plan));
     }
 
-    /** A pen's values as a level's steps, made once per data (sameRenderPens compares them by identity). */
-    private limitSteps = new WeakMap<PenData, LimitSteps>();
+    /** A pen's values as a level's steps, made once per data and the time they are known to (sameRenderPens compares them by identity). */
+    private limitSteps = new WeakMap<PenData, { to: number | undefined; steps: LimitSteps }>();
 
     /**
      * The levels that follow a pen laid on the pens' limits, from that pen as drawn (on time, or laid on
@@ -2554,16 +2558,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const real = new Map(this.state.chart.pens.map((x) => [x.id, x]));
         const pending = this.pendingRead();
         const arrived = pending ? this.loader.arrivedEnds() : undefined;
+        // (Off a live chart and a view's axis, a pen read from the historian is known up to when it was read, as its readings
+        // say: a level that follows it ends there too, so nothing later is judged against it.)
+        const timed = !this.state.chart.live && !this.viewPlan();
+        const asOf = this.state.loaded?.asOf;
         const of = (id: string): LevelPen | undefined => {
             const q = byId.get(id);
             if (!q?.data || q.discrete || q.condition || q.data.ends || q.preview) return undefined;
             if (pending && this.waitsForRead(real.get(id)) && !arrived?.has(id)) return undefined;
-            let steps = this.limitSteps.get(q.data);
-            if (!steps) {
-                steps = stepsOf(q.data);
-                this.limitSteps.set(q.data, steps);
+            const to = timed ? readTo(q.data, asOf) : undefined;
+            let kept = this.limitSteps.get(q.data);
+            if (!kept || kept.to !== to) {
+                kept = { to, steps: stepsOf(q.data, to) };
+                this.limitSteps.set(q.data, kept);
             }
-            return { name: q.name, steps, rough: q.data.mode === 'agg' || !!q.data.reduced };
+            return { name: q.name, steps: kept.steps, rough: q.data.mode === 'agg' || !!q.data.reduced };
         };
         // (A pen of another unit gives no level: limits.unitsAgree.)
         return pens.map((p) => (p.limits?.fromPens

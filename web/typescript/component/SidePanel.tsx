@@ -757,10 +757,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const full = refs.length >= MAX_REFS;
         // (A chart keeps no longer one: refsOf.)
         const long = c.end - c.start > MAX_REF_SPAN;
-        // (Only a period with its own edges: not one the range cuts, nor one whose edges came from aggregated slices.)
+        // (Only a period with its own edges: not one the range cuts, one that meets a time of no value, nor one whose edges came
+        // from aggregated slices.)
         const cut = !!(c.before || c.after);
         const rough = !!c.rough;
         const why = cut ? 'The chart\'s range cuts this period: show all of it to pin it'
+            : c.unsure ? 'The condition has no value where this period starts or ends (bad quality or a gap): when it turned is not known'
             : rough ? 'Its edges are known only roughly, from aggregated data: zoom in to pin it'
             : long ? `A reference period is ${durationText(MAX_REF_SPAN)} at most` : full ? `At most ${MAX_REFS} reference periods` : null;
         // (One that cannot pin stays focusable and says why, in its name and, once pressed, in its row: a tooltip alone

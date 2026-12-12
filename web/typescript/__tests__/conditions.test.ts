@@ -16,13 +16,25 @@ describe('a condition\'s periods (capsules)', () => {
         expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 1] }, none, 20)).toEqual([{ start: 10, end: 20, after: true }]);
         expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 0] }, none, 20)).toEqual([{ start: 10, end: 20 }]);
         // (A bad value or a gap there: no value known, so not turned false either.)
-        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, null], q: [0, 0, GAP] }, none, 20)).toEqual([{ start: 10, end: 20, after: true }]);
-        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 0], q: [0, 0, BAD] }, none, 20)).toEqual([{ start: 10, end: 20, after: true }]);
+        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, null], q: [0, 0, GAP] }, none, 20)).toEqual([{ start: 10, end: 20, after: true, unsure: true }]);
+        expect(capsulesOf({ mode: 'raw', t: [0, 10, 20], v: [0, 1, 0], q: [0, 0, BAD] }, none, 20)).toEqual([{ start: 10, end: 20, after: true, unsure: true }]);
     });
 
     test('bad values and gaps are no part of a period', () => {
         const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [1, 1, null, 1], q: [0, 2, GAP, 0] };
-        expect(capsulesOf(d, none, 40)).toEqual([{ start: 0, end: 10 }, { start: 30, end: 40, after: true }]);
+        expect(capsulesOf(d, none, 40)).toEqual([{ start: 0, end: 10, unsure: true }, { start: 30, end: 40, after: true, unsure: true }]);
+    });
+
+    test('a period that turns true after a time of no value, or ends in one, turned at a time not known', () => {
+        // (True at 10, unreadable at 15, first known false at 20: it ended somewhere from 15 to 20.)
+        const d: PenData = { mode: 'raw', t: [0, 10, 15, 20, 30, 40], v: [0, 1, null, 0, 1, 0], q: [0, 0, BAD, 0, 0, 0] };
+        expect(capsulesOf(d, none, 50)).toEqual([{ start: 10, end: 15, unsure: true }, { start: 30, end: 40 }]);
+        // (A gap before it turns true: when it did is not known either.)
+        const g: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [0, null, 1, 0], q: [0, GAP, 0, 0] };
+        expect(capsulesOf(g, none, 40)).toEqual([{ start: 20, end: 30, unsure: true }]);
+        // (Bridged over the bad value: its edges are its own, known.)
+        expect(capsulesOf({ mode: 'raw', t: [0, 10, 15, 20, 30], v: [0, 1, null, 1, 0], q: [0, 0, BAD, 0, 0] }, { minMs: 0, bridgeMs: 10 }, 40))
+            .toEqual([{ start: 10, end: 30 }]);
     });
 
     test('gaps under the bridge are joined first, then periods under the minimum left out', () => {

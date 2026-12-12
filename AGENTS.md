@@ -680,7 +680,7 @@ Perspective session.
     into history and bar reads; a hidden input still read).
   - `conditions.ts`: a condition's result as periods (capsules: a minimum duration and bridged
     gaps; over aggregated data a slice wholly true, wholly false, or holding an edge; the last one
-    open on a live chart, else `after`, unless a row at its end turns it false, a good value, never a bad one or a gap, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
+    open on a live chart, else `after`, unless a row at its end turns it false, a good value, never a bad one or a gap; one that meets a time of no value `unsure`, never pinned as a reference, `capsulesOf`), and the capsules a view picks (the last N or those ticked,
     at most `MAX_PICKED`, 20, `pickedCapsules`).
   - `timeScale.ts`: the x of a view of a condition's capsules: Chain View's (`chainScale`, the
     capsules end to end from the first one's start, each cut a small share of the closed capsules'
@@ -691,7 +691,7 @@ Perspective session.
     (`scaleTimeText`).
   - `viewProp.ts`: the `view` prop (`viewPropOf`, read leniently) put on a chart (`withViewProp`: its
     condition by name or id ignoring case, else added from its definition with its inputs' tags, hidden
-    where the chart has none; its periods picked by their middles, the range covering them with
+    where the chart has none, of two names for one tag the shorter kept; its periods picked by their middles, the range covering them with
     `PERIODS_MARGIN`, not live; its references), on the view's own chart and on each change of its text
     (`viewPropKey`, `PowerChartUltra.applyViewProp`), a condition it names and the chart has not said why, as it
     starts too (`PowerChartUltra.viewProblem`).
@@ -726,7 +726,7 @@ Perspective session.
   - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
     they are drawn; a level that follows a pen of the chart (`PenLimits.pens`, `limitPenIds`), its
-    values as steps held to the next (`stepsOf`, a bad value or gap none, nothing past `heldUntil`, a value stored there known there), only of a
+    values as steps held to the next (`stepsOf`, a bad value or gap none, nothing past `heldUntil` nor, read from a historian, past when it was read, a value stored there known there), only of a
     pen of the same unit or one without (`unitsAgree`), laid on as the level
     (`withPenLevels`) and read at a time (`limitAt`, `levelsAt`, `stepTimes`), so the colour beyond it
     (`limitTimePieces`, on time, at most `MAX_TIME_PIECES`, past which the line keeps its colour and its excursions their shading; points and bars each at its own time, `marks.BarRect`, a bar per period at its
@@ -742,7 +742,7 @@ Perspective session.
   - `axes.ts`: axes and plot layouts; each manual scale under its plot and unit (`axisKey`; the
     unit alone, as charts kept it before, read where a plot has none of its own, `Axis.scaleKey`),
     set for one axis only (`withAxisScale`), dragged, scrolled or typed (`typedScale`, an end left empty
-    kept, `scaleText`); a pen put in a plot by hand, at most `MAX_PLOTS`
+    kept, ends at least `MIN_SCALE_SPAN` and a billionth of their size apart, `scaleText`); a pen put in a plot by hand, at most `MAX_PLOTS`
     plots unless the chart shows more already, each plot's scales going with it as the plots are
     numbered again (`placePen`, `newPlotRefusal`).
   - `traceLayout.ts`: trace layout (the hover trace short of room between pinned lines reaching
