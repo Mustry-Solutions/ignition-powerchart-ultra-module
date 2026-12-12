@@ -307,8 +307,17 @@ export class HistoryLoader {
         return this.inFlight !== null;
     }
 
-    /** Whether the gateway refused the read of the range and pens on screen (not TRANSIENT): none is made again for them. */
+    /**
+     * Whether the gateway refused the read of the range and pens on screen (not TRANSIENT) and no read
+     * is on its way or about to start: none is made again for them by itself. A read made again (a
+     * pan away and back, a forced read) stands until it answers.
+     */
     refusedShown(): boolean {
+        return this.inFlight === null && this.queryTimer === undefined && this.refusedOnScreen();
+    }
+
+    /** Whether the last refusal was of the range and pens on screen, whatever is on its way since. */
+    private refusedOnScreen(): boolean {
         const r = this.refused;
         if (!r) return false;
         const { chart, pens } = this.host.view();
@@ -370,7 +379,7 @@ export class HistoryLoader {
      * of either, or of the configuration, reads again). True when it read.
      */
     clockRead(): boolean {
-        if (this.refusedShown()) return false;
+        if (this.refusedOnScreen()) return false;
         const f = this.failure;
         if (f && (this.retryTimer !== null || Date.now() < f.at + f.wait)) return false;
         this.schedule(true);

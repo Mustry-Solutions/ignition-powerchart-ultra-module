@@ -2066,7 +2066,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (While a read of the range on screen is on its way past what was loaded, the pens whose answer came in it
         // give their rows over what it covers so far; the others say they load, as their readings do, also before
         // any answer came, and over a part of the range on screen the data held does not reach. Not once the gateway
-        // refused that read: none is made again for it.)
+        // refused that read and none of it was made again since: none is made again for it by itself.)
         const reading = !plan && this.pendingRead() && !this.loader.refusedShown();
         const arrived = reading ? this.loader.arrivedEnds() : undefined;
         const cover = reading ? this.loader.arrivedCover() : undefined;
