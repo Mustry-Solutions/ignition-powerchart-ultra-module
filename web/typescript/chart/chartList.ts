@@ -9,6 +9,7 @@
 
 import { formatBoxDate, formatBoxMinute, formatBoxSecond, formatBoxTime } from './format';
 import { squeeze } from './tagInput';
+import { english, Translate } from './translation';
 
 /** A chart as the list knows it (the gateway's summary). */
 export interface Listed {
@@ -61,8 +62,8 @@ export function sortInUse(sort: ListSort, usageProblem: string | null | undefine
 }
 
 /** The line under the filters that says why Most starred is disabled; null while it can be used. */
-export function starSortWhy(favouritesProblem: string | null | undefined): string | null {
-    return favouritesProblem ? `Most starred is unavailable: ${favouritesProblem}` : null;
+export function starSortWhy(favouritesProblem: string | null | undefined, tr: Translate = english): string | null {
+    return favouritesProblem ? tr('Most starred is unavailable: {0}', favouritesProblem) : null;
 }
 
 /** How long a chart goes unopened before the admins' clean-up lists it (the gateway's `ChartUsage.UNUSED_DAYS`). */
@@ -177,22 +178,22 @@ export function countingTooYoung(cleanUp: CleanUpTimes | null | undefined): bool
  * shown, `shown` (its answer's cut-off) decides the words, whatever the regular list's counts say.
  */
 export function unusedChip(cleanUp: CleanUpTimes | null | undefined, usageProblem: string | null | undefined, tz: string,
-    now: number, shown?: CleanUpBasis | null): { label: string; title: string; disabled: boolean } {
+    now: number, shown?: CleanUpBasis | null, tr: Translate = english): { label: string; title: string; disabled: boolean } {
     if (shown && typeof shown.since === 'number') {
         // (The clean-up on screen says what it was read for: the cut-off the gateway used, never the list's.)
-        return cleanUpWords(shown.since, shown.since === shown.countingSince, tz, now);
+        return cleanUpWords(shown.since, shown.since === shown.countingSince, tz, now, tr);
     }
     // (The counts of the list failed: the clean-up is read on its own, so only a counting start not known
     // keeps it off.)
     if (!cleanUp) {
-        return { label: `Not opened in ${UNUSED_DAYS} days`, disabled: true,
-            title: usageProblem ? `Unavailable: ${usageProblem}` : 'Unavailable: the gateway did not say since when it counts opens.' };
+        return { label: tr('Not opened in {0} days', UNUSED_DAYS), disabled: true,
+            title: usageProblem ? tr('Unavailable: {0}', usageProblem) : tr('Unavailable: the gateway did not say since when it counts opens.') };
     }
     if (!cleanUp.ready) {
-        return { label: `Not opened in ${UNUSED_DAYS} days`, disabled: true,
-            title: `Available from ${formatBoxDate(cleanUp.from, tz, now)}: opens are counted since ${formatBoxDate(cleanUp.countingSince, tz, now)}.` };
+        return { label: tr('Not opened in {0} days', UNUSED_DAYS), disabled: true,
+            title: tr('Available from {0}: opens are counted since {1}.', formatBoxDate(cleanUp.from, tz, now), formatBoxDate(cleanUp.countingSince, tz, now)) };
     }
-    return cleanUpWords(cleanUp.since, cleanUp.since === cleanUp.countingSince, tz, now);
+    return cleanUpWords(cleanUp.since, cleanUp.since === cleanUp.countingSince, tz, now, tr);
 }
 
 /** What a clean-up list answered for: the cut-off the gateway used (`unusedSince`) and its `countingSince`. */
@@ -202,12 +203,12 @@ export interface CleanUpBasis {
 }
 
 /** The chip's words for a cut-off `since`: `young` when it is the counting start (counted fewer than 90 days). */
-function cleanUpWords(since: number, young: boolean, tz: string, now: number): { label: string; title: string; disabled: boolean } {
+function cleanUpWords(since: number, young: boolean, tz: string, now: number, tr: Translate): { label: string; title: string; disabled: boolean } {
     const when = formatBoxDate(since, tz, now);
     return {
-        label: young ? `Not opened since ${when}` : `Not opened in ${UNUSED_DAYS} days`,
-        title: `Charts made before ${when} that nobody opened since, least recently opened first: a clean-up list read on the gateway`
-            + (young ? `. Opens are counted since ${when}.` : '.'),
+        label: young ? tr('Not opened since {0}', when) : tr('Not opened in {0} days', UNUSED_DAYS),
+        title: tr('Charts made before {0} that nobody opened since, least recently opened first: a clean-up list read on the gateway.', when)
+            + (young ? ' ' + tr('Opens are counted since {0}.', when) : ''),
         disabled: false
     };
 }
@@ -266,15 +267,15 @@ export function shownChips(chips: TagChip[], picked: string[], limit = CHIPS_SHO
  * "Fewer", back to `CHIPS_SHOWN`. `expanded` (its `aria-expanded`) whether every chip shows, `limit` the limit
  * a click sets; null when there is nothing to show or put away (the picked ones always show).
  */
-export function chipToggle(chips: TagChip[], picked: string[], limit = CHIPS_SHOWN): { label: string; expanded: boolean; limit: number } | null {
+export function chipToggle(chips: TagChip[], picked: string[], limit = CHIPS_SHOWN, tr: Translate = english): { label: string; expanded: boolean; limit: number } | null {
     const { hidden } = shownChips(chips, picked, limit);
     if (hidden > 0) {
         const next = Math.min(hidden, CHIPS_MORE);
-        const label = next < hidden ? `${next} more of ${hidden.toLocaleString('en')}` : `${hidden.toLocaleString('en')} more`;
+        const label = next < hidden ? tr('{0} more of {1}', next, hidden.toLocaleString('en')) : tr('{0} more', hidden.toLocaleString('en'));
         return { label, expanded: false, limit: limit + CHIPS_MORE };
     }
     if (limit <= CHIPS_SHOWN || shownChips(chips, picked, CHIPS_SHOWN).hidden === 0) return null;
-    return { label: 'Fewer', expanded: true, limit: CHIPS_SHOWN };
+    return { label: tr('Fewer'), expanded: true, limit: CHIPS_SHOWN };
 }
 
 /** A heading of the list and its charts. */
@@ -374,8 +375,8 @@ export function moreRows(rows: Readonly<Record<string, number>>, key: string): R
 }
 
 /** What the "Show more" of a group says: how many it draws next of how many are left ("Show 200 more of 4,980"). */
-export function moreRowsText(hidden: number): string {
-    return `Show ${Math.min(GROUP_STEP, hidden).toLocaleString('en')} more of ${hidden.toLocaleString('en')}`;
+export function moreRowsText(hidden: number, tr: Translate = english): string {
+    return tr('Show {0} more of {1}', Math.min(GROUP_STEP, hidden).toLocaleString('en'), hidden.toLocaleString('en'));
 }
 
 /** What "the last 30 days" of the opens counted are: UTC dates, today's included. */
@@ -387,12 +388,12 @@ export const RECENT_DAYS_WORDS = 'today and the 29 days before, UTC dates';
  * counted (the list said why). Not opened in the days kept: "not opened since <date>", from when the
  * chart table counts opens or the oldest day kept, whichever is later (`notOpenedSince`).
  */
-export function opensText(c: Listed, tz: string, now: number, countingSince?: number | null): string | null {
+export function opensText(c: Listed, tz: string, now: number, countingSince?: number | null, tr: Translate = english): string | null {
     if (typeof c.opens30 !== 'number') return null;
-    const opens = `${c.opens30.toLocaleString('en')} ${c.opens30 === 1 ? 'open' : 'opens'}`;
-    const by = c.opens30 > 0 ? ` by ${(c.viewers30 ?? 0).toLocaleString('en')} ${c.viewers30 === 1 ? 'person' : 'people'}` : '';
-    const last = c.lastOpened ? `, last opened ${formatBoxTime(c.lastOpened, tz, now)}` : `, ${notOpenedSince(countingSince, tz, now)}`;
-    return `${opens}${by} in the last 30 days (${RECENT_DAYS_WORDS})${last}`;
+    const opens = tr(c.opens30 === 1 ? '{0} open' : '{0} opens', c.opens30.toLocaleString('en'));
+    const by = tr(c.viewers30 === 1 ? '{0} person' : '{0} people', (c.viewers30 ?? 0).toLocaleString('en'));
+    const last = c.lastOpened ? tr('last opened {0}', formatBoxTime(c.lastOpened, tz, now)) : notOpenedSince(countingSince, tz, now, tr);
+    return tr('{0} in the last 30 days ({1}), {2}', c.opens30 > 0 ? tr('{0} by {1}', opens, by) : opens, tr(RECENT_DAYS_WORDS), last);
 }
 
 /**
@@ -409,9 +410,9 @@ export function countsUnknown(c: Pick<Listed, 'opens30'>): boolean {
  * started counting opens, or the oldest day the gateway keeps (`KEEP_DAYS`) when that is later; "no open
  * counted" when the counting start is not known (the gateway could not read it), never a day guessed.
  */
-export function notOpenedSince(countingSince: number | null | undefined, tz: string, now: number): string {
+export function notOpenedSince(countingSince: number | null | undefined, tz: string, now: number, tr: Translate = english): string {
     const from = knownFrom(countingSince, now);
-    return from === null ? 'no open counted' : `not opened since ${formatBoxDate(from, tz, now)}`;
+    return from === null ? tr('no open counted') : tr('not opened since {0}', formatBoxDate(from, tz, now));
 }
 
 /**
@@ -428,11 +429,11 @@ function knownFrom(countingSince: number | null | undefined, now: number): numbe
  * ("Never opened since <date>": from when the chart table counts opens, or the oldest day kept when
  * that is later; "No open counted" without a counting start), and when it was last saved.
  */
-export function unusedFacts(c: Listed, countingSince: number | null | undefined, tz: string, now: number): string[] {
+export function unusedFacts(c: Listed, countingSince: number | null | undefined, tz: string, now: number, tr: Translate = english): string[] {
     const from = knownFrom(countingSince, now);
-    const opened = c.lastOpened ? `Last opened ${formatBoxTime(c.lastOpened, tz, now)}`
-        : from === null ? 'No open counted' : `Never opened since ${formatBoxDate(from, tz, now)}`;
-    return [c.owner, opened, `Last saved ${formatBoxTime(c.updatedAt, tz, now)}`];
+    const opened = c.lastOpened ? tr('Last opened {0}', formatBoxTime(c.lastOpened, tz, now))
+        : from === null ? tr('No open counted') : tr('Never opened since {0}', formatBoxDate(from, tz, now));
+    return [c.owner, opened, tr('Last saved {0}', formatBoxTime(c.updatedAt, tz, now))];
 }
 
 /** A chart deleted lately (`charts.deleted`), which its owner or an admin may restore for `restoreDays` after. */
@@ -463,10 +464,10 @@ export interface DeletedChart {
  * Who deleted a chart, in words: "you", the login name an admin is told, else "an admin"; of the
  * user's own chart deleted before who deleted it was kept, "you or an admin".
  */
-export function deletedByText(c: DeletedChart): string {
-    if (c.deletedByYou) return 'you';
+export function deletedByText(c: DeletedChart, tr: Translate = english): string {
+    if (c.deletedByYou) return tr('you');
     if (c.deletedBy) return c.deletedBy;
-    return c.deleterUnknown && c.mine ? 'you or an admin' : 'an admin';
+    return c.deleterUnknown && c.mine ? tr('you or an admin') : tr('an admin');
 }
 
 /**
@@ -474,9 +475,9 @@ export function deletedByText(c: DeletedChart): string {
  * when it was deleted (to the second, as its Restore's name says it, so two deleted within a minute
  * differ) and by whom, and until when it can be restored (`restorableUntil`).
  */
-export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, now: number): string[] {
-    return [...(c.mine ? [] : [c.owner]), `Deleted ${formatBoxSecond(c.deletedAt, tz, now)} by ${deletedByText(c)}`,
-        `Restorable until ${restorableUntil(c.deletedAt, restoreDays, tz, now)}`];
+export function deletedFacts(c: DeletedChart, restoreDays: number, tz: string, now: number, tr: Translate = english): string[] {
+    return [...(c.mine ? [] : [c.owner]), tr('Deleted {0} by {1}', formatBoxSecond(c.deletedAt, tz, now), deletedByText(c, tr)),
+        tr('Restorable until {0}', restorableUntil(c.deletedAt, restoreDays, tz, now))];
 }
 
 /**
@@ -516,10 +517,10 @@ export function withRestoreEnds<T extends Pick<DeletedChart, 'deletedAt'>>(items
  * not asked, and the gateway stays the judge: a Restore it refuses says why.
  */
 export function restoreWhy(c: Pick<DeletedChart, 'canRestore' | 'restoreEnds'>, restoreDays: number, mono: number,
-    readOnly?: boolean): string {
-    if (readOnly) return 'Read only here';
-    if (!c.canRestore) return 'Only its owner, while they may save charts, or an admin can restore it';
-    if (typeof c.restoreEnds === 'number' && mono >= c.restoreEnds) return `Its ${restoreDays} days ended: it can no longer be restored`;
+    readOnly?: boolean, tr: Translate = english): string {
+    if (readOnly) return tr('Read only here');
+    if (!c.canRestore) return tr('Only its owner, while they may save charts, or an admin can restore it');
+    if (typeof c.restoreEnds === 'number' && mono >= c.restoreEnds) return tr('Its {0} days ended: it can no longer be restored', restoreDays);
     return '';
 }
 
@@ -566,13 +567,16 @@ export function readsOnOpen(d: { reading?: boolean; loadingMore?: boolean; readA
  * (`Restore Shift report (alice; Line 1, Quality; deleted Fri 11 Dec 07:24:05, restorable until Sun 10 Jan 2027 07:24)`).
  */
 export function restoreLabel(c: Pick<DeletedChart, 'title' | 'owner' | 'tags' | 'deletedAt'>, tz: string, now: number,
-    restoreDays?: number): string {
+    restoreDays?: number, tr: Translate = english): string {
     const tags = Array.isArray(c.tags) ? c.tags.filter((t) => typeof t === 'string' && t !== '') : [];
-    const when = typeof c.deletedAt === 'number' && Number.isFinite(c.deletedAt) && c.deletedAt > 0
-        ? `deleted ${formatBoxSecond(c.deletedAt, tz, now)}${restoreDays !== undefined
-            ? `, restorable until ${restorableUntil(c.deletedAt, restoreDays, tz, now)}` : ''}` : '';
+    let when = '';
+    if (typeof c.deletedAt === 'number' && Number.isFinite(c.deletedAt) && c.deletedAt > 0) {
+        const deleted = formatBoxSecond(c.deletedAt, tz, now);
+        when = restoreDays === undefined ? tr('deleted {0}', deleted)
+            : tr('deleted {0}, restorable until {1}', deleted, restorableUntil(c.deletedAt, restoreDays, tz, now));
+    }
     const about = [c.owner, ...(tags.length > 0 ? [tags.join(', ')] : []), when].filter((x) => !!x).join('; ');
-    return about ? `Restore ${c.title} (${about})` : `Restore ${c.title}`;
+    return about ? tr('Restore {0} ({1})', c.title, about) : tr('Restore {0}', c.title);
 }
 
 /** The list's choices a browser keeps: how it groups and sorts. */
@@ -708,13 +712,14 @@ export function groupTotals(all: readonly Listed[]): Map<string, number> {
 }
 
 /** What a group's heading counts: its charts, "1 of 2" while a filter leaves some out. */
-export function groupCount(shown: number, total: number | undefined): string {
-    return typeof total === 'number' && total > shown ? `${shown.toLocaleString('en')} of ${total.toLocaleString('en')}` : shown.toLocaleString('en');
+export function groupCount(shown: number, total: number | undefined, tr: Translate = english): string {
+    return typeof total === 'number' && total > shown ? tr('{0} of {1}', shown.toLocaleString('en'), total.toLocaleString('en')) : shown.toLocaleString('en');
 }
 
 /** The Hidden people disclosure's words: "Hidden people (2)", and while filtering " · 3 match". */
-export function hiddenPeopleText(people: number, matches: number, filtering: boolean): string {
-    return `Hidden people (${people.toLocaleString('en')})${filtering ? ` · ${matches.toLocaleString('en')} match` : ''}`;
+export function hiddenPeopleText(people: number, matches: number, filtering: boolean, tr: Translate = english): string {
+    const label = tr('Hidden people ({0})', people.toLocaleString('en'));
+    return filtering ? label + ' · ' + tr('{0} match', matches.toLocaleString('en')) : label;
 }
 
 /**
@@ -733,7 +738,7 @@ export function fitTags(tags: readonly string[], room: number, width: (t: string
 }
 
 /** A row's opens on its meta line: "6 opens", "1 open"; none at 0 or when not counted. */
-export function opensWords(c: Pick<Listed, 'opens30'>): string | null {
+export function opensWords(c: Pick<Listed, 'opens30'>, tr: Translate = english): string | null {
     const n = c.opens30;
-    return typeof n === 'number' && n > 0 ? `${n.toLocaleString('en')} ${n === 1 ? 'open' : 'opens'}` : null;
+    return typeof n === 'number' && n > 0 ? tr(n === 1 ? '{0} open' : '{0} opens', n.toLocaleString('en')) : null;
 }

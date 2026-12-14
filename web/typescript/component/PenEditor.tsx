@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translation } from './translation';
 import { derived } from '../chart/calc';
 import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
 import { scaleText, typedScale } from '../chart/axes';
@@ -74,6 +75,9 @@ let editors = 0;
  * list, its limits and, for a calculated pen, its expression.
  */
 export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     state: PenEditorState = { stateRefusal: null, scaleDraft: null, scaleRefusal: null };
     /** Its own ids: two charts on a page may edit a pen of the same id. */
     private readonly uid = `pcu-pened-${++editors}`;
@@ -114,7 +118,8 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         // (An end not typed is the axis's own, not its six digits in the field.)
         const r = typedScale(draft.min ?? '', draft.max ?? '', p.axis);
         if ('refusal' in r) {
-            if (leaving) p.onDiscarded?.(`Axis of ${p.row.name} unchanged. ${r.refusal}`);
+            const t = this.context;
+            if (leaving) p.onDiscarded?.(t('Axis of {0} unchanged. {1}', p.row.name, t(r.refusal)));
             else this.setState({ scaleRefusal: r.refusal });
             return;
         }
@@ -129,6 +134,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
     }
 
     render() {
+        const t = this.context;
         const p = this.props;
         const r = p.row;
         const id = r.pen.id;
@@ -147,7 +153,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                     )}
                     {r.error
                         ? <span className="pcu-error pcu-pened__stat" data-testid="pcu-pen-editor-stat">{r.error}</span>
-                        : <span className="pcu-pened__stat" data-testid="pcu-pen-editor-stat">{penStat(r)}</span>}
+                        : <span className="pcu-pened__stat" data-testid="pcu-pen-editor-stat">{penStat(r, t)}</span>}
                 </span>
             </div>
         );
@@ -159,7 +165,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
             else p.onClose();
         };
         return (
-            <EditorSheet title="Pen settings" box={p.box} onClose={() => leave()} testId="pcu-pen-editor" head={head}
+            <EditorSheet title={t('Pen settings')} box={p.box} onClose={() => leave()} testId="pcu-pen-editor" head={head}
                 nav={{ index: p.index, count: p.count, noun: 'pen', onPrev: () => leave(-1), onNext: () => leave(1) }}
                 returnFocus={(opener) => {
                     // Back to the pen now edited, where the editor was opened from: its row or legend entry.
@@ -170,15 +176,15 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                     return opener;
                 }}
                 footer={<>
-                    <button type="button" className="pcu-btn pcu-btn--quiet-danger" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>Remove from chart</button>
+                    <button type="button" className="pcu-btn pcu-btn--quiet-danger" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>{t('Remove from chart')}</button>
                     <span className="pcu-spacer" />
-                    <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">Changes show on the chart at once.</span>
-                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={() => leave()}>Done</button>
+                    <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">{t('Changes show on the chart at once.')}</span>
+                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={() => leave()}>{t('Done')}</button>
                 </>}>
-                <SheetSection title="Appearance">
+                <SheetSection title={t('Appearance')}>
                     <div className="pcu-pened__pair">
                         {!lane && (
-                            <label className="pcu-pened__field pcu-pened__field--color">Colour
+                            <label className="pcu-pened__field pcu-pened__field--color">{t('Colour')}
                                 <span className="pcu-pened__color">
                                     <input type="color" value={toHex(r.pen.color)} data-testid="pcu-pen-editor-color"
                                         onChange={(e) => p.onChange({ color: e.target.value })} />
@@ -188,78 +194,78 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                         )}
                         <label className="pcu-pened__field pcu-pened__shown">
                             <span className="pcu-check"><input type="checkbox" checked={r.pen.visible} data-testid="pcu-pen-editor-visible"
-                                onChange={(e) => p.onChange({ visible: e.target.checked })} /> Shown on the chart</span>
+                                onChange={(e) => p.onChange({ visible: e.target.checked })} /> {t('Shown on the chart')}</span>
                         </label>
                     </div>
-                    <label className="pcu-pened__field">Show as
+                    <label className="pcu-pened__field">{t('Show as')}
                         <select className="pcu-input" value={r.showAs ?? (r.discrete ? 'lane' : 'line')} data-testid="pcu-pen-show-as"
                             onChange={(e) => p.onChange(showAsPatch(e.target.value as ShowAs, r.pen.kind))}>
-                            {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
                         </select></label>
                     {r.showAs === 'bar' && this.renderBars()}
                     {!r.discrete && ['line', 'step', 'area'].includes(r.showAs ?? 'line') && this.renderLine()}
                     {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
                     {lane && (
                         <fieldset className="pcu-states" data-testid="pcu-pen-states">
-                            <legend>State colours</legend>
+                            <legend>{t('State colours')}</legend>
                             {r.states!.map((st) => (
                                 <div key={st.key} className="pcu-states__row">
-                                    <input type="color" value={st.color} aria-label={`Colour of ${st.label}`} data-testid="pcu-state-color"
+                                    <input type="color" value={st.color} aria-label={t('Colour of {0}', st.label)} data-testid="pcu-state-color"
                                         onChange={(e) => this.stateColor(st, e.target.value)} />
                                     <span className="pcu-states__name">{st.label}</span>
-                                    {st.own && <button type="button" className="pcu-link" title="Back to the configuration's or the automatic colour"
-                                        onClick={() => this.stateColor(st, undefined)}>Reset</button>}
+                                    {st.own && <button type="button" className="pcu-link" title={t('Back to the configuration\'s or the automatic colour')}
+                                        onClick={() => this.stateColor(st, undefined)}>{t('Reset')}</button>}
                                 </div>
                             ))}
-                            {this.state.stateRefusal && <p className="pcu-error" role="alert" data-testid="pcu-state-refusal">{this.state.stateRefusal}</p>}
+                            {this.state.stateRefusal && <p className="pcu-error" role="alert" data-testid="pcu-state-refusal">{t(this.state.stateRefusal)}</p>}
                         </fieldset>
                     )}
                 </SheetSection>
-                <SheetSection title="Label">
-                    <label className="pcu-pened__field">Name
+                <SheetSection title={t('Label')}>
+                    <label className="pcu-pened__field">{t('Name')}
                         <input className="pcu-input" value={r.pen.name ?? ''} placeholder={r.name} data-testid="pcu-pen-editor-name-input"
                             onChange={(e) => p.onChange({ name: e.target.value || undefined })} /></label>
                     <div className="pcu-pened__pair">
-                        <label className="pcu-pened__field">Unit
-                            <input className="pcu-input" value={r.pen.unit ?? ''} placeholder={r.unit || 'None'} data-testid="pcu-pen-editor-unit"
+                        <label className="pcu-pened__field">{t('Unit')}
+                            <input className="pcu-input" value={r.pen.unit ?? ''} placeholder={r.unit || t('None')} data-testid="pcu-pen-editor-unit"
                                 onChange={(e) => p.onChange({ unit: e.target.value || undefined })} /></label>
-                        <label className="pcu-pened__field">Number format
+                        <label className="pcu-pened__field">{t('Number format')}
                             <input className="pcu-input pcu-mono" value={r.pen.format ?? ''} placeholder={r.format || '#,##0.##'} spellCheck={false}
                                 data-testid="pcu-pen-editor-format" onChange={(e) => p.onChange({ format: e.target.value || undefined })} /></label>
                     </div>
-                    <p className="pcu-pened__help">Left empty, the pen keeps its own (shown in grey).</p>
+                    <p className="pcu-pened__help">{t('Left empty, the pen keeps its own (shown in grey).')}</p>
                 </SheetSection>
-                <SheetSection title="Place">
+                <SheetSection title={t('Place')}>
                     <div className="pcu-pened__pair">
                         {!r.discrete && (
-                            <label className="pcu-pened__field">Plot
+                            <label className="pcu-pened__field">{t('Plot')}
                                 <select className="pcu-input" value={r.plot || 1} data-testid="pcu-pen-plot"
                                     onChange={(e) => p.onPlot(parseInt(e.target.value, 10))}>
-                                    {Array.from({ length: Math.max(1, p.plotCount) }, (_, k) => <option key={k + 1} value={k + 1}>Plot {k + 1}</option>)}
-                                    <option value={Math.max(1, p.plotCount) + 1} disabled={!!p.newPlotRefusal}>New plot below</option>
+                                    {Array.from({ length: Math.max(1, p.plotCount) }, (_, k) => <option key={k + 1} value={k + 1}>{t('Plot')} {k + 1}</option>)}
+                                    <option value={Math.max(1, p.plotCount) + 1} disabled={!!p.newPlotRefusal}>{t('New plot below')}</option>
                                 </select>
-                                {p.newPlotRefusal && <span className="pcu-pened__help" data-testid="pcu-pen-plot-full">{p.newPlotRefusal}</span>}</label>
+                                {p.newPlotRefusal && <span className="pcu-pened__help" data-testid="pcu-pen-plot-full">{t(p.newPlotRefusal)}</span>}</label>
                         )}
-                        <label className="pcu-pened__field">Axis
+                        <label className="pcu-pened__field">{t('Axis')}
                             <select className="pcu-input" value={r.pen.axis} data-testid="pcu-pen-axis"
                                 onChange={(e) => p.onChange({ axis: e.target.value as AxisSide })}>
-                                <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
+                                <option value="auto">{t('Automatic')}</option><option value="left">{t('Left')}</option><option value="right">{t('Right')}</option>
                             </select></label>
                     </div>
                     {p.axis && this.renderScale(p.axis)}
                     <div className="pcu-pened__order">
-                        <span className="pcu-pened__label">In the legend</span>
-                        <button type="button" className="pcu-btn" disabled={p.index === 0} data-testid="pcu-pen-up" onClick={() => p.onMove(-1)}>Move up</button>
-                        <button type="button" className="pcu-btn" disabled={p.index === p.count - 1} data-testid="pcu-pen-down" onClick={() => p.onMove(1)}>Move down</button>
+                        <span className="pcu-pened__label">{t('In the legend')}</span>
+                        <button type="button" className="pcu-btn" disabled={p.index === 0} data-testid="pcu-pen-up" onClick={() => p.onMove(-1)}>{t('Move up')}</button>
+                        <button type="button" className="pcu-btn" disabled={p.index === p.count - 1} data-testid="pcu-pen-down" onClick={() => p.onMove(1)}>{t('Move down')}</button>
                     </div>
                 </SheetSection>
-                {limits && <SheetSection title="Limits" testId="pcu-pen-limits">{limits}</SheetSection>}
+                {limits && <SheetSection title={t('Limits')} testId="pcu-pen-limits">{limits}</SheetSection>}
                 {derived(r.pen) && (
-                    <SheetSection title={r.pen.kind === 'cond' ? 'Condition' : 'Calculation'}>
+                    <SheetSection title={t(r.pen.kind === 'cond' ? 'Condition' : 'Calculation')}>
                         {/* (Its pens by name: the stored expression names them by id.) */}
                         <code className="pcu-pened__expr" data-testid="pcu-pen-editor-expr">{r.source.replace(/^(Calculated|Condition): /, '')}</code>
                         <button type="button" className="pcu-btn" data-testid="pcu-pen-editor-expression" onClick={p.onEditExpression}>
-                            {r.pen.kind === 'cond' ? 'Edit the condition…' : 'Edit the expression…'}</button>
+                            {t(r.pen.kind === 'cond' ? 'Edit the condition…' : 'Edit the expression…')}</button>
                     </SheetSection>
                 )}
             </EditorSheet>
@@ -271,23 +277,24 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
      * and third pen of one colour, so colour is never the only cue (state.penDash).
      */
     private renderLine(): React.ReactNode {
+        const t = this.context;
         const p = this.props;
         const pen = p.row.pen;
         return (
             <div className="pcu-pened__pair" data-testid="pcu-pen-line">
-                <label className="pcu-pened__field">Line width
+                <label className="pcu-pened__field">{t('Line width')}
                     <select className="pcu-input" value={pen.width ?? DEFAULT_LINE_WIDTH} data-testid="pcu-pen-width"
                         onChange={(e) => {
                             const w = parseInt(e.target.value, 10);
                             p.onChange({ width: w === DEFAULT_LINE_WIDTH ? undefined : w });
                         }}>
-                        {LINE_WIDTHS.map((w) => <option key={w} value={w}>{LINE_WIDTH_WORDS[w]} ({w} px)</option>)}
+                        {LINE_WIDTHS.map((w) => <option key={w} value={w}>{t(LINE_WIDTH_WORDS[w])} ({w} px)</option>)}
                     </select></label>
-                <label className="pcu-pened__field">Dash
+                <label className="pcu-pened__field">{t('Dash')}
                     <select className="pcu-input" value={pen.dash ?? 'auto'} data-testid="pcu-pen-dash"
                         onChange={(e) => p.onChange({ dash: e.target.value === 'auto' ? undefined : e.target.value as PenDash })}>
-                        <option value="auto">Automatic</option>
-                        {PEN_DASHES.map((d) => <option key={d} value={d}>{d[0].toUpperCase() + d.slice(1)}</option>)}
+                        <option value="auto">{t('Automatic')}</option>
+                        {PEN_DASHES.map((d) => <option key={d} value={d}>{t(d[0].toUpperCase() + d.slice(1))}</option>)}
                     </select></label>
             </div>
         );
@@ -298,6 +305,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
      * applied once the focus leaves both fields or on Enter, and Automatic to give the axis back its own range.
      */
     private renderScale(axis: NonNullable<PenEditorProps['axis']>): React.ReactNode {
+        const t = this.context;
         const shown = this.scaleShown();
         const draft = this.state.scaleDraft ?? {};
         const refusalId = `${this.uid}-scale-refusal`;
@@ -322,19 +330,19 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                 <div className="pcu-pened__pair" onBlur={(e) => {
                     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) this.applyScale();
                 }}>
-                    {field('min', 'Axis min')}
-                    {field('max', 'Axis max')}
+                    {field('min', t('Axis min'))}
+                    {field('max', t('Axis max'))}
                 </div>
-                {this.state.scaleRefusal && <p className="pcu-error" role="alert" id={refusalId} data-testid="pcu-pen-scale-refusal">{this.state.scaleRefusal}</p>}
+                {this.state.scaleRefusal && <p className="pcu-error" role="alert" id={refusalId} data-testid="pcu-pen-scale-refusal">{t(this.state.scaleRefusal)}</p>}
                 <p className="pcu-pened__help" data-testid="pcu-pen-scale-help">
-                    {axis.manual ? 'Set by hand' : 'Automatic'}: the axis{axis.unit ? ` of ${axis.unit}` : ''}
-                    {others > 0 ? `, with ${others === 1 ? 'one other pen' : `${others} other pens`} on it` : ''}.
-                    {' '}One end left empty keeps where it is.
+                    {t(axis.manual ? 'Set by hand' : 'Automatic')}: {axis.unit ? t('the axis of {0}', axis.unit) : t('the axis')}
+                    {others > 0 && (others === 1 ? t(', with one other pen on it') : t(', with {0} other pens on it', others))}.
+                    {' '}{t('One end left empty keeps where it is.')}
                     {axis.manual && <> <button type="button" className="pcu-link" data-testid="pcu-pen-scale-auto"
                         onClick={() => {
                             this.setState({ scaleDraft: null, scaleRefusal: null });
                             this.props.onAxisScale(null);
-                        }}>Automatic</button></>}
+                        }}>{t('Automatic')}</button></>}
                 </p>
             </div>
         );
@@ -345,12 +353,13 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
      * its states have no levels.
      */
     private renderLimits(): React.ReactNode {
+        const t = this.context;
         const p = this.props;
         const r = p.row;
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
             unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} inPast={p.limitsInPast}
-            onDiscarded={(why) => p.onDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} pens={p.limitPens} dragScope={p.dragScope} />;
+            onDiscarded={(why) => p.onDiscarded?.(t('Limits of {0} not changed: {1}.', r.name, why))} pens={p.limitPens} dragScope={p.dragScope} />;
     }
 
     /**
@@ -358,6 +367,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
      * as the chart reads the pen), and what each bar is of the values stored in its period.
      */
     private renderBars() {
+        const t = this.context;
         const p = this.props;
         const r = p.row;
         const spec = r.pen.bars;
@@ -366,13 +376,14 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         });
         // (Bars per period are read from a tag's history; a bound or calculated pen has bars per point.)
         if (r.pen.kind !== 'tag') return null;
+        const help = barsHelp(spec, r.unit, p.tz);
         return (
             <fieldset className="pcu-bars" data-testid="pcu-pen-bars">
-                <legend>Bars</legend>
-                <label htmlFor={`${this.uid}-bars-unit`}>One bar per</label>
+                <legend>{t('Bars')}</legend>
+                <label htmlFor={`${this.uid}-bars-unit`}>{t('One bar per')}</label>
                 <span className="pcu-bars__per">
                     {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={MAX_EVERY[spec.unit]} value={spec.every}
-                        aria-label="How many per bar" data-testid="pcu-bars-every"
+                        aria-label={t('How many per bar')} data-testid="pcu-bars-every"
                         onChange={(e) => {
                             const n = Math.round(Number(e.target.value));
                             if (Number.isFinite(n) && n >= 1 && n <= MAX_EVERY[spec.unit]) set({ every: n });
@@ -380,18 +391,18 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                     <select id={`${this.uid}-bars-unit`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
                         onChange={(e) => set(e.target.value === 'auto' ? null
                             : { unit: e.target.value as BarUnit, every: everyFor(e.target.value as BarUnit, spec?.every ?? 1) })}>
-                        <option value="auto">Automatic</option>
-                        {BAR_UNITS.map((u) => <option key={u} value={u}>{spec?.every === 1 ? u : unitChoice(u)}</option>)}
+                        <option value="auto">{t('Automatic')}</option>
+                        {BAR_UNITS.map((u) => <option key={u} value={u}>{t(spec?.every === 1 ? u : unitChoice(u))}</option>)}
                     </select>
                 </span>
-                <span className="pcu-bars__label">Each bar is</span>
+                <span className="pcu-bars__label">{t('Each bar is')}</span>
                 {spec ? (
-                    <select className="pcu-input" value={spec.value} aria-label="Each bar is" data-testid="pcu-bars-value"
+                    <select className="pcu-input" value={spec.value} aria-label={t('Each bar is')} data-testid="pcu-bars-value"
                         onChange={(e) => set({ value: e.target.value as BarValue })}>
-                        {barValueChoices(r.unit).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                        {barValueChoices(r.unit).map((c) => <option key={c.value} value={c.value}>{t(c.label)}</option>)}
                     </select>
-                ) : <span className="pcu-bars__auto">the average of its slice</span>}
-                <p className="pcu-bars__help" data-testid="pcu-bars-help">{barsHelp(spec, r.unit, p.tz)}</p>
+                ) : <span className="pcu-bars__auto">{t('the average of its slice')}</span>}
+                <p className="pcu-bars__help" data-testid="pcu-bars-help">{spec ? help : t(help)}</p>
             </fieldset>
         );
     }

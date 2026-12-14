@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translate, Translation } from './translation';
 import { PEN_DRAG } from './penDrag';
 import { EditorBox } from '../chart/editor';
 import { FUNCTIONS, OPERATORS, renameReference } from '../chart/expr';
@@ -63,7 +64,7 @@ interface State extends DerivedDraft {
     /** Over the expression with something to drop. */
     dropping: boolean;
     /** Why an input could not be added (it uses this pen). */
-    refusal: string | null;
+    refusal: Parameters<Translate> | null;
     /** A condition's durations as typed, with the unit picked (kept while a number is half typed). */
     typedMs: Record<'minMs' | 'bridgeMs', { n: string; unit: string }>;
 }
@@ -107,6 +108,9 @@ const STARTS: Record<'calc' | 'cond', Array<{ label: string; expr: (a: string, b
  * a click on an input puts it in at the cursor.
  */
 export class DerivedEditor extends React.Component<Props, State> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     private expr = React.createRef<HTMLTextAreaElement>();
     /** Where the cursor was in the expression when it last had the focus. */
     private caret: [number, number] | null = null;
@@ -130,13 +134,15 @@ export class DerivedEditor extends React.Component<Props, State> {
     }
 
     /** The pen as an input (its name; added with a new name when it is not one yet), or why it cannot be one. */
-    private inputFor(penId: string, inputs: PenInput[]): { name: string; inputs: PenInput[] } | { refusal: string } {
+    private inputFor(penId: string, inputs: PenInput[]): { name: string; inputs: PenInput[] } | { refusal: Parameters<Translate> } {
         const there = inputs.find((i) => i.pen === penId);
         if (there) return { name: there.name, inputs };
         const pen = this.props.pens.find((p) => p.id === penId);
-        if (!pen) return { refusal: 'That pen is not on this chart.' };
-        if (pen.cycles) return { refusal: `${pen.name} uses this ${this.props.kind === 'cond' ? 'condition' : 'pen'}: it cannot be one of its inputs too.` };
-        if (inputs.length >= MAX_INPUTS) return { refusal: `At most ${MAX_INPUTS} inputs.` };
+        if (!pen) return { refusal: ['That pen is not on this chart.'] };
+        if (pen.cycles) return { refusal: [this.props.kind === 'cond'
+            ? '{0} uses this condition: it cannot be one of its inputs too.'
+            : '{0} uses this pen: it cannot be one of its inputs too.', pen.name] };
+        if (inputs.length >= MAX_INPUTS) return { refusal: ['At most {0} inputs.', MAX_INPUTS] };
         const name = this.props.nameFor(penId, inputs.map((i) => i.name));
         return { name, inputs: [...inputs, { pen: penId, name }] };
     }
@@ -169,7 +175,7 @@ export class DerivedEditor extends React.Component<Props, State> {
      */
     private typed(expr: string) {
         let inputs = this.state.inputs;
-        let refusal: string | null = null;
+        let refusal: State['refusal'] = null;
         const out = expr.replace(ID_REF, (_all: string, id: string) => {
             const r = this.inputFor(id, inputs);
             if ('refusal' in r) {
@@ -241,16 +247,17 @@ export class DerivedEditor extends React.Component<Props, State> {
     }
 
     private renderInputs() {
+        const t = this.context;
         const s = this.state;
         const p = this.props;
         const pen = (id: string) => p.pens.find((x) => x.id === id);
         const free = p.pens.filter((x) => !s.inputs.some((i) => i.pen === x.id));
         return (
             <div className="pcu-form__row pcu-derived__inputs" data-testid="pcu-derived-inputs">
-                <span className="pcu-derived__label" id="pcu-derived-inputs-label">Inputs
-                    <span className="pcu-muted pcu-small"> · drag one into the expression, or click it; a pen from the Pens tab can be dragged in too</span></span>
+                <span className="pcu-derived__label" id="pcu-derived-inputs-label">{t('Inputs')}
+                    <span className="pcu-muted pcu-small"> · {t('drag one into the expression, or click it; a pen from the Pens tab can be dragged in too')}</span></span>
                 {s.inputs.length === 0 && <p className="pcu-muted pcu-small" data-testid="pcu-derived-noinputs">
-                    {p.kind === 'cond' ? 'None yet: add the pens the condition looks at.' : 'None: a calculation of numbers alone is a constant, such as a setpoint line.'}</p>}
+                    {t(p.kind === 'cond' ? 'None yet: add the pens the condition looks at.' : 'None: a calculation of numbers alone is a constant, such as a setpoint line.')}</p>}
                 <ul className="pcu-derived__list" aria-labelledby="pcu-derived-inputs-label">
                     {s.inputs.map((inp, k) => {
                         const src = pen(inp.pen);
@@ -259,72 +266,74 @@ export class DerivedEditor extends React.Component<Props, State> {
                             <li key={inp.pen} className="pcu-derived__input" data-testid="pcu-derived-input" data-pen={inp.pen}>
                                 <span className="pcu-derived__swatch" style={{ background: src?.color ?? 'var(--pcu-line)' }} aria-hidden="true" />
                                 <button type="button" className="pcu-derived__pen" draggable data-testid="pcu-derived-insert"
-                                    title={`${src?.source ?? src?.name ?? 'Removed from the chart'}\nClick to put {${inp.name}} in at the cursor, or drag it into the expression`}
+                                    title={`${src?.source ?? src?.name ?? t('Removed from the chart')}\n${t('Click to put {0} in at the cursor, or drag it into the expression', `{${inp.name}}`)}`}
                                     onDragStart={(e) => { e.dataTransfer.setData('text/plain', `{${inp.name}}`); e.dataTransfer.effectAllowed = 'copy'; }}
                                     onClick={() => this.insert(`{${inp.name}}`)}>
                                     <span className="pcu-derived__grip" aria-hidden="true">⠿</span>
-                                    <span className="pcu-derived__penname">{src ? src.name : '(no longer on the chart)'}</span>
+                                    <span className="pcu-derived__penname">{src ? src.name : t('(no longer on the chart)')}</span>
                                 </button>
                                 <input className={`pcu-input pcu-mono pcu-derived__ref${naming !== null ? ' pcu-invalid' : ''}`} value={naming ?? inp.name}
-                                    aria-label={`Name of ${src?.name ?? 'the input'} in the expression`} data-testid="pcu-derived-ref"
-                                    title="The name the expression calls it by, in braces. Renaming it renames it in the expression."
+                                    aria-label={src ? t('Name of {0} in the expression', src.name) : t('Name of the input in the expression')} data-testid="pcu-derived-ref"
+                                    title={t('The name the expression calls it by, in braces. Renaming it renames it in the expression.')}
                                     onChange={(e) => this.renameInput(k, e.target.value)} />
                                 {src && src.kind !== 'cond' && (
                                     <button type="button" className={`pcu-icon pcu-derived__eye${src.visible ? '' : ' pcu-derived__eye--off'}`}
                                         aria-pressed={src.visible} data-testid="pcu-derived-visible"
-                                        aria-label={src.visible ? `Hide ${src.name} on the chart (it is still read)` : `Show ${src.name} on the chart`}
-                                        title={src.visible ? 'Shown on the chart: click to hide it (it is still read for this one)' : 'Hidden: read only as an input. Click to show it'}
+                                        aria-label={t(src.visible ? 'Hide {0} on the chart (it is still read)' : 'Show {0} on the chart', src.name)}
+                                        title={t(src.visible ? 'Shown on the chart: click to hide it (it is still read for this one)' : 'Hidden: read only as an input. Click to show it')}
                                         onClick={() => p.onToggleVisible(inp.pen)}>{src.visible ? EYE : EYE_OFF}</button>
                                 )}
-                                <button type="button" className="pcu-icon" aria-label={`Remove the input ${inp.name}`} data-testid="pcu-derived-remove"
-                                    title="Remove this input (the expression keeps its name until you change it)"
+                                <button type="button" className="pcu-icon" aria-label={t('Remove the input {0}', inp.name)} data-testid="pcu-derived-remove"
+                                    title={t('Remove this input (the expression keeps its name until you change it)')}
                                     onClick={() => this.change({ inputs: s.inputs.filter((_, j) => j !== k) })}>×</button>
                             </li>
                         );
                     })}
                 </ul>
                 {free.length > 0 && s.inputs.length < MAX_INPUTS && (
-                    <select className="pcu-input" value="" data-testid="pcu-derived-add" aria-label="Add an input"
+                    <select className="pcu-input" value="" data-testid="pcu-derived-add" aria-label={t('Add an input')}
                         onChange={(e) => { if (e.target.value) this.addInput(e.target.value); }}>
-                        <option value="">+ Add an input from the chart's pens…</option>
+                        <option value="">+ {t('Add an input from the chart\'s pens…')}</option>
                         {free.map((x) => <option key={x.id} value={x.id} disabled={x.cycles}>
-                            {x.name}{x.unit ? ` (${x.unit})` : ''}{x.kind === 'cond' ? ' (condition: 1 inside, 0 outside)' : ''}{x.cycles ? ', uses this one' : ''}</option>)}
+                            {x.name}{x.unit ? ` (${x.unit})` : ''}{x.kind === 'cond' && ` (${t('condition: 1 inside, 0 outside')})`}{x.cycles && `, ${t('uses this one')}`}</option>)}
                     </select>
                 )}
-                {s.refusal && <div className="pcu-error" role="alert" data-testid="pcu-derived-refusal">{s.refusal}</div>}
+                {s.refusal && <div className="pcu-error" role="alert" data-testid="pcu-derived-refusal">{t(...s.refusal)}</div>}
             </div>
         );
     }
 
     private renderReference() {
+        const t = this.context;
         const row = (f: { name: string; signature: string; does: string; example: string }) => (
             <tr key={f.name}>
-                <td><button type="button" className="pcu-link pcu-mono" title={`Put ${f.name}( ) in at the cursor`}
+                <td><button type="button" className="pcu-link pcu-mono" title={t('Put {0} in at the cursor', `${f.name}( )`)}
                     onClick={() => this.insert(`${f.name}()`)}>{f.signature}</button></td>
-                <td>{f.does}<br /><code className="pcu-derived__example">{f.example}</code></td>
+                <td>{t(f.does)}<br /><code className="pcu-derived__example">{f.example}</code></td>
             </tr>
         );
         const all = [...FUNCTIONS.values()];
         return (
             <details className="pcu-derived__help" data-testid="pcu-derived-ref-help">
-                <summary>Functions and operators</summary>
-                <p className="pcu-small">Ignition's expression language. Name an input in braces: {'{'}{this.state.inputs[0]?.name ?? 'Flow'}{'}'}.</p>
+                <summary>{t('Functions and operators')}</summary>
+                <p className="pcu-small">{t('Ignition\'s expression language. Name an input in braces: {0}.', `{${this.state.inputs[0]?.name ?? 'Flow'}}`)}</p>
                 <table className="pcu-derived__table">
                     <tbody>
-                        {OPERATORS.map((o) => <tr key={o.ops}><td><code>{o.ops}</code></td><td>{o.does}</td></tr>)}
+                        {OPERATORS.map((o) => <tr key={o.ops}><td><code>{o.ops}</code></td><td>{t(o.does)}</td></tr>)}
                     </tbody>
                 </table>
-                <h5 className="pcu-derived__h">Ignition's functions</h5>
+                <h5 className="pcu-derived__h">{t('Ignition\'s functions')}</h5>
                 <table className="pcu-derived__table"><tbody>{all.filter((f) => f.from === 'ignition').map(row)}</tbody></table>
-                <h5 className="pcu-derived__h">Trend functions <span className="pcu-muted">(PowerChart Ultra's own: Ignition has none)</span></h5>
+                <h5 className="pcu-derived__h">{t('Trend functions')} <span className="pcu-muted">{t('(PowerChart Ultra\'s own: Ignition has none)')}</span></h5>
                 <table className="pcu-derived__table"><tbody>{all.filter((f) => f.from === 'trend').map(row)}</tbody></table>
-                <p className="pcu-small pcu-muted">Over aggregated data each point is a slice's average (and its lowest and highest
-                    value where the expression keeps their order): zoom in for raw values.</p>
+                <p className="pcu-small pcu-muted">{t('Over aggregated data each point is a slice\'s average (and its lowest and highest '
+                    + 'value where the expression keeps their order): zoom in for raw values.')}</p>
             </details>
         );
     }
 
     private renderDuration(label: string, after: string, key: 'minMs' | 'bridgeMs', testId: string) {
+        const t = this.context;
         const parts = this.state.typedMs[key];
         const set = (n: string, unit: string) => {
             const u = DURATION_UNITS.find((x) => x.key === unit) ?? DURATION_UNITS[1];
@@ -333,50 +342,51 @@ export class DerivedEditor extends React.Component<Props, State> {
             this.change({ [key]: n.trim() && Number.isFinite(v) && v > 0 ? Math.round(v * u.ms) : 0 } as Partial<DerivedDraft>);
         };
         return (
-            <label className="pcu-derived__duration">{label}
+            <label className="pcu-derived__duration">{t(label)}
                 <span className="pcu-derived__durrow">
                     <input className="pcu-input" type="number" min={0} step="any" value={parts.n} data-testid={testId}
                         onChange={(e) => set(e.target.value, parts.unit)} />
-                    <select className="pcu-input" value={parts.unit} aria-label={`${label}: unit`} onChange={(e) => set(parts.n, e.target.value)}>
-                        {DURATION_UNITS.map((u) => <option key={u.key} value={u.key}>{u.label}</option>)}
+                    <select className="pcu-input" value={parts.unit} aria-label={t('{0}: unit', t(label))} onChange={(e) => set(parts.n, e.target.value)}>
+                        {DURATION_UNITS.map((u) => <option key={u.key} value={u.key}>{t(u.label)}</option>)}
                     </select>
-                    <span className="pcu-muted pcu-small">{after}</span>
+                    <span className="pcu-muted pcu-small">{t(after)}</span>
                 </span>
             </label>
         );
     }
 
     render() {
+        const t = this.context;
         const p = this.props;
         const s = this.state;
         const cond = p.kind === 'cond';
         const d = this.draft();
         const check = s.expr.trim() ? this.checked(d) : null;
         const blocked = this.blocked(d);
-        const what = cond ? 'condition' : 'calculated pen';
+        const title = p.editing ? (cond ? 'Condition' : 'Calculated pen') : (cond ? 'Add a condition' : 'Add a calculated pen');
         return (
-            <EditorSheet title={p.editing ? (cond ? 'Condition' : 'Calculated pen') : `Add a ${what}`} box={p.box} onClose={p.onClose}
+            <EditorSheet title={t(title)} box={p.box} onClose={p.onClose}
                 backLabel={p.backLabel} testId="pcu-derived-editor"
                 returnFocus={(opener) => opener ?? document.querySelector<HTMLElement>('[data-testid=pcu-add-menu]')}
                 footer={<>
-                    <button type="button" className="pcu-btn" onClick={p.onClose}>Cancel</button>
+                    <button type="button" className="pcu-btn" onClick={p.onClose}>{t('Cancel')}</button>
                     <span className="pcu-spacer" />
-                    {blocked && s.expr.trim() && check?.ok && <span className="pcu-muted pcu-small" data-testid="pcu-derived-blocked">{blocked}</span>}
+                    {blocked && s.expr.trim() && check?.ok && <span className="pcu-muted pcu-small" data-testid="pcu-derived-blocked">{t(blocked)}</span>}
                     <button type="button" className="pcu-btn pcu-btn--primary" disabled={!!blocked} data-testid="pcu-dialog-ok" onClick={this.submit}>
-                        {p.editing ? 'Apply' : 'Add'}</button>
+                        {t(p.editing ? 'Apply' : 'Add')}</button>
                 </>}>
-                <p className="pcu-small pcu-derived__intro">{cond
+                <p className="pcu-small pcu-derived__intro">{t(cond
                     ? 'A condition marks the periods where its expression is true, such as a pump running or a temperature above 80: a lane at the top of the chart, and Chain View and Capsule Time to look at those periods alone.'
-                    : 'A calculated pen is a value worked out from other pens on the chart, with Ignition\'s expression language.'}</p>
-                <label className="pcu-form__row">Name
-                    <input className="pcu-input" value={s.name} placeholder={cond ? 'Pump running' : 'Flow in l/s'} data-testid="pcu-derived-name"
+                    : 'A calculated pen is a value worked out from other pens on the chart, with Ignition\'s expression language.')}</p>
+                <label className="pcu-form__row">{t('Name')}
+                    <input className="pcu-input" value={s.name} placeholder={t(cond ? 'Pump running' : 'Flow in l/s')} data-testid="pcu-derived-name"
                         onChange={(e) => this.setState({ name: e.target.value })}
                         onKeyDown={(e) => { if (e.key === 'Enter') this.submit(); }} />
                 </label>
                 {this.renderInputs()}
                 <div className="pcu-form__row">
-                    <label htmlFor="pcu-derived-expr" className="pcu-derived__label">{cond ? 'True when' : 'Expression'}
-                        <span className="pcu-muted pcu-small"> · Ignition expression language</span></label>
+                    <label htmlFor="pcu-derived-expr" className="pcu-derived__label">{t(cond ? 'True when' : 'Expression')}
+                        <span className="pcu-muted pcu-small"> · {t('Ignition expression language')}</span></label>
                     <textarea id="pcu-derived-expr" ref={this.expr} className={`pcu-input pcu-mono${s.dropping ? ' pcu-derived__drop' : ''}`} rows={3}
                         value={s.expr} data-testid="pcu-derived-expr" spellCheck={false}
                         placeholder={cond ? `{${s.inputs[0]?.name ?? 'Status'}} = "Running"` : `{${s.inputs[0]?.name ?? 'Flow'}} * 1000 / 3600`}
@@ -386,16 +396,16 @@ export class DerivedEditor extends React.Component<Props, State> {
                         onDrop={() => this.setState({ dropping: false })}
                         onChange={(e) => this.typed(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) this.submit(); }} />
-                    <div className="pcu-chips" role="group" aria-label="Start from">
-                        <span className="pcu-muted pcu-small">Start from:</span>
+                    <div className="pcu-chips" role="group" aria-label={t('Start from')}>
+                        <span className="pcu-muted pcu-small">{t('Start from')}:</span>
                         {STARTS[p.kind].map((st, i) => (
                             <button key={st.label} type="button" className="pcu-chip" data-testid={`pcu-derived-start-${i}`}
                                 disabled={st.inputs > 0 && !s.inputs.length && !p.pens.some((x) => !x.cycles)}
-                                onClick={() => this.start(i)}>{st.label}</button>
+                                onClick={() => this.start(i)}>{t(st.label)}</button>
                         ))}
                     </div>
                     <div className={`pcu-derived__result${check && !check.ok ? ' pcu-derived__result--error' : ''}`} role="status" data-testid="pcu-derived-result">
-                        {!check ? <span className="pcu-muted">What it gives over the chart's data shows here.</span>
+                        {!check ? <span className="pcu-muted">{t('What it gives over the chart\'s data shows here.')}</span>
                             : check.ok ? <><span className="pcu-derived__ok" aria-hidden="true">✓</span> {check.text}
                                 {check.note && <span className="pcu-muted"> · {check.note}</span>}</>
                                 : <><span aria-hidden="true">⚠</span> {check.error}</>}
@@ -408,9 +418,9 @@ export class DerivedEditor extends React.Component<Props, State> {
                         {this.renderDuration('Gaps under', 'bridged', 'bridgeMs', 'pcu-derived-bridge')}
                     </div>
                 ) : (
-                    <label className="pcu-form__row">Unit
+                    <label className="pcu-form__row">{t('Unit')}
                         <input className="pcu-input pcu-derived__unit" value={s.unit} data-testid="pcu-derived-unit"
-                            placeholder={s.autoUnit ? 'none from its inputs' : ''}
+                            placeholder={s.autoUnit ? t('none from its inputs') : ''}
                             onChange={(e) => this.setState({ unit: e.target.value, autoUnit: !e.target.value })} />
                     </label>
                 )}

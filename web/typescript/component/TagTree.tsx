@@ -5,6 +5,7 @@
  * results) is the panel's TagTreeLoader, so another tab and back finds them as they were.
  */
 import * as React from 'react';
+import { Translation } from './translation';
 import type { TagNodeInfo } from '../chart/penFacts';
 import type { TagNode, TagTreeLoader } from './TagTreeLoader';
 
@@ -38,14 +39,18 @@ export function treeKey(e: React.KeyboardEvent<HTMLElement>, pick: () => void, f
 
 /** The search box, then the results or the tree, as the Tags tab starts. */
 export class TagTree extends React.Component<TagTreeProps> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     private renderTag(node: TagNode, depth: number, showPath = false, tabStop = false) {
+        const t = this.context;
         const p = this.props;
         const on = p.onPaths.has(node.path.toLowerCase());
         const info = node.info;
         // The tag's name leads, as the legend names its pen; its tooltip (a friendly name) is grey beside it.
         const friendly = info?.friendlyName && info.friendlyName !== node.name ? info.friendlyName : '';
-        const title = `${node.name}${friendly ? ` (${friendly})` : ''}\n${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\nHistorian: ${info.historyProvider}` : ''}`
-            + `${info && !info.history ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: untick to remove' : 'Click to add to the chart, or drag it onto the chart'}`;
+        const title = `${node.name}${friendly ? ` (${friendly})` : ''}\n${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\n${t('Historian: {0}', info.historyProvider)}` : ''}`
+            + `${info && !info.history ? `\n${t('Not historised: live values only')}` : ''}\n${on ? t('On the chart: untick to remove') : t('Click to add to the chart, or drag it onto the chart')}`;
         return (
             <li key={node.path} role="none">
                 <div role="treeitem" aria-level={depth + 1} aria-selected={on} tabIndex={tabStop ? 0 : -1}
@@ -68,17 +73,18 @@ export class TagTree extends React.Component<TagTreeProps> {
                         {showPath && <span className="pcu-tree__path">{node.path}</span>}
                     </span>
                     {info?.unit && <span className="pcu-tree__unit">{info.unit}</span>}
-                    {info && !info.history && <span className="pcu-tree__flag" title="Not historised">live</span>}
-                    {on && <span className="pcu-sr">on the chart</span>}
+                    {info && !info.history && <span className="pcu-tree__flag" title={t('Not historised')}>{t('live')}</span>}
+                    {on && <span className="pcu-sr">{t('on the chart')}</span>}
                 </div>
             </li>
         );
     }
 
     private renderNodes(nodes: TagNode[], depth: number): React.ReactNode {
+        const t = this.context;
         const { tree } = this.props;
         return (
-            <ul className="pcu-tree" role={depth === 0 ? 'tree' : 'group'} aria-label={depth === 0 ? 'Tags' : undefined}>
+            <ul className="pcu-tree" role={depth === 0 ? 'tree' : 'group'} aria-label={depth === 0 ? t('Tags') : undefined}>
                 {nodes.map((n) => {
                     if (!n.folder) return this.renderTag(n, depth);
                     const f = tree.state.folders[n.path];
@@ -97,15 +103,15 @@ export class TagTree extends React.Component<TagTreeProps> {
                                 </span>
                                 {provider ? TREE_ICONS.provider : open ? TREE_ICONS.folderOpen : TREE_ICONS.folder}
                                 <span className="pcu-tree__name">{n.name}</span>
-                                {f?.loading && <span className="pcu-spinner" aria-label="Loading" />}
+                                {f?.loading && <span className="pcu-spinner" aria-label={t('Loading')} />}
                             </div>
                             {open && f.error && <div className="pcu-error" style={{ paddingLeft: 40 + depth * 16 }}>{f.error}</div>}
                             {open && f.children && (f.children.length
                                 ? this.renderNodes(f.children, depth + 1)
-                                : <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }}>Empty folder</div>)}
+                                : <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }}>{t('Empty folder')}</div>)}
                             {open && f.cut !== undefined && (
                                 <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }} data-testid="pcu-folder-cut">
-                                    {`First ${f.cut.toLocaleString('en-US')} shown: search to find the others.`}
+                                    {t('First {0} shown: search to find the others.', f.cut.toLocaleString('en-US'))}
                                 </div>
                             )}
                         </li>
@@ -116,28 +122,29 @@ export class TagTree extends React.Component<TagTreeProps> {
     }
 
     render() {
+        const t = this.context;
         const { tree } = this.props;
         const s = tree.state;
         return (
             <>
-                <input type="search" className="pcu-input pcu-search" placeholder="Search tags by name or path" value={s.query}
-                    aria-label="Search tags" data-testid="pcu-search" onChange={(e) => tree.query(e.target.value)} />
+                <input type="search" className="pcu-input pcu-search" placeholder={t('Search tags by name or path')} value={s.query}
+                    aria-label={t('Search tags')} data-testid="pcu-search" onChange={(e) => tree.query(e.target.value)} />
                 {!s.results && !s.searching && <p className="pcu-muted pcu-small pcu-tree__help" data-testid="pcu-tree-help">{touchOnly()
                     // (A finger taps, and a tag is not dragged out of a sheet over the chart.)
-                    ? 'Tap a tag to put it on the chart. Untick it to take it off.'
-                    : 'Click a tag to put it on the chart, or drag it onto the chart. Untick it to take it off.'}</p>}
+                    ? t('Tap a tag to put it on the chart. Untick it to take it off.')
+                    : t('Click a tag to put it on the chart, or drag it onto the chart. Untick it to take it off.')}</p>}
                 {s.results ? (
                     <div>
-                        {s.searching && <div className="pcu-muted">Searching…</div>}
+                        {s.searching && <div className="pcu-muted">{t('Searching…')}</div>}
                         {s.results.items.length === 0 && !s.searching
                             && <SearchNone query={s.query} complete={s.results.complete} roots={(s.roots ?? []).map((r) => r.path)} />}
-                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Matching tags">{s.results.items.map((n, i) => this.renderTag(n, 0, true, i === 0))}</ul>
-                        {!s.results.complete && s.results.items.length > 0 && <div className="pcu-muted">Showing the first matches. Type more to narrow down.</div>}
+                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label={t('Matching tags')}>{s.results.items.map((n, i) => this.renderTag(n, 0, true, i === 0))}</ul>
+                        {!s.results.complete && s.results.items.length > 0 && <div className="pcu-muted">{t('Showing the first matches. Type more to narrow down.')}</div>}
                     </div>
-                ) : s.searching ? <div className="pcu-muted">Searching…</div> : (
+                ) : s.searching ? <div className="pcu-muted">{t('Searching…')}</div> : (
                     <div className="pcu-tree-wrap">
                         {s.rootsError && <div className="pcu-error">{s.rootsError}</div>}
-                        {!s.roots && !s.rootsError && <div className="pcu-muted">Loading tags…</div>}
+                        {!s.roots && !s.rootsError && <div className="pcu-muted">{t('Loading tags…')}</div>}
                         {s.roots && this.renderNodes(s.roots, 0)}
                     </div>
                 )}
@@ -153,11 +160,12 @@ export class TagTree extends React.Component<TagTreeProps> {
  * part it saw. A path typed outside the tags this chart may show says so too.
  */
 export function SearchNone(p: { query: string; complete: boolean; roots: string[] }): JSX.Element {
+    const t = React.useContext(Translation);
     return (
         <div className="pcu-muted" data-testid="pcu-search-none">
-            {p.complete ? <>No tags match "{p.query}".</>
-                : <>No tags match "{p.query}" in the tags searched, but the search stopped before it saw every tag. Open the folders to look further.</>}
-            {/^\[|\//.test(p.query) && p.roots.length > 0 && <> This chart shows tags under {p.roots.join(', ')} only.</>}
+            {p.complete ? t('No tags match "{0}".', p.query)
+                : t('No tags match "{0}" in the tags searched, but the search stopped before it saw every tag. Open the folders to look further.', p.query)}
+            {/^\[|\//.test(p.query) && p.roots.length > 0 && <> {t('This chart shows tags under {0} only.', p.roots.join(', '))}</>}
         </div>
     );
 }

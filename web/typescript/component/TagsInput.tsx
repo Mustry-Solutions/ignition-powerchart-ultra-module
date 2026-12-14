@@ -11,6 +11,7 @@
  * `chart/tagInput.ts`'.
  */
 import * as React from 'react';
+import { english, Translation } from './translation';
 import {
     addTag, addTags, chartsOwn, composing, endsTags, enterPick, noTagsToPick, offerStep, removeLast, removeTag, tagOffers, TagRules
 } from '../chart/tagInput';
@@ -34,6 +35,9 @@ interface State {
 }
 
 export class TagsInput extends React.Component<TagsInputProps, State> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     state: State = { refused: null, active: 0 };
     private input: HTMLInputElement | null = null;
     /** The whole input, which takes the focus back when there is no text input (no tags to pick). */
@@ -93,6 +97,7 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
     }
 
     render() {
+        const tr = this.context ?? english;
         const p = this.props;
         const { shown: offered, more } = tagOffers(p.tags, p.draft, p.rules, p.used);
         // (Users kept to the configuration's tags see every one of them, in a list that scrolls.)
@@ -106,11 +111,11 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                 {(!none || p.tags.length > 0) && <div className="pcu-tagsin__box" onClick={() => this.input?.focus()}>
                     {p.tags.map((t) => (
                         <span key={t} className="pcu-tagchip pcu-tagchip--on" data-testid="pcu-tag-chosen">{t}
-                            <button type="button" className="pcu-tagchip__x" aria-label={`Remove the tag ${t}`}
+                            <button type="button" className="pcu-tagchip__x" aria-label={tr('Remove the tag {0}', t)}
                                 onClick={(e) => { e.stopPropagation(); p.onChange(removeTag(p.tags, t), p.draft); this.refocus(); }}>×</button></span>
                     ))}
                     {!none && <input ref={(el) => { this.input = el; }} className="pcu-tagsin__input" value={p.draft} data-testid="pcu-dialog-tags"
-                        aria-label="Add a tag" placeholder={p.tags.length ? '' : p.rules.usersCreate ? 'Optional, such as Line 1' : 'Pick a tag'}
+                        aria-label={tr('Add a tag')} placeholder={p.tags.length ? '' : p.rules.usersCreate ? tr('Optional, such as Line 1') : tr('Pick a tag')}
                         onChange={(e) => {
                             const v = e.target.value;
                             // (A comma typed while an input method composes is the composition's, not a tag's end.)
@@ -147,9 +152,9 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         {/* (The chart's own tags under a small heading of their own, the group's name as seen; read once, as
                             the group's name.) */}
                         {own && <p className="pcu-muted pcu-small pcu-tags__head" aria-hidden="true" data-testid="pcu-tag-own-head">
-                            This chart's tags</p>}
+                            {tr('This chart\'s tags')}</p>}
                         <div className={`pcu-chips${all && !own ? ' pcu-chips--all' : ''}${own ? ' pcu-chips--own' : ''}`} role="group"
-                            aria-label={own ? "This chart's tags" : all ? "This configuration's tags" : 'Suggested tags'}
+                            aria-label={tr(own ? "This chart's tags" : all ? "This configuration's tags" : 'Suggested tags')}
                             data-testid={own ? 'pcu-tag-own' : 'pcu-tag-suggestions'}>
                             {items.map(({ t, i }) => (
                                 // (A mouse press keeps the input's focus: the suggestion is added, the input stays. One tab
@@ -172,17 +177,17 @@ export class TagsInput extends React.Component<TagsInputProps, State> {
                         </div>
                         {/* (How many more suggestions typing finds, under the suggestions, above the chart's own.) */}
                         {!own && more > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tag-more">
-                            {more.toLocaleString('en')} more: type to find them</p>}
+                            {more.toLocaleString('en')}{' ' + tr('more: type to find them')}</p>}
                     </React.Fragment>);
                 })}
                 {/* (Without an input, no refusal of a text typed in it.) */}
                 {!none && (this.state.refused ?? p.refused) && <p className="pcu-error pcu-small" role="alert" data-testid="pcu-tag-refused">
                     {this.state.refused ?? p.refused}</p>}
                 {none ? <p className="pcu-muted pcu-small" data-testid="pcu-tags-none">
-                    This configuration offers no tags to pick.</p>
+                    {tr('This configuration offers no tags to pick.')}</p>
                     : !p.rules.usersCreate && <p className="pcu-muted pcu-small" data-testid="pcu-tags-only-offered">
-                        {p.rules.offered.length > 0 ? 'This configuration keeps charts to its own tags: pick from those.'
-                            : 'This configuration offers no tags: this chart can keep only its own.'}</p>}
+                        {p.rules.offered.length > 0 ? tr('This configuration keeps charts to its own tags: pick from those.')
+                            : tr('This configuration offers no tags: this chart can keep only its own.')}</p>}
             </div>
         );
     }

@@ -292,6 +292,14 @@ activation, no fee per gateway.
 - **Mobile**: the side panel becomes a drawer (and starts closed on a screen under
   about 900 px wide), controls wrap, touch pans and pinches. The legend has rows a finger can hit, and a tap on the chart pins a
   trace whose values take the legend's place.
+- **Translations**. Add the [English terms](docs/translation-terms.txt) you
+  want to translate to Ignition's Translation Manager. PowerChart Ultra and
+  Time Range follow the Perspective session locale. A translation for `Pens`
+  or `Plots` also applies to the same term on the built-in Power Chart.
+  Untranslated controls stay in English. Keep placeholders such as `{0}` in
+  the translation. You can move them to suit the language. Custom quick range
+  labels can be translated too. Pen names, tag paths and saved chart titles
+  stay as entered.
 - **Light and dark themes** (`theme`), with every colour, the chart's own too, a CSS
   variable you can set from the view (see *Themes and colours*).
 - **Runtime restrictions**: browse roots, allowed historians, maximum pens,

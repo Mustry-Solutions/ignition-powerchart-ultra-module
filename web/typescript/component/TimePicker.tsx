@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translation } from './translation';
 import * as ReactDOM from 'react-dom';
 import { carryColours } from '../chart/ink';
 import { formatLong, MONTHS, offsetAt, wallTime } from '../chart/format';
@@ -131,18 +132,19 @@ export interface CalendarDay {
 /** A month of days to pick one from (weeks from Monday), with the month before and after a click away. */
 export function MonthCalendar(props: { month: { year: number; month: number }; tz: string; selected(text: string): boolean;
     onMonth(month: { year: number; month: number }): void; onPick(d: CalendarDay): void; hint?: string }) {
+    const t = React.useContext(Translation);
     const { year, month } = props.month;
     const today = wallTime(Date.now(), props.tz);
     const step = (n: number) => props.onMonth(addMonths(props.month, n));
     return (
         <div className="pcu-cal" data-testid="pcu-calendar">
             <div className="pcu-cal__head">
-                <button type="button" className="pcu-icon" aria-label="Previous month" onClick={() => step(-1)}>‹</button>
-                <span>{MONTHS[month - 1]} {year}</span>
-                <button type="button" className="pcu-icon" aria-label="Next month" onClick={() => step(1)}>›</button>
+                <button type="button" className="pcu-icon" aria-label={t('Previous month')} onClick={() => step(-1)}>‹</button>
+                <span>{t(MONTHS[month - 1])} {year}</span>
+                <button type="button" className="pcu-icon" aria-label={t('Next month')} onClick={() => step(1)}>›</button>
             </div>
             <div className="pcu-cal__grid" role="grid">
-                {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="pcu-cal__dow">{d}</span>)}
+                {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="pcu-cal__dow">{t(d)}</span>)}
                 {monthGrid(year, month).flat().map((d) => {
                     const text = `${d.year}-${pad(d.month)}-${pad(d.day)}`;
                     const isToday = d.year === today.year && d.month === today.month && d.day === today.day;
@@ -150,7 +152,7 @@ export function MonthCalendar(props: { month: { year: number; month: number }; t
                     return (
                         <button key={text} type="button" data-day={text}
                             className={`pcu-cal__day${d.inMonth ? '' : ' pcu-cal__day--out'}${on ? ' pcu-cal__day--on' : ''}${isToday ? ' pcu-cal__day--today' : ''}`}
-                            aria-pressed={on} aria-label={`${d.day} ${MONTHS[d.month - 1]} ${d.year}`}
+                            aria-pressed={on} aria-label={`${d.day} ${t(MONTHS[d.month - 1])} ${d.year}`}
                             onClick={() => props.onPick(d)}>{d.day}</button>
                     );
                 })}
@@ -179,20 +181,21 @@ interface RangeCalendarProps {
  * be clicked. Weeks from Monday; days outside a month are left blank.
  */
 export function RangeCalendar(p: RangeCalendarProps) {
+    const t = React.useContext(Translation);
     const months = Array.from({ length: p.count }, (_, i) => addMonths(p.month, i));
     return (
         <div className="pcu-tp__calendar" data-testid="pcu-calendar">
             <div className="pcu-tp__monthshead">
-                <button type="button" className="pcu-tp__nav" aria-label="Previous month" data-testid="pcu-tp-prev"
+                <button type="button" className="pcu-tp__nav" aria-label={t('Previous month')} data-testid="pcu-tp-prev"
                     onClick={() => p.onMonth(-1)}>‹</button>
-                {months.map((m) => <span key={`${m.year}-${m.month}`} className="pcu-tp__monthname">{FULL_MONTHS[m.month - 1]} {m.year}</span>)}
-                <button type="button" className="pcu-tp__nav" aria-label="Next month" data-testid="pcu-tp-next"
+                {months.map((m) => <span key={`${m.year}-${m.month}`} className="pcu-tp__monthname">{t(FULL_MONTHS[m.month - 1])} {m.year}</span>)}
+                <button type="button" className="pcu-tp__nav" aria-label={t('Next month')} data-testid="pcu-tp-next"
                     onClick={() => p.onMonth(1)}>›</button>
             </div>
             <div className="pcu-tp__months" onMouseLeave={() => p.onHover(null)}>
                 {months.map((m) => (
-                    <div key={`${m.year}-${m.month}`} className="pcu-tp__grid" role="grid" aria-label={`${FULL_MONTHS[m.month - 1]} ${m.year}`}>
-                        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="pcu-tp__dow" aria-hidden="true">{d}</span>)}
+                    <div key={`${m.year}-${m.month}`} className="pcu-tp__grid" role="grid" aria-label={`${t(FULL_MONTHS[m.month - 1])} ${m.year}`}>
+                        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="pcu-tp__dow" aria-hidden="true">{t(d)}</span>)}
                         {monthCells(m.year, m.month).map((day, i) => {
                             if (!day) return <span key={`b${i}`} className="pcu-tp__blank" />;
                             const marks = dayMarks(day, p.marks);
@@ -201,9 +204,9 @@ export function RangeCalendar(p: RangeCalendarProps) {
                             return (
                                 <button key={day} type="button" data-day={day} data-testid="pcu-tp-day"
                                     className={['pcu-tp__day', ...marks.map((k) => `pcu-tp__day--${k}`)].join(' ')}
-                                    aria-label={`${n} ${FULL_MONTHS[m.month - 1]} ${m.year}`}
+                                    aria-label={`${n} ${t(FULL_MONTHS[m.month - 1])} ${m.year}`}
                                     aria-pressed={marks.includes('start') || marks.includes('end') || marks.includes('in')}
-                                    aria-disabled={off || undefined} title={off ? tooLongText(p.marks.maxRange) : undefined}
+                                    aria-disabled={off || undefined} title={off ? t(tooLongText(p.marks.maxRange)) : undefined}
                                     tabIndex={day === p.focusDay ? 0 : -1} onKeyDown={(e) => p.onKey(e, day)}
                                     onMouseEnter={() => p.onHover(off ? null : day)} onFocus={() => p.onHover(off ? null : day)}
                                     onClick={() => { if (!off) p.onPick(day); }}>{n}</button>
@@ -226,6 +229,9 @@ export function RangeCalendar(p: RangeCalendarProps) {
  * expressions (now-6h, now/d) that stay relative when the chart is saved or linked.
  */
 export class TimePicker extends React.Component<TimePickerProps, State> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     private root = React.createRef<HTMLDivElement>();
     /** The panel's layer on the page itself, out of every container that would cut it off. */
     private layer = React.createRef<HTMLDivElement>();
@@ -552,27 +558,31 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
      */
     private renderQuick(list: ResolvedQuickRange[], sheet: boolean, cur: { start: number; end: number; live: boolean; expr?: RangeExpr },
         tabStop: number) {
+        const t = this.context;
         const exact = cur.expr ? list.find((r) => !r.disabled && r.from === cur.expr!.from && r.to === cur.expr!.to) : undefined;
         const isOn = (r: ResolvedQuickRange) => (exact ? r === exact : this.isRange(r, { ...cur, expr: undefined }));
         return list.map((r, i) => {
             const on = isOn(r);
+            const label = t(r.label);
+            const disabled = r.disabled && t(r.disabled);
             return (
                 <button key={`${i}|${r.label}`} type="button" role="menuitemradio" aria-checked={on} data-qi={i} tabIndex={i === tabStop ? 0 : -1}
                     className={`pcu-tp__range${on ? ' pcu-tp__range--on' : ''}`} data-testid="pcu-tp-quick-item" data-from={r.from}
-                    aria-disabled={r.disabled ? true : undefined} aria-label={r.disabled ? `${r.label}: ${r.disabled}` : undefined}
-                    title={r.disabled ?? `${r.from} to ${r.to}`}
+                    aria-disabled={r.disabled ? true : undefined} aria-label={disabled ? `${label}: ${disabled}` : undefined}
+                    title={disabled ?? t('{0} to {1}', r.from, r.to)}
                     onClick={() => { if (!r.disabled) this.applyRange(r.from, r.to, false); }}>
                     {/* (The check and the warning sign are drawn by the style sheet: the entry's text is its label.) */}
                     {!sheet && <span className="pcu-tp__check" aria-hidden="true" />}
-                    <span className="pcu-tp__rangetext">{r.label}</span>
+                    <span className="pcu-tp__rangetext">{label}</span>
                     {r.disabled ? <span className="pcu-tp__warn" aria-hidden="true" />
-                        : on && r.live && !sheet ? <span className="pcu-live__dot pcu-tp__dot" title="Follows the clock" /> : !sheet && <span />}
+                        : on && r.live && !sheet ? <span className="pcu-live__dot pcu-tp__dot" title={t('Follows the clock')} /> : !sheet && <span />}
                 </button>
             );
         });
     }
 
     private renderRanges(now: number) {
+        const t = this.context;
         const p = this.props;
         const s = this.state;
         const sheet = s.layout === 'sheet';
@@ -586,14 +596,14 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         if (!all.length) return null;
         const q = s.search.trim().toLowerCase();
         const search = !sheet && all.length > SEARCH_ABOVE;
-        const shown = q ? all.filter((r) => r.label.toLowerCase().includes(q) || r.from.toLowerCase().includes(q)) : all;
+        const shown = q ? all.filter((r) => t(r.label).toLowerCase().includes(q) || r.label.toLowerCase().includes(q) || r.from.toLowerCase().includes(q)) : all;
         // (In the sheet, the first eight as chips and the rest a tap away.)
         const chips = sheet && !s.allChips && all.length > SHEET_CHIPS + 1 ? all.slice(0, SHEET_CHIPS) : shown;
         const recent = sheet ? [] : readRecent().slice(0, SHOWN_RECENT).map((r) => ({ ...r, res: resolveRange(r.from, r.to, p.tz, now, p.maxRange) }))
             .filter((r) => r.res.ok);
         // The range in the panel (as picked so far), else the one applied.
-        const t = this.target(now);
-        const cur = t.ok ? { start: t.start, end: t.end, live: t.live, expr: t.expr && isRelative(t.expr.from) ? t.expr : undefined }
+        const target = this.target(now);
+        const cur = target.ok ? { start: target.start, end: target.end, live: target.live, expr: target.expr && isRelative(target.expr.from) ? target.expr : undefined }
             : { start: p.start, end: p.end, live: p.live, expr: p.expr };
         // (One Tab stop: the entry last moved to, else the checked one, else the first.)
         const checked = chips.findIndex((r) => (cur.expr ? !r.disabled && r.from === cur.expr.from && r.to === cur.expr.to
@@ -604,21 +614,21 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         const count = chips.length + (more ? 1 : 0) + recent.length;
         const tabStop = s.quickFocus !== null && s.quickFocus < count ? s.quickFocus : Math.max(0, checked);
         return (
-            <div className="pcu-tp__ranges" role="menu" aria-label="Quick ranges" data-testid="pcu-tp-quick" onKeyDown={this.quickKey}>
-                {!sheet && <div className="pcu-tp__heading">Quick ranges</div>}
-                {search && <input type="search" className="pcu-input pcu-tp__search" placeholder="Search quick ranges" value={s.search}
-                    aria-label="Search quick ranges" data-testid="pcu-tp-search" onChange={(e) => this.setState({ search: e.target.value })} />}
+            <div className="pcu-tp__ranges" role="menu" aria-label={t('Quick ranges')} data-testid="pcu-tp-quick" onKeyDown={this.quickKey}>
+                {!sheet && <div className="pcu-tp__heading">{t('Quick ranges')}</div>}
+                {search && <input type="search" className="pcu-input pcu-tp__search" placeholder={t('Search quick ranges')} value={s.search}
+                    aria-label={t('Search quick ranges')} data-testid="pcu-tp-search" onChange={(e) => this.setState({ search: e.target.value })} />}
                 {this.renderQuick(chips, sheet, cur, tabStop)}
-                {q && shown.length === 0 && <div className="pcu-tp__none">No quick range matches.</div>}
-                {off && <div className="pcu-tp__off" data-testid="pcu-tp-quick-off">{off}</div>}
+                {q && shown.length === 0 && <div className="pcu-tp__none">{t('No quick range matches.')}</div>}
+                {off && <div className="pcu-tp__off" data-testid="pcu-tp-quick-off">{t(off)}</div>}
                 {more && (
                     <button type="button" className="pcu-tp__range pcu-tp__more" data-testid="pcu-tp-more" aria-expanded={false}
                         data-qi={chips.length} tabIndex={tabStop === chips.length ? 0 : -1}
-                        onClick={() => this.setState({ allChips: true })}>All {all.length} quick ranges ▾</button>
+                        onClick={() => this.setState({ allChips: true })}>{t('All {0} quick ranges', all.length)} ▾</button>
                 )}
                 {recent.length > 0 && <>
                     <div className="pcu-tp__sep" role="separator" />
-                    <div className="pcu-tp__heading">Recent</div>
+                    <div className="pcu-tp__heading">{t('Recent')}</div>
                     {recent.map((r, k) => {
                         const qi = chips.length + (more ? 1 : 0) + k;
                         const res = r.res as { ok: true; start: number; end: number; live: boolean; expr?: RangeExpr };
@@ -628,10 +638,10 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                         return (
                             <button key={`${r.from}|${r.to}`} type="button" role="menuitem" className="pcu-tp__range" data-testid="pcu-tp-recent-item"
                                 data-qi={qi} tabIndex={tabStop === qi ? 0 : -1}
-                                title={`${r.from} to ${r.to}`} onClick={() => this.applyRange(r.from, r.to, true)}>
+                                title={t('{0} to {1}', r.from, r.to)} onClick={() => this.applyRange(r.from, r.to, true)}>
                                 <span className="pcu-tp__check" />
-                                <span className="pcu-tp__rangetext">{named ? rangeLabel(res.start, res.end, res.live, p.tz, now, res.expr, this.list())
-                                    : `${r.from} to ${r.to}`}</span>
+                                <span className="pcu-tp__rangetext">{named ? t(rangeLabel(res.start, res.end, res.live, p.tz, now, res.expr, this.list()))
+                                    : t('{0} to {1}', r.from, r.to)}</span>
                                 <span />
                             </button>
                         );
@@ -646,6 +656,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
      * the field it is about, which has a red edge; the other field keeps saying what it stands for.
      */
     private renderEdges(now: number, error: PanelError | null) {
+        const t = this.context;
         const p = this.props;
         const s = this.state;
         // (The error about a field: From's, or To's, which can be wrong at the same time.)
@@ -662,13 +673,13 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             const e = about(field);
             return e ? (
                 <span className="pcu-tp__fielderror" id={errorId(field)} role="alert" data-testid={`pcu-tp-${field}-error`}>
-                    {e.text}{s.mode === 'expr' && (field === 'from' || !error?.also) ? ` ${EXPR_HINT}` : ''}</span>) : null;
+                    {t(e.text)}{s.mode === 'expr' && (field === 'from' || !error?.also) ? ` ${t(EXPR_HINT)}` : ''}</span>) : null;
         };
         const aria = (field: Field, part?: 'date' | 'time') => (bad(field, part) && about(field)
             ? { 'aria-invalid': true, 'aria-describedby': errorId(field) } : bad(field, part) ? { 'aria-invalid': true } : {});
         const link = (
             <button type="button" className="pcu-tp__mode" data-testid="pcu-tp-mode" onClick={() => this.switchMode()}>
-                {s.mode === 'expr' ? 'Dates and times' : 'Relative expression'}</button>
+                {t(s.mode === 'expr' ? 'Dates and times' : 'Relative expression')}</button>
         );
         const linkOnFrom = s.layout === 'one';
         const shownTo = s.toNow ? toMinute(edgeText(now, p.tz)) : s.to;
@@ -677,43 +688,43 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             const meaning = expressionMeaning(value, p.tz, now, field === 'to');
             return <>
                 <input ref={field === 'from' ? this.first : undefined} type="text" className={`pcu-input pcu-tp__expr${bad(field) ? ' pcu-invalid' : ''}`}
-                    value={value} spellCheck={false} autoComplete="off" data-testid={`pcu-tp-${field}`} aria-label={label} {...aria(field)}
-                    placeholder={field === 'from' ? 'now-6h, now/d, 2026-11-26 08:00' : 'now, now/d, 2026-11-26 16:00'} title={EXPR_HELP}
+                    value={value} spellCheck={false} autoComplete="off" data-testid={`pcu-tp-${field}`} aria-label={t(label)} {...aria(field)}
+                    placeholder={field === 'from' ? 'now-6h, now/d, 2026-11-26 08:00' : 'now, now/d, 2026-11-26 16:00'} title={t(EXPR_HELP)}
                     onChange={(e) => this.setState({ [field === 'from' ? 'exprFrom' : 'exprTo']: e.target.value, error: null } as unknown as State)}
                     onKeyDown={this.keys} />
-                {fieldError(field) ?? <span className="pcu-tp__resolved" data-testid={`pcu-tp-${field}-resolved`}>{meaning ?? '\u00a0'}</span>}
+                {fieldError(field) ?? <span className="pcu-tp__resolved" data-testid={`pcu-tp-${field}-resolved`}>{meaning ? t(meaning) : '\u00a0'}</span>}
             </>;
         };
         return (
             <div className="pcu-tp__edges">
                 <div className="pcu-tp__edge">
-                    <div className="pcu-tp__label"><span>From</span>{linkOnFrom && link}</div>
+                    <div className="pcu-tp__label"><span>{t('From')}</span>{linkOnFrom && link}</div>
                     {s.mode === 'expr' ? exprField('from', 'From') : (
                         <div className="pcu-tp__inputs">
                             <input ref={this.first} type="text" inputMode="numeric" className={cls('from', 'date')} value={s.from.date} spellCheck={false}
-                                autoComplete="off" aria-label="From date" placeholder="YYYY-MM-DD" data-testid="pcu-tp-from-date" {...aria('from', 'date')}
+                                autoComplete="off" aria-label={t('From date')} placeholder="YYYY-MM-DD" data-testid="pcu-tp-from-date" {...aria('from', 'date')}
                                 onChange={(e) => this.setEdge('from', 'date', e.target.value)} onKeyDown={this.keys} />
                             <input type="text" inputMode="numeric" className={cls('from', 'time')} value={s.from.time} spellCheck={false}
-                                autoComplete="off" aria-label="From time" placeholder="HH:mm" data-testid="pcu-tp-from-time" {...aria('from', 'time')}
+                                autoComplete="off" aria-label={t('From time')} placeholder="HH:mm" data-testid="pcu-tp-from-time" {...aria('from', 'time')}
                                 onChange={(e) => this.setEdge('from', 'time', e.target.value)} onKeyDown={this.keys} />
                         </div>
                     )}
                     {s.mode === 'dates' && fieldError('from')}
                 </div>
                 <div className="pcu-tp__edge">
-                    <div className="pcu-tp__label"><span>To</span>{!linkOnFrom && link}</div>
+                    <div className="pcu-tp__label"><span>{t('To')}</span>{!linkOnFrom && link}</div>
                     {s.mode === 'expr' ? exprField('to', 'To') : (
                         <div className="pcu-tp__inputs">
                             <button type="button" className="pcu-tp__now" aria-pressed={s.toNow} data-testid="pcu-tp-now"
-                                title={s.toNow ? 'To is now: the range follows the clock. Click to end it at a time of your own.'
-                                    : 'End the range now and follow the clock (Live)'}
+                                title={t(s.toNow ? 'To is now: the range follows the clock. Click to end it at a time of your own.'
+                                    : 'End the range now and follow the clock (Live)')}
                                 onClick={() => this.toggleNow()}>
-                                {s.toNow && <span className="pcu-live__dot pcu-tp__dot" aria-hidden="true" />}Now</button>
+                                {s.toNow && <span className="pcu-live__dot pcu-tp__dot" aria-hidden="true" />}{t('Now')}</button>
                             <input type="text" inputMode="numeric" className={`${cls('to', 'date')}${s.toNow ? ' pcu-tp__input--now' : ''}`}
-                                value={shownTo.date} spellCheck={false} autoComplete="off" aria-label="To date" placeholder="YYYY-MM-DD"
+                                value={shownTo.date} spellCheck={false} autoComplete="off" aria-label={t('To date')} placeholder="YYYY-MM-DD"
                                 data-testid="pcu-tp-to-date" {...aria('to', 'date')} onChange={(e) => this.setEdge('to', 'date', e.target.value)} onKeyDown={this.keys} />
                             <input type="text" inputMode="numeric" className={`${cls('to', 'time')}${s.toNow ? ' pcu-tp__input--now' : ''}`}
-                                value={shownTo.time} spellCheck={false} autoComplete="off" aria-label="To time" placeholder="HH:mm"
+                                value={shownTo.time} spellCheck={false} autoComplete="off" aria-label={t('To time')} placeholder="HH:mm"
                                 data-testid="pcu-tp-to-time" {...aria('to', 'time')} onChange={(e) => this.setEdge('to', 'time', e.target.value)}
                                 onKeyDown={this.keys} />
                         </div>
@@ -725,39 +736,41 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
     }
 
     private renderSummary(now: number) {
+        const t = this.context;
         const p = this.props;
         const s = this.state;
         // (Between the two clicks, or with the span locked: the range the day pointed at would give.)
         const preview = s.hover && !s.error && (s.anchor || (p.spanLock && s.mode === 'dates'))
             ? resolveEdges({ ...pickDay(s.hover, { anchor: s.anchor, spanLock: p.spanLock, span: p.end - p.start, fromTime: s.from.time, tz: p.tz }),
                 toNow: false }, p.tz, now, p.maxRange) : null;
-        const t = preview?.ok ? { ...preview, from: '', to: '' } : this.target(now);
+        const target = preview?.ok ? { ...preview, from: '', to: '' } : this.target(now);
         // (An error of From or To is said under its field; one of the range as a whole here.)
-        const error0 = s.error ?? (t.ok ? null : t.error);
+        const error0 = s.error ?? (target.ok ? null : target.error);
         const error = error0 && error0.field === 'range' ? error0 : null;
         const hint = s.anchor ? 'Now click the last day.' : p.spanLock && s.mode === 'dates' ? 'Span locked: a click moves the range to that day.' : null;
         return (
             <div className="pcu-tp__summary" data-testid="pcu-tp-summary">
-                {error ? <span className="pcu-tp__error" role="alert">{error.text}</span> : hint && <span className="pcu-tp__hint">{hint}</span>}
-                {t.ok && <span className="pcu-tp__result">
-                    <span className="pcu-tp__what">{describeRange(t.start, t.end, t.live, p.tz, now, !!t.expr && isRelative(t.expr.from))}</span>
-                    <span className="pcu-tp__span" data-testid="pcu-tp-span">{shortSpan(t.end - t.start)}</span></span>}
+                {error ? <span className="pcu-tp__error" role="alert">{t(error.text)}</span> : hint && <span className="pcu-tp__hint">{t(hint)}</span>}
+                {target.ok && <span className="pcu-tp__result">
+                    <span className="pcu-tp__what">{describeRange(target.start, target.end, target.live, p.tz, now, !!target.expr && isRelative(target.expr.from), t)}</span>
+                    <span className="pcu-tp__span" data-testid="pcu-tp-span">{shortSpan(target.end - target.start)}</span></span>}
             </div>
         );
     }
 
     private renderPanel() {
+        const t = this.context;
         const p = this.props;
         const s = this.state;
         const now = Date.now();
         const sheet = s.layout === 'sheet';
         // The calendar marks the range in the fields (the days it would be now, for a relative one).
-        const t = this.target(now);
-        const selected = t.ok ? rangeDays(t.start, t.end, p.tz) : null;
+        const target = this.target(now);
+        const selected = target.ok ? rangeDays(target.start, target.end, p.tz) : null;
         const lockedStart = p.spanLock && !s.anchor && s.hover ? parseTime(`${s.hover} ${s.from.time}`, p.tz, now) : null;
         const marks = { selected, anchor: s.anchor, hover: s.hover, today: dayOf(now, p.tz), maxRange: p.maxRange, tz: p.tz,
             locked: lockedStart === null ? null : rangeDays(lockedStart, lockedStart + (p.end - p.start), p.tz) };
-        const error = s.error ?? (t.ok ? null : t.error);
+        const error = s.error ?? (target.ok ? null : target.error);
         // The calendar's one Tab stop: the day moved to, else the first day clicked, the range's first
         // day or today when in view, else the first of the first month shown.
         const count = s.layout === 'two' ? 2 : 1;
@@ -775,14 +788,14 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             <button type="button" className="pcu-tp__section" aria-expanded={s.section === which} data-testid={`pcu-tp-section-${which}`}
                 onClick={() => this.setState({ section: s.section === which ? (which === 'quick' ? 'custom' : 'quick') : which },
                     () => { if (this.state.section === 'custom') this.showSelectedDays(); })}>
-                <span>{label}</span>
-                {which === 'custom' && s.section !== 'custom' && t.ok && (
-                    <span className="pcu-tp__sectionwhat">{describeRange(t.start, t.end, t.live, p.tz, now, !!t.expr && isRelative(t.expr.from))}</span>)}
+                <span>{t(label)}</span>
+                {which === 'custom' && s.section !== 'custom' && target.ok && (
+                    <span className="pcu-tp__sectionwhat">{describeRange(target.start, target.end, target.live, p.tz, now, !!target.expr && isRelative(target.expr.from), t)}</span>)}
                 <span aria-hidden="true" className="pcu-caret">{s.section === which ? '\u25b4' : '\u25be'}</span>
             </button>
         );
         return (
-            <div className={`pcu-tp__panel pcu-tp__panel--${s.layout}${this.list().length ? '' : ' pcu-tp__panel--bare'}`} role="dialog" aria-label="Time range" data-testid="pcu-tp-panel"
+            <div className={`pcu-tp__panel pcu-tp__panel--${s.layout}${this.list().length ? '' : ' pcu-tp__panel--bare'}`} role="dialog" aria-label={t('Time range')} data-testid="pcu-tp-panel"
                 data-layout={s.layout} tabIndex={-1}
                 onKeyDown={(e) => {
                     if (e.key === 'Escape') {
@@ -794,8 +807,8 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                 }}>
                 {sheet && (
                     <div className="pcu-tp__title">
-                        <h4 className="pcu-h">Time range</h4>
-                        <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-tp-close" onClick={this.close}>×</button>
+                        <h4 className="pcu-h">{t('Time range')}</h4>
+                        <button type="button" className="pcu-icon" aria-label={t('Close')} data-testid="pcu-tp-close" onClick={this.close}>×</button>
                     </div>
                 )}
                 {sheet && section('quick', 'Quick ranges')}
@@ -805,8 +818,8 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                     {this.renderEdges(now, error)}
                     {s.mode === 'dates' && s.rel && (
                         <div className="pcu-tp__rel" data-testid="pcu-tp-relative">
-                            Relative: <code>{s.rel.from}</code> to <code>{s.rel.to}</code>, kept when the chart is saved or linked.
-                            Changing a date or time makes it a fixed range.</div>
+                            {t('Relative')}: <code>{s.rel.from}</code> {t('to')} <code>{s.rel.to}</code>, {t('kept when the chart is saved or linked.')}
+                            {' '}{t('Changing a date or time makes it a fixed range.')}</div>
                     )}
                     <RangeCalendar month={s.month} count={count} marks={marks} focusDay={focusDay} onKey={this.calKey}
                         onMonth={(n) => this.setState({ month: addMonths(s.month, n), calFocus: null })}
@@ -815,61 +828,64 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                     {this.renderSummary(now)}
                 </div>}
                 <div className="pcu-tp__foot">
-                    <span className="pcu-tp__zone" title="Times are shown and typed in the chart's time zone">
+                    <span className="pcu-tp__zone" title={t('Times are shown and typed in the chart\'s time zone')}>
                         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.2V8l2.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
                         {p.tz} <span className="pcu-tp__offset">{offsetLabel(p.end, p.tz)}</span></span>
-                    <label className="pcu-check pcu-tp__lockspan" title="Moving the range or typing one edge keeps the span; zooming is off">
+                    <label className="pcu-check pcu-tp__lockspan" title={t('Moving the range or typing one edge keeps the span; zooming is off')}>
                         <input type="checkbox" checked={p.spanLock} data-testid="pcu-spanlock"
-                            onChange={(e) => p.onSpanLock(e.target.checked)} /> Lock the span</label>
+                            onChange={(e) => p.onSpanLock(e.target.checked)} /> {t('Lock the span')}</label>
                     <span className="pcu-spacer" />
-                    <button type="button" className="pcu-btn" data-testid="pcu-tp-cancel" onClick={this.close}>Cancel</button>
+                    <button type="button" className="pcu-btn" data-testid="pcu-tp-cancel" onClick={this.close}>{t('Cancel')}</button>
                     <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-tp-apply" onClick={this.apply}
-                        disabled={!t.ok} title={t.ok ? undefined : 'Put right what is marked first'}>Apply</button>
+                        disabled={!target.ok} title={target.ok ? undefined : t('Put right what is marked first')}>{t('Apply')}</button>
                 </div>
             </div>
         );
     }
 
     render() {
+        const t = this.context;
         const p = this.props;
-        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr, p.ranges, p.exprTz);
-        const parts = splitRangeLabel(label);
+        const rawLabel = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr, p.ranges, p.exprTz);
+        const parts = splitRangeLabel(rawLabel);
+        const second = parts && t('to {0}', parts[1].slice('to '.length));
+        const label = parts ? `${parts[0]} ${second}` : t(rawLabel);
         const sheet = this.state.layout === 'sheet';
         return (
             <div className={`pcu-tp${p.compact ? ' pcu-tp--compact' : ''}`} ref={this.root}>
-                <div className="pcu-tp__bar" role="group" aria-label="Time range">
-                    <button type="button" className="pcu-btn pcu-tp__shift" aria-label="Move the range back by half"
-                        title="Back by half the range" data-testid="pcu-shift-back" onClick={() => p.onShift(-1)}>‹</button>
+                <div className="pcu-tp__bar" role="group" aria-label={t('Time range')}>
+                    <button type="button" className="pcu-btn pcu-tp__shift" aria-label={t('Move the range back by half')}
+                        title={t('Back by half the range')} data-testid="pcu-shift-back" onClick={() => p.onShift(-1)}>‹</button>
                     <button type="button" className={`pcu-btn pcu-tp__button${this.state.open ? ' pcu-btn--on' : ''}`}
                         aria-haspopup="dialog" aria-expanded={this.state.open} data-testid="pcu-range"
-                        title={`${formatLong(p.start, p.tz)} to ${formatLong(p.end, p.tz)} (${p.tz})`
-                            + `${p.limited ? `\nLimited by this chart's configuration to ${shortSpan(p.maxRange)}: the charts it is synchronised with show more.` : ''}`}
+                        title={t('{0} to {1} ({2})', formatLong(p.start, p.tz), formatLong(p.end, p.tz), p.tz)
+                            + (p.limited ? '\n' + t('Limited by this chart\'s configuration to {0}: the charts it is synchronised with show more.', shortSpan(p.maxRange)) : '')}
                         onClick={() => (this.state.open ? this.close() : this.open())}>
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.2V8l2.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
                         {/* (A fixed range in a narrow button: its start, and "to" its end on a second line when it does not fit on one.) */}
                         {p.compact && parts
                             ? <span className="pcu-tp__text pcu-tp__text--split" data-testid="pcu-range-label" aria-label={label}>
-                                <span>{parts[0]}</span> <span>{parts[1]}</span></span>
+                                <span>{parts[0]}</span> <span>{second}</span></span>
                             : <span className="pcu-tp__text" data-testid="pcu-range-label">{label}</span>}
-                        {/^(\d|now)/.test(label) && <span className="pcu-tp__dur" data-testid="pcu-range-span">{shortSpan(p.end - p.start)}</span>}
+                        {/^(\d|now)/.test(rawLabel) && <span className="pcu-tp__dur" data-testid="pcu-range-span">{shortSpan(p.end - p.start)}</span>}
                         {p.limited && <span className="pcu-tp__dur pcu-tp__limited" data-testid="pcu-range-limited">
-                            {p.compact ? 'limited' : 'limited by configuration'}</span>}
-                        {p.spanLock && <svg className="pcu-tp__lock" viewBox="0 0 16 16" width="12" height="12" aria-label="span locked" data-testid="pcu-span-locked"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M5.3 7V5a2.7 2.7 0 015.4 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>}
+                            {t(p.compact ? 'limited' : 'limited by configuration')}</span>}
+                        {p.spanLock && <svg className="pcu-tp__lock" viewBox="0 0 16 16" width="12" height="12" aria-label={t('span locked')} data-testid="pcu-span-locked"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M5.3 7V5a2.7 2.7 0 015.4 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>}
                         <span aria-hidden="true" className="pcu-caret">▾</span>
                     </button>
-                    <button type="button" className="pcu-btn pcu-tp__shift" aria-label="Move the range forward by half"
-                        title={p.live ? 'Already at now' : 'Forward by half the range'} disabled={p.live}
+                    <button type="button" className="pcu-btn pcu-tp__shift" aria-label={t('Move the range forward by half')}
+                        title={t(p.live ? 'Already at now' : 'Forward by half the range')} disabled={p.live}
                         data-testid="pcu-shift-forward" onClick={() => p.onShift(1)}>›</button>
-                    {!p.compact && <button type="button" className="pcu-btn pcu-tp__zoom" aria-label="Zoom out"
-                        title={p.spanLock ? 'The span is locked: unlock it in the time picker to zoom out' : 'Zoom out: twice the range'}
+                    {!p.compact && <button type="button" className="pcu-btn pcu-tp__zoom" aria-label={t('Zoom out')}
+                        title={t(p.spanLock ? 'The span is locked: unlock it in the time picker to zoom out' : 'Zoom out: twice the range')}
                         disabled={p.spanLock} data-testid="pcu-zoom-out" onClick={p.onZoomOut}>
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M10.6 10.6L14 14M4.8 7h4.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
                     </button>}
                     <button type="button" className={`pcu-btn pcu-live${p.live ? ' pcu-btn--on pcu-live--on' : ''}`}
                         aria-pressed={p.live} data-testid="pcu-live"
-                        title={p.live ? 'Following the clock: click to stop here' : 'Go to now and follow the clock'}
+                        title={t(p.live ? 'Following the clock: click to stop here' : 'Go to now and follow the clock')}
                         onClick={() => p.onLive(!p.live)}>
-                        <span className="pcu-live__dot" aria-hidden="true" />Live</button>
+                        <span className="pcu-live__dot" aria-hidden="true" />{t('Live')}</button>
                 </div>
                 {this.state.open && ReactDOM.createPortal(
                     <div className="pcu pcu-layer" ref={this.layer}>

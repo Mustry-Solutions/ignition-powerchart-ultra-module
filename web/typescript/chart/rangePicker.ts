@@ -4,6 +4,7 @@
  * first day and the second the last (the end of that day, shown as 24:00), with a preview band
  * in between, and what Apply will do in words. Pure: every function takes the time zone and now.
  */
+import { english, Translate } from './translation';
 import { DAYS, MONTHS, startOfDay, wallTime } from './format';
 import { AlsoWrong, KNOWN_RANGES, parseTime, QuickRange, RangeExpr, resolveRange, Resolved, spanWords } from './timeRange';
 
@@ -285,11 +286,11 @@ export function shortWhen(t: number, tz: string, now: number, year = false, seco
  * What Apply will do, in words: "Fri 27 Nov 06:04 to now, following the clock". A range that
  * moves with the clock (relative) is said to the minute: its seconds are noise.
  */
-export function describeRange(start: number, end: number, live: boolean, tz: string, now: number, relative = false): string {
+export function describeRange(start: number, end: number, live: boolean, tz: string, now: number, relative = false, tr: Translate = english): string {
     // (Both with their year when either is not this year.)
     const year = wallTime(start, tz).year !== wallTime(now, tz).year || (!live && wallTime(end, tz).year !== wallTime(now, tz).year);
     const at = (t: number) => shortWhen(t, tz, now, year, !relative);
-    return live ? `${at(start)} to now, following the clock` : `${at(start)} to ${at(end)}`;
+    return live ? tr('{0} to now, following the clock', at(start)) : tr('{0} to {1}', at(start), at(end));
 }
 
 /** What an expression means now, under its field: "Thu 26 Nov 2026 06:00", "Now, following the clock". */

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { english, Translation } from './translation';
 import { Actions } from '../chart/actions';
 import { COMPARE_LABEL } from '../chart/compare';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS, PlotMode } from '../chart/state';
@@ -6,7 +7,7 @@ import { QuickRange, RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 import type { DragTool } from './ChartCanvas';
 import { starClass, starFailure, starIcon } from './Star';
-import { starAction, starsText, StarStatus } from '../chart/favourites';
+import { starAction, StarStatus, starsText } from '../chart/favourites';
 import { plotChoice } from '../chart/layout';
 import { menuStep } from '../chart/focusStack';
 
@@ -189,6 +190,9 @@ export const LOADING_SAID_MS = 250;
  * spinners (`seen`).
  */
 export class LoadingStatus extends React.Component<{ loading: boolean; seen?: boolean }, { said: boolean }> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     state = { said: false };
     private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -218,16 +222,20 @@ export class LoadingStatus extends React.Component<{ loading: boolean; seen?: bo
     }
 
     render() {
+        const t = this.context ?? english;
         const said = this.state.said;
         return (
             <span className={this.props.seen ? 'pcu-loading' : 'pcu-sr'} role="status" data-testid="pcu-loading">
-                {said && this.props.seen ? <span className="pcu-spinner" aria-hidden="true" /> : null}{said ? 'Loading' : ''}
+                {said && this.props.seen ? <span className="pcu-spinner" aria-hidden="true" /> : null}{said ? t('Loading') : ''}
             </span>
         );
     }
 }
 
 export class Toolbar extends React.Component<ToolbarProps, State> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     state: State = { menu: null };
     private root = React.createRef<HTMLDivElement>();
 
@@ -268,10 +276,11 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
 
     /** On a phone a menu is a sheet: a close button at its top (hidden on wider screens). */
     private sheetHead(title?: string) {
+        const t = this.context;
         return (
             <div className="pcu-menu__sheethead">
-                {title && <span className="pcu-menu__sheettitle">{title}</span>}
-                <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-menu-close"
+                {title && <span className="pcu-menu__sheettitle">{t(title)}</span>}
+                <button type="button" className="pcu-icon" aria-label={t('Close')} data-testid="pcu-menu-close"
                     onClick={() => this.setState({ menu: null })}>×</button>
             </div>
         );
@@ -307,7 +316,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const on = p.dragTool === tool;
         const order: DragTool[] = ['zoom', 'pan', 'brush'];
         return (
-            <button type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} aria-label={label} title={title}
+            <button type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} aria-label={this.context(label)} title={this.context(title)}
                 className={`pcu-toolseg__item${on ? ' pcu-toolseg__item--on' : ''}`} data-testid={`pcu-tool-${tool}`}
                 onClick={() => p.onDragTool(tool)}
                 onKeyDown={(e) => {
@@ -342,59 +351,62 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
     }
 
     private renderChartActions() {
+        const t = this.context;
         const p = this.props;
         const a = p.actions;
+        const save = t('Save');
+        const saveHint = a.saveHint && t(a.saveHint);
         // On a phone the zoom buttons live here: Back, Reset and Zoom out.
         // (and, for room, Note and Export).
         const phoneItems = p.narrow ? [
-            !p.readOnly && this.item(p.noteMode ? 'Cancel the note' : 'Add a note…', () => p.onNoteMode(!p.noteMode), { testId: 'pcu-note' }),
-            this.item('Export CSV', () => p.onExport('csv'), { disabled: p.exporting, testId: 'pcu-export-csv' }),
-            this.item('Export Excel', () => p.onExport('xlsx'), { disabled: p.exporting, testId: 'pcu-export-xlsx' })
+            !p.readOnly && this.item(t(p.noteMode ? 'Cancel the note' : 'Add a note…'), () => p.onNoteMode(!p.noteMode), { testId: 'pcu-note' }),
+            this.item(t('Export CSV'), () => p.onExport('csv'), { disabled: p.exporting, testId: 'pcu-export-csv' }),
+            this.item(t('Export Excel'), () => p.onExport('xlsx'), { disabled: p.exporting, testId: 'pcu-export-xlsx' })
         ].filter(Boolean) : [];
         const zoomItems = p.narrow ? [
             // (No drag tools on a phone's toolbar: what a finger's drag does is picked here, one of two, as the
             // segments of a wider toolbar pick one of three. A finger pans with box zoom picked too.)
-            <div key="drag" className="pcu-menu__head" id="pcu-drag-head">A drag on the chart</div>,
+            <div key="drag" className="pcu-menu__head" id="pcu-drag-head">{t('A drag on the chart')}</div>,
             <div key="dragitems" role="group" aria-labelledby="pcu-drag-head">
-                {this.item('Pans in time', () => p.onDragTool('pan'), { checked: p.dragTool !== 'brush', testId: 'pcu-tool-pan' })}
-                {this.item('Measures a range (brush)', () => p.onDragTool('brush'), { checked: p.dragTool === 'brush', testId: 'pcu-tool-brush',
-                    title: 'Drag across the chart to see each pen\'s statistics over that time' })}
+                {this.item(t('Pans in time'), () => p.onDragTool('pan'), { checked: p.dragTool !== 'brush', testId: 'pcu-tool-pan' })}
+                {this.item(t('Measures a range (brush)'), () => p.onDragTool('brush'), { checked: p.dragTool === 'brush', testId: 'pcu-tool-brush',
+                    title: t('Drag across the chart to see each pen\'s statistics over that time') })}
             </div>,
-            this.item('Back to the previous range', p.onBack, { disabled: !p.canBack, testId: 'pcu-back' }),
-            this.item('Zoom out', p.onZoomOut, { disabled: p.spanLock, testId: 'pcu-zoom-out' }),
-            this.item('Reset the zoom', p.onReset, { testId: 'pcu-reset' })
+            this.item(t('Back to the previous range'), p.onBack, { disabled: !p.canBack, testId: 'pcu-back' }),
+            this.item(t('Zoom out'), p.onZoomOut, { disabled: p.spanLock, testId: 'pcu-zoom-out' }),
+            this.item(t('Reset the zoom'), p.onReset, { testId: 'pcu-reset' })
         ] : [];
-        const copy = this.item('Copy link', p.onCopyLink, { testId: 'pcu-copy-link', title: 'A link to what is on screen, for a colleague' });
+        const copy = this.item(t('Copy link'), p.onCopyLink, { testId: 'pcu-copy-link', title: t('A link to what is on screen, for a colleague') });
         if (p.readOnly) {
             return (
                 <div className="pcu-menu">
-                    {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
+                    {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: t('More chart actions'), title: t('More chart actions'),
                         haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
                     {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead('Chart')}{phoneItems}{zoomItems}{copy}</div>}
                 </div>
             );
         }
         const more = [
-            p.narrow && p.saved && a.share && this.item('Share…', p.onShare, { testId: 'pcu-share' }),
+            p.narrow && p.saved && a.share && this.item(t('Share…'), p.onShare, { testId: 'pcu-share' }),
             ...phoneItems,
             ...zoomItems,
             copy,
-            p.saved && this.item('Save a copy…', p.onSaveCopy, { disabled: !a.saveCopy, testId: 'pcu-save-copy', title: a.saveCopy ? undefined : a.saveHint }),
-            p.saved && a.rename && this.item('Rename…', p.onRename, { testId: 'pcu-rename' }),
-            p.saved && this.item('Revert to saved', p.onRevert, { disabled: !a.revert, testId: 'pcu-revert' }),
-            p.saved && p.onUsage && this.item('Usage…', p.onUsage, { testId: 'pcu-usage-item', title: 'How often this chart was opened, per week' }),
-            this.item('New chart', p.onNew, { testId: 'pcu-new' }),
-            p.saved && a.remove && this.item('Delete…', p.onDelete, { testId: 'pcu-delete', danger: true })
+            p.saved && this.item(t('Save a copy…'), p.onSaveCopy, { disabled: !a.saveCopy, testId: 'pcu-save-copy', title: a.saveCopy ? undefined : saveHint }),
+            p.saved && a.rename && this.item(t('Rename…'), p.onRename, { testId: 'pcu-rename' }),
+            p.saved && this.item(t('Revert to saved'), p.onRevert, { disabled: !a.revert, testId: 'pcu-revert' }),
+            p.saved && p.onUsage && this.item(t('Usage…'), p.onUsage, { testId: 'pcu-usage-item', title: t('How often this chart was opened, per week') }),
+            this.item(t('New chart'), p.onNew, { testId: 'pcu-new' }),
+            p.saved && a.remove && this.item(t('Delete…'), p.onDelete, { testId: 'pcu-delete', danger: true })
         ].filter(Boolean);
         return (
-            <div className="pcu-group" role="group" aria-label="Chart">
-                {(a.save || !p.saved) && this.button('Save', a.save ? p.onSave : () => { if (a.saveHint) p.onHint(a.saveHint); },
+            <div className="pcu-group" role="group" aria-label={t('Chart')}>
+                {(a.save || !p.saved) && this.button(save, a.save ? p.onSave : () => { if (saveHint) p.onHint(saveHint); },
                     // (Not allowed to save: still clickable, it says why; a tooltip never shows on a touch screen.)
-                    { disabled: !a.save && !a.saveHint, primary: a.save, ariaLabel: a.save ? 'Save' : `Save: ${a.saveHint || 'nothing to save'}`,
-                        title: a.save ? 'Save the chart' : a.saveHint || 'Nothing to save', testId: 'pcu-save' })}
-                {p.saved && a.share && !p.narrow && this.button('Share', p.onShare, { testId: 'pcu-share', title: 'Who may open this chart' })}
+                    { disabled: !a.save && !a.saveHint, primary: a.save, ariaLabel: a.save ? save : `${save}: ${saveHint || t('nothing to save')}`,
+                        title: a.save ? t('Save the chart') : saveHint || t('Nothing to save'), testId: 'pcu-save' })}
+                {p.saved && a.share && !p.narrow && this.button(t('Share'), p.onShare, { testId: 'pcu-share', title: t('Who may open this chart') })}
                 <div className="pcu-menu">
-                    {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
+                    {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: t('More chart actions'), title: t('More chart actions'),
                         haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
                     {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead('Chart')}{more}</div>}
                 </div>
@@ -404,26 +416,28 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
 
     /** The saved chart's star beside its title, with the count of a shared chart. */
     private renderStar() {
+        const t = this.context;
         const p = this.props;
         const starred = !!p.starred;
         const canStar = !!p.canStar;
-        const count = starsText(p.stars);
+        const count = starsText(p.stars, t);
         const status = p.starStatus;
-        const doing = status ? starAction(starred, canStar, status) : '';
+        const action = starAction(starred, canStar, status, t);
         return (
             <button type="button" className={`pcu-star pcu-star--title${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}${starClass(status)}`}
                 data-testid="pcu-star" aria-pressed={canStar ? starred : undefined} aria-busy={status && 'pending' in status ? true : undefined}
                 data-status={status ? ('pending' in status ? 'pending' : 'failed') : undefined}
-                aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${count ? `. ${count}` : ''}${doing ? `. ${doing}` : ''}`}
-                title={[starAction(starred, canStar, status), count].filter(Boolean).join('\n')} onClick={p.onStar}>
+                aria-label={`${canStar ? t('Favourite') : action}${count ? `. ${count}` : ''}${status ? `. ${action}` : ''}`}
+                title={[action, count].filter(Boolean).join('\n')} onClick={p.onStar}>
                 {starIcon(starred)}
                 {!!p.stars && <span className="pcu-star__count" data-testid="pcu-star-count" aria-hidden="true">{p.stars.toLocaleString('en')}</span>}
-                {starFailure(status)}
+                {starFailure(status, t)}
             </button>
         );
     }
 
     private renderPlots() {
+        const t = this.context;
         const p = this.props;
         const shown: PlotLayout = p.autoStacked ? 'unit' : p.plots;
         const choice = plotChoice(p.autoStacked);
@@ -432,19 +446,20 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         return (
             <div className="pcu-menu">
                 {/* (A word beside the icon on a phone too: no tooltip there says what the icon is.) */}
-                {this.button(<>{ICON[shown]}<span className="pcu-btn__text pcu-btn__text--keep">{p.plotCount > 1 ? `${p.plotCount} plots` : 'Plots'}</span><span aria-hidden="true" className="pcu-caret">▾</span></>,
+                {this.button(<>{ICON[shown]}<span className="pcu-btn__text pcu-btn__text--keep">{p.plotCount > 1 ? t('{0} plots', p.plotCount) : t('Plots')}</span><span aria-hidden="true" className="pcu-caret">▾</span></>,
                     () => this.toggle('plots'), { testId: 'pcu-plots', haspopup: true, expanded: this.state.menu === 'plots',
-                        ariaLabel: `Plots: ${PLOT_LABEL[shown]}`,
-                        title: `${PLOT_LABEL[shown]}${p.autoStacked ? ` (${AUTO_REASON[p.autoStacked]})` : ''}` })}
+                        ariaLabel: `${t('Plots')}: ${t(PLOT_LABEL[shown])}`,
+                        title: `${t(PLOT_LABEL[shown])}${p.autoStacked ? ` (${t(AUTO_REASON[p.autoStacked])})` : ''}` })}
                 {this.state.menu === 'plots' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
-                        <div className="pcu-menu__head">Arrange the pens</div>
-                        {options.map((o) => this.item(<>{ICON[o]} {PLOT_LABEL[o]}</>, () => p.onPlots(o),
+                        <div className="pcu-menu__head">{t('Arrange the pens')}</div>
+                        {options.map((o) => this.item(<>{ICON[o]} {t(PLOT_LABEL[o])}</>, () => p.onPlots(o),
                             // (One plot cannot be shown on a chart too narrow for it: said in the note below. The same rule as the chart settings.)
                             { checked: shown === o, testId: `pcu-plots-${o}`, disabled: choice.singleDisabled && o === 'single' }))}
                         <div className="pcu-menu__note" data-testid="pcu-plots-note">
-                            {choice.note ? `${choice.note} ` : ''}To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.</div>
+                            {choice.note ? `${t(choice.note)} ` : ''}
+                            {t('To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen\'s settings.')}</div>
                     </div>
                 )}
             </div>
@@ -453,77 +468,83 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
 
     /** The view on now, beside View with a ✕ that turns it off. */
     private renderViewChip() {
+        const t = this.context;
         const p = this.props;
         const v = p.view;
         const cond = v && p.conditions?.find((c) => c.id === v.cond);
         if (!v || !cond || !p.onView) return null;
-        const label = `${VIEW_LABEL[v.mode]}: ${cond.name}`;
+        const label = `${t(VIEW_LABEL[v.mode])}: ${cond.name}`;
         return (
             <span className="pcu-viewchip" data-testid="pcu-view-chip" title={label}>
                 <span aria-hidden="true" className="pcu-viewchip__glyph">{VIEW_GLYPH[v.mode]}</span>
                 <span className="pcu-viewchip__text">{p.narrow ? cond.name : label}</span>
-                <button type="button" className="pcu-viewchip__off" data-testid="pcu-view-off" aria-label={`Turn ${VIEW_LABEL[v.mode]} off`}
-                    title={`Back to the continuous time axis`} onClick={() => p.onView!(null)}>✕</button>
+                <button type="button" className="pcu-viewchip__off" data-testid="pcu-view-off" aria-label={t('Turn {0} off', t(VIEW_LABEL[v.mode]))}
+                    title={t('Back to the continuous time axis')} onClick={() => p.onView!(null)}>✕</button>
             </span>
         );
     }
 
     private renderView() {
+        const t = this.context;
         const p = this.props;
         const conds = p.onView ? p.conditions ?? [] : [];
         const v = p.view ?? null;
+        // A single comparison picked by the user keeps the name they gave it.
+        const chip = p.compareCount > 1 ? t('{0} periods', p.compareCount)
+            : p.compareChip && p.compare && !p.otherCount ? t(p.compareChip) : p.compareChip;
         return (
             <div className="pcu-menu">
                 {/* (Narrow, the eye says "View" too: an eye alone was a riddle, and a phone shows no tooltip.) */}
-                {this.button(p.narrow ? <>{ICON.view}<span className="pcu-btn__text pcu-btn__text--keep">View</span></>
-                    : <>View{p.compareChip && !v && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
-                    { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', ariaLabel: 'View',
-                        title: 'View: comparisons, data points, min/max band, notes, alarms and chart settings' })}
+                {this.button(p.narrow ? <>{ICON.view}<span className="pcu-btn__text pcu-btn__text--keep">{t('View')}</span></>
+                    : <>{t('View')}{chip && !v && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">{t('vs {0}', chip)}</span>}
+                        <span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
+                    { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', ariaLabel: t('View'),
+                        title: t('View: comparisons, data points, min/max band, notes, alarms and chart settings') })}
                 {this.state.menu === 'view' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
-                        <div className="pcu-menu__head">Compare with</div>
-                        {this.item('No comparison', p.onNoCompare, { checked: p.compareCount === 0 && v?.mode !== 'capsule', testId: 'pcu-compare-none',
-                            title: p.otherCount && p.compareCount > 0 ? 'Takes off the presets and the times typed' : undefined })}
+                        <div className="pcu-menu__head">{t('Compare with')}</div>
+                        {this.item(t('No comparison'), p.onNoCompare, { checked: p.compareCount === 0 && v?.mode !== 'capsule', testId: 'pcu-compare-none',
+                            title: p.otherCount && p.compareCount > 0 ? t('Takes off the presets and the times typed') : undefined })}
                         {(['day', 'week', 'year'] as CompareOffset[]).map((c) => {
                             // (A fifth comparison does not fit: the preset takes the place of one only if there is one.)
                             const full = !p.compare && p.compareCount >= MAX_COMPARISONS;
-                            return this.item(COMPARE_LABEL[c], () => p.onCompare(c), { checked: p.compare === c, testId: `pcu-compare-${c}`,
-                                disabled: full, title: full ? `At most ${MAX_COMPARISONS} comparisons: remove one under Other times first` : undefined });
+                            return this.item(t(COMPARE_LABEL[c]), () => p.onCompare(c), { checked: p.compare === c, testId: `pcu-compare-${c}`,
+                                disabled: full, title: full ? t('At most {0} comparisons: remove one under Other times first', MAX_COMPARISONS) : undefined });
                         })}
-                        {this.item(<>Other times…{p.otherCount > 0 && <span className="pcu-menu__count">{p.otherCount}</span>}</>, p.onOtherTimes,
+                        {this.item(<>{t('Other times…')}{p.otherCount > 0 && <span className="pcu-menu__count">{p.otherCount}</span>}</>, p.onOtherTimes,
                             { testId: 'pcu-compare-other',
-                                title: 'Compare with periods from earlier starts you give, such as the start of a batch' })}
+                                title: t('Compare with periods from earlier starts you give, such as the start of a batch') })}
                         {/* (A condition's capsules over each other: a comparison of its own periods, so it is listed here.) */}
-                        {conds.map((c) => this.item(`${VIEW_LABEL.capsule}: ${c.name}`, () => p.onView!('capsule', c.id),
+                        {conds.map((c) => this.item(`${t(VIEW_LABEL.capsule)}: ${c.name}`, () => p.onView!('capsule', c.id),
                             { checked: v?.mode === 'capsule' && v.cond === c.id, testId: 'pcu-view-capsule',
-                                title: 'Each capsule of the condition over the others, from its start' }))}
+                                title: t('Each capsule of the condition over the others, from its start') }))}
                         {conds.length > 0 && <>
-                            <div className="pcu-menu__head">Time</div>
-                            {this.item('Continuous', () => v?.mode === 'chain' && p.onView!(null), { checked: v?.mode !== 'chain', testId: 'pcu-view-continuous',
-                                title: 'The time axis as it runs' })}
-                            {conds.map((c) => this.item(`${VIEW_LABEL.chain}: ${c.name}`, () => p.onView!('chain', c.id),
+                            <div className="pcu-menu__head">{t('Time')}</div>
+                            {this.item(t('Continuous'), () => v?.mode === 'chain' && p.onView!(null), { checked: v?.mode !== 'chain', testId: 'pcu-view-continuous',
+                                title: t('The time axis as it runs') })}
+                            {conds.map((c) => this.item(`${t(VIEW_LABEL.chain)}: ${c.name}`, () => p.onView!('chain', c.id),
                                 { checked: v?.mode === 'chain' && v.cond === c.id, testId: 'pcu-view-chain',
-                                    title: 'Only the condition\'s capsules, end to end, the time between them cut out' }))}
+                                    title: t('Only the condition\'s capsules, end to end, the time between them cut out') }))}
                         </>}
-                        <div className="pcu-menu__head">Data points</div>
+                        <div className="pcu-menu__head">{t('Data points')}</div>
                         {(['auto', 'on', 'off'] as MarkerMode[]).map((m) => this.item(
-                            m === 'auto' ? 'Markers when sparse' : m === 'on' ? 'Always markers' : 'No markers', () => p.onMarkers(m),
+                            t(m === 'auto' ? 'Markers when sparse' : m === 'on' ? 'Always markers' : 'No markers'), () => p.onMarkers(m),
                             { checked: p.markers === m }))}
-                        <div className="pcu-menu__head">Show</div>
-                        {this.item('Min/max band', () => p.onBand(!p.band), { checked: p.band, role: 'menuitemcheckbox' })}
-                        {this.item('Notes', () => p.onNotes(!p.notes), { checked: p.notes, role: 'menuitemcheckbox', testId: 'pcu-notes-toggle' })}
-                        {this.item('Alarms', () => p.onAlarms(!p.alarms), { checked: p.alarms, role: 'menuitemcheckbox', disabled: !p.alarmsAvailable,
-                            testId: 'pcu-alarms', title: p.alarmsAvailable ? undefined : 'No alarm journal is set in this configuration' })}
-                        {this.item('Load times', () => p.onLoadTimes(!p.loadTimes), { checked: p.loadTimes, role: 'menuitemcheckbox', testId: 'pcu-load-times',
-                            title: 'Beside each pen in the legend: the whole wait of its last read and, of it, the historian\'s query' })}
-                        <div className="pcu-menu__head">Traces</div>
+                        <div className="pcu-menu__head">{t('Show')}</div>
+                        {this.item(t('Min/max band'), () => p.onBand(!p.band), { checked: p.band, role: 'menuitemcheckbox' })}
+                        {this.item(t('Notes'), () => p.onNotes(!p.notes), { checked: p.notes, role: 'menuitemcheckbox', testId: 'pcu-notes-toggle' })}
+                        {this.item(t('Alarms'), () => p.onAlarms(!p.alarms), { checked: p.alarms, role: 'menuitemcheckbox', disabled: !p.alarmsAvailable,
+                            testId: 'pcu-alarms', title: p.alarmsAvailable ? undefined : t('No alarm journal is set in this configuration') })}
+                        {this.item(t('Load times'), () => p.onLoadTimes(!p.loadTimes), { checked: p.loadTimes, role: 'menuitemcheckbox', testId: 'pcu-load-times',
+                            title: t('Beside each pen in the legend: the whole wait of its last read and, of it, the historian\'s query') })}
+                        <div className="pcu-menu__head">{t('Traces')}</div>
                         {/* (Several traces with a plain click or tap: Alt-click does it too, but no phone has an Alt key.) */}
-                        {this.item('A click adds a trace', () => p.onMultiPin(!p.multiPin), { checked: p.multiPin, role: 'menuitemcheckbox',
-                            testId: 'pcu-multi-pin', title: 'Off: a click moves the trace (Alt-click adds one). On: every click adds a trace; × removes one' })}
+                        {this.item(t('A click adds a trace'), () => p.onMultiPin(!p.multiPin), { checked: p.multiPin, role: 'menuitemcheckbox',
+                            testId: 'pcu-multi-pin', title: t('Off: a click moves the trace (Alt-click adds one). On: every click adds a trace; × removes one') })}
                         {p.onSettings && <div className="pcu-menu__sep" role="separator" />}
-                        {p.onSettings && this.item('Chart settings…', p.onSettings, { testId: 'pcu-settings-open',
-                            title: 'Plots, comparisons, data points, band, notes, alarms and traces in one place' })}
+                        {p.onSettings && this.item(t('Chart settings…'), p.onSettings, { testId: 'pcu-settings-open',
+                            title: t('Plots, comparisons, data points, band, notes, alarms and traces in one place') })}
                     </div>
                 )}
             </div>
@@ -531,18 +552,19 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
     }
 
     private renderExport() {
+        const t = this.context;
         const p = this.props;
         return (
             <div className="pcu-menu">
-                {this.button(p.narrow || p.tight ? ICON.export : <>Export<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('export'),
-                    { disabled: p.exporting, testId: 'pcu-export', title: p.tight ? 'Export: download every stored point in the range'
-                        : 'Download every stored point in the range', haspopup: true,
-                        expanded: this.state.menu === 'export', icon: p.narrow || p.tight, ariaLabel: 'Export' })}
+                {this.button(p.narrow || p.tight ? ICON.export : <>{t('Export')}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('export'),
+                    { disabled: p.exporting, testId: 'pcu-export', title: t(p.tight ? 'Export: download every stored point in the range'
+                        : 'Download every stored point in the range'), haspopup: true,
+                        expanded: this.state.menu === 'export', icon: p.narrow || p.tight, ariaLabel: t('Export') })}
                 {this.state.menu === 'export' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
-                        {this.item('CSV (.csv)', () => p.onExport('csv'), { testId: 'pcu-export-csv' })}
-                        {this.item('Excel (.xlsx)', () => p.onExport('xlsx'), { testId: 'pcu-export-xlsx' })}
+                        {this.item(t('CSV (.csv)'), () => p.onExport('csv'), { testId: 'pcu-export-csv' })}
+                        {this.item(t('Excel (.xlsx)'), () => p.onExport('xlsx'), { testId: 'pcu-export-xlsx' })}
                     </div>
                 )}
             </div>
@@ -550,14 +572,16 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
     }
 
     render() {
+        const t = this.context;
         const p = this.props;
         const tools = (
-            <div className="pcu-group" role="group" aria-label="What the chart shows">
+            <div className="pcu-group" role="group" aria-label={t('What the chart shows')}>
                 {this.renderPlots()}
-                {!p.readOnly && !p.narrow && this.button(p.tight ? ICON.note : <>{ICON.note}<span className="pcu-btn__text">Note</span></>, () => p.onNoteMode(!p.noteMode), {
-                    active: p.noteMode, testId: 'pcu-note', icon: p.tight, ariaLabel: 'Note',
-                    title: p.noteMode ? 'Click the chart where the note goes (Esc cancels)'
-                        : `${p.tight ? 'Note: a' : 'A'}${p.canNote ? 'dd a note on a pen, stored in its historian' : `dd a note to this chart (${p.noteHint.toLowerCase()} in the historian)`}` })}
+                {!p.readOnly && !p.narrow && this.button(p.tight ? ICON.note : <>{ICON.note}<span className="pcu-btn__text">{t('Note')}</span></>, () => p.onNoteMode(!p.noteMode), {
+                    active: p.noteMode, testId: 'pcu-note', icon: p.tight, ariaLabel: t('Note'),
+                    title: p.noteMode ? t('Click the chart where the note goes (Esc cancels)')
+                        : p.canNote ? t(p.tight ? 'Note: add a note on a pen, stored in its historian' : 'Add a note on a pen, stored in its historian')
+                        : t(p.tight ? 'Note: add a note to this chart ({0} in the historian)' : 'Add a note to this chart ({0} in the historian)', t(p.noteHint.toLowerCase())) })}
                 {this.renderView()}
                 {this.renderViewChip()}
                 {!p.narrow && this.renderExport()}
@@ -567,7 +591,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             <div className={`pcu-toolbar${p.narrow ? ' pcu-toolbar--narrow' : p.medium ? ' pcu-toolbar--medium' : ''}`} ref={this.root}>
                 <div className="pcu-toolbar__row">
                     {this.button(<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.3" />{p.panelOpen && <rect x="2" y="3" width="3.5" height="10" fill="currentColor" opacity="0.35" />}</svg>,
-                        p.onPanel, { title: p.panelOpen ? 'Hide tags, pens and charts' : 'Show tags, pens and charts', ariaLabel: p.panelOpen ? 'Hide the side panel' : 'Show the side panel',
+                        p.onPanel, { title: t(p.panelOpen ? 'Hide tags, pens and charts' : 'Show tags, pens and charts'),
+                            ariaLabel: t(p.panelOpen ? 'Hide the side panel' : 'Show the side panel'),
                             testId: 'pcu-panel-toggle', active: p.panelOpen, icon: true })}
                     <div className="pcu-title" data-testid="pcu-title">
                         {/* (A title cut short shows whole on a click or tap, and in its tooltip; a screen reader reads it whole anyway.) */}
@@ -580,8 +605,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {p.saved && p.onStar && this.renderStar()}
                         {/* (A word on a phone too: a dot's meaning is a tooltip no finger can open.) */}
                         {p.changed && <span className="pcu-badge" data-testid="pcu-changed"
-                            title="The chart on screen differs from the saved one">Changed</span>}
-                        {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? `Shared with ${p.roles.join(', ')}` : VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
+                            title={t('The chart on screen differs from the saved one')}>{t('Changed')}</span>}
+                        {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? t('Shared with {0}', p.roles.join(', ')) : t(VIS_LABEL[p.visibility] ?? p.visibility)}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
                     {/* (Each pen's spinner in the legend shows its load; this says it to a screen reader, and
                         shows it while the legend is away.) */}
@@ -593,14 +618,14 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                 <div className="pcu-toolbar__row pcu-toolbar__row--tools">
                     {!p.narrow && !p.medium && tools}
                     {!p.narrow && <div className="pcu-spacer" />}
-                    {!p.narrow && <div className="pcu-group pcu-group--tight" role="group" aria-label="Zoom">
-                        {this.button(ICON.back, p.onBack, { disabled: !p.canBack, title: 'Back to the previous range (or double-click the plot)',
-                            ariaLabel: 'Back to the previous range', testId: 'pcu-back', icon: true })}
-                        {this.button(ICON.reset, p.onReset, { title: 'Back to the first range and automatic axes', ariaLabel: 'Reset the zoom',
+                    {!p.narrow && <div className="pcu-group pcu-group--tight" role="group" aria-label={t('Zoom')}>
+                        {this.button(ICON.back, p.onBack, { disabled: !p.canBack, title: t('Back to the previous range (or double-click the plot)'),
+                            ariaLabel: t('Back to the previous range'), testId: 'pcu-back', icon: true })}
+                        {this.button(ICON.reset, p.onReset, { title: t('Back to the first range and automatic axes'), ariaLabel: t('Reset the zoom'),
                             testId: 'pcu-reset', icon: true })}
                     </div>}
                     {/* What a drag on the plot does: one control of three segments, the one in use filled. */}
-                    {!p.narrow && <div className="pcu-toolseg" role="radiogroup" aria-label="What a drag on the plot does">
+                    {!p.narrow && <div className="pcu-toolseg" role="radiogroup" aria-label={t('What a drag on the plot does')}>
                         {this.segment(ICON.zoom, 'zoom', 'Box zoom', 'Box zoom: drag across the plot to zoom in (Shift-drag or a middle-button drag pans)')}
                         {this.segment(ICON.pan, 'pan', 'Pan', 'Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag pans with any tool)')}
                         {this.segment(ICON.brush, 'brush', 'Range brush',
