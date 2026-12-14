@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translation } from './translation';
 import * as echarts from 'echarts/core';
 import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent, VisualMapPiecewiseComponent } from 'echarts/components';
@@ -122,6 +123,8 @@ const UNDER_LABELS = 35;
 const flagGap = () => (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 40 : FLAG_GAP);
 
 export class ChartCanvas extends React.Component<Props, State> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
     state: State = { box: null, brushing: false, keyBrush: null, flagList: null, belowInView: false };
 
     /** Whether the readouts below the chart are scrolled into view (the chip pointing there then goes). */
@@ -632,6 +635,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     private renderTrace(tr: TraceView, key: string, place: TracePlacement, badge: { x: number; row: number }, label: string) {
+        const t = this.context;
         const g = this.props.geometry;
         if (!g || tr.x < g.plotLeft - 1 || tr.x > g.plotLeft + g.plotWidth + 1) return null;
         const right = place.left;
@@ -649,7 +653,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                 <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row, UNDER_LABELS, g.lanes[0]?.top ?? bottom) }}>
                     <span className="pcu-trace__label" title={tr.header}>{label}</span>
                     {tr.pinned && (
-                        <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
+                        <button type="button" className="pcu-trace__close" aria-label={t('Remove this x-trace')}
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => { e.stopPropagation(); this.props.onRemoveTrace(tr.t); }}>×</button>
                     )}
@@ -714,6 +718,7 @@ export class ChartCanvas extends React.Component<Props, State> {
      * the lowest point they reach (the canvas grows to it, so every value can be scrolled to).
      */
     private renderTraces(): { nodes: React.ReactNode; bottom: number; below: boolean } {
+        const t = this.context;
         const g = this.props.geometry;
         if (!g) return { nodes: null, bottom: 0, below: false };
         // (No hover readout while a note list is open: its boxes would sit under the list.)
@@ -745,7 +750,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                 style={side === 'left' ? { left: g.plotLeft + EDGE_INSET, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) }
                     : { right: g.width - g.plotLeft - g.plotWidth + EDGE_INSET, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) }}
                 title={`${outside(side).length === 1 ? 'A pinned trace is' : `${outside(side).length} pinned traces are`} ${side === 'left' ? 'before' : 'after'} this range: ${outside(side).map((tr) => tr.header).join(', ')}`}>
-                {side === 'left' ? '◂ ' : ''}{outside(side).length === 1 ? 'pinned trace' : `${outside(side).length} pinned traces`}{side === 'right' ? ' ▸' : ''}
+                {side === 'left' ? '◂ ' : ''}{outside(side).length === 1 ? t('pinned trace') : t('{0} pinned traces', outside(side).length)}{side === 'right' ? ' ▸' : ''}
             </button>
         ));
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
@@ -792,6 +797,7 @@ export class ChartCanvas extends React.Component<Props, State> {
      * number and × at its foot. The keyboard's brush on its way is drawn from its start to the reading.
      */
     private renderBrushes(): React.ReactNode {
+        const t = this.context;
         const g = this.props.geometry;
         if (!g) return null;
         const { start, end } = this.props;
@@ -816,7 +822,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     style={{ left: at.x0, width: Math.max(1, at.x1 - at.x0), top, height }}>
                     <span className="pcu-brush__tag" style={{ top: tagTop }}>
                         <span className="pcu-brush__num">{n}</span>
-                        <button type="button" className="pcu-brush__close" aria-label={`Remove range brush ${n}`} data-testid="pcu-brush-remove"
+                        <button type="button" className="pcu-brush__close" aria-label={t('Remove range brush {0}', n)} data-testid="pcu-brush-remove"
                             onPointerDown={(e) => e.stopPropagation()}
                             onClick={(e) => { e.stopPropagation(); this.props.onRemoveBrush(i); }}>×</button>
                     </span>
@@ -835,6 +841,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     render() {
+        const t = this.context;
         const box = this.state.box;
         const g = this.props.geometry;
         const traces = this.renderTraces();
@@ -858,7 +865,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                                 // (The focus goes with it, to the first readout, as the chip goes away.)
                                 this.viewport?.querySelector<HTMLElement>('[data-testid="pcu-trace-readout"]')?.focus({ preventScroll: true });
                             }}>
-                            Trace values below ↓</button>
+                            {t('Trace values below ↓')}</button>
                     </div>
                 )}
                 <div className="pcu-canvas__inner" style={{ height }}>
@@ -874,24 +881,24 @@ export class ChartCanvas extends React.Component<Props, State> {
                     // (A middle-button press starts no scrolling of the browser's own over the plot: it pans.)
                     onMouseDown={(e) => { if (e.button === 1 && !this.props.locked) e.preventDefault(); }}
                     // From the keyboard: the arrow keys move the reading, Enter pins a trace there.
-                    title={this.props.cleanNavigation ? 'Drag to pan. Alt or Option-scroll, or pinch, to zoom time.' : undefined}
-                    tabIndex={0} role="application" aria-roledescription="trend chart"
-                    aria-label={this.props.cleanNavigation ? 'Trend chart: Alt with Left or Right pans time, Plus and Minus zoom, Backspace restores the previous range, Left and Right move the reading'
+                    title={this.props.cleanNavigation ? t('Drag to pan. Alt or Option-scroll, or pinch, to zoom time.') : undefined}
+                    tabIndex={0} role="application" aria-roledescription={t('trend chart')}
+                    aria-label={t(this.props.cleanNavigation ? 'Trend chart: Alt with Left or Right pans time, Plus and Minus zoom, Backspace restores the previous range, Left and Right move the reading'
                         : this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
                         : this.props.tool === 'brush' ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter marks the start of a range brush there and Enter again its end, Escape cancels it'
-                        : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
+                        : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading')}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
                     data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-provisional={this.provisionalDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
                     {g && !this.props.cleanNavigation && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle" data-axis={a.axis.key} data-plot={a.axis.plot}
-                            title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
+                            title={this.props.locked ? a.axis.unit || undefined : t('{0}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto', a.axis.unit || t('Axis'))}
                             style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }}>
                             {a.axis.manual && !this.props.locked && (
                                 // A hand-set scale says so, and goes back to automatic in one click.
                                 <button type="button" className="pcu-axis-auto" data-testid="pcu-axis-auto" data-axis={a.axis.key}
-                                    title={`${a.axis.unit || 'This axis'} is scaled by hand: click for automatic`}
+                                    title={t('{0} is scaled by hand: click for automatic', a.axis.unit || t('This axis'))}
                                     onPointerDown={(e) => e.stopPropagation()}
-                                    onClick={(e) => { e.stopPropagation(); this.props.onAxisReset(a.axis.key); }}>Manual ↺</button>
+                                    onClick={(e) => { e.stopPropagation(); this.props.onAxisReset(a.axis.key); }}>{t('Manual ↺')}</button>
                             )}
                         </div>
                     ))}
@@ -911,8 +918,8 @@ export class ChartCanvas extends React.Component<Props, State> {
                             <React.Fragment key={key}>
                                 <button type="button" className="pcu-flag-hit"
                                     data-testid="pcu-note-flag" data-count={c.length}
-                                    title={many ? `${c.length} notes here: click to list them\n\n${c.map((x) => x.text.split('\n')[0]).join('\n')}` : f.text}
-                                    aria-label={many ? `${c.length} notes` : `Note: ${f.text}`} style={{ left: cx, top: f.y }}
+                                    title={many ? `${t('{0} notes here: click to list them', c.length)}\n\n${c.map((x) => x.text.split('\n')[0]).join('\n')}` : f.text}
+                                    aria-label={many ? t('{0} notes', c.length) : t('Note: {0}', f.text)} style={{ left: cx, top: f.y }}
                                     onPointerDown={(e) => e.stopPropagation()}
                                     onClick={(e) => {
                                         e.stopPropagation();
@@ -927,8 +934,8 @@ export class ChartCanvas extends React.Component<Props, State> {
                                         style={{ width: Math.min(260, g.width - 8), left: Math.max(4, Math.min(g.width - 4 - Math.min(260, g.width - 8), f.x - 120)), top: f.y + 18 + Math.min(220, c.length * 44 + 8) > g.height ? Math.max(4, f.y - Math.min(220, c.length * 44 + 8) - 4) : f.y + 18 }}
                                         onPointerDown={(e) => e.stopPropagation()}>
                                         <div className="pcu-flaglist__head">
-                                            <span>{c.length === 1 ? 'Note' : `${c.length} notes`}</span>
-                                            <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-note-list-close"
+                                            <span>{c.length === 1 ? t('Note') : t('{0} notes', c.length)}</span>
+                                            <button type="button" className="pcu-icon" aria-label={t('Close')} data-testid="pcu-note-list-close"
                                                 onClick={(e) => { e.stopPropagation(); this.setState({ flagList: null }); }}>×</button>
                                         </div>
                                         {c.map((x) => (

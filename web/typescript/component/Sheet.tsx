@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translation } from './translation';
 import { watchCover } from './pageCover';
 import { EditorBox, editorKey } from '../chart/editor';
 import { openerNow, traps } from './focusTrap';
@@ -67,6 +68,9 @@ const BACK = CHEVRON('M10 3.5L5.5 8l4.5 4.5');
  * and the focus goes back to what opened it.
  */
 export class EditorSheet extends React.Component<SheetProps> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     private box: HTMLDivElement | null = null;
     private opener: HTMLElement | null = null;
     private root: HTMLElement | null = null;
@@ -155,15 +159,18 @@ export class EditorSheet extends React.Component<SheetProps> {
     };
 
     render() {
+        const t = this.context;
         const { title, box, nav, head, footer, testId } = this.props;
         const phone = box.placement === 'takeover';
+        const previous = nav && t(`Previous ${nav.noun}`);
+        const next = nav && t(`Next ${nav.noun}`);
         const navButtons = nav && nav.count > 1 && (
-            <span className="pcu-sheet__nav" role="group" aria-label={`Other ${nav.noun}s`}>
+            <span className="pcu-sheet__nav" role="group" aria-label={t(`Other ${nav.noun}s`)}>
                 <button type="button" className="pcu-icon pcu-sheet__step" disabled={nav.index <= 0} data-testid="pcu-sheet-prev"
-                    aria-label={`Previous ${nav.noun}`} title={`Previous ${nav.noun} (Alt+↑)`} onClick={nav.onPrev}>{UP}</button>
-                <span className="pcu-sheet__count" data-testid="pcu-sheet-count" aria-live="polite">{nav.index + 1} of {nav.count}</span>
+                    aria-label={previous} title={`${previous} (Alt+↑)`} onClick={nav.onPrev}>{UP}</button>
+                <span className="pcu-sheet__count" data-testid="pcu-sheet-count" aria-live="polite">{t('{0} of {1}', nav.index + 1, nav.count)}</span>
                 <button type="button" className="pcu-icon pcu-sheet__step" disabled={nav.index >= nav.count - 1} data-testid="pcu-sheet-next"
-                    aria-label={`Next ${nav.noun}`} title={`Next ${nav.noun} (Alt+↓)`} onClick={nav.onNext}>{DOWN}</button>
+                    aria-label={next} title={`${next} (Alt+↓)`} onClick={nav.onNext}>{DOWN}</button>
             </span>
         );
         return (
@@ -173,12 +180,13 @@ export class EditorSheet extends React.Component<SheetProps> {
                 <div className="pcu-sheet__top">
                     {phone && (
                         <button type="button" className="pcu-btn pcu-sheet__back" data-testid="pcu-sheet-back" onClick={this.props.onClose}
-                            aria-label={`Back to the ${(this.props.backLabel ?? 'Chart').toLowerCase()}`}>{BACK}<span>{this.props.backLabel ?? 'Chart'}</span></button>
+                            aria-label={t(`Back to the ${(this.props.backLabel ?? 'Chart').toLowerCase()}`)}>
+                            {BACK}<span>{t(this.props.backLabel ?? 'Chart')}</span></button>
                     )}
                     <h3 className="pcu-sheet__title">{title}</h3>
                     {navButtons}
                     {!phone && (
-                        <button type="button" className="pcu-icon pcu-sheet__close" aria-label="Close" title="Close (Esc)"
+                        <button type="button" className="pcu-icon pcu-sheet__close" aria-label={t('Close')} title={`${t('Close')} (Esc)`}
                             data-testid="pcu-sheet-close" onClick={this.props.onClose}>×</button>
                     )}
                 </div>

@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { StarStatus } from '../chart/favourites';
+import { english, Translate } from './translation';
+
 /** A chart's star: an outline, or filled when the user starred it. */
 export function starIcon(on: boolean): React.ReactElement {
     return (
@@ -16,7 +18,7 @@ export function starClass(status: StarStatus | undefined): string {
 }
 
 /** What a refused change shows beside the star: "Not saved", the reason in the star's tooltip. */
-export function starFailure(status: StarStatus | undefined): React.ReactElement | null {
+export function starFailure(status: StarStatus | undefined, t: Translate = english): React.ReactElement | null {
     return status && 'failed' in status
-        ? <span className="pcu-star__failed" data-testid="pcu-star-failed" aria-hidden="true">Not saved</span> : null;
+        ? <span className="pcu-star__failed" data-testid="pcu-star-failed" aria-hidden="true">{t('Not saved')}</span> : null;
 }

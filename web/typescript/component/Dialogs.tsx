@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translation } from './translation';
 import { COMPARE_DASHES, compareInkCss, Comparison } from '../chart/compare';
 import { NOTE_COLOR } from '../chart/ink';
 import { formatBoxDate, formatBoxTime, formatInput, formatLong, inputTime, wallTime } from '../chart/format';
@@ -77,7 +78,7 @@ export class Modal extends React.Component<ModalProps> {
                 } [data-testid=pcu-chart-item]`) ?? null : null;
             const back = focusBack(alive, !!row, rowOf(row?.id ?? null, row?.section ?? null) ?? rowOf(row?.id ?? null, null)
                 ?? rowOf(row?.next ?? null, row?.section ?? null),
-                row ? root?.querySelector<HTMLElement>('input[aria-label="Filter saved charts"]') ?? null : null,
+                row ? root?.querySelector<HTMLElement>('[data-testid=pcu-chart-filter]') ?? null : null,
                 (this.props.returnFocus ? root?.querySelector<HTMLElement>(this.props.returnFocus) : null)
                     ?? root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled)') ?? null);
             if (document.activeElement === document.body || !document.activeElement) back?.focus();
@@ -181,6 +182,9 @@ interface SaveState {
 const TITLES: Record<SaveMode, string> = { save: 'Save chart', copy: 'Save a copy', rename: 'Rename chart', share: 'Share chart' };
 
 export class SaveDialog extends React.Component<SaveProps, SaveState> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     constructor(props: SaveProps) {
         super(props);
         // (A new chart, a copy too, carries no tags yet: those of the chart it copies only as the rules allow
@@ -234,6 +238,7 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
     };
 
     render() {
+        const t = this.context;
         const { mode, canShare } = this.props;
         const s = this.state;
         const showTitle = mode !== 'share';
@@ -241,46 +246,47 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         const invalid = (showTitle && !s.title.trim()) || (s.visibility === 'roles' && !this.allRoles().length);
         const sharingChanged = s.visibility !== this.props.initial.visibility || this.allRoles().join(', ') !== this.props.initial.roles.join(', ');
         return (
-            <Modal title={TITLES[mode]} onClose={this.props.onClose} testId="pcu-save-dialog"
+            <Modal title={t(TITLES[mode])} onClose={this.props.onClose} testId="pcu-save-dialog"
                 returnFocus='[data-testid="pcu-share"], [data-testid="pcu-save"], [data-testid="pcu-title"]' footer={<>
                 {mode === 'share' && this.props.onCopyLink && <button type="button" className="pcu-btn" data-testid="pcu-share-copy-link"
                     disabled={sharingChanged}
                     onClick={this.props.onCopyLink}
                     title={sharingChanged
-                        ? 'Apply the new sharing first: the link opens the chart for whoever may then open it'
-                        : 'The link opens the saved chart for everyone it is shared with'}>Copy link</button>}
+                        ? t('Apply the new sharing first: the link opens the chart for whoever may then open it')
+                        : t('The link opens the saved chart for everyone it is shared with')}>{t('Copy link')}</button>}
                 {mode === 'share' && this.props.onCopyLink && <span className="pcu-spacer" />}
-                <button type="button" className="pcu-btn" onClick={this.props.onClose}>Cancel</button>
+                <button type="button" className="pcu-btn" onClick={this.props.onClose}>{t('Cancel')}</button>
                 <button type="button" className="pcu-btn pcu-btn--primary" disabled={invalid || this.props.busy}
-                    data-testid="pcu-dialog-ok" onClick={this.submit}>{this.props.busy ? 'Saving…' : mode === 'share' ? 'Apply' : 'Save'}</button>
+                    data-testid="pcu-dialog-ok" onClick={this.submit}>{t(this.props.busy ? 'Saving…' : mode === 'share' ? 'Apply' : 'Save')}</button>
             </>}>
                 <form onSubmit={(e) => { e.preventDefault(); if (!invalid) this.submit(); }}>
                     {showTitle && (
                         <>
-                            <label className="pcu-form__row">Title
+                            <label className="pcu-form__row">{t('Title')}
                                 <input className="pcu-input" value={s.title} maxLength={200} data-testid="pcu-dialog-title"
                                     onChange={(e) => this.setState({ title: e.target.value })} /></label>
-                            <div className="pcu-form__row" role="group" aria-label="Tags">Tags
+                            <div className="pcu-form__row" role="group" aria-label={t('Tags')}>{t('Tags')}
                                 <TagsInput tags={s.tags} draft={s.tagDraft} rules={this.tagRules()} used={this.props.usedTags} refused={s.tagRefused}
                                     onChange={(tags, tagDraft) => this.setState({ tags, tagDraft, tagRefused: null })} />
                                 {s.tagsLeftOut.length > 0 && <p className="pcu-muted pcu-small" data-testid="pcu-tags-left-out" role="status">
-                                    Left out of the new chart, as this configuration does not allow {s.tagsLeftOut.length === 1 ? 'it' : 'them'} now:{' '}
-                                    {s.tagsLeftOut.join(', ')}.</p>}
+                                    {t(s.tagsLeftOut.length === 1
+                                        ? 'Left out of the new chart, as this configuration does not allow it now: {0}.'
+                                        : 'Left out of the new chart, as this configuration does not allow them now: {0}.', s.tagsLeftOut.join(', '))}</p>}
                             </div>
                         </>
                     )}
                     {showShare && (
                         <fieldset className="pcu-form__row pcu-fieldset">
-                            <legend>Who can open it</legend>
+                            <legend>{t('Who can open it')}</legend>
                             <label className="pcu-check"><input type="radio" name="vis" checked={s.visibility === 'private'}
-                                data-testid="pcu-vis-private" onChange={() => this.setState({ visibility: 'private' })} /> Only me (and admins)</label>
+                                data-testid="pcu-vis-private" onChange={() => this.setState({ visibility: 'private' })} /> {t('Only me (and admins)')}</label>
                             <label className="pcu-check"><input type="radio" name="vis" checked={s.visibility === 'everyone'} disabled={!canShare}
-                                data-testid="pcu-vis-everyone" onChange={() => this.setState({ visibility: 'everyone' })} /> Everyone, signed in or not</label>
+                                data-testid="pcu-vis-everyone" onChange={() => this.setState({ visibility: 'everyone' })} /> {t('Everyone, signed in or not')}</label>
                             <label className="pcu-check"><input type="radio" name="vis" checked={s.visibility === 'roles'} disabled={!canShare}
-                                data-testid="pcu-vis-roles" onChange={() => this.setState({ visibility: 'roles' })} /> Users with these roles</label>
+                                data-testid="pcu-vis-roles" onChange={() => this.setState({ visibility: 'roles' })} /> {t('Users with these roles')}</label>
                             {s.visibility === 'roles' && (
-                                <input className="pcu-input" value={s.draft} placeholder="Add a role, such as Engineer" list="pcu-roles"
-                                    aria-label="Add a role" data-testid="pcu-dialog-roles"
+                                <input className="pcu-input" value={s.draft} placeholder={t('Add a role, such as Engineer')} list="pcu-roles"
+                                    aria-label={t('Add a role')} data-testid="pcu-dialog-roles"
                                     onChange={(e) => {
                                         const v = e.target.value;
                                         if (v.includes(',')) this.setState({ draft: v }, () => this.commitDraft(''));
@@ -298,13 +304,13 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                                         {chosen.map((r) => (
                                             // (A chosen role shows as a chip too; its × takes it off.)
                                             <button key={`on-${r}`} type="button" className="pcu-chip pcu-chip--on" data-testid="pcu-role-chosen"
-                                                aria-label={`Remove ${r}`} onClick={() => this.setState({ roles: chosen.filter((x) => x !== r).join(', ') })}>{r} ×</button>
+                                                aria-label={t('Remove {0}', r)} onClick={() => this.setState({ roles: chosen.filter((x) => x !== r).join(', ') })}>{r} ×</button>
                                         ))}
                                         {left.map((r) => (
                                             <button key={r} type="button" className="pcu-chip" data-testid="pcu-role-chip"
                                                 onClick={() => this.setState({ roles: [...chosen, r].join(', ') })}>+ {r}</button>
                                         ))}
-                                        {!this.allRoles().length && <span className="pcu-muted pcu-small" data-testid="pcu-roles-needed">Name at least one role to share with.</span>}
+                                        {!this.allRoles().length && <span className="pcu-muted pcu-small" data-testid="pcu-roles-needed">{t('Name at least one role to share with.')}</span>}
                                     </div>
                                 );
                             })()}
@@ -312,7 +318,7 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                                 <p className="pcu-muted pcu-small" data-testid="pcu-roles-problem">{this.props.rolesProblem}</p>
                             )}
                             <datalist id="pcu-roles">{this.props.roleSuggestions.map((r) => <option key={r} value={r} />)}</datalist>
-                            {!canShare && <p className="pcu-muted">You may save private charts only.</p>}
+                            {!canShare && <p className="pcu-muted">{t('You may save private charts only.')}</p>}
                         </fieldset>
                     )}
                     {this.props.error && <div className="pcu-error" role="alert">{this.props.error}</div>}
@@ -350,6 +356,9 @@ interface UsageProps {
  * what a tooltip says to a mouse.
  */
 export class UsageDialog extends React.Component<UsageProps, { week: number | null }> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     state = { week: null as number | null };
 
     /** The weeks' bars, to move the focus between them. */
@@ -367,6 +376,7 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
     }
 
     render() {
+        const t = this.context;
         const props = this.props;
         const u = props.usage;
         const weeks = u?.weeks ?? [];
@@ -374,21 +384,21 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
         const W = 260;
         const H = 56;
         const step = weeks.length ? W / weeks.length : W;
-        const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+        const plural = (n: number, one: string, many: string) => t(n === 1 ? one : many, n.toLocaleString('en'));
         const weekText = (i: number) => {
             const w = weeks[i];
-            const when = i === weeks.length - 1 ? 'This week' : `Week of ${formatBoxDate(w.start, 'UTC', props.now)}`;
-            return `${when}: ${plural(w.opens, 'open', 'opens')} by ${plural(w.viewers, 'person', 'people')}`;
+            const when = i === weeks.length - 1 ? t('This week') : t('Week of {0}', formatBoxDate(w.start, 'UTC', props.now));
+            return t('{0}: {1} by {2}', when, plural(w.opens, '{0} open', '{0} opens'), plural(w.viewers, '{0} person', '{0} people'));
         };
         const picked = this.state.week !== null && this.state.week < weeks.length ? this.state.week : null;
         return (
-            <Modal title={`Usage: ${props.title}`} onClose={props.onClose} testId="pcu-usage"
+            <Modal title={t('Usage: {0}', props.title)} onClose={props.onClose} testId="pcu-usage"
                 returnFocus='[data-testid="pcu-chart-usage"], [data-testid="pcu-chart-menu"]'
-                footer={<button type="button" className="pcu-btn" onClick={props.onClose}>Close</button>}>
+                footer={<button type="button" className="pcu-btn" onClick={props.onClose}>{t('Close')}</button>}>
                 {props.error && <div className="pcu-error" role="alert">{props.error}</div>}
-                {!u && !props.error && <p className="pcu-muted">Reading how often it was opened…</p>}
+                {!u && !props.error && <p className="pcu-muted">{t('Reading how often it was opened…')}</p>}
                 {u && u.status !== 'ok' && <p className="pcu-error" role="alert" data-testid="pcu-usage-unavailable">
-                    {`${unavailable(u.status).title}: ${unavailable(u.status).why}`}</p>}
+                    {`${t(unavailable(u.status).title)}: ${t(unavailable(u.status).why)}`}</p>}
                 {u && u.status === 'ok' && (
                     <div className="pcu-usage">
                         {/* (Busy counts it reads again in a moment: no failure, a muted line.) */}
@@ -397,7 +407,7 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
                             <>
                                 <svg className="pcu-usage__bars" width={W} height={H + 2} viewBox={`0 0 ${W} ${H + 2}`} preserveAspectRatio="none" role="group"
                                     data-testid="pcu-usage-bars" ref={this.bars}
-                                    aria-label={`Opens per week over the last ${weeks.length} weeks, ${plural(u.opens ?? 0, 'open', 'opens')} in all`}>
+                                    aria-label={t('Opens per week over the last {0} weeks, {1} in all', weeks.length, plural(u.opens ?? 0, '{0} open', '{0} opens'))}>
                                     <line x1={0} x2={W} y1={H + 0.5} y2={H + 0.5} className="pcu-usage__base" />
                                     {weeks.map((w, i) => {
                                         const h = w.opens ? Math.max(2, Math.round((w.opens / max) * (H - 4))) : 0;
@@ -420,24 +430,24 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
                                 </svg>
                                 {/* (Under the bars as text: the bars stretch to the dialog's width, their labels do not.) */}
                                 <div className="pcu-usage__axis" aria-hidden="true">
-                                    <span>{weeks.length > 0 ? `Week of ${formatBoxDate(weeks[0].start, 'UTC', props.now)}` : ''}</span><span>This week</span>
+                                    <span>{weeks.length > 0 ? t('Week of {0}', formatBoxDate(weeks[0].start, 'UTC', props.now)) : ''}</span><span>{t('This week')}</span>
                                 </div>
                                 <p className="pcu-small pcu-usage__week-text" data-testid="pcu-usage-week" aria-live="polite">
-                                    {picked !== null ? weekText(picked) : 'Tap a week, or focus the weeks and use the arrow keys, for its opens.'}</p>
+                                    {picked !== null ? weekText(picked) : t('Tap a week, or focus the weeks and use the arrow keys, for its opens.')}</p>
                                 <dl className="pcu-usage__facts">
-                                    <dt>{`Opens, ${plural(weeks.length, 'week', 'weeks')}`}</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
-                                    <dt>People</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
-                                    <dt>Last opened</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : capitalised(notOpenedSince(u.countingSince, props.tz, props.now))}</dd>
+                                    <dt>{t('Opens, {0}', plural(weeks.length, '{0} week', '{0} weeks'))}</dt><dd data-testid="pcu-usage-opens">{(u.opens ?? 0).toLocaleString('en')}</dd>
+                                    <dt>{t('People')}</dt><dd data-testid="pcu-usage-viewers">{(u.viewers ?? 0).toLocaleString('en')}</dd>
+                                    <dt>{t('Last opened')}</dt><dd>{u.lastOpened ? formatBoxTime(u.lastOpened, props.tz, props.now) : capitalised(notOpenedSince(u.countingSince, props.tz, props.now, t))}</dd>
                                 </dl>
                             </>
                         )}
                         <dl className="pcu-usage__facts">
-                            <dt>Made</dt><dd>{u.createdAt ? formatBoxDate(u.createdAt, props.tz, props.now) : 'Not known'}</dd>
-                            <dt>Owner</dt><dd>{u.owner}</dd>
+                            <dt>{t('Made')}</dt><dd>{u.createdAt ? formatBoxDate(u.createdAt, props.tz, props.now) : t('Not known')}</dd>
+                            <dt>{t('Owner')}</dt><dd>{u.owner}</dd>
                         </dl>
-                        <p className="pcu-muted pcu-small" data-testid="pcu-usage-note">{USAGE_NOTE}</p>
+                        <p className="pcu-muted pcu-small" data-testid="pcu-usage-note">{t(USAGE_NOTE)}</p>
                         {u.countingSince ? <p className="pcu-muted pcu-small" data-testid="pcu-usage-since">
-                            Opens are counted since {formatBoxDate(u.countingSince, props.tz, props.now)}.</p> : null}
+                            {t('Opens are counted since {0}.', formatBoxDate(u.countingSince, props.tz, props.now))}</p> : null}
                     </div>
                 )}
             </Modal>
@@ -451,9 +461,10 @@ export class UsageDialog extends React.Component<UsageProps, { week: number | nu
  */
 export function ConfirmDialog(props: { title: string; text: string; ok: string; busy: boolean; error: string | null;
     warning?: string; onOk(): void; onClose(): void }) {
+    const t = React.useContext(Translation);
     return (
         <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" closeOnBackdrop footer={<>
-            <button type="button" className="pcu-btn" onClick={props.onClose}>Cancel</button>
+            <button type="button" className="pcu-btn" onClick={props.onClose}>{t('Cancel')}</button>
             <button type="button" className="pcu-btn pcu-btn--danger" disabled={props.busy} data-testid="pcu-dialog-ok"
                 onClick={props.onOk}>{props.ok}</button>
         </>}>
@@ -514,6 +525,9 @@ interface NoteState {
  * end it marks a period. Without a tag pen it stays with this chart.
  */
 export class NoteDialog extends React.Component<NoteProps, NoteState> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     constructor(props: NoteProps) {
         super(props);
         // (The select shows the pen the note goes on: one that is not listed would show the first
@@ -539,6 +553,7 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
     }
 
     render() {
+        const t = this.context;
         const p = this.props;
         const s = this.state;
         const v = this.values();
@@ -546,49 +561,49 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
         const pen = p.pens.find((x) => x.id === s.penId);
         const submit = () => { if (typeof v !== 'string' && !p.busy) p.onSubmit(v); };
         return (
-            <Modal title={p.editing ? 'Edit note' : 'Add a note'} onClose={p.onClose} testId="pcu-note-dialog" returnFocus='[data-testid="pcu-note"]' footer={<>
+            <Modal title={p.editing ? t('Edit note') : t('Add a note')} onClose={p.onClose} testId="pcu-note-dialog" returnFocus='[data-testid="pcu-note"]' footer={<>
                 {p.onDelete && (s.confirmDelete
                     ? <button type="button" className="pcu-btn pcu-btn--danger" data-testid="pcu-note-delete-confirm" disabled={p.busy}
-                        onClick={p.onDelete}>Delete this note</button>
-                    : <button type="button" className="pcu-btn" data-testid="pcu-note-delete" onClick={() => this.setState({ confirmDelete: true })}>Delete…</button>)}
+                        onClick={p.onDelete}>{t('Delete this note')}</button>
+                    : <button type="button" className="pcu-btn" data-testid="pcu-note-delete" onClick={() => this.setState({ confirmDelete: true })}>{t('Delete…')}</button>)}
                 <span className="pcu-spacer" />
-                <button type="button" className="pcu-btn" onClick={p.onClose}>Cancel</button>
+                <button type="button" className="pcu-btn" onClick={p.onClose}>{t('Cancel')}</button>
                 <button type="button" className="pcu-btn pcu-btn--primary" disabled={typeof v === 'string' || p.busy || p.stuck} data-testid="pcu-dialog-ok"
-                    onClick={submit}>{p.busy ? 'Saving…' : p.editing ? 'Save' : 'Add'}</button>
+                    onClick={submit}>{t(p.busy ? 'Saving…' : p.editing ? 'Save' : 'Add')}</button>
             </>}>
-                <label className="pcu-form__row">Note
+                <label className="pcu-form__row">{t('Note')}
                     <textarea className="pcu-input" value={s.text} maxLength={1000} rows={3} data-testid="pcu-note-text" autoFocus
                         onChange={(e) => this.setState({ text: e.target.value })}
                         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
                 </label>
                 <div className="pcu-row">
-                    <label>Time <input className="pcu-input pcu-mono" value={s.start} data-testid="pcu-note-time" spellCheck={false}
+                    <label>{t('Time')} <input className="pcu-input pcu-mono" value={s.start} data-testid="pcu-note-time" spellCheck={false}
                         onChange={(e) => this.setState({ start: e.target.value })} /></label>
-                    <label>Until (optional) <input className="pcu-input pcu-mono" value={s.end} placeholder="for a period" data-testid="pcu-note-end"
+                    <label>{t('Until (optional)')} <input className="pcu-input pcu-mono" value={s.end} placeholder={t('for a period')} data-testid="pcu-note-end"
                         spellCheck={false} onChange={(e) => this.setState({ end: e.target.value })} /></label>
                 </div>
                 {/* (Under the times it is about, not alone at the foot of the dialog.) */}
-                <p className="pcu-muted pcu-small pcu-flush pcu-note-tz">{p.tz}, 24-hour clock.</p>
+                <p className="pcu-muted pcu-small pcu-flush pcu-note-tz">{t('{0}, 24-hour clock.', p.tz)}</p>
                 {p.pens.length > 0 ? (
-                    <label className="pcu-form__row">On pen
+                    <label className="pcu-form__row">{t('On pen')}
                         <select className="pcu-input" value={s.penId ?? ''} disabled={p.editing} data-testid="pcu-note-pen"
                             onChange={(e) => this.setState({ penId: e.target.value || null })}>
                             {p.pens.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                         </select>
                         <span className="pcu-muted pcu-small" hidden={!pen}>
-                            {pen ? `Stored in the historian of ${pen.path}: every chart and script that reads its annotations sees it.`
+                            {pen ? t('Stored in the historian of {0}: every chart and script that reads its annotations sees it.', pen.path)
                                 : ''}</span>
                     </label>
                 ) : p.stuck ? (
                     <div className="pcu-error" role="alert" data-testid="pcu-note-stuck">{p.hint}</div>
                 ) : (
                     <>
-                        <p className="pcu-muted pcu-small" data-testid="pcu-note-local">{p.hint ?? 'No tag pen to put it on: the note is kept with this chart.'}</p>
-                        <label className="pcu-form__row">Colour
+                        <p className="pcu-muted pcu-small" data-testid="pcu-note-local">{p.hint ?? t('No tag pen to put it on: the note is kept with this chart.')}</p>
+                        <label className="pcu-form__row">{t('Colour')}
                             <input type="color" value={s.color} onChange={(e) => this.setState({ color: e.target.value })} /></label>
                     </>
                 )}
-                {problem && <div className="pcu-error" role="alert">{problem}</div>}
+                {problem && <div className="pcu-error" role="alert">{t(problem)}</div>}
                 {p.error && <div className="pcu-error" role="alert" data-testid="pcu-note-error">{p.error}</div>}
             </Modal>
         );
@@ -626,6 +641,9 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
  * at once; the list says which earlier period each one reads.
  */
 export class CompareDialog extends React.Component<CompareProps, CompareState> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     constructor(props: CompareProps) {
         super(props);
         const w = wallTime(props.start, props.tz);
@@ -647,6 +665,7 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
     }
 
     render() {
+        const t = this.context;
         const p = this.props;
         const s = this.state;
         const now = Date.now();
@@ -657,16 +676,17 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
         const dayBefore = wallTime(Date.UTC(startW.year, startW.month - 1, startW.day - 1, 12), 'UTC');
         const removable = p.comparisons.some((c) => c.source !== 'binding');
         return (
-            <EditorSheet title="Compare with other times" box={p.box} onClose={p.onClose} testId="pcu-compare-dialog" backLabel={p.backLabel}
+            <EditorSheet title={t('Compare with other times')} box={p.box} onClose={p.onClose} testId="pcu-compare-dialog" backLabel={p.backLabel}
                 returnFocus={(opener) => opener ?? document.querySelector<HTMLElement>('[data-testid=pcu-view]')} footer={<>
                 <button type="button" className="pcu-btn" data-testid="pcu-compare-clear" disabled={!removable}
-                    title={removable ? undefined : 'No comparison to take off'} onClick={p.onClear}>Clear comparisons</button>
+                    title={removable ? undefined : t('No comparison to take off')} onClick={p.onClear}>{t('Clear comparisons')}</button>
                 <span className="pcu-spacer" />
-                <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-dialog-ok" onClick={p.onClose}>Done</button>
+                <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-dialog-ok" onClick={p.onClose}>{t('Done')}</button>
             </>}>
                 <p className="pcu-muted pcu-small pcu-flush">
-                    Each comparison is the chart's span ({spanWords(p.end - p.start)}) from an earlier start, lined up with the chart's
-                    start ({formatLong(p.start, p.tz)}).{p.live ? ' As the live chart moves, each one moves with it.' : ''} At most {MAX_COMPARISONS}.</p>
+                    {t("Each comparison is the chart's span ({0}) from an earlier start, lined up with the chart's start ({1}).",
+                        spanWords(p.end - p.start), formatLong(p.start, p.tz))}
+                    {p.live && <> {t('As the live chart moves, each one moves with it.')}</>} {t('At most {0}.', MAX_COMPARISONS)}</p>
                 <ul className="pcu-cmp-list" data-testid="pcu-compare-list">
                     {p.comparisons.map((c) => (
                         <li key={c.key} className="pcu-cmp-list__row" data-testid="pcu-compare-row" data-key={c.key}>
@@ -675,20 +695,20 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
                                     strokeDasharray={COMPARE_DASHES[c.index % COMPARE_DASHES.length].join(' ')} />
                             </svg>
                             <span className="pcu-cmp-list__text">
-                                <span className="pcu-cmp-list__label">{c.label}</span>
+                                <span className="pcu-cmp-list__label">{c.source === 'preset' ? t(c.label) : c.label}</span>
                                 <span className="pcu-muted pcu-small" data-testid="pcu-compare-period">
                                     {rangeLabel(p.start - c.shift, p.end - c.shift, false, p.tz, now)}
-                                    {c.source === 'binding' ? ', from the view' : ''}</span>
+                                    {c.source === 'binding' ? ', ' + t('from the view') : ''}</span>
                             </span>
                             {c.source !== 'binding' && (
-                                <button type="button" className="pcu-icon" aria-label={`Remove the comparison ${c.label.toLowerCase()}`}
+                                <button type="button" className="pcu-icon" aria-label={t('Remove the comparison {0}', (c.source === 'preset' ? t(c.label) : c.label).toLowerCase())}
                                     data-testid="pcu-compare-remove" onClick={() => p.onRemove(c)}>×</button>
                             )}
                         </li>
                     ))}
-                    {p.comparisons.length === 0 && <li className="pcu-muted pcu-small">No comparison yet.</li>}
+                    {p.comparisons.length === 0 && <li className="pcu-muted pcu-small">{t('No comparison yet.')}</li>}
                 </ul>
-                <label className="pcu-form__row">Earlier start
+                <label className="pcu-form__row">{t('Earlier start')}
                     <span className="pcu-tp__input">
                         <input type="text" className={`pcu-input pcu-mono${s.error ? ' pcu-invalid' : ''}`} value={s.text} spellCheck={false}
                             placeholder={`${dayBefore.year}-${pad2(dayBefore.month)}-${pad2(dayBefore.day)} ${pad2(startW.hour)}:${pad2(startW.minute)}`}
@@ -696,12 +716,12 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
                             onChange={(e) => this.setState({ text: e.target.value, error: null })}
                             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); this.add(); } }} />
                         <button type="button" className={`pcu-icon pcu-tp__cal${s.calendar ? ' pcu-icon--on' : ''}`} disabled={full}
-                            aria-label="Pick the day on a calendar" aria-pressed={s.calendar} data-testid="pcu-compare-cal"
+                            aria-label={t('Pick the day on a calendar')} aria-pressed={s.calendar} data-testid="pcu-compare-cal"
                             onClick={() => this.setState({ calendar: !s.calendar })}>
                             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M2 6.5h12M5 1.5v3M11 1.5v3" stroke="currentColor" strokeWidth="1.4" /></svg>
                         </button>
                         <button type="button" className="pcu-btn" data-testid="pcu-compare-add" disabled={full || !s.text.trim()}
-                            onClick={() => this.add()}>Add</button>
+                            onClick={() => this.add()}>{t('Add')}</button>
                     </span>
                     {s.error && <span className="pcu-error pcu-small" role="alert" data-testid="pcu-compare-error">{s.error}</span>}
                     {!s.error && typed !== null && typed < p.start && (
@@ -710,8 +730,8 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
                     )}
                     {!s.error && (typed === null || typed >= p.start) && (
                         <span className="pcu-muted pcu-small" id="pcu-compare-help">{full
-                            ? `${MAX_COMPARISONS} comparisons: remove one to add another.`
-                            : `As in the time picker: 2026-11-20 08:00, or now-3d. ${p.tz}, 24-hour clock.`}</span>
+                            ? t('{0} comparisons: remove one to add another.', MAX_COMPARISONS)
+                            : t('As in the time picker: 2026-11-20 08:00, or now-3d. {0}, 24-hour clock.', p.tz)}</span>
                     )}
                 </label>
                 {s.calendar && !full && (
@@ -720,7 +740,7 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
                         // (A day picked starts at the time of day the chart starts, so the two line up.)
                         onPick={(d) => this.setState({ text: `${d.year}-${pad2(d.month)}-${pad2(d.day)} ${pad2(startW.hour)}:${pad2(startW.minute)}`,
                             error: null, calendar: false })}
-                        hint="The day; the time is the chart's start time, which you can change." />
+                        hint={t('The day; the time is the chart\'s start time, which you can change.')} />
                 )}
             </EditorSheet>
         );

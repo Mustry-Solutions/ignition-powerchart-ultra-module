@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { english, type Translate, Translation } from './translation';
 import { PEN_DRAG, penDropped, setPenDrag } from './penDrag';
 import { ChartView, MAX_PLOTS, MAX_REF_NAME, MAX_REF_SPAN, MAX_REFS, PenState, RefPeriod } from '../chart/state';
 import { Capsule, CapsulePick, durationText, LAST_CHOICES, MAX_PICKED, pickedCapsules, togglePick } from '../chart/conditions';
@@ -257,6 +258,9 @@ class RefName extends React.Component<{ name: string; label: string; dataRef: st
  * It keeps the tag tree and search while it is open, whichever tab shows.
  */
 export class SidePanel extends React.Component<SidePanelProps, State> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     state: State = { tagTree: 0, chartFilter: '', filterApplied: '', groupsShown: GROUPS_SHOWN, groupRows: {},
         pickedTags: [], chipsLimit: CHIPS_SHOWN,
         listW: 0, addOpen: false, ...SidePanel.keptPrefs(), ...SidePanel.keptPeople(this.props.peopleKey ?? null),
@@ -583,6 +587,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private renderTags() {
+        const tr = this.context;
         const p = this.props;
         const q = this.tags.state.query.trim().toLowerCase();
         const bound = p.bound.filter((b) => !q || b.name.toLowerCase().includes(q));
@@ -591,8 +596,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <TagTree tree={this.tags} readOnly={p.readOnly} onPaths={p.onPaths} onToggleTag={p.onToggleTag} onRevealTag={p.onRevealTag} />
                 {bound.length > 0 && (
                     <div className="pcu-section">
-                        <h4 className="pcu-h">Bound pens</h4>
-                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Bound pens">
+                        <h4 className="pcu-h">{tr('Bound pens')}</h4>
+                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label={tr('Bound pens')}>
                             {bound.map((b, bi) => {
                                 const on = p.onBound.has(b.id);
                                 return (
@@ -601,7 +606,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                             className={`pcu-tree__row pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
                                             aria-disabled={p.readOnly || undefined} data-testid="pcu-bound" data-id={b.id}
                                             style={{ paddingLeft: 6 }}
-                                            title={`${plural(b.points, 'point')}${b.skipped ? `, ${plural(b.skipped, 'row')} without a readable time` : ''}\nFrom a binding on this view`}
+                                            title={`${plural(b.points, 'point', tr)}${b.skipped ? ', ' + tr('{0} without a readable time', plural(b.skipped, 'row', tr)) : ''}\n${tr('From a binding on this view')}`}
                                             onClick={() => { if (on) p.onRevealBound?.(b.id); else if (!p.readOnly) p.onToggleBound(b.id); }}
                                             onKeyDown={(e) => treeKey(e, () => { if (!p.readOnly) p.onToggleBound(b.id); })}>
                                             <input type="checkbox" className="pcu-tree__check pcu-tree__check--live" checked={on} tabIndex={-1} aria-hidden="true"
@@ -610,7 +615,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                             {ICONS.bound}
                                             <span className="pcu-tree__name">{b.name}</span>
                                             {b.unit && <span className="pcu-tree__unit">{b.unit}</span>}
-                                            {on && <span className="pcu-sr">on the chart</span>}
+                                            {on && <span className="pcu-sr">{tr('on the chart')}</span>}
                                         </div>
                                     </li>
                                 );
@@ -623,6 +628,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private renderPen(r: PenRow) {
+        const tr = this.context;
         const p = this.props;
         const open = p.editingPen === r.pen.id;
         return (
@@ -635,16 +641,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     e.dataTransfer.effectAllowed = 'copyMove';
                 }}>
                 <div className="pcu-pen__row">
-                    <input type="checkbox" checked={r.pen.visible} aria-label={`Show ${r.name}`}
+                    <input type="checkbox" checked={r.pen.visible} aria-label={tr('Show {0}', r.name)}
                         onChange={(e) => p.onPenChange(r.pen.id, { visible: e.target.checked })} />
                     {/* A step lane with states has a colour per state, not one: its swatch shows them and opens their editor. */}
                     {r.discrete && r.states && r.states.length > 0 ? (
                         <button type="button" className="pcu-pen__color pcu-pen__color--states" data-testid="pcu-pen-states-swatch"
-                            aria-label={`State colours of ${r.name}`} title="A colour per state: click to set them" disabled={p.readOnly}
+                            aria-label={tr('State colours of {0}', r.name)} title={tr('A colour per state: click to set them')} disabled={p.readOnly}
                             style={{ background: stateStripes(r.states.map((st) => themedCss(st.color))) }}
                             aria-haspopup="dialog" onClick={() => p.onPenEdit(r.pen.id)} />
                     ) : (
-                        <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={`Colour of ${r.name}`}
+                        <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={tr('Colour of {0}', r.name)}
                             disabled={p.readOnly} onChange={(e) => p.onPenChange(r.pen.id, { color: e.target.value })} />
                     )}
                     {p.readOnly ? (
@@ -654,48 +660,50 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         </span>
                     ) : (
                         <button type="button" className="pcu-pen__name" aria-haspopup="dialog" data-testid="pcu-pen-edit"
-                            title={`${r.source}\nClick for its settings${!r.discrete ? '; drag onto another plot to move it' : ''}`}
+                            title={`${r.source}\n${tr(r.discrete ? 'Click for its settings' : 'Click for its settings; drag onto another plot to move it')}`}
                             onClick={() => p.onPenEdit(r.pen.id)}>
                             {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
                             <span className="pcu-pen__src">{r.source}</span>
                         </button>
                     )}
                     {!p.readOnly && (
-                        <button type="button" className="pcu-icon" aria-label={`Remove ${r.name}`} title="Remove from the chart"
+                        <button type="button" className="pcu-icon" aria-label={tr('Remove {0}', r.name)} title={tr('Remove from the chart')}
                             data-testid="pcu-pen-remove" onClick={() => p.onPenRemove(r.pen.id)}>×</button>
                     )}
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
-                {!r.error && <div className="pcu-pen__stat">{penStat(r)}</div>}
+                {!r.error && <div className="pcu-pen__stat">{penStat(r, tr)}</div>}
                 {!r.error && r.condition && this.renderConditionViews(r)}
                 {p.view?.cond === r.pen.id && this.renderCapsules()}
-                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take: some were skipped, and no history read since shows that all of them were stored.</div>}
+                {!r.error && r.overrun && <div className="pcu-error">{tr('Live values came faster than the chart can take: some were skipped, and no history read since shows that all of them were stored.')}</div>}
             </li>
         );
     }
 
     /** A condition's two views, each a toggle: the capsules end to end, or over each other. */
     private renderConditionViews(r: PenRow) {
+        const tr = this.context;
         const p = this.props;
         if (!p.onView) return null;
         const on = (mode: ChartView['mode']) => p.view?.mode === mode && p.view.cond === r.pen.id;
         const none = !r.condition?.viewable;
-        const why = r.condition?.count ? 'Its period began before this range: a view lays out periods from their start' : 'No period of it in this range';
+        const why = r.condition?.count ? tr('Its period began before this range: a view lays out periods from their start') : tr('No period of it in this range');
         const btn = (mode: ChartView['mode'], glyph: string, label: string, title: string) => (
             <button type="button" className={`pcu-btn pcu-btn--small pcu-condview${on(mode) ? ' pcu-btn--on' : ''}`} aria-pressed={on(mode)}
                 data-testid={`pcu-cond-${mode}`} disabled={none && !on(mode)} title={none ? why : title}
                 onClick={() => p.onView!(mode, r.pen.id)}><span aria-hidden="true">{glyph}</span> {label}</button>
         );
         return (
-            <div className="pcu-condviews" role="group" aria-label={`Views of ${r.name}`}>
-                {btn('chain', '⛓', 'Chain View', 'Only its periods, end to end, the time between them cut out')}
-                {btn('capsule', '⧉', 'Capsule Time', 'Its periods laid over each other from their start, to compare them')}
+            <div className="pcu-condviews" role="group" aria-label={tr('Views of {0}', r.name)}>
+                {btn('chain', '⛓', tr('Chain View'), tr('Only its periods, end to end, the time between them cut out'))}
+                {btn('capsule', '⧉', tr('Capsule Time'), tr('Its periods laid over each other from their start, to compare them'))}
             </div>
         );
     }
 
     /** The capsules a view shows (Last N, or those ticked), with their start and duration, newest first. */
     private renderCapsules() {
+        const tr = this.context;
         const p = this.props;
         const v = p.view;
         const caps = p.viewCapsules ?? [];
@@ -705,24 +713,26 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const drawn = readableRefs(v, p.maxRefSpan ?? Infinity);
         const shown = new Set(shownCapsules(drawn, caps).map((c) => c.start));
         const refs = drawn.mode === 'capsule' ? drawn.refs?.length ?? 0 : 0;
-        const crowded = `Not shown: ${refs === 1 ? 'the reference period takes' : `the ${refs} reference periods take`} the place of the oldest (at most ${MAX_PICKED} periods with them)`;
+        const crowded = refs === 1
+            ? tr('Not shown: the reference period takes the place of the oldest (at most {0} periods with them)', MAX_PICKED)
+            : tr('Not shown: the {0} reference periods take the place of the oldest (at most {1} periods with them)', refs, MAX_PICKED);
         const ticked = 'starts' in v.pick;
         const last = 'last' in v.pick ? v.pick.last : 0;
         return (
             <div className="pcu-capsules" data-testid="pcu-capsules">
                 <div className="pcu-capsules__head">
-                    <label className="pcu-small">Show
+                    <label className="pcu-small">{tr('Show')}
                         <select className="pcu-input pcu-input--small" value={ticked ? 'ticked' : String(last)} data-testid="pcu-capsules-last"
                             onChange={(e) => { if (e.target.value !== 'ticked') p.onPick!({ last: Number(e.target.value) }); }}>
                             {/* (A number the view prop or a link gave that is not one of the choices: listed too.) */}
                             {[...new Set([...LAST_CHOICES, ...(last ? [last] : [])])].sort((a, b) => a - b)
-                                .map((n) => <option key={n} value={n}>{n === 1 ? 'the last one' : `the last ${n}`}</option>)}
-                            {ticked && <option value="ticked">those ticked ({picked.size})</option>}
+                                .map((n) => <option key={n} value={n}>{n === 1 ? tr('the last one') : tr('the last {0}', n)}</option>)}
+                            {ticked && <option value="ticked">{tr('those ticked ({0})', picked.size)}</option>}
                         </select>
                     </label>
-                    <span className="pcu-muted pcu-small">of {plural(caps.length, 'period')}{caps.length > MAX_PICKED ? `, at most ${MAX_PICKED}` : ''}</span>
+                    <span className="pcu-muted pcu-small">{tr('of {0}', plural(caps.length, 'period', tr))}{caps.length > MAX_PICKED ? ', ' + tr('at most {0}', MAX_PICKED) : ''}</span>
                 </div>
-                {caps.length === 0 ? <p className="pcu-muted pcu-small">No period of the condition starts in this range.</p> : (
+                {caps.length === 0 ? <p className="pcu-muted pcu-small">{tr('No period of the condition starts in this range.')}</p> : (
                     <ul className="pcu-capsules__list">
                         {caps.slice().reverse().map((c) => (
                             <li key={c.start} className="pcu-capsules__row">
@@ -732,7 +742,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                         disabled={!picked.has(c.start) && picked.size >= MAX_PICKED} />
                                     <span className="pcu-capsules__start">{formatLong(c.start, p.tz)}</span>
                                     <span className="pcu-capsules__dur" {...(picked.has(c.start) && !shown.has(c.start) ? { title: crowded } : {})}>
-                                        {durationText(c.end - c.start)}{c.open ? ', still open' : ''}{picked.has(c.start) && !shown.has(c.start) ? ', not shown' : ''}</span>
+                                        {durationText(c.end - c.start)}{c.open ? ', ' + tr('still open') : ''}{picked.has(c.start) && !shown.has(c.start) ? ', ' + tr('not shown') : ''}</span>
                                 </label>
                                 {this.renderPin(c)}
                             </li>
@@ -746,13 +756,14 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     /** Capsule Time: a closed period pinned as a reference, kept whatever range the chart shows. */
     private renderPin(c: Capsule) {
+        const tr = this.context;
         const p = this.props;
         const v = p.view;
         if (v?.mode !== 'capsule' || !p.onRefs || c.open) return null;
         const refs = v.refs ?? [];
         const when = formatLong(c.start, p.tz);
         if (refs.some((r) => r.start === c.start && r.end === c.end)) {
-            return <span className="pcu-capsules__pinned" role="img" title="A reference period" aria-label={`The period from ${when} is a reference`}>★</span>;
+            return <span className="pcu-capsules__pinned" role="img" title={tr('A reference period')} aria-label={tr('The period from {0} is a reference', when)}>★</span>;
         }
         const full = refs.length >= MAX_REFS;
         // (A chart keeps no longer one: refsOf.)
@@ -761,17 +772,17 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // from aggregated slices.)
         const cut = !!(c.before || c.after);
         const rough = !!c.rough;
-        const why = cut ? 'The chart\'s range cuts this period: show all of it to pin it'
-            : c.unsure ? 'The condition has no value where this period starts or ends (bad quality or a gap): when it turned is not known'
-            : rough ? 'Its edges are known only roughly, from aggregated data: zoom in to pin it'
-            : long ? `A reference period is ${durationText(MAX_REF_SPAN)} at most` : full ? `At most ${MAX_REFS} reference periods` : null;
+        const why = cut ? tr('The chart\'s range cuts this period: show all of it to pin it')
+            : c.unsure ? tr('The condition has no value where this period starts or ends (bad quality or a gap): when it turned is not known')
+            : rough ? tr('Its edges are known only roughly, from aggregated data: zoom in to pin it')
+            : long ? tr('A reference period is {0} at most', durationText(MAX_REF_SPAN)) : full ? tr('At most {0} reference periods', MAX_REFS) : null;
         // (One that cannot pin stays focusable and says why, in its name and, once pressed, in its row: a tooltip alone
         // is not seen by touch or the keyboard.)
         return (
             <>
                 <button type="button" className="pcu-icon pcu-capsules__pin" data-testid="pcu-capsule-pin" aria-disabled={why ? true : undefined}
-                    aria-label={`Pin the period from ${when} as a reference${why ? `: not possible. ${why}` : ''}`}
-                    title={why ?? 'Pin as a reference: kept, by its name, whatever range the chart shows'}
+                    aria-label={why ? tr('Pin the period from {0} as a reference: not possible. {1}', when, why) : tr('Pin the period from {0} as a reference', when)}
+                    title={why ?? tr('Pin as a reference: kept, by its name, whatever range the chart shows')}
                     onClick={(e) => {
                         if (why) {
                             this.setState({ pinWhy: c.start });
@@ -789,6 +800,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     /** Capsule Time: its reference periods, each renamed or removed here. */
     private renderRefs() {
+        const tr = this.context;
         const p = this.props;
         const v = p.view;
         const refs = v?.mode === 'capsule' ? v.refs ?? [] : [];
@@ -802,17 +814,17 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         };
         return (
             <div className="pcu-capsules__refs" data-testid="pcu-refs">
-                <span className="pcu-small pcu-capsules__refshead">Reference periods, drawn thick and dashed</span>
+                <span className="pcu-small pcu-capsules__refshead">{tr('Reference periods, drawn thick and dashed')}</span>
                 <ul className="pcu-capsules__list">
                     {refs.map((r, i) => (
                         // (Keyed by its period: a rename keeps the row, so the focus stays where Tab or a click takes it.)
                         <li key={`${r.start}:${r.end}`} className="pcu-capsules__row" data-testid="pcu-ref">
-                            <RefName name={r.name} label={`Name of the reference period from ${formatLong(r.start, p.tz)}`}
+                            <RefName name={r.name} label={tr('Name of the reference period from {0}', formatLong(r.start, p.tz))}
                                 dataRef={`${r.start}:${r.end}`} onRename={(name) => rename(i, name)} />
-                            <span className="pcu-capsules__dur" title={`From ${formatLong(r.start, p.tz)}${r.end - r.start > (p.maxRefSpan ?? Infinity)
-                                ? '. Not drawn: longer than the maximum range this chart\'s configuration allows' : ''}`}>
-                                {durationText(r.end - r.start)}{r.end - r.start > (p.maxRefSpan ?? Infinity) ? ', not drawn: longer than the maximum range' : ''}</span>
-                            <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={`Remove the reference period ${r.name}`}
+                            <span className="pcu-capsules__dur" title={tr(r.end - r.start > (p.maxRefSpan ?? Infinity)
+                                ? 'From {0}. Not drawn: longer than the maximum range this chart\'s configuration allows' : 'From {0}', formatLong(r.start, p.tz))}>
+                                {durationText(r.end - r.start)}{r.end - r.start > (p.maxRefSpan ?? Infinity) ? ', ' + tr('not drawn: longer than the maximum range') : ''}</span>
+                            <button type="button" className="pcu-icon" data-testid="pcu-ref-remove" aria-label={tr('Remove the reference period {0}', r.name)}
                                 onClick={(e) => {
                                     // (Focus the adjacent name, a pin, or the period selector when there are no pins.)
                                     const list = e.currentTarget.closest('[data-testid=pcu-capsules]');
@@ -834,6 +846,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     /** Capsule Time: a shown capsule's colour, which a click changes, and a way back to its default. */
     private renderCapsuleColor(c: Capsule) {
+        const tr = this.context;
         const p = this.props;
         const col = p.view?.mode === 'capsule' ? p.capsuleColors?.get(c.start) : undefined;
         if (col?.own) {
@@ -843,7 +856,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             return (
                 <span className="pcu-capsules__color">
                     <span className="pcu-capsules__own" style={{ background: fill }} data-testid="pcu-capsule-own"
-                        title="The newest period is drawn in each pen's own colour: change it with the pen's swatch" />
+                        title={tr('The newest period is drawn in each pen\'s own colour: change it with the pen\'s swatch')} />
                 </span>
             );
         }
@@ -851,16 +864,17 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const when = formatLong(c.start, p.tz);
         return (
             <span className="pcu-capsules__color">
-                <input type="color" value={toHex(col.color)} aria-label={`Colour of the period from ${when}`} data-testid="pcu-capsule-color"
-                    title="Its colour in Capsule Time, on every pen" onChange={(e) => p.onCapsuleColor!(c.start, e.target.value)} />
-                {col.chosen && <button type="button" className="pcu-icon pcu-capsules__reset" aria-label={`Default colour for the period from ${when}`}
-                    title="Back to its default colour" data-testid="pcu-capsule-color-reset" onClick={() => p.onCapsuleColor!(c.start, null)}>↺</button>}
+                <input type="color" value={toHex(col.color)} aria-label={tr('Colour of the period from {0}', when)} data-testid="pcu-capsule-color"
+                    title={tr('Its colour in Capsule Time, on every pen')} onChange={(e) => p.onCapsuleColor!(c.start, e.target.value)} />
+                {col.chosen && <button type="button" className="pcu-icon pcu-capsules__reset" aria-label={tr('Default colour for the period from {0}', when)}
+                    title={tr('Back to its default colour')} data-testid="pcu-capsule-color-reset" onClick={() => p.onCapsuleColor!(c.start, null)}>↺</button>}
             </span>
         );
     }
 
     /** "+ Add…" under the pens: a calculated pen or a condition, made from the pens on the chart. */
     private renderAdd() {
+        const tr = this.context;
         const p = this.props;
         if (p.readOnly) return null;
         const close = (focus: boolean) => {
@@ -885,16 +899,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         this.setState((s) => ({ addOpen: !s.addOpen }), () => {
                             if (byKeyboard && this.state.addOpen) document.querySelector<HTMLElement>('[data-testid=pcu-add-calc]')?.focus();
                         });
-                    }}>+ Add…</button>
+                    }}>{tr('+ Add…')}</button>
                 {this.state.addOpen && (
                     <div className="pcu-menu__list pcu-addmenu__list" role="menu">
                         <button type="button" role="menuitem" data-testid="pcu-add-calc" onClick={() => pick('calc')}>
                             <span className="pcu-addmenu__glyph" aria-hidden="true">ƒ</span>
-                            <span><b>Calculated pen</b><span className="pcu-addmenu__hint">A value worked out from other pens: a sum, a rate, a scale</span></span>
+                            <span><b>{tr('Calculated pen')}</b><span className="pcu-addmenu__hint">{tr('A value worked out from other pens: a sum, a rate, a scale')}</span></span>
                         </button>
                         <button type="button" role="menuitem" data-testid="pcu-add-cond" onClick={() => pick('cond')}>
                             <span className="pcu-addmenu__glyph" aria-hidden="true">▭</span>
-                            <span><b>Condition</b><span className="pcu-addmenu__hint">The periods when something is true, such as a pump running</span></span>
+                            <span><b>{tr('Condition')}</b><span className="pcu-addmenu__hint">{tr('The periods when something is true, such as a pump running')}</span></span>
                         </button>
                     </div>
                 )}
@@ -903,9 +917,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private renderPens() {
+        const tr = this.context;
         const p = this.props;
         if (p.pens.length === 0) {
-            return <div className="pcu-panel__body"><p className="pcu-muted">No pens yet. Add tags from the Tags tab.</p>{this.renderAdd()}</div>;
+            return <div className="pcu-panel__body"><p className="pcu-muted">{tr('No pens yet. Add tags from the Tags tab.')}</p>{this.renderAdd()}</div>;
         }
         // Grouped as the chart draws them: plot by plot, then the step lanes, then hidden pens.
         const groups = groupPens(p.pens, penGroup);
@@ -925,14 +940,14 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {notesHere > 0 && (
                     <button type="button" className="pcu-link pcu-small" data-testid="pcu-notes-jump"
                         onClick={(e) => e.currentTarget.closest('.pcu-panel__body')?.querySelector('[data-testid=pcu-notes]')?.scrollIntoView({ behavior: 'smooth' })}>
-                        {plural(notesHere, 'note')} in this range ↓</button>
+                        {tr('{0} in this range', plural(notesHere, 'note', tr))} ↓</button>
                 )}
                 {groups.map(({ group: g, items }) => {
                     const plot = g.key.startsWith('plot') ? g.order : 0;
                     return (
                         <div key={g.key} className={`pcu-plotgroup${grouped ? ' pcu-plotgroup--framed' : ''}`} data-testid="pcu-plot-group"
                             data-plot={plot} {...drop(plot)}>
-                            {grouped && <h4 className="pcu-h pcu-plotgroup__title">{g.title}
+                            {grouped && <h4 className="pcu-h pcu-plotgroup__title">{plot ? tr('Plot {0}', plot) : tr(g.title)}
                                 {g.units && <span className="pcu-plotgroup__units"> · {g.units}</span>}</h4>}
                             <ul className="pcu-pens">
                                 {items.map((r) => this.renderPen(r))}
@@ -942,7 +957,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 })}
                 {!p.readOnly && p.pens.some((r) => !r.discrete) && (
                     <div className="pcu-plotgroup pcu-plotgroup--new" data-testid="pcu-plot-new" {...drop(Math.max(1, p.plotCount) + 1)}>
-                        {p.plotCount >= MAX_PLOTS ? `At most ${MAX_PLOTS} plots: drop a pen on one of them` : 'Drop a pen here for a new plot below'}
+                        {p.plotCount >= MAX_PLOTS ? tr('At most {0} plots: drop a pen on one of them', MAX_PLOTS) : tr('Drop a pen here for a new plot below')}
                     </div>
                 )}
                 {this.renderAdd()}
@@ -952,29 +967,30 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private renderNotes() {
+        const tr = this.context;
         const p = this.props;
         if (p.notes.length === 0 && !p.notesError) return null;
         return (
             <div className="pcu-section" data-testid="pcu-notes">
-                <h4 className="pcu-h">Notes in this range</h4>
+                <h4 className="pcu-h">{tr('Notes in this range')}</h4>
                 {p.notesError && <div className="pcu-error pcu-small">{p.notesError}</div>}
                 <ul className="pcu-notes">
                     {p.notes.slice().sort((a, b) => a.t - b.t).map((n) => (
                         <li key={n.id} data-testid="pcu-note-item">
                             <span className="pcu-notes__dot" style={{ background: themedCss(n.color ?? NOTE_COLOR) }} aria-hidden="true" />
                             <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote || n.readOnly || !!n.fixed}
-                                title={n.readOnly ? 'From the view (a binding): change it at its source' : n.fixed ? n.fixed
-                                    : n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian: you may not change notes here') : 'Kept with this chart'}
+                                title={n.readOnly ? tr('From the view (a binding): change it at its source') : n.fixed ? n.fixed
+                                    : n.historian ? (p.canNote ? tr('Click to change or delete') : tr('From the historian: you may not change notes here')) : tr('Kept with this chart')}
                                 onClick={() => p.onNoteOpen(n.id)}>
-                                <span className="pcu-notes__time">{formatLong(n.t, p.tz)}{n.t2 ? ` to ${formatLong(n.t2, p.tz)}` : ''}</span>
+                                <span className="pcu-notes__time">{n.t2 ? tr('{0} to {1}', formatLong(n.t, p.tz), formatLong(n.t2, p.tz)) : formatLong(n.t, p.tz)}</span>
                                 <span className="pcu-notes__text">{n.text}</span>
-                                <span className="pcu-notes__pen">{n.pen || 'This chart'}</span>
+                                <span className="pcu-notes__pen">{n.pen || tr('This chart')}</span>
                                 {/* (The reason in words, not a tooltip a finger cannot open.) */}
                                 {(n.readOnly || n.fixed || (n.historian && !p.canNote)) && <span className="pcu-notes__why" data-testid="pcu-note-why">
-                                    {n.readOnly ? 'Change it where the binding reads it' : n.fixed ? n.fixed
-                                        : p.signedIn ? 'From the historian: your role may not change it here' : 'From the historian: sign in to change notes'}</span>}
+                                    {n.readOnly ? tr('Change it where the binding reads it') : n.fixed ? n.fixed
+                                        : p.signedIn ? tr('From the historian: your role may not change it here') : tr('From the historian: sign in to change notes')}</span>}
                             </button>
-                            {!n.historian && !p.readOnly && <button type="button" className="pcu-icon" aria-label="Remove note" onClick={() => p.onNoteRemove(n.id)}>×</button>}
+                            {!n.historian && !p.readOnly && <button type="button" className="pcu-icon" aria-label={tr('Remove note')} onClick={() => p.onNoteRemove(n.id)}>×</button>}
                         </li>
                     ))}
                 </ul>
@@ -992,6 +1008,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private renderCharts() {
+        const tr = this.context;
         const p = this.props;
         const f = this.state.filterApplied;
         const now = Date.now();
@@ -1000,7 +1017,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // close, the user and the admin role gone or counting too young; never by a list that could not read its
         // counts this time, which only keeps the chip from being turned on.)
         const unusedOnly = !!p.unused && !!p.isAdmin;
-        const unusedInfo = unusedChip(p.cleanUp, p.usageProblem, p.tz, now, unusedOnly ? p.unused : null);
+        const unusedInfo = unusedChip(p.cleanUp, p.usageProblem, p.tz, now, unusedOnly ? p.unused : null, tr);
         // (The clean-up is one flat list in the gateway's order: least recently opened first.)
         // (Without open counts, Most viewed and Least used cannot order anything, nor Most starred without the star
         // counts: by name meanwhile, the choice kept.)
@@ -1033,20 +1050,20 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const canStar = !!p.canStar;
         // The star of a row: what a click does in its tooltip, with the count of a shared chart.
         const star = (id: string, title: string | null, starred: boolean, stars: number | null | undefined) => {
-            const count = starsText(stars);
+            const count = starsText(stars, tr);
             const status = p.starStatus?.[id];
             // (On its way: what was asked, dimmed until the gateway answers. Refused: back as it was, "Not saved".)
-            const doing = status ? starAction(starred, canStar, status) : '';
+            const action = starAction(starred, canStar, status, tr);
             return (
                 <button type="button" className={`pcu-star${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}${starClass(status)}`}
                     data-testid="pcu-chart-star" data-id={id} aria-pressed={canStar ? starred : undefined} aria-busy={status && 'pending' in status ? true : undefined}
                     data-status={status ? ('pending' in status ? 'pending' : 'failed') : undefined}
-                    aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${title ? `: ${title}` : ''}${count ? `. ${count}` : ''}${doing ? `. ${doing}` : ''}`}
-                    title={[starAction(starred, canStar, status), count].filter(Boolean).join('\n')}
+                    aria-label={`${canStar ? tr('Favourite') : starAction(false, false, undefined, tr)}${title ? `: ${title}` : ''}${count ? `. ${count}` : ''}${status ? `. ${action}` : ''}`}
+                    title={[action, count].filter(Boolean).join('\n')}
                     onClick={() => p.onStar?.(id, !starred)}>
                     {starIcon(starred)}
                     {!!stars && <span className="pcu-star__count" data-testid="pcu-chart-stars" aria-hidden="true">{stars.toLocaleString('en')}</span>}
-                    {starFailure(status)}
+                    {starFailure(status, tr)}
                 </button>
             );
         };
@@ -1063,9 +1080,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // `owner`: who on the meta line, first, in the groupings that do not group by person.)
         const item = (c: ChartSummary, where: string, owner?: boolean) => {
             // (In the clean-up list: whose it is, when last opened and last saved, in place of the opens.)
-            const facts = unusedOnly ? unusedFacts(c, p.unused?.countingSince ?? p.countingSince, p.tz, now) : null;
-            const opens = facts ? null : opensText(c, p.tz, now, p.countingSince);
-            const opensShort = opens !== null ? opensWords(c) : null;
+            const facts = unusedOnly ? unusedFacts(c, p.unused?.countingSince ?? p.countingSince, p.tz, now, tr) : null;
+            const opens = facts ? null : opensText(c, p.tz, now, p.countingSince, tr);
+            const opensShort = opens !== null ? opensWords(c, tr) : null;
             const who = owner && !c.mine && !facts ? c.owner : '';
             const fit = this.state.listW && c.tags.length
                 ? fitTags(c.tags, metaRoom([who, opensShort].filter(Boolean).join(' · ')), (t) => this.measureTag(t), (n) => this.measureTag(`+${n}`))
@@ -1087,22 +1104,22 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             if (who) parts.push(<span key="o" className="pcu-chartmeta__owner" data-testid="pcu-chart-owner">{who}</span>);
             if (facts) parts.push(<span key="f" className="pcu-chartmeta__facts" data-testid="pcu-unused-facts">{facts.join(' · ')}</span>);
             if (c.tags.length) {
-                parts.push(<span key="t" className="pcu-chart__tags pcu-chartmeta__tags" data-testid="pcu-chart-tags" title={`Tags: ${c.tags.join(', ')}`}>
+                parts.push(<span key="t" className="pcu-chart__tags pcu-chartmeta__tags" data-testid="pcu-chart-tags" title={tr('Tags: {0}', c.tags.join(', '))}>
                     {c.tags.slice(0, fit).map((t) => {
                         const on = isPicked(picked, t);
                         return <button key={t} type="button" className={`pcu-tagchip pcu-tagchip--row${on ? ' pcu-tagchip--on' : ''}`}
                             data-testid="pcu-chart-tag" data-tag={t} aria-pressed={on}
-                            title={on ? `Showing the charts tagged ${t}: click to show them all again` : `Show the charts tagged ${t}`}
+                            title={on ? tr('Showing the charts tagged {0}: click to show them all again', t) : tr('Show the charts tagged {0}', t)}
                             onClick={() => this.togglePicked(t)}>{t}</button>;
                     })}
                     {fit < c.tags.length && <span className="pcu-chartmeta__more" data-testid="pcu-chart-tags-more"
-                        aria-label={`and ${c.tags.length - fit} more: ${c.tags.slice(fit).join(', ')}`}>+{c.tags.length - fit}</span>}
+                        aria-label={tr('and {0} more: {1}', c.tags.length - fit, c.tags.slice(fit).join(', '))}>+{c.tags.length - fit}</span>}
                 </span>);
             }
             if (opensShort) {
                 parts.push(<button key="u" type="button" className="pcu-link pcu-chartmeta__opens" data-testid="pcu-chart-usage" data-id={c.id}
-                    title={`${opens}\nClick for its opens per week`} aria-label={`Usage of ${c.title}: ${opens}`} onClick={() => p.onUsage?.(c)}>
-                    <span data-testid="pcu-chart-opens">{(c.opens30 ?? 0).toLocaleString('en')}</span>{c.opens30 === 1 ? ' open' : ' opens'}</button>);
+                    title={`${opens}\n${tr('Click for its opens per week')}`} aria-label={tr('Usage of {0}: {1}', c.title, opens ?? '')} onClick={() => p.onUsage?.(c)}>
+                    <span data-testid="pcu-chart-opens">{(c.opens30 ?? 0).toLocaleString('en')}</span> {tr(c.opens30 === 1 ? 'open' : 'opens')}</button>);
             }
             return (
                 <li key={c.id} className="pcu-chartrow" data-testid="pcu-chart-row" data-id={c.id} data-section={where}>
@@ -1110,9 +1127,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
                             data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
                             aria-current={c.id === p.currentChartId ? 'true' : undefined}
-                            title={[c.title, c.visibility === 'roles' ? (c.roles?.length ? `Shared with ${c.roles.join(', ')}` : 'Shared with roles')
-                                : c.visibility === 'everyone' ? 'Shared with everyone' : 'Private', c.mine ? '' : `By ${c.owner}`,
-                            c.tags.length ? `Tags: ${c.tags.join(', ')}` : ''].filter(Boolean).join('\n')}>
+                            title={[c.title, c.visibility === 'roles' ? (c.roles?.length ? tr('Shared with {0}', c.roles.join(', ')) : tr('Shared with roles'))
+                                : c.visibility === 'everyone' ? tr('Shared with everyone') : tr('Private'), c.mine ? '' : tr('By {0}', c.owner),
+                            c.tags.length ? tr('Tags: {0}', c.tags.join(', ')) : ''].filter(Boolean).join('\n')}>
                             <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
                             <span className="pcu-chart__text">
                                 <span className="pcu-chart__title" data-testid="pcu-chart-title">{shownTitle(c.title)}</span>
@@ -1121,22 +1138,22 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         {star(c.id, c.title, !!c.starred, c.stars)}
                         <span className="pcu-menu pcu-chart__more" onKeyDown={(e) => this.rowMenuKey(menuKey, e)}>
                             <button type="button" className="pcu-icon" data-testid="pcu-chart-more" data-id={c.id} aria-haspopup="menu"
-                                aria-expanded={menuOpen} aria-label={`More for ${c.title}`} title="More"
+                                aria-expanded={menuOpen} aria-label={tr('More for {0}', c.title)} title={tr('More')}
                                 ref={(b) => { if (b) this.moreButtons.set(menuKey, b); else this.moreButtons.delete(menuKey); }}
                                 onClick={(e) => this.toggleRowMenu(menuKey, e)}>⋯</button>
                             {menuOpen && (
-                                <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu" aria-label={`More for ${c.title}`}>
+                                <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu" aria-label={tr('More for {0}', c.title)}>
                                     {/* (On a phone the menu is a sheet: the chart it is for, and a close button.) */}
                                     <span className="pcu-menu__sheethead">
                                         <span className="pcu-menu__sheettitle">{c.title}</span>
-                                        <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-chart-menu-close"
+                                        <button type="button" className="pcu-icon" aria-label={tr('Close')} data-testid="pcu-chart-menu-close"
                                             onClick={() => this.closeRowMenu(menuKey)}>×</button>
                                     </span>
-                                    {p.onCopyChartLink && item_('pcu-chart-menu-link', 'Copy link to chart', () => p.onCopyChartLink!(c))}
-                                    {p.onUsage && item_('pcu-chart-menu-usage', 'Usage…', () => p.onUsage!(c))}
-                                    {write && p.onRenameChart && item_('pcu-chart-menu-rename', 'Rename…', () => p.onRenameChart!(c))}
-                                    {share && item_('pcu-chart-menu-share', 'Share…', () => p.onShareChart!(c))}
-                                    {write && p.onDeleteChart && item_('pcu-chart-menu-delete', c.mine ? 'Delete' : `Delete ${c.owner}'s chart`,
+                                    {p.onCopyChartLink && item_('pcu-chart-menu-link', tr('Copy link to chart'), () => p.onCopyChartLink!(c))}
+                                    {p.onUsage && item_('pcu-chart-menu-usage', tr('Usage…'), () => p.onUsage!(c))}
+                                    {write && p.onRenameChart && item_('pcu-chart-menu-rename', tr('Rename…'), () => p.onRenameChart!(c))}
+                                    {share && item_('pcu-chart-menu-share', tr('Share…'), () => p.onShareChart!(c))}
+                                    {write && p.onDeleteChart && item_('pcu-chart-menu-delete', c.mine ? tr('Delete') : tr('Delete {0}\'s chart', c.owner),
                                         () => p.onDeleteChart!(c, unusedOnly), true)}
                                 </span>
                             )}
@@ -1155,11 +1172,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <li key={fav.id} className="pcu-chartrow">
                     <div className="pcu-chart pcu-chart--gone" data-testid="pcu-fav-gone" data-id={fav.id} data-status={fav.status}>
                         <span className="pcu-chart__vis" aria-hidden="true">{GONE_ICON}</span>
-                        <span className="pcu-chart__title">{u.title}<span className="pcu-chart__why">{u.why}</span>
+                        <span className="pcu-chart__title">{tr(u.title)}<span className="pcu-chart__why">{tr(u.why)}</span>
                             {/* (When it was deleted and starred: two such rows are told apart, nothing of the chart is.) */}
-                            <span className="pcu-chart__why" data-testid="pcu-fav-gone-when">{goneWhen(fav, p.tz, Date.now())}</span></span>
+                            <span className="pcu-chart__why" data-testid="pcu-fav-gone-when">{goneWhen(fav, p.tz, Date.now(), tr)}</span></span>
                     </div>
-                    {star(fav.id, u.title, true, null)}
+                    {star(fav.id, tr(u.title), true, null)}
                 </li>
             );
         };
@@ -1170,12 +1187,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <ul className="pcu-charts pcu-charts--nested" data-key={key} id={id}>{rows.map((c) => item(c, s.key, owner))}</ul>
             {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more"
                 onClick={() => this.showMore(s.key, rows.length)}>
-                {moreRowsText(hidden)}</button>}
+                {moreRowsText(hidden, tr)}</button>}
         </>;
         const group_ = ({ section: s, rows, hidden }: ShownSection<ChartSummary>, icon: React.ReactNode) => (
             <div key={s.key} className="pcu-folder" data-testid="pcu-chart-group" data-kind={s.kind}>
                 <div className="pcu-folder__name pcu-folder__name--owner" data-testid={s.kind === 'owner' ? 'pcu-chart-owner-head' : 'pcu-chart-tag-head'}>
-                    {icon}<span>{s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
+                    {icon}<span>{s.kind === 'untagged' ? tr(s.title) : s.title}</span><span className="pcu-folder__sub">{s.charts.length}</span>
                 </div>
                 {rowsShown(s.key, s, rows, hidden, s.kind !== 'owner')}
             </div>
@@ -1186,7 +1203,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {shown.sections.map((x) => group_(x, icon))}
                 {shown.hiddenGroups > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-groups-more"
                     onClick={() => this.setState({ groupsShown: this.state.groupsShown + GROUPS_SHOWN })}>
-                    Show more groups ({shown.hiddenGroups.toLocaleString('en')} more)</button>}
+                    {tr('Show more groups ({0} more)', shown.hiddenGroups.toLocaleString('en'))}</button>}
             </>;
         };
         // A person's group in the Person grouping: a heading row (a disclosure with the name and count, and a ⋯ with
@@ -1198,7 +1215,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             const listId = `pcu-group-${this.uid}-${hiddenOne ? 'h' : 'v'}-${s.key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
             const menuKey = `person\u0000${hiddenOne ? 'h' : 'v'}\u0000${s.key}`;
             const menuOpen = this.state.rowMenu === menuKey;
-            const count = groupCount(s.charts.length, filtering ? memo!.totals.get(s.key) : undefined);
+            const count = groupCount(s.charts.length, filtering ? memo!.totals.get(s.key) : undefined, tr);
             const mine = s.kind === 'mine';
             const toggle = () => {
                 if (hiddenOne) this.setState({ hiddenShown: { ...this.state.hiddenShown, [s.key]: !open } });
@@ -1213,25 +1230,25 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 data-testid="pcu-person-toggle" data-key={s.key}
                                 onClick={toggle}>
                                 <span className="pcu-disclosure__mark" aria-hidden="true">{open ? '▾' : '▸'}</span>
-                                {!mine && ICONS.person}<span className="pcu-person__name">{s.title}</span>
+                                {!mine && ICONS.person}<span className="pcu-person__name">{mine ? tr(s.title) : s.title}</span>
                                 <span className="pcu-folder__sub" data-testid="pcu-person-count">{count}</span>
                             </button>
                         </h5>
                         {!mine && s.person && (
                             <span className="pcu-menu pcu-chart__more pcu-person__more" onKeyDown={(e) => this.rowMenuKey(menuKey, e)}>
                                 <button type="button" className="pcu-icon" data-testid="pcu-person-more" aria-haspopup="menu" aria-expanded={menuOpen}
-                                    aria-label={`More for ${s.title}`} title="More"
+                                    aria-label={tr('More for {0}', s.title)} title={tr('More')}
                                     ref={(b) => { if (b) this.moreButtons.set(menuKey, b); else this.moreButtons.delete(menuKey); }}
                                     onClick={(e) => this.toggleRowMenu(menuKey, e)}>⋯</button>
                                 {menuOpen && (
-                                    <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu" aria-label={`More for ${s.title}`}>
+                                    <span className="pcu-menu__list pcu-menu__list--right pcu-chart__menu" role="menu" aria-label={tr('More for {0}', s.title)}>
                                         <span className="pcu-menu__sheethead">
                                             <span className="pcu-menu__sheettitle">{s.title}</span>
-                                            <button type="button" className="pcu-icon" aria-label="Close" onClick={() => this.closeRowMenu(menuKey)}>×</button>
+                                            <button type="button" className="pcu-icon" aria-label={tr('Close')} onClick={() => this.closeRowMenu(menuKey)}>×</button>
                                         </span>
                                         <button type="button" role="menuitem" data-testid={hiddenOne ? 'pcu-person-show' : 'pcu-person-hide'}
                                             onClick={() => (hiddenOne ? this.showPerson(s.person!, s.key) : this.hidePerson(s.person!, s.title, s.key, memo!.people.shown))}>
-                                            {hiddenOne ? `Show ${s.title}` : `Hide ${s.title}`}</button>
+                                            {hiddenOne ? tr('Show {0}', s.title) : tr('Hide {0}', s.title)}</button>
                                     </span>
                                 )}
                             </span>
@@ -1243,15 +1260,15 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         };
         // (A list of its own, My charts, All charts or the clean-up, the same: its first rows, the rest on asking.)
         const rowsOf = (s: Section<ChartSummary>, where: string, tags?: boolean) =>
-            <BoundedRows section={s} rows={this.state.groupRows} item={(c) => item(c, where, tags)}
+            <BoundedRows tr={tr} section={s} rows={this.state.groupRows} item={(c) => item(c, where, tags)}
                 onMore={(drawn) => this.showMore(s.key, drawn)} />;
-        const none = <p className="pcu-muted">{filtering ? 'None match.' : 'None.'}</p>;
+        const none = <p className="pcu-muted">{filtering ? tr('None match.') : tr('None.')}</p>;
         let body: React.ReactNode;
         if (unusedOnly) {
             body = <div className="pcu-section" data-testid="pcu-charts-unused">
-                <h4 className="pcu-h">Nobody opened these</h4>
+                <h4 className="pcu-h">{tr('Nobody opened these')}</h4>
                 {list.length ? rowsOf(cleanUpSection(list), 'unused', true)
-                    : <p className="pcu-muted">{f.trim() || picked.length ? 'None match.' : 'None: every chart was opened or saved lately.'}</p>}
+                    : <p className="pcu-muted">{f.trim() || picked.length ? tr('None match.') : tr('None: every chart was opened or saved lately.')}</p>}
             </div>;
         } else if (group === 'person') {
             const mine = sections.find((s) => s.kind === 'mine')!;
@@ -1269,9 +1286,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <h4 className="pcu-h">
                         <button type="button" className="pcu-disclosure" aria-expanded={mineOpen} aria-controls={`pcu-mine-${this.uid}`}
                             data-testid="pcu-person-toggle" data-key="mine" onClick={() => this.setPeople(collapseGroup(people, MINE, mineOpen))}>
-                            <span className="pcu-disclosure__mark" aria-hidden="true">{mineOpen ? '▾' : '▸'}</span>My charts
+                            <span className="pcu-disclosure__mark" aria-hidden="true">{mineOpen ? '▾' : '▸'}</span>{tr('My charts')}
                             {(mine.charts.length > 0 || filtering) && <span className="pcu-folder__sub pcu-h__count" data-testid="pcu-person-count">
-                                {groupCount(mine.charts.length, filtering ? memo.totals.get('mine') : undefined)}</span>}
+                                {groupCount(mine.charts.length, filtering ? memo.totals.get('mine') : undefined, tr)}</span>}
                         </button>
                     </h4>
                     <div id={`pcu-mine-${this.uid}`} hidden={!mineOpen}>
@@ -1279,41 +1296,41 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     </div>
                 </div>
                 <div className="pcu-section" data-testid="pcu-charts-shared">
-                    <h4 className="pcu-h">{p.isAdmin ? 'Other people\'s charts' : 'Shared with me'}</h4>
+                    <h4 className="pcu-h">{p.isAdmin ? tr('Other people\'s charts') : tr('Shared with me')}</h4>
                     <p className="pcu-small pcu-people__status" role="status" data-testid="pcu-person-status">
-                        {notice && people.hidden.includes(notice.person) && <>{notice.name} hidden.{' '}
+                        {notice && people.hidden.includes(notice.person) && <>{tr('{0} hidden.', notice.name)}{' '}
                             <button type="button" className="pcu-link" data-testid="pcu-person-undo"
-                                onClick={() => this.showPerson(notice.person, notice.key)}>Undo</button></>}
+                                onClick={() => this.showPerson(notice.person, notice.key)}>{tr('Undo')}</button></>}
                     </p>
                     {shown.sections.map((x) => person(x, false))}
                     {shown.hiddenGroups > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-groups-more"
                         onClick={() => this.setState({ groupsShown: this.state.groupsShown + GROUPS_SHOWN })}>
-                        Show more groups ({shown.hiddenGroups.toLocaleString('en')} more)</button>}
+                        {tr('Show more groups ({0} more)', shown.hiddenGroups.toLocaleString('en'))}</button>}
                     {split.shown.length === 0 && (filtering && split.hiddenMatches > 0
-                        ? <p className="pcu-muted" data-testid="pcu-hidden-match">None match.{' '}
+                        ? <p className="pcu-muted" data-testid="pcu-hidden-match">{tr('None match.')}{' '}
                             <button type="button" className="pcu-link" onClick={openHidden}>
-                                {split.hiddenMatches.toLocaleString('en')} in hidden people</button></p>
-                        : memo.hiddenPeople > 0 && !filtering ? <p className="pcu-muted">None shown: everyone here is hidden.</p> : none)}
+                                {tr('{0} in hidden people', split.hiddenMatches.toLocaleString('en'))}</button></p>
+                        : memo.hiddenPeople > 0 && !filtering ? <p className="pcu-muted">{tr('None shown: everyone here is hidden.')}</p> : none)}
                     {memo.hiddenPeople > 0 && <div className="pcu-hiddenpeople" data-testid="pcu-hidden-people">
                         <button type="button" className="pcu-disclosure pcu-small" aria-expanded={this.state.hiddenOpen} data-testid="pcu-hidden-toggle"
                             aria-controls={`pcu-hidden-${this.uid}`} onClick={() => this.setState({ hiddenOpen: !this.state.hiddenOpen })}>
                             <span className="pcu-disclosure__mark" aria-hidden="true">{this.state.hiddenOpen ? '▾' : '▸'}</span>
-                            {hiddenPeopleText(memo.hiddenPeople, split.hiddenMatches, filtering)}</button>
+                            {hiddenPeopleText(memo.hiddenPeople, split.hiddenMatches, filtering, tr)}</button>
                         <div id={`pcu-hidden-${this.uid}`} hidden={!this.state.hiddenOpen}>
                             {this.state.hiddenOpen && hiddenShown.sections.map((x) => person(x, true))}
-                            {this.state.hiddenOpen && filtering && split.hidden.length === 0 && <p className="pcu-muted pcu-small">None match.</p>}
+                            {this.state.hiddenOpen && filtering && split.hidden.length === 0 && <p className="pcu-muted pcu-small">{tr('None match.')}</p>}
                         </div>
                     </div>}
                 </div>
             </>;
         } else if (group === 'tag') {
             body = <div className="pcu-section" data-testid="pcu-charts-bytag">
-                <h4 className="pcu-h">By tag</h4>
+                <h4 className="pcu-h">{tr('By tag')}</h4>
                 {sections.length ? groupList(sections, ICONS.tag) : none}
             </div>;
         } else {
             body = <div className="pcu-section" data-testid="pcu-charts-all">
-                <h4 className="pcu-h">All charts</h4>
+                <h4 className="pcu-h">{tr('All charts')}</h4>
                 {sections[0].charts.length ? rowsOf(sections[0], 'all', true) : none}
             </div>;
         }
@@ -1321,7 +1338,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const clear = clearable(p.favourites ?? []);
         const chips = memo.chips;
         const { shown: chipsShown } = shownChips(chips, picked, this.state.chipsLimit);
-        const chipsToggle = chipToggle(chips, picked, this.state.chipsLimit);
+        const chipsToggle = chipToggle(chips, picked, this.state.chipsLimit, tr);
         const setPrefs = (next: Partial<ListPrefs>) => {
             const prefs = { group: this.state.chartGroup, sort: this.state.chartSort, ...next };
             const regroup = prefs.group !== this.state.chartGroup;
@@ -1331,35 +1348,35 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         };
         return (
             <div className="pcu-panel__body">
-                <input type="search" className="pcu-input pcu-search" placeholder="Filter by title, tag or owner" value={this.state.chartFilter}
-                    aria-label="Filter saved charts" onChange={(e) => this.typeFilter(e.target.value)} />
+                <input type="search" className="pcu-input pcu-search" placeholder={tr('Filter by title, tag or owner')} value={this.state.chartFilter}
+                    data-testid="pcu-chart-filter" aria-label={tr('Filter saved charts')} onChange={(e) => this.typeFilter(e.target.value)} />
                 <div className="pcu-chartbar">
                     {all.length > 0 && <>
-                        <label className="pcu-chartbar__pick">Group
-                            <select className="pcu-select" value={group} data-testid="pcu-chart-group-by" aria-label="Group the charts by"
-                                disabled={unusedOnly} title={unusedOnly ? 'The charts nobody opens are one list' : undefined}
+                        <label className="pcu-chartbar__pick">{tr('Group')}
+                            <select className="pcu-select" value={group} data-testid="pcu-chart-group-by" aria-label={tr('Group the charts by')}
+                                disabled={unusedOnly} title={unusedOnly ? tr('The charts nobody opens are one list') : undefined}
                                 onChange={(e) => setPrefs({ group: e.target.value as ChartGroup })}>
-                                {GROUPS.map((g) => <option key={g} value={g}>{GROUP_LABEL[g]}</option>)}
+                                {GROUPS.map((g) => <option key={g} value={g}>{tr(GROUP_LABEL[g])}</option>)}
                             </select></label>
-                        <label className="pcu-chartbar__pick">Sort
-                            <select className="pcu-select" value={sort} data-testid="pcu-chart-sort" aria-label="Sort the charts" disabled={unusedOnly}
-                                title={unusedOnly ? 'The charts nobody opens are listed least recently opened first' : undefined}
+                        <label className="pcu-chartbar__pick">{tr('Sort')}
+                            <select className="pcu-select" value={sort} data-testid="pcu-chart-sort" aria-label={tr('Sort the charts')} disabled={unusedOnly}
+                                title={unusedOnly ? tr('The charts nobody opens are listed least recently opened first') : undefined}
                                 onChange={(e) => setPrefs({ sort: e.target.value as ListSort })}>
                                 {/* (Why a sort is disabled is the usage problem's or the stars' line under the filters: a
                                     native option shows no title.) */}
-                                {SORTS.map((k) => <option key={k} value={k} disabled={!!sortUnavailable(k, p.usageProblem, p.favouritesProblem)}>{SORT_LABEL[k]}</option>)}
+                                {SORTS.map((k) => <option key={k} value={k} disabled={!!sortUnavailable(k, p.usageProblem, p.favouritesProblem)}>{tr(SORT_LABEL[k])}</option>)}
                             </select></label>
                     </>}
                     <div className="pcu-spacer" />
-                    <button type="button" className="pcu-icon pcu-chartbar__refresh" data-testid="pcu-charts-refresh" title="Refresh" aria-label="Refresh"
+                    <button type="button" className="pcu-icon pcu-chartbar__refresh" data-testid="pcu-charts-refresh" title={tr('Refresh')} aria-label={tr('Refresh')}
                         onClick={() => p.onRefreshCharts()}>↻</button>
                 </div>
                 {(chips.length > 0 || filtering || (p.isAdmin && (all.length > 0 || unusedOnly))) && (
-                    <div className="pcu-tagfilter" role="group" aria-label="Show the charts with these tags" data-testid="pcu-tag-filter">
+                    <div className="pcu-tagfilter" role="group" aria-label={tr('Show the charts with these tags')} data-testid="pcu-tag-filter">
                         {p.isAdmin && (all.length > 0 || unusedOnly) && (
                             <button type="button" className={`pcu-tagchip pcu-tagchip--filter pcu-tagchip--unused${unusedOnly ? ' pcu-tagchip--on' : ''}`}
                                 aria-pressed={unusedOnly} data-testid="pcu-chart-unused" disabled={unusedInfo.disabled && !unusedOnly}
-                                title={unusedOnly && unusedInfo.disabled ? 'Show every chart again' : unusedInfo.title}
+                                title={unusedOnly && unusedInfo.disabled ? tr('Show every chart again') : unusedInfo.title}
                                 onClick={() => p.onUnused?.(!unusedOnly)}>{unusedInfo.label}</button>
                         )}
                         {chipsShown.map((c) => {
@@ -1367,7 +1384,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             return (
                                 <button key={c.tag} type="button" className={`pcu-tagchip pcu-tagchip--filter${on ? ' pcu-tagchip--on' : ''}${c.offered ? ' pcu-tagchip--offered' : ''}`}
                                     aria-pressed={on} data-testid="pcu-tag-filter-chip" data-tag={c.tag}
-                                    title={`${c.count.toLocaleString('en')} ${c.count === 1 ? 'chart' : 'charts'}${c.offered ? ', a tag of this configuration' : ''}`}
+                                    title={`${plural(c.count, 'chart', tr)}${c.offered ? ', ' + tr('a tag of this configuration') : ''}`}
                                     onClick={() => this.togglePicked(c.tag)}>
                                     {c.tag}<span className="pcu-tagchip__n">{c.count}</span></button>
                             );
@@ -1380,34 +1397,34 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 this.setState({ pickedTags: [] });
                                 this.setFilter('');
                                 if (p.unused) p.onUnused?.(false);
-                            }}>Clear filters</button>}
+                            }}>{tr('Clear filters')}</button>}
                     </div>
                 )}
                 {p.isAdmin && all.length > 0 && !unusedOnly && unusedInfo.disabled && (
                     <p className="pcu-muted pcu-small" data-testid="pcu-unused-why">{unusedInfo.title}</p>)}
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
                 {p.usageProblem && <p className="pcu-muted pcu-small" data-testid="pcu-usage-problem">{p.usageProblem}</p>}
-                {!unusedOnly && starSortWhy(p.favouritesProblem) && (
-                    <p className="pcu-muted pcu-small" data-testid="pcu-star-sort-why">{starSortWhy(p.favouritesProblem)}</p>)}
-                {!p.charts && !p.chartsError && !unusedOnly && <div className="pcu-muted">Loading charts…</div>}
+                {!unusedOnly && p.favouritesProblem && (
+                    <p className="pcu-muted pcu-small" data-testid="pcu-star-sort-why">{starSortWhy(p.favouritesProblem, tr)}</p>)}
+                {!p.charts && !p.chartsError && !unusedOnly && <div className="pcu-muted">{tr('Loading charts…')}</div>}
                 {p.charts && p.chartsTruncated && !unusedOnly && <ChartsNotAll />}
                 {unusedOnly && p.unused?.error && <div className="pcu-error" data-testid="pcu-unused-error">{p.unused.error}</div>}
-                {unusedOnly && !p.unused?.error && !unusedItems && <div className="pcu-muted" data-testid="pcu-unused-loading">Reading the charts nobody opens…</div>}
+                {unusedOnly && !p.unused?.error && !unusedItems && <div className="pcu-muted" data-testid="pcu-unused-loading">{tr('Reading the charts nobody opens…')}</div>}
                 {unusedOnly && p.unused?.opensLostSince ? <p className="pcu-warning pcu-small" data-testid="pcu-unused-lost" role="status">
-                    Some opens since {formatBoxTime(p.unused.opensLostSince, p.tz, now)} could not be counted; a chart listed here may have been opened.</p> : null}
+                    {tr('Some opens since {0} could not be counted; a chart listed here may have been opened.', formatBoxTime(p.unused.opensLostSince, p.tz, now))}</p> : null}
                 {unusedOnly && p.unused?.truncated && <p className="pcu-muted pcu-small" data-testid="pcu-unused-truncated" role="status">
-                    The least recently opened are listed: there are more charts nobody opens than the list holds. Delete some and refresh for the next.</p>}
+                    {tr('The least recently opened are listed: there are more charts nobody opens than the list holds. Delete some and refresh for the next.')}</p>}
                 {p.charts && !unusedOnly && <div className="pcu-section" data-testid="pcu-favourites">
-                    <h4 className="pcu-h">Favourites</h4>
+                    <h4 className="pcu-h">{tr('Favourites')}</h4>
                     {p.favouritesProblem ? <p className="pcu-error pcu-small" data-testid="pcu-fav-problem">{p.favouritesProblem}</p>
-                        : !canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">Sign in to star charts and keep them here.</p>
-                        : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{filtering ? 'None match.'
-                            : <>Star a chart with <span className="pcu-inline-star">{starIcon(false)}</span> to keep it here.</>}</p>
+                        : !canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">{tr('Sign in to star charts and keep them here.')}</p>
+                        : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{filtering ? tr('None match.')
+                            : <>{tr('Star a chart with')} <span className="pcu-inline-star">{starIcon(false)}</span> {tr('to keep it here.')}</>}</p>
                             : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, 'favourites', true) : gone(x))}</ul>}
                     {!filtering && canStar && clear.length > 0 && p.onClearRemoved && (
                         <button type="button" className="pcu-btn pcu-fav-clear" data-testid="pcu-fav-clear"
-                            title="Take the stars off the charts that were deleted and can no longer be restored"
-                            onClick={() => p.onClearRemoved!(clear)}>Clear removed ({clear.length})</button>
+                            title={tr('Take the stars off the charts that were deleted and can no longer be restored')}
+                            onClick={() => p.onClearRemoved!(clear)}>{tr('Clear removed')} ({clear.length})</button>
                     )}
                 </div>}
                 {/* (The clean-up from its own answer: a list or favourites that failed does not hide it.) */}
@@ -1423,6 +1440,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
      * page.
      */
     private renderDeleted() {
+        const tr = this.context;
         const p = this.props;
         const open = !!this.state.deletedOpen;
         const d = open ? p.deleted : null;
@@ -1437,17 +1455,17 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <h4 className="pcu-h">
                     <button type="button" className="pcu-disclosure" aria-expanded={open} data-testid="pcu-deleted-toggle"
                         onClick={() => this.toggleDeleted(!open)}>
-                        <span className="pcu-disclosure__mark" aria-hidden="true">{open ? '▾' : '▸'}</span>Recently deleted
+                        <span className="pcu-disclosure__mark" aria-hidden="true">{open ? '▾' : '▸'}</span>{tr('Recently deleted')}
                         <span data-testid="pcu-deleted-count">{count}</span></button>
                 </h4>
                 {d && d.error && <div className="pcu-error pcu-small" data-testid="pcu-deleted-error">{d.error}</div>}
                 {open && (!d || !d.error && !d.items) && <p className="pcu-muted pcu-small" data-testid="pcu-deleted-reading"
-                    role="status">Reading the charts deleted lately…</p>}
+                    role="status">{tr('Reading the charts deleted lately…')}</p>}
                 {d && d.items && (d.items.length === 0
-                    ? <p className="pcu-muted pcu-small" data-testid="pcu-deleted-empty">None deleted in the last {days} days.</p>
+                    ? <p className="pcu-muted pcu-small" data-testid="pcu-deleted-empty">{tr('None deleted in the last {0} days.', days)}</p>
                     : <ul className="pcu-charts">{d.items.map((c) => {
                         const busy = d.restoring.includes(c.id);
-                        const why = restoreWhy(c, days, mono, p.readOnly);
+                        const why = restoreWhy(c, days, mono, p.readOnly, tr);
                         return (
                             <li key={c.id} className="pcu-chartrow" data-testid="pcu-deleted-row" data-id={c.id}>
                                 <div className="pcu-chart pcu-chart--gone">
@@ -1455,43 +1473,44 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                     <span className="pcu-chart__text">
                                         <span className="pcu-chart__title" data-testid="pcu-deleted-title">{c.title}</span>
                                         <DeletedTags tags={c.tags} />
-                                        <span className="pcu-chart__why" data-testid="pcu-deleted-facts">{deletedFacts(c, days, p.tz, now).join(' · ')}</span>
+                                        <span className="pcu-chart__why" data-testid="pcu-deleted-facts">{deletedFacts(c, days, p.tz, now, tr).join(' · ')}</span>
                                         {/* (Why Restore is disabled, said in the row: a tooltip alone is not seen by touch.) */}
                                         {why && <span className="pcu-chart__why" data-testid="pcu-deleted-why">{why}</span>}
                                     </span>
                                 </div>
                                 <button type="button" className="pcu-btn pcu-deleted__restore" data-testid="pcu-deleted-restore" data-id={c.id}
-                                    disabled={busy || !!why} aria-busy={busy || undefined} title={why || `Restore "${c.title}" as it was saved`}
-                                    aria-label={restoreLabel(c, p.tz, now, days)} onClick={(e) => {
+                                    disabled={busy || !!why} aria-busy={busy || undefined} title={why || tr('Restore "{0}" as it was saved', c.title)}
+                                    aria-label={restoreLabel(c, p.tz, now, days, tr)} onClick={(e) => {
                                         // (From the focus, as the keyboard presses it: once restored, the focus moves on.)
                                         this.restoreFocus = document.activeElement === e.currentTarget
                                             ? { id: c.id, rows: (d.items ?? []).map((x) => x.id), started: false } : null;
                                         p.onRestore?.(c);
-                                    }}>{busy ? 'Restoring…' : 'Restore'}</button>
+                                    }}>{busy ? tr('Restoring…') : tr('Restore')}</button>
                             </li>
                         );
                     })}</ul>)}
                 {d?.items && d.more && <button type="button" className="pcu-btn pcu-deleted__more" data-testid="pcu-deleted-more"
                     disabled={!!d.loadingMore} aria-busy={d.loadingMore || undefined} onClick={() => p.onMoreDeleted?.()}>
-                    {d.loadingMore ? 'Reading more…' : 'Show more'}</button>}
-                {d && <p className="pcu-muted pcu-small">A deleted chart can be restored for {days} days, as it was saved.</p>}
+                    {d.loadingMore ? tr('Reading more…') : tr('Show more')}</button>}
+                {d && <p className="pcu-muted pcu-small">{tr('A deleted chart can be restored for {0} days, as it was saved.', days)}</p>}
             </div>
         );
     }
 
     render() {
+        const tr = this.context;
         const p = this.props;
         const tab = (t: Tab, label: string) => (
             <button type="button" role="tab" aria-selected={p.tab === t} className={`pcu-tab${p.tab === t ? ' pcu-tab--on' : ''}`}
                 data-testid={`pcu-tab-${t}`} onClick={() => p.onTab(t)}>{label}</button>
         );
         return (
-            <aside ref={this.aside} className="pcu-panel" style={{ width: p.width }} aria-label="Side panel" hidden={p.hidden}>
+            <aside ref={this.aside} className="pcu-panel" style={{ width: p.width }} aria-label={tr('Side panel')} hidden={p.hidden}>
                 <div className="pcu-tabs" role="tablist">
-                    {!p.readOnly && tab('tags', 'Tags')}
-                    {tab('pens', `Pens (${p.pens.length})`)}
-                    {tab('charts', 'Charts')}
-                    <button type="button" className="pcu-icon pcu-panel__close" aria-label="Close the side panel" onClick={p.onClose}>×</button>
+                    {!p.readOnly && tab('tags', tr('Tags'))}
+                    {tab('pens', `${tr('Pens')} (${p.pens.length})`)}
+                    {tab('charts', tr('Charts'))}
+                    <button type="button" className="pcu-icon pcu-panel__close" aria-label={tr('Close the side panel')} onClick={p.onClose}>×</button>
                 </div>
                 {p.tab === 'tags' && !p.readOnly && this.renderTags()}
                 {p.tab === 'pens' && this.renderPens()}
@@ -1506,13 +1525,14 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
  * are told apart; no filter here, so they are not buttons.
  */
 export function DeletedTags(props: { tags: readonly string[] | null | undefined }): React.ReactElement | null {
+    const tr = React.useContext(Translation);
     // (As the gateway sent them: a page is taken as it comes.)
     const tags = Array.isArray(props.tags) ? props.tags.filter((t): t is string => typeof t === 'string') : [];
     if (tags.length === 0) {
         return null;
     }
     return (
-        <span className="pcu-chart__tags" data-testid="pcu-deleted-tags" role="list" aria-label="Tags">
+        <span className="pcu-chart__tags" data-testid="pcu-deleted-tags" role="list" aria-label={tr('Tags')}>
             {tags.map((t) => <span key={t} className="pcu-tagchip" data-testid="pcu-deleted-tag" role="listitem" title={t}>{t}</span>)}
         </span>
     );
@@ -1527,13 +1547,13 @@ export function cleanUpSection(charts: ChartSummary[]): Section<ChartSummary> {
  * A list of its own (My charts, All charts, the clean-up): its first `GROUP_ROWS` rows in the order given, then
  * `GROUP_STEP` more each "Show more" (as many as `rows` holds for its key), so a list of thousands stays quick to draw.
  */
-export function BoundedRows({ section, rows: kept, item, onMore }: { section: Section<ChartSummary>;
+export function BoundedRows({ section, rows: kept, item, onMore, tr = english }: { section: Section<ChartSummary>; tr?: Translate;
     rows: Readonly<Record<string, number>>; item: (c: ChartSummary) => React.ReactNode; onMore: (drawn: number) => void }) {
     const { rows, hidden } = shownSections([section], 1, kept).sections[0];
     return <>
         <ul className="pcu-charts" data-key={section.key}>{rows.map(item)}</ul>
         {hidden > 0 && <button type="button" className="pcu-link pcu-small" data-testid="pcu-group-more" onClick={() => onMore(rows.length)}>
-            {moreRowsText(hidden)}</button>}
+            {moreRowsText(hidden, tr)}</button>}
     </>;
 }
 
@@ -1565,10 +1585,11 @@ export function focusNewRow(lists: ArrayLike<RowList>, key: string, from: number
  * in the charts listed only, so how to reach another.
  */
 export function ChartsNotAll(): JSX.Element {
+    const tr = React.useContext(Translation);
     return (
         <p className="pcu-muted pcu-small" data-testid="pcu-charts-truncated" role="status">
-            Not every chart is listed: there are more than the list holds. The filter looks in the charts listed only.
-            Open another chart by its link, and star it to keep it under Favourites.
+            {tr('Not every chart is listed: there are more than the list holds. The filter looks in the charts listed only.')}{' '}
+            {tr('Open another chart by its link, and star it to keep it under Favourites.')}
         </p>
     );
 }
@@ -1603,24 +1624,29 @@ const ICONS = {
 };
 
 /** What a pen shows in the range: its points (raw or aggregated), bars, or why there are none. */
-export function penStat(r: PenRow): string {
-    if (!r.pen.visible) return 'Hidden: click its legend entry or tick it to show it';
+export function penStat(r: PenRow, tr = english): string {
+    if (!r.pen.visible) return tr('Hidden: click its legend entry or tick it to show it');
     if (r.condition) {
-        return `${plural(r.condition.count, 'period')} in this range${r.condition.open ? ', the last still open' : ''}${r.aggregated
-            ? ', from aggregated data: zoom in for raw' : ''}`;
+        return [tr('{0} in this range', plural(r.condition.count, 'period', tr)), r.condition.open && tr('the last still open'),
+            r.aggregated && tr('from aggregated data: zoom in for raw')].filter(Boolean).join(', ');
     }
-    if (r.loading) return 'Loading: its values come with their quality in a moment';
-    if (r.bars && r.pen.bars) return `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ` (the last one so far${r.bars.beyond ? `: ${r.bars.beyond}` : ''})` : ''}`;
+    if (r.loading) return tr('Loading: its values come with their quality in a moment');
+    if (r.bars && r.pen.bars) {
+        const bars = `${plural(r.bars.count, 'bar', tr)}, ${barQualifier(r.pen.bars)}`;
+        if (!r.bars.running) return bars;
+        return r.bars.beyond ? tr('{0} (the last one so far: {1})', bars, r.bars.beyond) : tr('{0} (the last one so far)', bars);
+    }
     if (r.points) {
-        return `${plural(r.points, 'point')}${r.aggregated
-            ? (r.calculated ? ', calculated from aggregated data: zoom in for raw' : ', aggregated to the chart width')
-            : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
-                : r.calculated ? ', calculated from raw data' : ', raw'}`;
+        const detail = r.aggregated
+            ? (r.calculated ? 'calculated from aggregated data: zoom in for raw' : 'aggregated to the chart width')
+            : r.reduced ? 'changes reduced to the chart width: zoom in for every change'
+                : r.calculated ? 'calculated from raw data' : 'raw';
+        return `${plural(r.points, 'point', tr)}, ${tr(detail)}`;
     }
-    return r.heldFrom ? `No samples in this range: ${r.heldFrom}` : 'No data in this range';
+    return r.heldFrom ? tr('No samples in this range: {0}', r.heldFrom) : tr('No data in this range');
 }
 
 /** "1 point", "1,348 points". */
-export function plural(n: number, word: string): string {
-    return `${n.toLocaleString('en')} ${word}${n === 1 ? '' : 's'}`;
+export function plural(n: number, word: string, tr = english): string {
+    return tr(`{0} ${word}${n === 1 ? '' : 's'}`, n.toLocaleString('en'));
 }

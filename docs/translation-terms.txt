@@ -1,0 +1,899 @@
+, with {0} other pens on it
+, with one other pen on it
+(gone)
+(no longer on the chart)
+(PowerChart Ultra's own: Ignition has none)
+{0} (the last one so far: {1})
+{0} (the last one so far)
+{0} alarm period
+{0} alarm periods
+{0} bar
+{0} bars
+{0} by {1}
+{0} chart
+{0} charts
+{0} comparison
+{0} comparisons
+{0} comparisons: remove one to add another.
+{0} does not follow {1}: {2}.
+{0} follows {1}
+{0} gives:
+{0} hidden.
+{0} in hidden people
+{0} in the last 30 days ({1}), {2}
+{0} in this range
+{0} is below {1} in the binding: check it, or type the levels in order.
+{0} is below {1} in the tag's alarms: check them, or type the levels in order.
+{0} is scaled by hand: click for automatic
+{0} match
+{0} more
+{0} more of {1}
+{0} more reading
+{0} more readings
+{0} note
+{0} notes
+{0} notes here: click to list them
+{0} of {1}
+{0} open
+{0} opens
+{0} pens
+{0} people
+{0} period
+{0} periods
+{0} person
+{0} pinned traces
+{0} plots
+{0} point
+{0} points
+{0} row
+{0} rows
+{0} stops following {1}
+{0} to {1}
+{0} to {1} ({2})
+{0} to now, following the clock
+{0} uses this condition: it cannot be one of its inputs too.
+{0} uses this pen: it cannot be one of its inputs too.
+{0} week
+{0} weeks
+{0} without a readable time
+{0}, 24-hour clock.
+{0}, so the chart keeps its last limits
+{0}: {1} by {2}
+{0}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto
+{0}: unit
++ Add…
++{0} more
+1 day earlier
+1 week earlier
+1 year earlier
+A calculated pen is a value worked out from other pens on the chart, with Ignition's expression language.
+A click adds a trace
+A colour per state: click to set them
+a condition gives periods, no value
+A condition marks the periods where its expression is true, such as a pump running or a temperature above 80: a lane at the top of the chart, and Chain View and Capsule Time to look at those periods alone.
+A deleted chart can be restored for {0} days, as it was saved.
+A drag on the chart
+a level does not follow its own pen
+A link to what is on screen, for a colleague
+A pen it shows is loading
+A plot per pen
+A plot per unit
+A reference period
+A reference period is {0} at most
+a reference period, drawn from the same start, thicker and dashed in each pen's colour
+a tag of this configuration
+A value worked out from other pens: a sum, a rate, a scale
+Above a value
+Active
+Add
+Add a calculated pen
+Add a condition
+Add a note
+Add a note on a pen, stored in its historian
+Add a note to this chart ({0} in the historian)
+Add a note…
+Add a role
+Add a role, such as Engineer
+Add a tag
+Add an input
+Add an input from the chart's pens…
+Add tags from the side panel to start a trend.
+Add to favourites
+add, subtract, multiply, divide, remainder, power; + joins text
+Adding to your favourites…
+aggregated to the chart width
+Alarm
+Alarm periods
+Alarm periods of the pens' tags
+Alarms
+All {0} quick ranges
+All charts
+Already at now
+Always
+Always markers
+an admin
+and
+and {0} more: {1}
+and, or, not
+Another chart on this page has urlKey "{0}" too, so this chart stays out of the URL: its state is not kept in links or over a reload. Give it its own urlKey, or set urlState to false.
+Appearance
+Apply
+Apply the new sharing first: the link opens the chart for whoever may then open it
+Apr
+April
+Area
+Arrange the pens
+As in the time picker: 2026-11-20 08:00, or now-3d. {0}, 24-hour clock.
+As set per pen
+As the live chart moves, each one moves with it.
+at most {0}
+At most {0} comparisons: remove one under Other times first
+At most {0} inputs.
+At most {0} plots: drop a pen on one of them
+At most {0} reference periods
+At most {0}.
+Aug
+August
+Automatic
+Available from {0}: opens are counted since {1}.
+Average
+Avg
+Axis
+Axis max
+Axis min
+Axis of {0} unchanged. {1}
+Back by half the range
+Back to its default colour
+Back to the chart
+Back to the configuration's or the automatic colour
+Back to the continuous time axis
+Back to the first range and automatic axes
+Back to the previous range
+Back to the previous range (or double-click the plot)
+Band
+Bars
+Beside each pen in the legend: the whole wait of its last read and, of it, the historian's query
+Between two values
+Beyond
+Both
+Both true
+Bound pen
+Bound pens
+Box zoom
+Box zoom: drag across the plot to zoom in (Shift-drag or a middle-button drag pans)
+bridged
+By {0}
+By tag
+calculated from aggregated data: zoom in for raw
+calculated from raw data
+Calculated pen
+Calculation
+Cancel
+Cancel the note
+Capsule Time
+Chain View
+Change it where the binding reads it
+Change per point
+Changed
+changes reduced to the chart width: zoom in for every change
+Changes show on the chart at once.
+Changing a date or time makes it a fixed range.
+Chart
+Chart not found
+Chart settings
+Chart settings…
+Charts
+Charts made before {0} that nobody opened since, least recently opened first: a clean-up list read on the gateway.
+Clear all
+Clear comparisons
+Clear filters
+Clear removed
+Cleared
+Click a tag to put it on the chart, or drag it onto the chart. Untick it to take it off.
+Click for its opens per week
+Click for its settings
+Click for its settings; drag onto another plot to move it
+Click for the list of alarm periods
+Click the chart where the note goes (Esc cancels)
+Click to add to the chart, or drag it onto the chart
+Click to change or delete
+Click to hide. Alt-click to show only this pen.
+Click to put {0} in at the cursor, or drag it into the expression
+Close
+Close the side panel
+Colour
+Colour of {0}
+Colour of the period from {0}
+Columns
+Compare with
+Compare with other times
+Compare with periods from earlier starts you give, such as the start of a batch
+compare: true or false (== and <> are read as = and !=); text compares as written
+Comparisons
+Condition
+condition: 1 inside, 0 outside
+Continuous
+Copy link
+Copy link to chart
+Count
+CSV (.csv)
+Custom range
+Dash
+Data point markers
+Data points
+Dates and times
+Day before yesterday
+Dec
+December
+Default colour for the period from {0}
+Delete
+Delete "{0}" by {1}? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for {2} days.
+Delete "{0}"? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for {1} days.
+Delete {0}'s chart
+Delete chart
+Delete this note
+Delete…
+deleted {0}
+Deleted {0} by {1}
+deleted {0}, restorable until {1}
+Deleted {0}.
+Delta
+Difference
+Discard changes
+Discard the changes since "{0}" was saved?
+Dismiss
+Done
+Download every stored point in the range
+Drag a pen of this pen's unit onto a level (from here or the Pens tab), or pick one: the level then follows its values over time, and the pen is hidden. A pen shown as bars per period or a step lane is none.
+Drag across the chart to measure a range.
+Drag across the chart to see each pen's statistics over that time
+Drag for another height; double click for the table's own
+drag one into the expression, or click it; a pen from the Pens tab can be dragged in too
+Drag onto a level, or click to pick the level it gives
+Drag to pan. Alt or Option-scroll, or pinch, to zoom time.
+Drawn as
+drawn from the same start in this colour
+drawn in a lighter shade on the same axes, in this dash
+Drop a pen here for a new plot below
+e to the power x
+Each bar is
+Each capsule of the condition over the others, from its start
+Each capsule over the others, from its start
+Each comparison is the chart's span ({0}) from an earlier start, lined up with the chart's start ({1}).
+Each pen in a plot of its own
+Each pen's last read in the legend: the whole wait and the historian's query
+Earlier start
+Edit note
+Edit the condition…
+Edit the expression…
+Empty folder
+End the range now and follow the clock (Live)
+engineering high
+engineering low
+Equals a state
+Error
+Every pen together, an axis per unit
+Every tag pen's path starts with {0}
+Everyone, signed in or not
+Excel (.xlsx)
+Export
+Export CSV
+Export Excel
+Export: download every stored point in the range
+Expression
+Favourite
+Favourites
+Feb
+February
+Fewer
+Filter by title, tag or owner
+Filter saved charts
+First
+First {0} shown: search to find the others.
+Flow in l/s
+Following the clock: click to stop here
+Follows it over time
+Follows it over time, last {0}
+Follows the clock
+for a period
+Forward by half the range
+Fr
+From
+From {0}
+From {0}. Not drawn: longer than the maximum range this chart's configuration allows
+From a binding on this view
+From a pen
+from aggregated data
+from aggregated data: zoom in for raw
+From aggregated data: zoom in for raw values
+From date
+From the historian: sign in to change notes
+From the historian: you may not change notes here
+From the historian: your role may not change it here
+from the view
+From the view (a binding): change it at its source
+From time
+Functions and operators
+Gaps under
+Go to now and follow the clock
+Group
+Group the charts by
+h
+Heavy
+Height of the range statistics: arrow keys to change it, Enter for the table's own
+Hi
+Hidden people ({0})
+Hidden: click its legend entry or tick it to show it
+Hidden: read only as an input. Click to show it
+Hidden. Click to show. Alt-click to show only this pen.
+Hide {0}
+Hide {0} on the chart (it is still read)
+Hide tags, pens and charts
+Hide the side panel
+HiHi
+HiHi and LoLo from the engineering range
+Historian: {0}
+how fast it changes: per second, or per so many seconds (3600: per hour)
+How long the line is above a Hi or HiHi or below a Lo or LoLo, against the limit at each moment, and its share of the brush
+How many per bar
+How many values are stored in the brush, bad ones too; on a live chart each live value as it came, which may be more than the historian keeps
+How often this chart was opened, per week
+Ignition expression language
+Ignition's expression language. Name an input in braces: {0}.
+Ignition's functions
+in
+In front
+In the legend
+in this range
+Inputs
+It is no longer shared with you.
+Its {0} days ended: it can no longer be restored
+Its alarms give {0}.
+Its binding gives {0}.
+Its binding passes none: type the levels you want.
+Its colour in Capsule Time, on every pen
+Its edges are known only roughly, from aggregated data: zoom in to pin it
+Its owner or an admin deleted it.
+its pen
+its pen is in {0}, another unit than this pen's
+Its pen is no longer on the chart: drag another onto it.
+its pen is shown as a step lane
+its pen is shown as bars per period
+Its period began before this range: a view lays out periods from their start
+Its periods laid over each other from their start, to compare them
+Its tag has no alarm setpoints: type the levels you want.
+its value at its previous point
+Jan
+January
+Jul
+July
+Jun
+June
+kept when the chart is saved or linked.
+Kept with this chart
+Label
+Last
+Last 1 hour
+Last 1 year
+Last 12 hours
+Last 15 minutes
+Last 2 days
+Last 24 hours
+Last 3 hours
+Last 30 days
+Last 30 minutes
+Last 5 minutes
+Last 6 months
+Last 7 days
+Last 8 hours
+Last 90 days
+Last minus First (of a step lane: how often its state changed)
+Last opened
+last opened {0}
+Last opened {0}
+Last saved {0}
+LCL
+Least used
+Left
+Left empty, a level takes the binding's value (in grey).
+Left empty, a level takes the tag's value (in grey) and follows the tag when it changes.
+Left empty, the pen keeps its own (shown in grey).
+left out
+Left out of the new chart, as this configuration does not allow it now: {0}.
+Left out of the new chart, as this configuration does not allow them now: {0}.
+Levels
+Levels from the tag are its setpoints now. This range reaches back more than an hour, so the chart calls them current limits: they may not be what applied then. Type a level to give the one that did.
+limited
+limited by configuration
+Limited by this chart's configuration to {0}: the charts it is synchronised with show more.
+Limits
+Limits of {0} not changed: {1}.
+Line
+Line width
+Lines
+live
+Live
+Live values came faster than the chart can take: some were skipped, and no history read since shows that all of them were stored.
+Lo
+Load times
+Loading
+Loading charts…
+Loading tags…
+Loading, last {0}
+Loading: its values come with their quality in a moment
+Loading…
+Lock the span
+LoLo
+Lower control limit
+Made
+Manual ↺
+Mar
+March
+Mark the line beyond its limits
+Markers when sparse
+Matching tags
+Max
+Maximum
+May
+Measures a range (brush)
+Median
+min
+Min
+Min/max band
+Minimum
+Mo
+More
+More chart actions
+More for {0}
+more not shown
+More than three units
+More than three units: shown a plot per unit. Pick One plot to keep them together.
+more: type to find them
+Most starred
+Most starred is unavailable: {0}
+Most viewed
+Move down
+Move the range back by half
+Move the range forward by half
+Move up
+Moving the range or typing one edge keeps the span; zooming is off
+My charts
+Name
+Name at least one role to share with.
+Name of {0} in the expression
+Name of the input in the expression
+Name of the reference period from {0}
+Never
+Never opened since {0}
+New chart
+New plot below
+Next month
+Next pen
+Next pinned trace
+Next range brush
+No access
+No alarm journal is set in this configuration
+No alarm setpoints; its engineering range is {0} to {1}.
+No alarms
+No comparison
+No comparison to take off
+No comparison yet.
+No data in this range
+No data in this range.
+No longer on the chart
+No markers
+no open counted
+No open counted
+No pens on this chart.
+No pens yet. Add tags from the Tags tab.
+No period of it in this range
+No period of the condition starts in this range.
+No quick range matches.
+No samples in this range: {0}
+No tag pen to put it on: the note is kept with this chart.
+No tags match "{0}" in the tags searched, but the search stopped before it saw every tag. Open the folders to look further.
+No tags match "{0}".
+no unit
+Nobody opened these
+None
+None deleted in the last {0} days.
+none from its inputs
+None match.
+None shown: everyone here is hidden.
+None yet: add the pens the condition looks at.
+None: a calculation of numbers alone is a constant, such as a setpoint line.
+None: every chart was opened or saved lately.
+None.
+Normal
+Not drawn: {0}.
+not drawn: longer than the maximum range
+Not every chart is listed: there are more than the list holds. The filter looks in the charts listed only.
+Not historised
+Not historised: live values only
+Not in this view: it lies outside the periods shown.
+Not known
+Not opened in {0} days
+not opened since {0}
+Not opened since {0}
+Not saved
+Not saved: {0} Click to try again.
+Not set
+not shown
+Not shown: the {0} reference periods take the place of the oldest (at most {1} periods with them)
+Not shown: the reference period takes the place of the oldest (at most {0} periods with them)
+Note
+Note: {0}
+Note: add a note on a pen, stored in its historian
+Note: add a note to this chart ({0} in the historian)
+Notes
+Notes in this range
+Notes: more not shown
+nothing to save
+Nothing to save
+Nov
+November
+Now
+Now, following the clock
+Number format
+Oct
+October
+of {0}
+Of {0} only, the part the chart holds now: zoom to the brush for all of it.
+off
+Off
+Off: a click moves the trace (Alt-click adds one)
+Off: a click moves the trace (Alt-click adds one). On: every click adds a trace; × removes one
+On pen
+on the chart
+On the chart: untick to remove
+One bar per
+One end left empty keeps where it is.
+One plot
+Only its owner, while they may save charts, or an admin can restore it
+Only its periods, end to end, the time between them cut out
+Only me (and admins)
+Only the condition's capsules, end to end, the time between them cut out
+Only the owner can change this chart. Save a copy to keep your changes.
+open
+Open another chart by its link, and star it to keep it under Favourites.
+Open the tag browser
+opens
+Opens are counted per day. A person is kept as a keyed code, so the count of people is known but not who they are. A person opening a chart again in the same minute of the clock (UTC) counts once, and a chart left on screen in a visible tab counts once a day; all anonymous sessions together count as one person.
+Opens are counted since {0}.
+Opens per week over the last {0} weeks, {1} in all
+Opens, {0}
+Optional, such as Line 1
+Other pens
+Other people's charts
+Other times…
+Out of order: {0}.
+Outside the data the chart holds now: show it to work it out.
+Over aggregated data each point is a slice's average (and its lowest and highest value where the expression keeps their order): zoom in for raw values.
+Owner
+Pan
+Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag pans with any tool)
+Pans in time
+Pen
+Pen settings
+Pens
+Pens of the same unit share a plot
+People
+periods without a bar
+Person
+Pick a tag
+Pick the day on a calendar
+Pin as a reference: kept, by its name, whatever range the chart shows
+Pin the period from {0} as a reference
+Pin the period from {0} as a reference: not possible. {1}
+pinned trace
+Place
+Plot
+Plot {0}
+Plots
+Plots as set per pen
+Plots, comparisons, data points, band, notes, alarms and traces in one place
+Point at it or tap it to bring it forward.
+Points
+PowerChart Ultra could not start: {0}
+Previous month
+Previous pen
+Previous pinned trace
+Previous range brush
+Previous week
+Priority
+Private
+Pump running
+Put {0} in at the cursor
+Put right what is marked first
+Put the values in order.
+Quick ranges
+Range brush
+Range brush statistics
+Range brush: drag across the plot to mark a span; a table under the chart gives each pen's Min, Max, Avg, Delta, First and Last there (Shift-drag pans)
+Range statistics
+Rate per hour
+raw
+Read only here
+Reading how often it was opened…
+Reading more…
+Reading the charts deleted lately…
+Reading the charts nobody opens…
+Reading the tag…
+Recent
+Recently deleted
+Reference periods, drawn thick and dashed
+Refresh
+Relative
+Relative expression
+Relative: now-6h, now-1d/d (yesterday 00:00), now/w (this week), now/d+6h (today 06:00). A To of now follows the clock. Absolute: 2026-11-26 08:00, or a date for the whole day.
+Remove {0}
+Remove all {0}
+Remove every range brush
+Remove from chart
+Remove from favourites
+Remove from the chart
+Remove it
+Remove note
+Remove range brush {0}
+Remove the comparison {0}
+Remove the input {0}
+Remove the reference period {0}
+Remove the tag {0}
+Remove this brush
+Remove this input (the expression keeps its name until you change it)
+Remove this x-trace
+Removed chart
+Removed from the chart
+Removing from your favourites…
+Rename chart
+Rename…
+Reset
+Reset range
+Reset the zoom
+Restorable until {0}
+Restore
+Restore "{0}" as it was saved
+Restore {0}
+Restore {0} ({1})
+Restore the last limits
+Restore the time range before exploring this chart
+Restoring…
+Revert to saved
+Right
+rounded, to whole numbers or to so many decimals
+s
+Sa
+Save
+Save a copy
+Save a copy…
+Save chart
+Save the chart
+Saving…
+Scale and offset
+Search quick ranges
+Search tags
+Search tags by name or path
+Searching…
+Sep
+September
+Set by hand
+Setpoint line
+Settings of {0}
+Settings of this pen
+Share
+Share chart
+Share…
+Shared with {0}
+Shared with everyone
+Shared with me
+Shared with roles
+Shorter than
+Show
+Show {0}
+Show {0} more of {1}
+Show {0} on the chart
+Show as
+Show every chart again
+Show fewer
+Show it
+Show limits
+Show more
+Show more groups ({0} more)
+Show range brush {0}
+Show tags, pens and charts
+Show the charts tagged {0}
+Show the charts with these tags
+Show the side panel
+Show this period on the chart
+Showing the charts tagged {0}: click to show them all again
+Showing the first matches. Type more to narrow down.
+Shown on the chart
+Shown on the chart: click to hide it (it is still read for this one)
+Side panel
+Sign in to save charts.
+Sign in to star charts
+Sign in to star charts and keep them here.
+Some opens since {0} could not be counted; a chart listed here may have been opened.
+Some opens since {0} could not be counted; this chart may have been opened.
+Sort
+Sort the charts
+span locked
+Standard deviation
+Star a chart with
+Starred {0}.
+Starred by {0} people
+Starred by {0} person
+Start from
+State colours
+State colours of {0}
+State lane (booleans, states, text)
+Std dev
+Step line (holds each value)
+Still active
+still open
+Stored in the historian of {0}: every chart and script that reads its annotations sees it.
+Su
+Suggested tags
+Sum
+Tag
+Tags
+Tags: {0}
+Take the stars off the charts that were deleted and can no longer be restored
+Takes off the presets and the times typed
+Tap a tag to put it on the chart. Untick it to take it off.
+Tap a week, or focus the weeks and use the arrow keys, for its opens.
+tap one to bring it forward
+Tap or click the chart where the note goes.
+text in double or single quotes, true and false, no value
+Th
+That pen is not on this chart.
+the average of its points over the last so many seconds
+the average of its slice
+The average over the brush, weighted by time
+the axis
+the axis of {0}
+the binding gives none
+The capsule from {0}, from its start
+The capsules end to end, the time between them cut out
+the change since its previous point
+The chart keeps its last limits until {0} read as a number.
+The chart keeps its last limits until {0} reads as a number.
+The chart keeps its last limits until the values are in order.
+The chart on screen differs from the saved one
+The chart's range cuts this period: show all of it to pin it
+The charts nobody opens are listed least recently opened first
+The charts nobody opens are one list
+The condition has no value where this period starts or ends (bad quality or a gap): when it turned is not known
+The day; the time is the chart's start time, which you can change.
+the first value that is not null
+the highest of the values
+The highest value in the brush
+The journal has more alarms in this range: zoom in to see them all
+the last {0}
+the last one
+the last still open
+The least recently opened are listed: there are more charts nobody opens than the list holds. Delete some and refresh for the next.
+The level {0} gives
+The link opens the saved chart for everyone it is shared with
+the logarithm in base 10
+the lowest of the values
+The lowest value in the brush
+The mean of the values stored in the brush minus three standard deviations
+The mean of the values stored in the brush plus three standard deviations
+The middle one of the values stored in the brush
+The name the expression calls it by, in braces. Renaming it renames it in the expression.
+the natural logarithm
+The newest period is drawn in each pen's own colour: change it with the pen's swatch
+The pencil opens its settings.
+The pens' historian annotations, the chart's own and the view's
+The period from {0} is a reference
+The periods when something is true, such as a pump running
+The plot picked in each pen's settings
+The same pens {0}
+The same pens from {0}
+The span is locked: unlock it in the time picker to zoom out
+the square root
+The standard deviation of the values stored in the brush (of a sample)
+the tag has none
+The time axis as it runs
+The total of the values stored in the brush
+The value at the brush's end
+The value at the brush's start
+the value without its sign
+The view's columns
+the whole number at or above
+the whole number at or below
+then where the condition is true, else otherwise
+There are more notes in this range than the chart shows (the newest are shown): zoom in to see them all
+There is no chart with this id here.
+Thick
+Thin
+This axis
+This chart
+This chart shows tags under {0} only.
+This chart's tags
+This configuration keeps charts to its own tags: pick from those.
+This configuration offers no tags to pick.
+This configuration offers no tags: this chart can keep only its own.
+This configuration's tags
+This month
+This month so far
+This tag has more alarms than are read for its limits (500): its levels come from the first 500 only.
+This week
+This week so far
+This year
+those ticked ({0})
+Time
+Time beyond limits
+Time range
+Times are shown and typed in the chart's time zone
+Title
+to
+To
+to {0}
+To date
+To is now: the range follows the clock. Click to end it at a time of your own.
+to keep it here.
+To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.
+To time
+Today
+Today so far
+Too narrow for the unit axes side by side
+Too narrow for the unit axes side by side: shown a plot per unit.
+Trace values below ↓
+Traces
+trend chart
+Trend chart: Alt with Left or Right pans time, Plus and Minus zoom, Backspace restores the previous range, Left and Right move the reading
+Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges
+Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter marks the start of a range brush there and Enter again its end, Escape cancels it
+Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading
+Trend functions
+True when
+true where there is no value
+Tu
+Turn {0} off
+Type the levels you want to see against this pen.
+typed
+Typed values are kept with the chart.
+UCL
+Unavailable: {0}
+Unavailable: the gateway did not say since when it counts opens.
+Undo
+Unit
+Unsaved chart
+Until (optional)
+Upper control limit
+Usage of {0}: {1}
+Usage: {0}
+Usage…
+Use s, m, h, d, w, M, y, e.g. now-6h.
+Users with these roles
+uses this one
+View
+View: comparisons, data points, min/max band, notes, alarms and chart settings
+Views of {0}
+vs {0}
+We
+Week of {0}
+What a drag on the plot does
+What it gives over the chart's data shows here.
+What the chart shows
+When the points are sparse
+Where a long range is aggregated
+Which statistics the table shows
+Who can open it
+Who may open this chart
+x to the power y, as x ^ y
+Yesterday
+you
+You may not save charts here.
+You may save private charts only.
+you or an admin
+Zoom
+zoom in for raw values.
+Zoom out
+Zoom out: twice the range
+Zoom the chart to this brush
+Zoom to
+Zoom to range brush {0}
+Zoom to this brush

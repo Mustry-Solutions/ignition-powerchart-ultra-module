@@ -5,6 +5,7 @@
  */
 
 import { formatBoxTime } from './format';
+import { english, Translate } from './translation';
 
 /** What the list knows of a chart's star. */
 export interface Starred {
@@ -54,11 +55,11 @@ export function unavailable(status: FavouriteStatus | string): { title: string; 
  * was starred, so two such rows can be told apart ("Deleted Fri 27 Nov 21:30:05. Starred Mon 23
  * Nov 10:12:40", the seconds when not 0). Nothing of the chart itself.
  */
-export function goneWhen(f: Pick<Favourite<Starred>, 'status' | 'starredAt' | 'removedAt'> & { id: string }, tz: string, now: number): string {
+export function goneWhen(f: Pick<Favourite<Starred>, 'status' | 'starredAt' | 'removedAt'> & { id: string }, tz: string, now: number, t: Translate = english): string {
     const parts: string[] = [];
     // (To the second: stars given or charts deleted in one minute are still told apart.)
-    if (f.status === 'removed' && f.removedAt) parts.push(`Deleted ${formatBoxTime(f.removedAt, tz, now, true)}.`);
-    if (f.starredAt > 0) parts.push(`Starred ${formatBoxTime(f.starredAt, tz, now, true)}.`);
+    if (f.status === 'removed' && f.removedAt) parts.push(t('Deleted {0}.', formatBoxTime(f.removedAt, tz, now, true)));
+    if (f.starredAt > 0) parts.push(t('Starred {0}.', formatBoxTime(f.starredAt, tz, now, true)));
     return parts.join(' ');
 }
 
@@ -73,9 +74,9 @@ export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status' |
 }
 
 /** "Starred by 3 people"; null when there is no count to tell (a private chart, or none yet). */
-export function starsText(stars: number | null | undefined): string | null {
+export function starsText(stars: number | null | undefined, t: Translate = english): string | null {
     if (stars == null || stars <= 0) return null;
-    return `Starred by ${stars.toLocaleString('en')} ${stars === 1 ? 'person' : 'people'}`;
+    return t(stars === 1 ? 'Starred by {0} person' : 'Starred by {0} people', stars.toLocaleString('en'));
 }
 
 /**
@@ -85,11 +86,11 @@ export function starsText(stars: number | null | undefined): string | null {
 export type StarStatus = { pending: true } | { failed: string };
 
 /** The star button's words: what a click does, or why it cannot; while a change is on its way or after it failed, that. */
-export function starAction(starred: boolean, canStar: boolean, status?: StarStatus): string {
-    if (!canStar) return 'Sign in to star charts';
-    if (status && 'pending' in status) return starred ? 'Adding to your favourites…' : 'Removing from your favourites…';
-    if (status && 'failed' in status) return `Not saved: ${status.failed} Click to try again.`;
-    return starred ? 'Remove from favourites' : 'Add to favourites';
+export function starAction(starred: boolean, canStar: boolean, status?: StarStatus, t: Translate = english): string {
+    if (!canStar) return t('Sign in to star charts');
+    if (status && 'pending' in status) return t(starred ? 'Adding to your favourites…' : 'Removing from your favourites…');
+    if (status && 'failed' in status) return t('Not saved: {0} Click to try again.', status.failed);
+    return t(starred ? 'Remove from favourites' : 'Add to favourites');
 }
 
 /**

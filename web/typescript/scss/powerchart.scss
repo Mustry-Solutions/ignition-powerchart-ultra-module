@@ -1046,8 +1046,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         .pcu-alarmlist__pen { grid-area: pen; color: var(--pcu-ink-2); }
         .pcu-alarmlist__from { grid-area: from; }
         .pcu-alarmlist__cleared, .pcu-alarmlist__active { grid-area: to; text-align: right; }
-        td:nth-child(4)::before { content: 'Active '; color: var(--pcu-ink-3); }
-        td.pcu-alarmlist__cleared::before { content: 'Cleared '; color: var(--pcu-ink-3); }
+        td.pcu-alarmlist__from::before, td.pcu-alarmlist__cleared::before { content: attr(data-label) ' '; color: var(--pcu-ink-3); }
         td.pcu-alarmlist__active { color: var(--pcu-critical-ink); font-weight: 600; } }
 }
 .pcu-trace__name--short { color: var(--pcu-ink-2); }

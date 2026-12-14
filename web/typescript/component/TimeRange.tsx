@@ -5,7 +5,8 @@
  * chart's `range` prop to this component's `value`.
  */
 import * as React from 'react';
-import { Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d } from '@inductiveautomation/perspective-client';
+import { Translation, translator } from './translation';
+import { Component, ComponentMeta, ComponentProps, i18n, PComponent, PropertyTree, Size2d } from '@inductiveautomation/perspective-client';
 import { browserTimeZone, validTimeZone } from '../chart/format';
 import { followsProps, FromTo, newSourceId, PickerTime, pickerZone, RangeSource, rangeSources, reflectedTime, SharedTime, sharedTime, tickTime,
     timeKey } from '../chart/sync';
@@ -237,13 +238,17 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     };
 
     render() {
+        // Perspective re-renders the component when its translation resources change (i18nStale).
+        const t = translator((term) => i18n(this.props.store, term));
         const s = this.state;
         return (
             <div {...this.props.emit({ classes: themeClasses(this.props.props.theme, 'pcu-timerange') })} data-testid="pcu-timerange">
-                <TimePicker start={s.start} end={s.end} live={s.live} expr={s.expr} tz={this.tz} exprTz={this.zone()} maxRange={this.maxRange}
-                    ranges={this.props.props.quickRanges}
-                    spanLock={s.spanLock} onApply={this.apply} onShift={this.shift} onZoomOut={this.zoomOut} onLive={this.live}
-                    onSpanLock={(on) => this.setState({ spanLock: on })} />
+                <Translation.Provider value={t}>
+                    <TimePicker start={s.start} end={s.end} live={s.live} expr={s.expr} tz={this.tz} exprTz={this.zone()} maxRange={this.maxRange}
+                        ranges={this.props.props.quickRanges}
+                        spanLock={s.spanLock} onApply={this.apply} onShift={this.shift} onZoomOut={this.zoomOut} onLive={this.live}
+                        onSpanLock={(on) => this.setState({ spanLock: on })} />
+                </Translation.Provider>
             </div>
         );
     }

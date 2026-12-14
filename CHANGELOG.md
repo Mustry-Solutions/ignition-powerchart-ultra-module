@@ -5,6 +5,13 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- PowerChart Ultra and Time Range now use Ignition's Translation Manager for
+  controls such as tabs, menus and editor labels. They follow the session
+  locale, including when a menu is open. The [English terms](docs/translation-terms.txt)
+  can be translated individually. Missing translations fall back to English.
+
 ## [1.4.0] - 2026-12-12
 
 **Upgrade notes.** The check of each configuration's tables after the restart adds the columns `tags` and `deleted_by_key` and the index `<prefix>chart_del` to its chart table,

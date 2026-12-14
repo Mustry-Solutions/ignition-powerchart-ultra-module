@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translation } from './translation';
 import { BrushGroup, BrushRow, STAT_COLUMNS, StatKey } from '../chart/brushStats';
 
 /** What both views of the range brushes do. */
@@ -13,7 +14,7 @@ const OUTSIDE = 'Outside the data the chart holds now: show it to work it out.';
 const HIDDEN = 'Not in this view: it lies outside the periods shown.';
 
 /** A brush only part of which the data held reaches over: its numbers are of that part. */
-const partWords = (part: string) => `Of ${part} only, the part the chart holds now: zoom to the brush for all of it.`;
+const PART = 'Of {0} only, the part the chart holds now: zoom to the brush for all of it.';
 
 /** Why a row's numbers need a second look: missing time, uncertain values. */
 function Flags({ row }: { row: BrushRow }) {
@@ -23,7 +24,8 @@ function Flags({ row }: { row: BrushRow }) {
 
 /** "≈" beside a pen whose numbers come from aggregated data; the note under the group says how. */
 function Approx({ row }: { row: BrushRow }) {
-    return row.aggregated ? <span className="pcu-brushes__approx" title="From aggregated data: zoom in for raw values"><span aria-hidden="true">≈</span><span className="pcu-sr">, from aggregated data</span></span> : null;
+    const t = React.useContext(Translation);
+    return row.aggregated ? <span className="pcu-brushes__approx" title={t('From aggregated data: zoom in for raw values')}><span aria-hidden="true">≈</span><span className="pcu-sr">, {t('from aggregated data')}</span></span> : null;
 }
 
 /** The columns shown, in the table's order. */
@@ -74,6 +76,8 @@ const KEY_STEP = 24;
  * of columns for all, kept in view while the groups scroll.
  */
 export class BrushTable extends React.Component<TableProps, TableState> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
     state: TableState = { menu: null };
     private root = React.createRef<HTMLElement>();
     private menuButton = React.createRef<HTMLButtonElement>();
@@ -225,38 +229,39 @@ export class BrushTable extends React.Component<TableProps, TableState> {
     };
 
     render() {
+        const t = this.context;
         const { groups, maxHeight, height } = this.props;
         const columns = columnsOf(this.props.columns);
         return (
-            <section ref={this.root} className="pcu-brushes" data-testid="pcu-brush-table" aria-label="Range brush statistics"
+            <section ref={this.root} className="pcu-brushes" data-testid="pcu-brush-table" aria-label={t('Range brush statistics')}
                 style={height !== null ? { height } : { maxHeight }}>
                 {/* (The border with the chart: drag it, or the arrow keys, for another height; a double click or Enter gives the table its own again.) */}
                 <div ref={this.border} className="pcu-brushes__border" role="separator" aria-orientation="horizontal" tabIndex={0}
-                    aria-label="Height of the range statistics: arrow keys to change it, Enter for the table's own"
+                    aria-label={t('Height of the range statistics: arrow keys to change it, Enter for the table\'s own')}
                     aria-valuemin={this.props.minHeight} aria-valuemax={this.props.maxDrag} data-testid="pcu-brush-resize"
-                    title="Drag for another height; double click for the table's own"
+                    title={t('Drag for another height; double click for the table\'s own')}
                     onPointerDown={this.onBorderDown} onPointerMove={this.onBorderMove} onPointerUp={this.onBorderUp}
                     onPointerCancel={this.onBorderUp} onLostPointerCapture={this.onBorderUp} onKeyDown={this.onBorderKey}
                     onDoubleClick={() => this.props.onHeight(null, true)} />
                 {this.state.menu && (
-                    <div ref={this.menuList} className="pcu-menu__list pcu-brushes__menu" role="menu" aria-label="Columns" data-testid="pcu-brush-columns-menu"
+                    <div ref={this.menuList} className="pcu-menu__list pcu-brushes__menu" role="menu" aria-label={t('Columns')} data-testid="pcu-brush-columns-menu"
                         style={this.state.menu.up ? { left: this.state.menu.left, bottom: '100%', top: 'auto', maxHeight: this.state.menu.max }
                             : { left: this.state.menu.left, top: 30, bottom: 'auto', maxHeight: this.state.menu.max }}
                         onKeyDown={this.onMenuKey} onBlur={this.onMenuBlur}>
-                        <div className="pcu-menu__head">Columns</div>
+                        <div className="pcu-menu__head">{t('Columns')}</div>
                         {STAT_COLUMNS.map((c) => {
                             const on = this.props.columns.includes(c.key);
                             return (
                                 <button key={c.key} type="button" role="menuitemcheckbox" aria-checked={on} data-testid="pcu-brush-column" data-stat={c.key}
-                                    disabled={on && this.props.columns.length === 1} title={c.tip} onClick={() => this.toggleColumn(c.key)}>
-                                    <span className="pcu-menu__check" aria-hidden="true">{on ? '✓' : ''}</span>{c.name}
-                                    {c.label !== c.name && <span className="pcu-brushes__abbr">{c.label}</span>}
+                                    disabled={on && this.props.columns.length === 1} title={t(c.tip)} onClick={() => this.toggleColumn(c.key)}>
+                                    <span className="pcu-menu__check" aria-hidden="true">{on ? '✓' : ''}</span>{t(c.name)}
+                                    {c.label !== c.name && <span className="pcu-brushes__abbr">{t(c.label)}</span>}
                                 </button>
                             );
                         })}
                         <div className="pcu-menu__sep" role="separator" />
                         <button type="button" role="menuitem" data-testid="pcu-brush-columns-reset" onClick={() => this.props.onColumns([])}>
-                            <span className="pcu-menu__check" aria-hidden="true" />The view's columns</button>
+                            <span className="pcu-menu__check" aria-hidden="true" />{t('The view\'s columns')}</button>
                     </div>
                 )}
                 <div className="pcu-brushes__scroll">
@@ -264,18 +269,18 @@ export class BrushTable extends React.Component<TableProps, TableState> {
                         <thead>
                             <tr>
                                 <th scope="col" className="pcu-brushes__pen">
-                                    <span className="pcu-brushes__title">Range statistics</span>
+                                    <span className="pcu-brushes__title">{t('Range statistics')}</span>
                                     <button type="button" ref={this.menuButton} className="pcu-brushes__clear" data-testid="pcu-brush-columns"
-                                        aria-haspopup="menu" aria-expanded={!!this.state.menu} title="Which statistics the table shows"
+                                        aria-haspopup="menu" aria-expanded={!!this.state.menu} title={t('Which statistics the table shows')}
                                         onClick={this.toggleMenu} onKeyDown={(e) => {
                                             if (!this.state.menu) return;
                                             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') this.onMenuKey(e as unknown as React.KeyboardEvent<HTMLDivElement>);
                                             else if (e.key === 'Escape') { e.stopPropagation(); this.setState({ menu: null }); }
-                                        }}>Columns<span aria-hidden="true" className="pcu-caret">▾</span></button>
+                                        }}>{t('Columns')}<span aria-hidden="true" className="pcu-caret">▾</span></button>
                                     <button type="button" className="pcu-brushes__clear" data-testid="pcu-brush-clear"
-                                        title="Remove every range brush" onClick={this.props.onClear}>Clear all</button>
+                                        title={t('Remove every range brush')} onClick={this.props.onClear}>{t('Clear all')}</button>
                                 </th>
-                                {columns.map((c) => <th key={c.key} scope="col" title={c.tip} data-stat={c.key}>{c.label}</th>)}
+                                {columns.map((c) => <th key={c.key} scope="col" title={t(c.tip)} data-stat={c.key}>{t(c.label)}</th>)}
                             </tr>
                         </thead>
                         {groups.map((g) => (
@@ -283,28 +288,28 @@ export class BrushTable extends React.Component<TableProps, TableState> {
                                 <tr className="pcu-brushes__group">
                                     <th colSpan={columns.length + 1} scope="rowgroup">
                                         <span className="pcu-brushes__head">
-                                            <span className="pcu-brush__num"><span className="pcu-sr">Range brush </span>{g.index + 1}</span>
+                                            <span className="pcu-brush__num"><span className="pcu-sr">{t('Range brush')} </span>{g.index + 1}</span>
                                             <span className="pcu-brushes__span" data-testid="pcu-brush-span">{g.words}</span>
                                             <span className="pcu-brushes__length">{g.length}</span>
                                             {!g.hidden && <button type="button" className="pcu-brushes__act" data-testid="pcu-brush-show"
-                                                aria-label={`Zoom to range brush ${g.index + 1}`}
-                                                title="Zoom the chart to this brush" onClick={() => this.props.onShow(g.index)}>Zoom to</button>}
+                                                aria-label={t('Zoom to range brush {0}', g.index + 1)}
+                                                title={t('Zoom the chart to this brush')} onClick={() => this.props.onShow(g.index)}>{t('Zoom to')}</button>}
                                             <button type="button" className="pcu-brushes__act pcu-brushes__x" data-testid="pcu-brush-close"
-                                                aria-label={`Remove range brush ${g.index + 1}`} title="Remove this brush"
+                                                aria-label={t('Remove range brush {0}', g.index + 1)} title={t('Remove this brush')}
                                                 onClick={() => this.props.onRemove(g.index)}>×</button>
                                         </span>
                                     </th>
                                 </tr>
                                 {g.hidden ? (
-                                    <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-hidden">{HIDDEN}</td></tr>
+                                    <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-hidden">{t(HIDDEN)}</td></tr>
                                 ) : g.outside ? (
                                     <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-outside">
-                                        {OUTSIDE} <button type="button" className="pcu-brushes__link" aria-label={`Show range brush ${g.index + 1}`}
-                                            onClick={() => this.props.onShow(g.index)}>Show it</button>
+                                        {t(OUTSIDE)} <button type="button" className="pcu-brushes__link" aria-label={t('Show range brush {0}', g.index + 1)}
+                                            onClick={() => this.props.onShow(g.index)}>{t('Show it')}</button>
                                     </td></tr>
                                 ) : g.part && (
                                     <tr><td colSpan={columns.length + 1} className="pcu-brushes__message" data-testid="pcu-brush-partial">
-                                        {partWords(g.part)}</td></tr>
+                                        {t(PART, g.part)}</td></tr>
                                 )}
                                 {!g.outside && g.rows.map((r) => (
                                     <tr key={r.id} className={r.compare ? 'pcu-brushes__row pcu-brushes__row--compare' : 'pcu-brushes__row'}
@@ -325,7 +330,7 @@ export class BrushTable extends React.Component<TableProps, TableState> {
                                 ))}
                                 {!g.outside && g.aggregated && (
                                     <tr className="pcu-brushes__note"><td colSpan={columns.length + 1} data-testid="pcu-brush-aggregated">
-                                        ≈ {g.aggregated[0].toUpperCase()}{g.aggregated.slice(1)}: zoom in for raw values.</td></tr>
+                                        ≈ {g.aggregated[0].toUpperCase()}{g.aggregated.slice(1)}: {t('zoom in for raw values.')}</td></tr>
                                 )}
                             </tbody>
                         ))}
@@ -352,7 +357,10 @@ interface ReadoutProps extends BrushActions {
  * and Zoom to and Remove all at its foot.
  */
 export class BrushReadout extends React.Component<ReadoutProps> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
     render() {
+        const t = this.context;
         const { groups, height } = this.props;
         const g = groups[Math.max(0, Math.min(groups.length - 1, this.props.index))];
         if (!g) return null;
@@ -363,15 +371,15 @@ export class BrushReadout extends React.Component<ReadoutProps> {
                     <span className="pcu-brush__num">{g.index + 1}</span>
                     <span className="pcu-brushout__time" data-testid="pcu-brush-span" title={`${g.words}, ${g.length}`}>{g.words}</span>
                     <span className="pcu-readout__nav">
-                        {count > 1 && <button type="button" aria-label="Previous range brush" data-testid="pcu-brush-prev" onClick={() => this.props.onStep(-1)}>‹</button>}
-                        {count > 1 && <span className="pcu-readout__count">{g.index + 1} of {count}</span>}
-                        {count > 1 && <button type="button" aria-label="Next range brush" data-testid="pcu-brush-next" onClick={() => this.props.onStep(1)}>›</button>}
-                        <button type="button" aria-label={`Remove range brush ${g.index + 1}`} data-testid="pcu-brush-close" onClick={() => this.props.onRemove(g.index)}>×</button>
+                        {count > 1 && <button type="button" aria-label={t('Previous range brush')} data-testid="pcu-brush-prev" onClick={() => this.props.onStep(-1)}>‹</button>}
+                        {count > 1 && <span className="pcu-readout__count">{t('{0} of {1}', g.index + 1, count)}</span>}
+                        {count > 1 && <button type="button" aria-label={t('Next range brush')} data-testid="pcu-brush-next" onClick={() => this.props.onStep(1)}>›</button>}
+                        <button type="button" aria-label={t('Remove range brush {0}', g.index + 1)} data-testid="pcu-brush-close" onClick={() => this.props.onRemove(g.index)}>×</button>
                     </span>
                 </div>
                 <div className="pcu-readout__rows">
-                    {g.outside && <div className="pcu-brushout__message" data-testid={g.hidden ? 'pcu-brush-hidden' : 'pcu-brush-outside'}>{g.hidden ? HIDDEN : OUTSIDE}</div>}
-                    {g.part && <div className="pcu-brushout__message" data-testid="pcu-brush-partial">{partWords(g.part)}</div>}
+                    {g.outside && <div className="pcu-brushout__message" data-testid={g.hidden ? 'pcu-brush-hidden' : 'pcu-brush-outside'}>{t(g.hidden ? HIDDEN : OUTSIDE)}</div>}
+                    {g.part && <div className="pcu-brushout__message" data-testid="pcu-brush-partial">{t(PART, g.part)}</div>}
                     {!g.outside && g.rows.map((r) => (
                         <div key={r.id} className={`pcu-brushout__row${r.compare ? ' pcu-brushout__row--compare' : ''}`} data-testid="pcu-brush-row" data-pen={r.id}>
                             <div className="pcu-brushes__name">
@@ -384,19 +392,19 @@ export class BrushReadout extends React.Component<ReadoutProps> {
                             {r.message ? <div className="pcu-brushout__message">{r.message}</div> : (
                                 <dl className="pcu-brushout__stats">
                                     {columnsOf(this.props.columns).map((c) => (
-                                        <div key={c.key} data-stat={c.key} title={r.tips?.[c.key]}><dt>{c.label}</dt><dd>{r.cells[c.key] || '·'}</dd></div>
+                                        <div key={c.key} data-stat={c.key} title={r.tips?.[c.key]}><dt>{t(c.label)}</dt><dd>{r.cells[c.key] || '·'}</dd></div>
                                     ))}
                                 </dl>
                             )}
                         </div>
                     ))}
                     {!g.outside && g.aggregated && <div className="pcu-brushout__note" data-testid="pcu-brush-aggregated">
-                        ≈ {g.aggregated[0].toUpperCase()}{g.aggregated.slice(1)}: zoom in for raw values.</div>}
+                        ≈ {g.aggregated[0].toUpperCase()}{g.aggregated.slice(1)}: {t('zoom in for raw values.')}</div>}
                     <div className="pcu-brushout__actions">
                         <span className="pcu-brushout__length">{g.length}</span>
-                        {!g.hidden && <button type="button" className="pcu-btn" data-testid="pcu-brush-show" onClick={() => this.props.onShow(g.index)}>Zoom to this brush</button>}
+                        {!g.hidden && <button type="button" className="pcu-btn" data-testid="pcu-brush-show" onClick={() => this.props.onShow(g.index)}>{t('Zoom to this brush')}</button>}
                         <button type="button" className="pcu-btn" data-testid="pcu-brush-clear" onClick={this.props.onClear}>
-                            {count > 1 ? `Remove all ${count}` : 'Remove it'}</button>
+                            {count > 1 ? t('Remove all {0}', count) : t('Remove it')}</button>
                     </div>
                 </div>
             </div>

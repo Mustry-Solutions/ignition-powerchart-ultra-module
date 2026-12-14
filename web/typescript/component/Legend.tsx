@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Translation } from './translation';
 import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } from '../chart/names';
 import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
@@ -167,8 +168,9 @@ const LINE_H = 16;
 
 /** The kind glyph of a calculated (ƒ) or bound (a chain) pen. */
 export function KindGlyph(props: { label: PenLabel }) {
-    if (props.label.kind === 'calc') return <span className="pcu-legend__kind" title="Calculated pen">ƒ</span>;
-    if (props.label.kind === 'bound') return <span className="pcu-legend__kind" title="Bound pen">{CHAIN}</span>;
+    const t = React.useContext(Translation);
+    if (props.label.kind === 'calc') return <span className="pcu-legend__kind" title={t('Calculated pen')}>ƒ</span>;
+    if (props.label.kind === 'bound') return <span className="pcu-legend__kind" title={t('Bound pen')}>{CHAIN}</span>;
     return null;
 }
 
@@ -196,6 +198,8 @@ interface Focused {
  * a phone).
  */
 export class Legend extends React.Component<Props, State> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
     state: State = { expanded: false, pop: false, sheet: false, focus: 0, font: FONT };
     private root: HTMLDivElement | null = null;
     private layoutCache: { key: string; value: Layout } | null = null;
@@ -413,12 +417,14 @@ export class Legend extends React.Component<Props, State> {
     };
 
     private tip(p: LegendPen): string {
+        const t = this.context;
         if (this.props.mode === 'clean') return p.tip;
-        return `${p.tip}\n${p.visible ? 'Click to hide. Alt-click to show only this pen.' : 'Hidden. Click to show. Alt-click to show only this pen.'}`
-            + `${this.props.onEdit ? ' The pencil opens its settings.' : ''}`;
+        return `${p.tip}\n${t(p.visible ? 'Click to hide. Alt-click to show only this pen.' : 'Hidden. Click to show. Alt-click to show only this pen.')}`
+            + `${this.props.onEdit ? ' ' + t('The pencil opens its settings.') : ''}`;
     }
 
     private item(p: LegendPen, fit: FittedLabel, qualifier: string | undefined, index: number, wide = false) {
+        const t = this.context;
         const { mode } = this.props;
         const cls = `pcu-legend__item${p.visible ? '' : ' pcu-legend__item--off'}${p.flash ? ' pcu-legend__item--flash' : ''}`
             + `${p.noData ? ' pcu-legend__item--nodata' : ''}${wide ? ' pcu-legend__item--row' : ''}`;
@@ -441,7 +447,7 @@ export class Legend extends React.Component<Props, State> {
                 {!wrap && unit}
                 {!wrap && qual}
                 {time}
-                {p.error && <span className="pcu-legend__status" aria-label="Error">⚠</span>}
+                {p.error && <span className="pcu-legend__status" aria-label={t('Error')}>⚠</span>}
             </>
         );
         // Only a mouse points: a tap on a touch screen enters an item but never leaves it, which
@@ -473,13 +479,14 @@ export class Legend extends React.Component<Props, State> {
                 {...point}>
                 {toggle}
                 <button type="button" className="pcu-legend__edit" data-testid="pcu-legend-edit" data-id={p.id}
-                    tabIndex={index === this.tabStop ? 0 : -1} aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
-                    title="Settings of this pen" onClick={() => onEdit(p.id)}>{PENCIL}</button>
+                    tabIndex={index === this.tabStop ? 0 : -1} aria-haspopup="dialog" aria-label={t('Settings of {0}', fullLabel(p.label))}
+                    title={t('Settings of this pen')} onClick={() => onEdit(p.id)}>{PENCIL}</button>
             </span>
         );
     }
 
     render() {
+        const t = this.context;
         const { pens, prefix, mode, rows, head, error } = this.props;
         const s = this.state;
         const layout = this.layout();
@@ -510,9 +517,9 @@ export class Legend extends React.Component<Props, State> {
                     else this.setState({ sheet: true });
                 }}>
                 {foldedLoading && <span className="pcu-legend__spin" data-testid="pcu-legend-more-loading" aria-hidden="true" />}
-                {expanded ? 'Show fewer' : overflow ? `+${pens.length - shown.length} more` : 'Load times'}
+                {expanded ? t('Show fewer') : overflow ? t('+{0} more', pens.length - shown.length) : t('Load times')}
                 {/* (Its spinner said to a screen reader, its name the same.) */}
-                {foldedLoading && <span id={`${this.uid}-more-loading`} hidden>A pen it shows is loading</span>}
+                {foldedLoading && <span id={`${this.uid}-more-loading`} hidden>{t('A pen it shows is loading')}</span>}
             </button>
         );
         return (
@@ -522,7 +529,7 @@ export class Legend extends React.Component<Props, State> {
                 {hasHead && (
                     <div className="pcu-legend__head">
                         {prefixShown && (
-                            <span className="pcu-legend__prefix" data-testid="pcu-legend-prefix" title={`Every tag pen's path starts with ${prefix}`}>
+                            <span className="pcu-legend__prefix" data-testid="pcu-legend-prefix" title={t('Every tag pen\'s path starts with {0}', prefix)}>
                                 <bdi>{prefix}</bdi>
                             </span>
                         )}
@@ -532,7 +539,7 @@ export class Legend extends React.Component<Props, State> {
                     </div>
                 )}
                 {pens.length > 0 && (
-                    <div className="pcu-legend__grid" role={mode === 'clean' ? undefined : 'group'} aria-label="Pens"
+                    <div className="pcu-legend__grid" role={mode === 'clean' ? undefined : 'group'} aria-label={t('Pens')}
                         onKeyDown={mode === 'clean' ? undefined : this.onGridKey}
                         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.props.onPoint(null); }}
                         style={{ gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`, gridAutoRows: rowH, rowGap: gap,
@@ -552,13 +559,14 @@ export class Legend extends React.Component<Props, State> {
 
     /** Clean tile: every pen over the tile, which keeps its size. */
     private renderPopover() {
+        const t = this.context;
         const { pens, prefix, width } = this.props;
         const m = this.measure();
         return (
-            <div className="pcu-legend-pop" role="dialog" aria-label="Pens" data-testid="pcu-legend-pop" style={{ maxHeight: this.props.popMax }}>
+            <div className="pcu-legend-pop" role="dialog" aria-label={t('Pens')} data-testid="pcu-legend-pop" style={{ maxHeight: this.props.popMax }}>
                 <div className="pcu-legend-pop__head">
-                    <span className="pcu-legend-pop__title">{pens.length} pens{prefix ? <>, in <bdi>{prefix}</bdi></> : null}</span>
-                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-legend-pop-close"
+                    <span className="pcu-legend-pop__title">{t('{0} pens', pens.length)}{prefix ? <>, {t('in')} <bdi>{prefix}</bdi></> : null}</span>
+                    <button type="button" className="pcu-icon" aria-label={t('Close')} data-testid="pcu-legend-pop-close"
                         onClick={() => this.setState({ pop: false })}>×</button>
                 </div>
                 {pens.map((p, i) => {
@@ -573,16 +581,17 @@ export class Legend extends React.Component<Props, State> {
 
     /** Phone: every pen, its label in full and its whole path under it, shown or hidden with a tap. */
     private renderSheet() {
+        const t = this.context;
         // (Group by group, as the Pens tab lists them; the legend's own order within each.)
         const pens = this.props.pens.slice().sort((a, b) => (a.groupOrder ?? 0) - (b.groupOrder ?? 0));
         let group: string | undefined;
         return (
             <div className="pcu-sheet-scrim" onClick={() => this.setState({ sheet: false })}>
-                <div className="pcu-legend-sheet" role="dialog" aria-modal="true" aria-label="Pens" data-testid="pcu-legend-sheet"
+                <div className="pcu-legend-sheet" role="dialog" aria-modal="true" aria-label={t('Pens')} data-testid="pcu-legend-sheet"
                     onClick={(e) => e.stopPropagation()} onKeyDown={this.onSheetKey}>
                     <div className="pcu-legend-sheet__head">
-                        <span>Pens</span>
-                        <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-legend-sheet-close"
+                        <span>{t('Pens')}</span>
+                        <button type="button" className="pcu-icon" aria-label={t('Close')} data-testid="pcu-legend-sheet-close"
                             onClick={() => this.setState({ sheet: false })}>×</button>
                     </div>
                     {pens.map((p, index) => {
@@ -605,19 +614,19 @@ export class Legend extends React.Component<Props, State> {
                                             {p.error && <span className="pcu-legend__status" title={p.error}> ⚠</span>}
                                             {p.load && <span className="pcu-legend__time" data-testid="pcu-legend-sheet-time" aria-hidden="true"> {p.load}</span>}
                                         </span>
-                                        <span className="pcu-legend-sheet__path"><bdi>{p.label.kind === 'calc' ? 'Calculated pen'
+                                        <span className="pcu-legend-sheet__path"><bdi>{p.label.kind === 'calc' ? t('Calculated pen')
                                             : p.label.kind === 'bound' ? p.tip.split('\n')[0] : p.label.full}</bdi></span>
                                     </span>
                                 </label>
                                 {/* (Its name stays as a read comes and goes: whether it loads and the times it shows describe it.) */}
                                 {(p.loading || p.load) && (
                                     <span id={`${this.uid}-load-${index}`} hidden data-testid="pcu-legend-sheet-load">
-                                        {p.loading ? (p.load ? `Loading, last ${p.load}` : 'Loading') : p.load}
+                                        {p.loading ? (p.load ? t('Loading, last {0}', p.load) : t('Loading')) : p.load}
                                     </span>
                                 )}
                                 {this.props.onEdit && (
                                     <button type="button" className="pcu-legend-sheet__edit" data-testid="pcu-legend-sheet-edit" data-id={p.id}
-                                        aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
+                                        aria-haspopup="dialog" aria-label={t('Settings of {0}', fullLabel(p.label))}
                                         onClick={() => { this.setState({ sheet: false }); this.props.onEdit!(p.id); }}>{PENCIL}</button>
                                 )}
                                 </div>
@@ -649,6 +658,8 @@ interface ReadoutProps {
  * fixed width. It opens on a tap, never on hover or live data, and keeps its height while open.
  */
 export class Readout extends React.Component<ReadoutProps, { above: number; below: number }> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
     private measure = textMeasurer(FONT);
     private measureValue = textMeasurer(`600 ${FONT}`);
     private list: HTMLDivElement | null = null;
@@ -712,18 +723,19 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
     private first = () => this.scrollRows(0, true);
 
     render() {
+        const t = this.context;
         const { time, index, count, rows, width, height } = this.props;
         const { above, below } = this.state;
-        const word = (n: number) => `${n} more ${n === 1 ? 'reading' : 'readings'}`;
+        const word = (n: number) => t(n === 1 ? '{0} more reading' : '{0} more readings', n);
         return (
             <div className="pcu-readout" data-testid="pcu-readout" style={{ height }}>
                 <div className="pcu-readout__head">
                     <span className="pcu-readout__time" data-testid="pcu-readout-time">{time}</span>
                     <span className="pcu-readout__nav">
-                        {count > 1 && <button type="button" aria-label="Previous pinned trace" data-testid="pcu-readout-prev" onClick={this.props.onPrev}>‹</button>}
-                        {count > 1 && <span className="pcu-readout__count">{index + 1} of {count}</span>}
-                        {count > 1 && <button type="button" aria-label="Next pinned trace" data-testid="pcu-readout-next" onClick={this.props.onNext}>›</button>}
-                        <button type="button" aria-label="Remove this x-trace" data-testid="pcu-readout-close" onClick={this.props.onClose}>×</button>
+                        {count > 1 && <button type="button" aria-label={t('Previous pinned trace')} data-testid="pcu-readout-prev" onClick={this.props.onPrev}>‹</button>}
+                        {count > 1 && <span className="pcu-readout__count">{t('{0} of {1}', index + 1, count)}</span>}
+                        {count > 1 && <button type="button" aria-label={t('Next pinned trace')} data-testid="pcu-readout-next" onClick={this.props.onNext}>›</button>}
+                        <button type="button" aria-label={t('Remove this x-trace')} data-testid="pcu-readout-close" onClick={this.props.onClose}>×</button>
                     </span>
                 </div>
                 <div className="pcu-readout__rows" ref={(el) => { this.list = el; }} onScroll={this.check}

@@ -1,6 +1,7 @@
 import * as React from 'react';
+import { Translation, translator, Translate } from './translation';
 import {
-    AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
+    AbstractUIElementStore, Component, ComponentMeta, ComponentProps, i18n, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
 import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
@@ -2763,12 +2764,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     /** The legend's head, right of the prefix: comparisons, the alarm count, errors (LegendHead). */
-    private legendHead(pens: RenderPen[], comparisons: Comparison[], clean: boolean): React.ReactNode {
+    private legendHead(pens: RenderPen[], windows: Comparison[], clean: boolean, t: Translate): React.ReactNode {
+        // Measure the translated preset without changing the comparison used for data and export.
+        const comparisons = windows.map((c) => c.source === 'preset' ? { ...c, label: t(c.label) } : c);
         const s = this.state;
         const chart = s.chart;
         const visible = pens.some((x) => x.visible);
-        const what = (c: Comparison) => c.source === 'capsule' && c.range ? `The capsule from ${formatLong(c.range.start - c.shift, this.tz)}, from its start`
-            : `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
+        const what = (c: Comparison) => c.source === 'capsule' && c.range ? t('The capsule from {0}, from its start', formatLong(c.range.start - c.shift, this.tz))
+            : c.source === 'preset' ? t('The same pens {0}', c.label) : t('The same pens from {0}', formatLong(chart.start - c.shift, this.tz));
         // As many comparisons as the head has room for beside the shared folders (and the alarm
         // count); the rest in "+N", whose tooltip names them. The head never runs off the legend.
         const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
@@ -2872,13 +2875,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     render() {
+        // Perspective re-renders the component when its translation resources change (i18nStale).
+        const t = translator((term) => i18n(this.props.store, term));
         const p = this.props.props;
         const s = this.state;
         const emit = this.props.emit({ classes: themeClasses(p.theme) });
         if (s.phase === 'failed') {
             return (
                 <div {...emit} data-testid="pcu-root">
-                    <div className="pcu-empty pcu-error" role="alert">PowerChart Ultra could not start: {s.failure}</div>
+                    <div className="pcu-empty pcu-error" role="alert">{t('PowerChart Ultra could not start: {0}', s.failure ?? '')}</div>
                 </div>
             );
         }
@@ -2926,7 +2931,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             penOf: (n) => notePen(n, real.pens), label: (pen) => this.shortLabel(pen) });
         const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.rows.t.length, skipped: b.skipped }));
         // (Read only, a chart that can never be saved is named by its pens.)
-        const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : 'Unsaved chart');
+        const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : t('Unsaved chart'));
         // (From the component's own width: the canvas's width depends on whether the panel overlays it,
         // so judging by it flipped between the two on every frame.)
         const narrow = s.panelOpen && (s.rootSize.w ? s.rootSize.w - p.panel.width < 520 : s.size.w < 520);
@@ -2952,10 +2957,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}${takeover ? ' pcu-toast--bottom' : ''}`} role="status"
                 data-testid="pcu-toast" style={takeover ? undefined : { top: (g?.plots[0]?.top ?? 0) + 8 }}>{s.toast}
                 {s.toastAction && <button type="button" className="pcu-toast__action" data-testid="pcu-toast-action"
-                    onClick={() => { const a = s.toastAction; this.setState({ toast: null, toastAction: null }); a?.run(); }}>{s.toastAction.label}</button>}
+                    onClick={() => { const a = s.toastAction; this.setState({ toast: null, toastAction: null }); a?.run(); }}>{t(s.toastAction.label)}</button>}
             </div>
         );
-        return (
+        const content = (
             <div {...emit} data-testid="pcu-root" data-live={real.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(real.start, this.tz)} data-end={formatInput(real.end, this.tz)}
                 data-span={real.end - real.start} data-sync-group={p.syncGroup || undefined}
@@ -3024,13 +3029,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
                         <span>{s.notice.text}</span>
-                        <button type="button" className="pcu-icon" aria-label="Dismiss" onClick={() => this.setState({ notice: null })}>×</button>
+                        <button type="button" className="pcu-icon" aria-label={t('Dismiss')} onClick={() => this.setState({ notice: null })}>×</button>
                     </div>
                 )}
                 {this.isDesigner() && this.address.urlShared() && (
                     <div className="pcu-notice pcu-notice--error" role="alert" data-testid="pcu-urlkey-warning">
-                        <span>Another chart on this page has urlKey "{p.urlKey}" too, so this chart stays out of the URL: its
-                            state is not kept in links or over a reload. Give it its own urlKey, or set urlState to false.</span>
+                        <span>{t('Another chart on this page has urlKey "{0}" too, so this chart stays out of the URL: its ' +
+                            'state is not kept in links or over a reload. Give it its own urlKey, or set urlState to false.', p.urlKey)}</span>
                     </div>
                 )}
                 {s.exporting && !clean && <div className="pcu-notice pcu-notice--info" role="status" data-testid="pcu-exporting">{s.exporting}</div>}
@@ -3098,12 +3103,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     <div className="pcu-plot-area" ref={this.setArea}>
                         {/* (A strip of its own above the chart: on the chart it covered the flags a note is placed by.) */}
                         {s.noteMode && <div className="pcu-notebar" data-testid="pcu-note-hint" role="status">
-                            <span>Tap or click the chart where the note goes.</span>
-                            <button type="button" className="pcu-btn" data-testid="pcu-note-cancel" onClick={() => this.setState({ noteMode: false })}>Cancel</button></div>}
+                            <span>{t('Tap or click the chart where the note goes.')}</span>
+                            <button type="button" className="pcu-btn" data-testid="pcu-note-cancel" onClick={() => this.setState({ noteMode: false })}>{t('Cancel')}</button></div>}
                         {/* (A phone's toolbar has no drag tools: while the range brush is picked, a strip says so and ends it.) */}
                         {!clean && !s.noteMode && s.dragTool === 'brush' && toolbarNarrow && <div className="pcu-notebar" data-testid="pcu-brush-hint" role="status">
-                            <span>Drag across the chart to measure a range.</span>
-                            <button type="button" className="pcu-btn" data-testid="pcu-brush-done" onClick={() => this.setState({ dragTool: 'zoom' })}>Done</button></div>}
+                            <span>{t('Drag across the chart to measure a range.')}</span>
+                            <button type="button" className="pcu-btn" data-testid="pcu-brush-done" onClick={() => this.setState({ dragTool: 'zoom' })}>{t('Done')}</button></div>}
                         <div ref={this.setWrap} className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}${s.dropping ? ' pcu-canvas-wrap--drop' : ''}`}
                             onDragOver={(e) => {
                                 if (clean || p.readOnly || !e.dataTransfer.types.includes('application/x-pcu-tag')) return;
@@ -3133,27 +3138,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 <div className="pcu-tile-range">
                                     {p.cleanNavigation && s.history.origin && (
                                         <button type="button" className="pcu-btn pcu-tile-reset" data-testid="pcu-clean-reset"
-                                            title="Restore the time range before exploring this chart" onClick={this.onReset}>Reset range</button>
+                                            title={t('Restore the time range before exploring this chart')} onClick={this.onReset}>{t('Reset range')}</button>
                                     )}
                                     {!followsRange && <span className="pcu-range-tag" data-testid="pcu-range-tag">
-                                        {rangeLabel(real.start, real.end, real.live, this.tz, Date.now(), limited ? undefined : real.expr, p.quickRanges,
-                                            this.sync.exprZone())}
-                                        {limited ? ', limited by configuration' : ''}
+                                        {t(rangeLabel(real.start, real.end, real.live, this.tz, Date.now(), limited ? undefined : real.expr, p.quickRanges,
+                                            this.sync.exprZone()))}
+                                        {limited ? ', ' + t('limited by configuration') : ''}
                                     </span>}
                                 </div>
                             )}
                             {chart.pens.length === 0 && s.phase === 'ready' && (
                                 <div className="pcu-empty" data-testid="pcu-empty">
-                                    {p.readOnly ? 'No pens on this chart.' : 'Add tags from the side panel to start a trend.'}
+                                    {t(p.readOnly ? 'No pens on this chart.' : 'Add tags from the side panel to start a trend.')}
                                     {!p.readOnly && !s.panelOpen && (
-                                        <button type="button" className="pcu-btn" onClick={() => this.setState({ panelOpen: true, tab: 'tags' })}>Open the tag browser</button>
+                                        <button type="button" className="pcu-btn" onClick={() => this.setState({ panelOpen: true, tab: 'tags' })}>{t('Open the tag browser')}</button>
                                     )}
                                 </div>
                             )}
                             {noData && (
-                                <div className="pcu-empty" data-testid="pcu-nodata">No data in this range.</div>
+                                <div className="pcu-empty" data-testid="pcu-nodata">{t('No data in this range.')}</div>
                             )}
-                            {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">Loading…</div>}
+                            {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">{t('Loading…')}</div>}
                             {/* (At the top of the plots: never over the time axis, the trace's time or the legend.) */}
                             {!takeover && toast}
                         </div>
@@ -3193,7 +3198,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             }
                             const mode: LegendMode = clean ? 'clean' : phone ? 'phone' : 'full';
                             const legendPens = this.legendPens(pens, data, clean);
-                            const head = this.legendHead(pens, plan ? headWindows(plan) : comparisons, clean);
+                            const head = this.legendHead(pens, plan ? headWindows(plan) : comparisons, clean, t);
                             // (A tile of only step lanes has no legend: each lane's header names it.)
                             if (!legendPens.length && !head && !error && !(mode !== 'clean' && labels.prefix)) return null;
                             const areaW = s.areaSize.w || s.size.w;
@@ -3213,9 +3218,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 </div>
                 {/* (Over an editor that takes the whole component, at its bottom.) */}
                 {takeover && toast}
-                {this.renderDialog()}
+                {this.renderDialog(t)}
             </div>
         );
+        return <Translation.Provider value={t}>{content}</Translation.Provider>;
     }
 
     /** A first title for a new chart: its first pens' names. */
@@ -3329,7 +3335,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 minMs: edit?.minMs ?? 0, bridgeMs: edit?.bridgeMs ?? 0 }} />;
     }
 
-    private renderDialog() {
+    private renderDialog(t: Translate) {
         const s = this.state;
         const d = s.dialog;
         if (!d || isEditor(d)) return null;
@@ -3348,32 +3354,34 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         // (From the clean-up list while the gateway lost opens: the chart may have been opened, said plainly.)
         const lostWarning = (since: number | null | undefined) => since
-            ? `Some opens since ${formatBoxTime(since, this.tz, Date.now())} could not be counted; this chart may have been opened.`
+            ? t('Some opens since {0} could not be counted; this chart may have been opened.', formatBoxTime(since, this.tz, Date.now()))
             : undefined;
+        const deleteText = (title: string, owner?: string | null) => owner
+            ? t('Delete "{0}" by {1}? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for {2} days.', title, owner, RESTORE_DAYS)
+            : t('Delete "{0}"? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for {1} days.', title, RESTORE_DAYS);
         if (d.kind === 'delete') {
-            return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
+            return <ConfirmDialog title={t('Delete chart')} text={deleteText(d.asked.chart.title)}
                 warning={lostWarning(d.opensLostSince)}
-                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDelete()} onClose={close} />;
+                ok={t('Delete')} busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDelete()} onClose={close} />;
         }
         if (d.kind === 'deleteListed') {
-            const whose = d.owner ? ` by ${d.owner}` : '';
-            return <ConfirmDialog title="Delete chart" text={`Delete "${d.target.title}"${whose}? Links to it will say it was deleted. It can be restored from Recently deleted in the Charts tab for ${RESTORE_DAYS} days.`}
+            return <ConfirmDialog title={t('Delete chart')} text={deleteText(d.target.title, d.owner)}
                 warning={lostWarning(d.opensLostSince)}
-                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDeleteListed()} onClose={close} />;
+                ok={t('Delete')} busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDeleteListed()} onClose={close} />;
         }
         if (d.kind === 'usage') {
             return <UsageDialog title={d.title} usage={d.usage} error={d.error} tz={this.tz} now={Date.now()} onClose={close} />;
         }
         if (d.kind === 'revert') {
-            return <ConfirmDialog title="Revert to saved" text={`Discard the changes since "${d.asked.chart.title}" was saved?`}
-                ok="Discard changes" busy={false} error={null} onOk={() => this.savedDialogs.revert()} onClose={close} />;
+            return <ConfirmDialog title={t('Revert to saved')} text={t('Discard the changes since "{0}" was saved?', d.asked.chart.title)}
+                ok={t('Discard changes')} busy={false} error={null} onOk={() => this.savedDialogs.revert()} onClose={close} />;
         }
         const notePens = this.canNote() ? this.notePens() : [];
         const editPen = d.edit ? notePen(d.edit, this.state.chart.pens) : undefined;
         // (A historian note that can no longer be stored there is never kept with the chart instead.)
         const stuck = d.edit && !(editPen && notePens.some((x) => x.id === editPen.id));
         return <NoteDialogView t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
-            hint={stuck ? this.noteDialogs.unsaved() : notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
+            hint={stuck ? this.noteDialogs.unsaved() : notePens.length ? undefined : this.canNote() ? t('No tag pen to put it on: the note is kept with this chart.')
                 : `${this.noteHint()} in the historian: this note is kept with this chart.`}
             pens={notePens} penId={editPen?.id ?? newNotePen(notePens, this.state.chart.pens, d.penId)} stuck={!!stuck}
             editing={!!d.edit} busy={s.dialogBusy} error={s.dialogError} onClose={close} onSubmit={(v) => void this.noteDialogs.submit(v)}

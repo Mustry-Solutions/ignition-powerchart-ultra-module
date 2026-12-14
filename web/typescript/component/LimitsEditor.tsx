@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { english, Translate, Translation } from './translation';
 import { PEN_DRAG, penDropped, setPenDrag } from './penDrag';
 import {
     checkLimitChange, conflictMarks, conflictWords, formatLimit, LimitConflict, LIMIT_CSS, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, PenLimits,
@@ -51,10 +52,10 @@ export interface LimitPen {
 }
 
 /** Why a level does not follow a pen the chart has, or none when it may. */
-export function notFollowed(x: LimitPen): string | null {
-    return x.notLevel === 'self' ? 'a level does not follow its own pen' : x.notLevel === 'condition' ? 'a condition gives periods, no value'
-        : x.otherUnit ? `its pen is in ${x.unit || 'no unit'}, another unit than this pen's`
-        : x.notLevel === 'bars' ? 'its pen is shown as bars per period' : x.notLevel === 'lane' ? 'its pen is shown as a step lane' : null;
+export function notFollowed(x: LimitPen, t: Translate = english): string | null {
+    return x.notLevel === 'self' ? t('a level does not follow its own pen') : x.notLevel === 'condition' ? t('a condition gives periods, no value')
+        : x.otherUnit ? t('its pen is in {0}, another unit than this pen\'s', x.unit || t('no unit'))
+        : x.notLevel === 'bars' ? t('its pen is shown as bars per period') : x.notLevel === 'lane' ? t('its pen is shown as a step lane') : null;
 }
 
 interface LimitsEditorState {
@@ -71,7 +72,7 @@ interface LimitsEditorState {
     /** A pen dragged over a level's row: that level. */
     dropping?: LimitLevel | null;
     /** A pen dropped on a level that may not follow it, with why. */
-    dropRefused?: { level: LimitLevel; text: string } | null;
+    dropRefused?: { level: LimitLevel; pen: LimitPen } | null;
     /** A pen picked to follow, waiting for the level it gives (keyboard and touch, where dragging is not). */
     picking?: string | null;
 }
@@ -87,6 +88,9 @@ const DRAWS: Array<{ value: LimitDraw; label: string }> = [{ value: 'line', labe
  * chart's limits as they were, until they are put right or restored (closing drops them, and says so).
  */
 export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEditorState> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+
     state: LimitsEditorState = { drafts: {}, held: null, edited: [], dropping: null, picking: null };
     /** Editors made so far, for ids of this one's own (two charts on a page can edit pens of the same id). */
     private static made = 0;
@@ -114,10 +118,11 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
     }
 
     componentWillUnmount() {
+        const t = this.context ?? english;
         if (!this.state.held) return;
         const { words } = this.conflicts();
         // (The same sentence as in the editor: "Hi 1,000,000,000.0 must be below HiHi 99.0".)
-        if (words) this.props.onDiscarded?.(`${words}, so the chart keeps its last limits`);
+        if (words) this.props.onDiscarded?.(t('{0}, so the chart keeps its last limits', words));
     }
 
     private fmt(v: number): string {
@@ -237,20 +242,21 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
 
     /** The pens a level may follow, to drag onto a level or pick one for. */
     private renderPens(): React.ReactNode {
+        const t = this.context ?? english;
         const pens = this.choices();
         if (!pens.length) return null;
         const picking = pens.find((x) => x.id === this.state.picking);
         return (
             <div className="pcu-limits__follow" data-testid="pcu-limits-pens">
-                <span className="pcu-pened__label" id={`${this.uid}-pens`}>From a pen</span>
-                <span className="pcu-limits__muted">Drag a pen of this pen's unit onto a level (from here or the Pens tab), or pick one: the level then
-                    follows its values over time, and the pen is hidden. A pen shown as bars per period or a step lane is none.</span>
+                <span className="pcu-pened__label" id={`${this.uid}-pens`}>{t('From a pen')}</span>
+                <span className="pcu-limits__muted">{t('Drag a pen of this pen\'s unit onto a level (from here or the Pens tab), or pick one: the level then '
+                    + 'follows its values over time, and the pen is hidden. A pen shown as bars per period or a step lane is none.')}</span>
                 <ul className="pcu-limits__chips" aria-labelledby={`${this.uid}-pens`}>
                     {pens.map((x) => (
                         <li key={x.id}>
                             <button type="button" className={`pcu-derived__pen pcu-limits__chip${picking?.id === x.id ? ' pcu-limits__chip--on' : ''}`}
                                 draggable data-testid="pcu-limits-penchip" data-pen={x.id} aria-expanded={picking?.id === x.id}
-                                title={`${x.name}\nDrag onto a level, or click to pick the level it gives`}
+                                title={`${x.name}\n${t('Drag onto a level, or click to pick the level it gives')}`}
                                 onDragStart={(e) => { setPenDrag(e, this.props.dragScope ?? '', x.id); e.dataTransfer.effectAllowed = 'copy'; }}
                                 onClick={() => this.setState((s) => ({ picking: s.picking === x.id ? null : x.id }))}>
                                 <span className="pcu-derived__grip" aria-hidden="true">⠿</span>
@@ -261,13 +267,13 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                     ))}
                 </ul>
                 {picking && (
-                    <div className="pcu-limits__pick" role="group" aria-label={`The level ${picking.name} gives`} data-testid="pcu-limits-pick">
-                        <span className="pcu-limits__muted">{picking.name} gives:</span>
+                    <div className="pcu-limits__pick" role="group" aria-label={t('The level {0} gives', picking.name)} data-testid="pcu-limits-pick">
+                        <span className="pcu-limits__muted">{t('{0} gives:', picking.name)}</span>
                         {LIMIT_LEVELS.map((l) => (
                             <button key={l} type="button" className="pcu-chip" data-testid={`pcu-limits-pick-${l}`}
-                                aria-label={`${LIMIT_NAMES[l]} follows ${picking.name}`} onClick={() => this.follow(l, picking.id)}>{LIMIT_NAMES[l]}</button>
+                                aria-label={t('{0} follows {1}', t(LIMIT_NAMES[l]), picking.name)} onClick={() => this.follow(l, picking.id)}>{t(LIMIT_NAMES[l])}</button>
                         ))}
-                        <button type="button" className="pcu-link pcu-small" onClick={() => this.setState({ picking: null })}>Cancel</button>
+                        <button type="button" className="pcu-link pcu-small" onClick={() => this.setState({ picking: null })}>{t('Cancel')}</button>
                     </div>
                 )}
             </div>
@@ -289,44 +295,47 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         const p = this.props;
         const own = this.own();
         if (own.eng && p.source?.eng && (level === 'hihi' || level === 'lolo')) {
-            return { value: level === 'hihi' ? p.source.eng.high : p.source.eng.low, from: level === 'hihi' ? 'engineering high' : 'engineering low' };
+            const t = this.context ?? english;
+            return { value: level === 'hihi' ? p.source.eng.high : p.source.eng.low, from: t(level === 'hihi' ? 'engineering high' : 'engineering low') };
         }
-        return p.source?.levels[level];
+        const src = p.source?.levels[level];
+        return src && p.kind === 'bound' && src.from === 'the binding' ? { ...src, from: (this.context ?? english)(src.from) } : src;
     }
 
     /** What keeps the limits from being whole: not drawn on the pen as it is drawn, or a tag with more alarms than were read. */
     private notes(): React.ReactNode {
+        const t = this.context ?? english;
         const p = this.props;
         return (
             <>
-                {p.notApplied && <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-notapplied">{p.notApplied}</p>}
+                {p.notApplied && <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-notapplied">{t(p.notApplied)}</p>}
                 {p.kind === 'tag' && p.source?.truncated && (
                     <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-truncated">
-                        This tag has more alarms than are read for its limits (500): its levels come from the first 500 only.</p>
+                        {t('This tag has more alarms than are read for its limits (500): its levels come from the first 500 only.')}</p>
                 )}
             </>
         );
     }
 
     render() {
+        const t = this.context ?? english;
         const p = this.props;
         const on = p.resolved !== null;
         const own = this.own();
-        const sourceWord = p.kind === 'tag' ? 'the tag' : p.kind === 'bound' ? 'the binding' : '';
-        const offered = LIMIT_LEVELS.filter((l) => p.source?.levels[l]);
         const fmt = (v: number) => this.fmt(v);
         const unit = p.unit ? ` ${p.unit}` : '';
         if (!on) {
-            const hint = p.kind === 'calc' ? 'Type the levels you want to see against this pen.'
-                : p.source === undefined && p.kind === 'tag' ? 'Reading the tag…'
-                    : offered.length ? `${p.kind === 'tag' ? 'Its alarms give' : 'Its binding gives'} ${offered.map((l) =>
-                        `${LIMIT_NAMES[l]} ${fmt(p.source!.levels[l]!.value)}`).join(', ')}${unit}.`
-                        : p.kind === 'tag' && p.source?.eng ? `No alarm setpoints; its engineering range is ${fmt(p.source.eng.low)} to ${fmt(p.source.eng.high)}${unit}.`
-                            : `${p.kind === 'tag' ? 'Its tag has no alarm setpoints' : 'Its binding passes none'}: type the levels you want.`;
+            const offered = LIMIT_LEVELS.filter((l) => p.source?.levels[l])
+                .map((l) => `${t(LIMIT_NAMES[l])} ${fmt(p.source!.levels[l]!.value)}`).join(', ');
+            const hint = p.kind === 'calc' ? t('Type the levels you want to see against this pen.')
+                : p.source === undefined && p.kind === 'tag' ? t('Reading the tag…')
+                    : offered ? t(p.kind === 'tag' ? 'Its alarms give {0}.' : 'Its binding gives {0}.', offered + unit)
+                        : p.kind === 'tag' && p.source?.eng ? t('No alarm setpoints; its engineering range is {0} to {1}.', fmt(p.source.eng.low), fmt(p.source.eng.high) + unit)
+                            : t(p.kind === 'tag' ? 'Its tag has no alarm setpoints: type the levels you want.' : 'Its binding passes none: type the levels you want.');
             return (
                 <div className="pcu-limits" data-testid="pcu-limits">
                     <label className="pcu-check pcu-limits__on"><input type="checkbox" checked={false} data-testid="pcu-limits-on"
-                        onChange={(e) => this.toggle(e.target.checked)} /> Show limits</label>
+                        onChange={(e) => this.toggle(e.target.checked)} /> {t('Show limits')}</label>
                     <p className="pcu-pened__help" data-testid="pcu-limits-hint">{hint}</p>
                     {this.notes()}
                 </div>
@@ -346,27 +355,28 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         return (
             <div className="pcu-limits" data-testid="pcu-limits">
                 <label className="pcu-check pcu-limits__on"><input type="checkbox" checked data-testid="pcu-limits-on"
-                    onChange={(e) => this.toggle(e.target.checked)} /> Show limits</label>
+                    onChange={(e) => this.toggle(e.target.checked)} /> {t('Show limits')}</label>
                 {this.notes()}
                 {p.kind === 'tag' && p.inPast && p.resolved!.levels.some((l) => !l.typed) && (
                     <p className="pcu-pened__help pcu-limits__current" role="note" data-testid="pcu-limits-current">
-                        Levels from the tag are its setpoints now. This range reaches back more than an hour, so the chart calls
-                        them current limits: they may not be what applied then. Type a level to give the one that did.</p>
+                        {t('Levels from the tag are its setpoints now. This range reaches back more than an hour, so the chart calls '
+                            + 'them current limits: they may not be what applied then. Type a level to give the one that did.')}</p>
                 )}
-                <div className="pcu-limits__draw" role="radiogroup" aria-label="Drawn as">
-                    <span className="pcu-pened__label">Drawn as</span>
+                <div className="pcu-limits__draw" role="radiogroup" aria-label={t('Drawn as')}>
+                    <span className="pcu-pened__label">{t('Drawn as')}</span>
                     <span className="pcu-seg">
                         {DRAWS.map((d) => (
                             <button key={d.value} type="button" role="radio" aria-checked={draw === d.value}
                                 className={`pcu-seg__item${draw === d.value ? ' pcu-seg__item--on' : ''}`} data-testid={`pcu-limits-draw-${d.value}`}
                                 onClick={() => this.patch({ draw: d.value })}>
-                                <DrawIcon draw={d.value} />{d.label}
+                                <DrawIcon draw={d.value} />{t(d.label)}
                             </button>
                         ))}
                     </span>
                 </div>
-                <div className="pcu-limits__levels" role="group" aria-label="Levels">
+                <div className="pcu-limits__levels" role="group" aria-label={t('Levels')}>
                     {LIMIT_LEVELS.map((level) => {
+                        const name = t(LIMIT_NAMES[level]);
                         const followsId = own.pens?.[level];
                         const follows = followsId ? p.pens?.find((x) => x.id === followsId) ?? null : undefined;
                         const typed = own[level];
@@ -380,11 +390,13 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                         // (A level its source does not give and nothing typed: not set, so not drawn.)
                         const unset = !offLevel && typeof typed !== 'number' && !src;
                         const conflict = notes[level];
-                        const from = follows === null ? 'Its pen is no longer on the chart: drag another onto it.'
-                            : follows && notFollowed(follows) ? `Not drawn: ${notFollowed(follows)}.`
-                            : follows ? `Follows it over time${follows.latest !== undefined ? `, last ${fmt(follows.latest)}${follows.unit ? ` ${follows.unit}` : ''}` : ''}`
-                            : offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from
-                                : p.kind === 'calc' ? '' : `${sourceWord === 'the tag' ? 'the tag has' : 'the binding gives'} none`;
+                        const reason = follows && notFollowed(follows, t);
+                        const from = follows === null ? t('Its pen is no longer on the chart: drag another onto it.')
+                            : reason != null ? t('Not drawn: {0}.', reason)
+                            : follows ? (follows.latest === undefined ? t('Follows it over time')
+                                : t('Follows it over time, last {0}', fmt(follows.latest) + (follows.unit ? ` ${follows.unit}` : '')))
+                            : offLevel ? t('off') : typeof typed === 'number' ? t('typed') : src ? src.from
+                                : p.kind === 'calc' ? '' : t(p.kind === 'tag' ? 'the tag has none' : 'the binding gives none');
                         // (A pen dragged over the row: dropped, the level follows it.)
                         const drop = (p.pens ?? []).length ? {
                             onDragOver: (e: React.DragEvent) => {
@@ -402,9 +414,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                 const pen = id ? (p.pens ?? []).find((x) => x.id === id) : undefined;
                                 if (!pen) return;
                                 e.preventDefault();
-                                const why = notFollowed(pen);
                                 // (One it may not follow says why, rather than nothing happening.)
-                                if (why) this.setState({ dropRefused: { level, text: `${LIMIT_NAMES[level]} does not follow ${pen.name}: ${why}.` } });
+                                if (notFollowed(pen)) this.setState({ dropRefused: { level, pen } });
                                 else this.follow(level, pen.id);
                             }
                         } : {};
@@ -413,7 +424,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                         return (
                             <div key={level} className={`pcu-limits__row${offLevel && !followsId ? ' pcu-limits__row--off' : ''}${unset && !followsId ? ' pcu-limits__row--unset' : ''}${conflict ? ' pcu-limits__row--conflict' : ''}${this.state.dropping === level ? ' pcu-derived__drop' : ''}`}
                                 data-testid="pcu-limit-row" data-level={level} data-follows={followsId} {...drop}>
-                                <input type="checkbox" checked={!offLevel || !!followsId} aria-label={`Show ${LIMIT_NAMES[level]}`} data-testid="pcu-limit-shown"
+                                <input type="checkbox" checked={!offLevel || !!followsId} aria-label={t('Show {0}', name)} data-testid="pcu-limit-shown"
                                     {...(followsId ? { 'aria-describedby': `${id} ${noteId}` } : {})}
                                     onChange={(e) => {
                                         this.setState((s) => ({ drafts: { ...s.drafts, [level]: undefined } }));
@@ -428,26 +439,26 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                 <label {...(followsId ? {} : { htmlFor: id })} className="pcu-limits__name">
                                     <i className={`pcu-limits__key pcu-limits__key--${level === 'hihi' || level === 'lolo' ? 'outer' : 'inner'}`}
                                         style={{ color: LIMIT_CSS[level] }} aria-hidden="true" />
-                                    {LIMIT_NAMES[level]}
+                                    {name}
                                 </label>
                                 {followsId ? (
-                                    <span className="pcu-limits__pen" data-testid="pcu-limit-pen" title={follows?.name ?? 'No longer on the chart'}>
+                                    <span className="pcu-limits__pen" data-testid="pcu-limit-pen" title={follows?.name ?? t('No longer on the chart')}>
                                         <span className="pcu-limits__swatch" style={{ background: follows?.color ?? 'var(--pcu-line)' }} aria-hidden="true" />
-                                        <span id={id} className="pcu-derived__penname">{follows?.name ?? '(gone)'}</span>
+                                        <span id={id} className="pcu-derived__penname">{follows?.name ?? t('(gone)')}</span>
                                         <button type="button" className="pcu-icon pcu-limits__unfollow" data-testid="pcu-limit-unfollow"
-                                            aria-label={`${LIMIT_NAMES[level]} stops following ${follows?.name ?? 'its pen'}`} aria-describedby={noteId}
+                                            aria-label={t('{0} stops following {1}', name, follows?.name ?? t('its pen'))} aria-describedby={noteId}
                                             onClick={() => this.unfollow(level)}>×</button>
                                     </span>
                                 ) : <input id={id} className={`pcu-input pcu-limits__value${bad || conflict ? ' pcu-invalid' : ''}`} inputMode="decimal" spellCheck={false}
                                     value={offLevel ? '' : value} disabled={offLevel} aria-invalid={bad || !!conflict || undefined} aria-describedby={noteId}
-                                    placeholder={offLevel ? 'Off' : src ? fmt(src.value) : 'Not set'} data-testid="pcu-limit-value"
+                                    placeholder={offLevel ? t('Off') : src ? fmt(src.value) : t('Not set')} data-testid="pcu-limit-value"
                                     onChange={(e) => this.type(level, e.target.value)}
                                     onBlur={() => this.setState((s) => ({ drafts: { ...s.drafts, [level]: bad ? s.drafts[level] : undefined } }))} />}
                                 <span id={noteId} className={`pcu-limits__from${bad || conflict ? ' pcu-limits__from--wrong' : ''}`} title={bad ? undefined : conflict ?? from}
-                                    data-testid="pcu-limit-from">{problem ?? conflict ?? from}</span>
+                                    data-testid="pcu-limit-from">{problem ? t(problem) : conflict ?? from}</span>
                                 {this.state.dropRefused?.level === level && (
                                     <p className="pcu-limits__from pcu-limits__from--wrong pcu-limits__refused" role="alert" data-testid="pcu-limit-refused">
-                                        {this.state.dropRefused.text}</p>
+                                        {t('{0} does not follow {1}: {2}.', name, this.state.dropRefused.pen.name, notFollowed(this.state.dropRefused.pen, t)!)}</p>
                                 )}
                             </div>
                         );
@@ -456,32 +467,35 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                 {this.renderPens()}
                 {(held.length > 0 || (this.state.held && unread.length > 0)) && (
                     <div className="pcu-limits__held" role="status" data-testid="pcu-limits-problem">
-                        <p>{held.length > 0 ? <>Out of order: {firstWords}.
-                            {this.state.held ? ' The chart keeps its last limits until the values are in order.' : ' Put the values in order.'}</>
-                            : <>The chart keeps its last limits until {unread.map((l) => LIMIT_NAMES[l]).join(' and ')} {unread.length > 1 ? 'read' : 'reads'} as
-                                a number.</>}</p>
+                        <p>{held.length > 0 ? <>{t('Out of order: {0}.', firstWords ?? '')}{' '}
+                            {t(this.state.held ? 'The chart keeps its last limits until the values are in order.' : 'Put the values in order.')}</>
+                            : t(unread.length > 1 ? 'The chart keeps its last limits until {0} read as a number.'
+                                : 'The chart keeps its last limits until {0} reads as a number.',
+                                unread.map((l) => t(LIMIT_NAMES[l])).join(` ${t('and')} `))}</p>
                         {this.state.held && (
                             <button type="button" className="pcu-btn pcu-limits__restore" data-testid="pcu-limits-restore" onClick={() => this.restore()}>
-                                Restore the last limits</button>
+                                {t('Restore the last limits')}</button>
                         )}
                     </div>
                 )}
                 {p.kind === 'tag' && p.source?.eng && (
                     <label className="pcu-check pcu-limits__opt"><input type="checkbox" checked={!!own.eng} data-testid="pcu-limits-eng"
                         onChange={(e) => this.patch({ eng: e.target.checked || undefined })} />
-                        <span className="pcu-limits__opttext">HiHi and LoLo from the engineering range
-                            <span className="pcu-limits__muted">{fmt(p.source.eng.low)} to {fmt(p.source.eng.high)}{unit}</span></span></label>
+                        <span className="pcu-limits__opttext">{t('HiHi and LoLo from the engineering range')}
+                            <span className="pcu-limits__muted">{t('{0} to {1}', fmt(p.source.eng.low), fmt(p.source.eng.high) + unit)}</span></span></label>
                 )}
                 <label className="pcu-check pcu-limits__opt"><input type="checkbox" checked={!own.plain} data-testid="pcu-limits-outside"
-                    onChange={(e) => this.patch({ plain: e.target.checked ? undefined : true })} /> Mark the line beyond its limits</label>
+                    onChange={(e) => this.patch({ plain: e.target.checked ? undefined : true })} /> {t('Mark the line beyond its limits')}</label>
                 {theirs && (
                     <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-problem">
-                        {LIMIT_NAMES[theirs.above.level]} is below {LIMIT_NAMES[theirs.below.level]} {p.kind === 'tag' ? 'in the tag\'s alarms: check them'
-                            : 'in the binding: check it'}, or type the levels in order.</p>
+                        {t(p.kind === 'tag' ? '{0} is below {1} in the tag\'s alarms: check them, or type the levels in order.'
+                            : '{0} is below {1} in the binding: check it, or type the levels in order.',
+                            t(LIMIT_NAMES[theirs.above.level]), t(LIMIT_NAMES[theirs.below.level]))}</p>
                 )}
                 <p className="pcu-pened__help">
-                    {p.kind === 'calc' ? 'Typed values are kept with the chart.'
-                        : `Left empty, a level takes ${sourceWord}'s value (in grey)${p.kind === 'tag' ? ' and follows the tag when it changes' : ''}. Typed values are kept with the chart.`}
+                    {p.kind !== 'calc' && <>{t(p.kind === 'tag' ? 'Left empty, a level takes the tag\'s value (in grey) and follows the tag when it changes.'
+                        : 'Left empty, a level takes the binding\'s value (in grey).')}{' '}</>}
+                    {t('Typed values are kept with the chart.')}
                 </p>
             </div>
         );
