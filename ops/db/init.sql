@@ -1,4 +1,4 @@
--- Demo data for the bound-pen example in the sample project (README, "Bound pens").
+-- Demo data for the bound-pen example in the sample project (the manual, "Bound pens").
 -- Lab samples: pH and turbidity taken about every four hours, entered by hand.
 CREATE TABLE lab_samples (
     sampled_at  TIMESTAMPTZ NOT NULL,

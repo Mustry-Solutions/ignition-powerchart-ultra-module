@@ -1,6 +1,6 @@
 /**
  * Bound pens: data an integrator binds into props.boundPens (a script binding, a named
- * query, ...). The documented format (README) is read leniently here. Pure.
+ * query, ...). The documented format (the manual, Bound pens) is read leniently here. Pure.
  *
  * data can be:
  *  - a list of objects: [{ "t": 1732521600000, "v": 7.2, "q": 192, "min": 7.0, "max": 7.4 }, ...]

@@ -90,7 +90,7 @@
                             },
                             "limits": {
                                 "type": "object",
-                                "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo, \"pens\": {\"hi\": \"p2\"} for a level that follows another of these pens (p1 the first, p2 the second, ...). See the README."
+                                "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo, \"pens\": {\"hi\": \"p2\"} for a level that follows another of these pens (p1 the first, p2 the second, ...). See Limits in the manual."
                             }
                         }
                     },
@@ -121,7 +121,7 @@
         },
         "boundPens": {
             "type": "array",
-            "description": "Pens whose data you bind yourself (script binding, named query, ...). See the README for the format.",
+            "description": "Pens whose data you bind yourself (script binding, named query, ...). See Bound pens in the manual (powerchart-ultra.mustrysolutions.com) for the format.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -353,7 +353,7 @@
                 "light",
                 "dark"
             ],
-            "description": "Colours: light or dark. Each colour is a --pcu-* CSS variable (see the README, Themes and colours) that the component's style, a style class or a theme stylesheet can set, for either theme. To follow the session's Perspective theme, bind it to an expression such as if(indexOf({session.props.theme}, \"dark\") >= 0, \"dark\", \"light\").",
+            "description": "Colours: light or dark. Each colour is a --pcu-* CSS variable (see Themes and colours in the manual) that the component's style, a style class or a theme stylesheet can set, for either theme. To follow the session's Perspective theme, bind it to an expression such as if(indexOf({session.props.theme}, \"dark\") >= 0, \"dark\", \"light\").",
             "default": "light"
         },
         "legend": {

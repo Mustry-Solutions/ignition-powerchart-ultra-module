@@ -2,7 +2,7 @@
 // by the component through chart/ink.ts), so the dark theme (`theme: "dark"`, class `pcu--dark`) is only
 // another set of values. They sit in :where(), which counts for nothing: a value set on the
 // component (its style, a style class, a stylesheet rule on `.pcu`) always wins over them, in either
-// theme. The README lists them (Themes and colours). Light: surface and ink from the validated
+// theme. The manual lists them (Themes and colours). Light: surface and ink from the validated
 // reference palette; status colours only for state (errors, bad quality, alarms).
 :where(.pcu) {
     // Surfaces, lines and text.
