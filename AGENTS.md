@@ -46,7 +46,7 @@ Pens come from two routes, freely mixed on one chart:
    binding or a named query) in a documented format, so SQL, LIMS, lab or
    calculated data can be trended. Document the exact format (rows of
    timestamp and value, with optional quality, min and max, plus pen metadata
-   such as name, unit, format and colour) in the README, with examples.
+   such as name, unit, format and colour) in the manual, with examples.
 
 Realtime tags give live values. Live mode appends incrementally; it never
 re-queries and resamples the whole window, so values do not jitter.
@@ -197,10 +197,11 @@ A change applies without a gateway restart.
   separate action.
 - Agent instructions live in this file only; never add `CLAUDE.md`.
 - Never use em dashes or en dashes in prose.
-- The manual in `site/` (Astro Starlight) copies README sections, the changelog, the props
-  schemas and `ChartConfiguration`'s annotations into pages when it builds
-  (`site/scripts/sync-docs.mjs`): renaming a copied `##` heading of the README fails the build
-  until the script's list follows. `cd site && npm run build && npm run check-links`.
+- The manual in `site/` (Astro Starlight) holds the full documentation; the README is a short
+  overview that links to it. Document a feature in the manual's page for it
+  (`site/src/content/docs/`), not in the README. The build copies the changelog, the props
+  schemas and `ChartConfiguration`'s annotations into pages (`site/scripts/sync-docs.mjs`).
+  `cd site && npm run build && npm run check-links`.
 
 ## Build, test and dev loop
 
