@@ -1,0 +1,15 @@
+{
+  "databaseConnection": "powerchart",
+  "tablePrefix": "pct_",
+  "adminRole": "Administrator",
+  "saveRoles": [],
+  "shareRoles": [],
+  "historianProviders": [
+    "Timescale"
+  ],
+  "browseRoots": [
+    "[default]PowerChartTimescale"
+  ],
+  "alarmJournal": "",
+  "noteRoles": []
+}

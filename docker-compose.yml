@@ -1,5 +1,8 @@
-# Local development stack for PowerChart Ultra: a disposable Ignition 8.3.6 gateway and
-# PostgreSQL (saved charts, the bound-pen example table, the alarm journal).
+# Local development stack for PowerChart Ultra: a disposable Ignition 8.3 gateway (8.3.6 unless
+# IGNITION_VERSION names another release, such as 8.3.0 for the oldest supported one, or the
+# 2027 beta through ops/ignition-2027.env) and
+# PostgreSQL with TimescaleDB (saved charts, the bound-pen example table, the alarm journal,
+# and the "historian" database of the Mustry TimescaleDB historian when it is staged).
 #
 # DEVELOPMENT ONLY: the gateway accepts the EULA automatically and uses a fixed weak
 # admin password. Drive it with the scripts in ./ops (setup.sh, deploy.sh, e2e.sh, ...).
@@ -8,7 +11,7 @@ services:
   # One-shot volume prep: hand data/projects to the ignition user before the gateway
   # starts, so the bind-mounted sample project does not fault on a new volume.
   init:
-    image: inductiveautomation/ignition:8.3.6
+    image: inductiveautomation/ignition:${IGNITION_VERSION:-8.3.6}
     user: root
     entrypoint:
       - sh
@@ -20,8 +23,10 @@ services:
     restart: "no"
 
   db:
-    image: postgres:16
-    container_name: pcu-db
+    # Plain PostgreSQL 16 plus the TimescaleDB extension, for the second demo historian.
+    image: timescale/timescaledb:2.24.0-pg16
+    # (PCU_STACK names a second stack beside this one, with its own ports, from a .env.local.)
+    container_name: ${PCU_STACK:-pcu}-db
     environment:
       POSTGRES_DB: powerchart
       POSTGRES_USER: powerchart
@@ -40,8 +45,8 @@ services:
     restart: "no"
 
   gateway:
-    image: inductiveautomation/ignition:8.3.6
-    container_name: pcu-ignition
+    image: inductiveautomation/ignition:${IGNITION_VERSION:-8.3.6}
+    container_name: ${PCU_STACK:-pcu}-ignition
     depends_on:
       init:
         condition: service_completed_successfully
@@ -56,10 +61,18 @@ services:
       # "standard" includes Perspective and the historian (trial mode without a licence).
       IGNITION_EDITION: "standard"
       TZ: "${GATEWAY_TZ:-Europe/Brussels}"
+      # Lets the sample project create its demo users, tags and history (never set
+      # this on a real gateway: the demo users have a published password).
+      PCU_DEMO: "1"
+      # The Mustry TimescaleDB historian is staged unsigned (see ops/lib.sh stage_tsdb_module):
+      # accepted here, its licence in modules.json like PowerChart Ultra's.
+      ACCEPT_MODULE_CERTS: "com.mustrysolutions.timescaledb"
     volumes:
       - gateway-data:/usr/local/bin/ignition/data
-      # ops/deploy.sh stages the freshly built, dev-signed .modl here.
-      - ./ops/modules:/external-modules
+      # ops/deploy.sh stages the freshly built, dev-signed .modl here (a stack for another
+      # Ignition line has its own folder, GATEWAY_MODULES_DIR relative to this file:
+      # ops/ignition-2027.env).
+      - ./${GATEWAY_MODULES_DIR:-ops/modules}:/external-modules
       # The sample project: /trends and /trends/:chartId with the component, demo
       # tags, history backfill, a bound-pen example. Served as "powerchart".
       - ./sample/project:/usr/local/bin/ignition/data/projects/powerchart
@@ -70,6 +83,8 @@ services:
       - "pcu-dev"
       - "--"
       - "-Dignition.gateway.externalModulesFolder=/external-modules"
+      # The Mustry TimescaleDB historian is staged from its own repository unsigned.
+      - "-Dignition.allowunsignedmodules=true"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8088/StatusPing"]
       interval: 10s

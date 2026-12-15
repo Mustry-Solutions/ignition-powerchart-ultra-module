@@ -4,25 +4,50 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build & test
+  plan:
+    name: Check for tested content
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      tree: ${{ steps.plan.outputs.tree }}
+      base: ${{ steps.plan.outputs.base }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - run: python3 -B ops/test_ci_plan.py
+      - id: plan
+        run: python3 ops/ci_plan.py
+        env:
+          GH_TOKEN: ${{ github.token }}
 
-      - name: Set up JDK 17
+  module:
+    # The push after merge can verify exactly what the PR run assembled (ops/ci_plan.py).
+    name: Assemble ${{ needs.plan.outputs.tree }} on ${{ needs.plan.outputs.base }}
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - &jdk
+        name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Cache Gradle
+      - &gradle
+        name: Cache Gradle
         uses: actions/cache@v6
         with:
           path: |
@@ -31,37 +56,102 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'web/package-lock.json') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      # `build` runs the Java unit tests (H2 and SQLite) and the web Jest tests (check).
-      # No signing properties: the module is built unsigned, which is fine for CI.
-      - name: Build and test
-        run: ./gradlew build --no-daemon --stacktrace
+      - name: Assemble for the test gateways with a disposable dev certificate
+        run: |
+          source ops/lib.sh
+          build_and_stage_module assemble --no-daemon --stacktrace
+          mkdir "$RUNNER_TEMP/pcu"
+          cp "$MODULES_DIR/PowerChart-Ultra.modl" "$CERT_FILE" "$RUNNER_TEMP/pcu/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-module
+          path: |
+            ${{ runner.temp }}/pcu/PowerChart-Ultra.modl
+            ${{ runner.temp }}/pcu/dev-cert.pem
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  unit:
+    name: Java, Jest and sample project
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - *jdk
+      - *gradle
+      - name: Test against the minimum SDK and run Jest
+        run: ./gradlew check --no-daemon --stacktrace
+
+      # The build compiles against the oldest supported SDK (8.3.0), so every platform class and
+      # method it calls is there on every 8.3 release. Compile and run the gateway tests against a
+      # newer SDK too, so a change there (such as the validating actions of 8.3.2) shows.
+      - name: Compile and test against the Ignition 8.3.6 SDK
+        run: ./gradlew :common:compileJava :designer:compileJava :gateway:test -PignitionSdk=8.3.6 --no-daemon --stacktrace
         env:
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: "false"
 
-  # The whole module in a real gateway: ops/e2e.sh --fresh brings up Ignition 8.3 and
-  # PostgreSQL unattended (dev-signed module accepted, config seeded, demo data) and runs
-  # the Playwright suite against the sample project.
-  e2e:
-    name: E2E (Playwright)
+      # The release's sample ZIP, made as the release makes it: a view it leaves out that is
+      # gone, or a page that names a view it does not have, fails here rather than at a release.
+      - name: Package the sample project
+        run: python3 ops/sample-zip.py "$RUNNER_TEMP/sample.zip"
+
+  shards:
+    name: Ignition ${{ matrix.ignition }} shard ${{ matrix.shard }}
+    needs: module
     runs-on: ubuntu-latest
-    needs: [build]
-    timeout-minutes: 40
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        ignition: ["8.3.3", "8.3.6"]
+        shard: [1, 2, 3, 4]
+    env:
+      IGNITION_VERSION: ${{ matrix.ignition }}
+      PCU_TEST_MODULE_DIR: ${{ github.workspace }}/test-module
+      # Playwright 1.65 assigns whole files by test count. Weight the boundaries
+      # by run 49026185189 so gateway-config and pens run on different stacks.
+      PWTEST_SHARD_WEIGHTS: "63:50:56:85"
+      # The stack's second historian, the Mustry TimescaleDB historian, is built from its own
+      # repository, which is private: checked out with a read-only deploy key of that repository,
+      # when this one has it as a secret. (A step's `if` cannot read a secret, only this.)
+      HAS_TSDB_KEY: ${{ secrets.TIMESCALEDB_HISTORIAN_DEPLOY_KEY != '' }}
+      TSDB_HISTORIAN_REF: 99f24b52bde76990d671ab9170300913af9d3c54 # v1.0.21
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up JDK 17
+      - name: Check out the TimescaleDB historian
+        if: env.HAS_TSDB_KEY == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: Mustry-Solutions/timescaledb-historian-module
+          ref: ${{ env.TSDB_HISTORIAN_REF }}
+          ssh-key: ${{ secrets.TIMESCALEDB_HISTORIAN_DEPLOY_KEY }}
+          persist-credentials: false
+          path: timescaledb-historian-module
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-module
+          path: ${{ env.PCU_TEST_MODULE_DIR }}
+
+      - name: Set up JDK 17 for the historian
+        if: env.HAS_TSDB_KEY == 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Cache Gradle
-        uses: actions/cache@v6
+      - name: Cache Gradle for the historian
+        if: env.HAS_TSDB_KEY == 'true'
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'web/package-lock.json') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'web/package-lock.json', '!timescaledb-historian-module/**') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Install e2e dependencies
@@ -70,8 +160,17 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
 
+      # With the historian checked out, ops/setup.sh builds and stages it and its tests must run
+      # (PCU_TIMESCALE=required); without it (no key, or a fork's pull request) they are skipped,
+      # said in a warning on the run.
       - name: Bring up the stack and run the suite
-        run: ops/e2e.sh --fresh
+        run: |
+          if [ "$HAS_TSDB_KEY" = true ]; then
+            export TSDB_MODULE_DIR="$GITHUB_WORKSPACE/timescaledb-historian-module" PCU_TIMESCALE=required
+          else
+            echo "::warning title=TimescaleDB historian tests skipped::No TIMESCALEDB_HISTORIAN_DEPLOY_KEY secret: the stack runs on the Core historian only and the TimescaleDB historian's end-to-end tests are skipped."
+          fi
+          ops/e2e.sh --fresh --shard=${{ matrix.shard }}/4
         env:
           CI: "true"
 
@@ -79,7 +178,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.ignition }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: |
             e2e/playwright-report
             e2e/test-results
@@ -88,3 +187,46 @@ jobs:
       - name: Gateway logs on failure
         if: failure()
         run: docker logs pcu-ignition --tail 300
+
+  # Keep all three existing contexts, including on the fast path. Only an
+  # explicit reuse decision permits skipped jobs. Both browser checks require
+  # the entire matrix so a failed shard on either gateway blocks the merge.
+  build:
+    name: Build & test
+    needs: [plan, module, unit]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - if: cancelled()
+        run: exit 1
+      - name: Require assembly and tests or verified reuse
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          MODULE: ${{ needs.module.result }}
+          TESTS: ${{ needs.unit.result }}
+        run: &gate |
+          case "$PLAN/$MODE/$MODULE/$TESTS" in
+            success/full/success/success|success/reuse/skipped/skipped) exit 0 ;;
+            *) echo "::error::Unexpected results $PLAN/$MODE/$MODULE/$TESTS"; exit 1 ;;
+          esac
+
+  e2e:
+    name: ${{ matrix.ignition == '8.3.6' && 'E2E (Playwright)' || format('E2E (Playwright, Ignition {0})', matrix.ignition) }}
+    needs: [plan, module, shards]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ignition: ["8.3.3", "8.3.6"]
+    steps:
+      - if: cancelled()
+        run: exit 1
+      - name: Require every shard or verified reuse
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          MODULE: ${{ needs.module.result }}
+          TESTS: ${{ needs.shards.result }}
+        run: *gate

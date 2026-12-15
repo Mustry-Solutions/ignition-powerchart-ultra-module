@@ -1,0 +1,78 @@
+name: Bug report
+description: The chart, the Time Range component, the gateway page or the module does something wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [Troubleshooting](https://powerchart-ultra.mustrysolutions.com/admin/troubleshooting/) first: it covers the most common problems.
+
+        Do not paste tag paths, data or screenshots from customer systems. Reduce the problem to an example on the sample project or a small, hand-made view.
+  - type: input
+    id: module-version
+    attributes:
+      label: PowerChart Ultra version
+      description: As the gateway lists it under **Platform > System > Modules**.
+      placeholder: 1.4.1
+    validations:
+      required: true
+  - type: input
+    id: ignition-version
+    attributes:
+      label: Ignition version
+      placeholder: 8.3.2
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Perspective session in a desktop browser
+        - Perspective session on a phone or tablet
+        - Perspective Workstation
+        - Designer
+        - Gateway page (Services > PowerChart Ultra)
+        - Gateway logs or module install
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: historian
+    attributes:
+      label: Historian and database
+      description: The historian of the pens involved, and the database for saved charts, if they matter.
+      placeholder: Core historian, PostgreSQL 17
+    validations:
+      required: false
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: Chrome 143 on Windows 11, Safari on iPhone
+    validations:
+      required: false
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include any message the chart shows, and errors from the gateway log or the browser console.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: The steps, and the props or configuration settings involved. A page of the sample project is the easiest starting point.
+      placeholder: |
+        1. Open /trends in the sample project.
+        2. ...
+    validations:
+      required: true

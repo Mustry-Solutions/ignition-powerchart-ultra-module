@@ -1,0 +1,20 @@
+{
+  "profile": {
+    "type": "timescaledb-historian"
+  },
+  "settings": {
+    "jdbcUrl": "jdbc:postgresql://db:5432/historian",
+    "username": "powerchart",
+    "password": {
+      "type": "Referenced",
+      "data": {
+        "providerName": "dev-files",
+        "secretName": "db-password"
+      }
+    },
+    "timeoutMs": 5000,
+    "batchSize": 500,
+    "batchIntervalMs": 1000,
+    "debugLogging": false
+  }
+}

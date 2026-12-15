@@ -1,71 +1,86 @@
-import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
-import { PenData } from '../chart/series';
+import { derived, inputIds, penDependencies, penReads, wouldCycle } from '../chart/calc';
 
-const a: PenData = { mode: 'raw', t: [0, 1000, 2000, 3000], v: [0, 10, 30, 60] };
-const b: PenData = { mode: 'raw', t: [500, 2500], v: [1, 2] };
-const pens: Record<string, PenData> = { p1: a, p2: b, Flow: a };
-const resolve = (n: string) => {
-    const d = pens[n];
-    if (!d) throw new CalcError(`No pen ${n}`);
-    return d;
-};
+const inp = (...ids: string[]) => ids.map((pen, i) => ({ pen, name: `N${i}` }));
 
-describe('calculated pens', () => {
-    test('parse precedence and references', () => {
-        expect(references(parse('{p1} + 2 * {p2} ^ 2'))).toEqual(['p1', 'p2']);
-        expect(calculate('{p1} + 2 * 3 ^ 2', resolve).v).toEqual([18, 28, 48, 78]);
-        expect(calculate('-{p1} - -1', resolve).v).toEqual([1, -9, -29, -59]);
-        expect(calculate('({p1} + 10) / 2', resolve).v).toEqual([5, 10, 20, 35]);
+describe('the pens a calculated pen or condition uses', () => {
+    test('its inputs, each once; a tag or bound pen uses none', () => {
+        expect(derived({ kind: 'calc' })).toBe(true);
+        expect(derived({ kind: 'cond' })).toBe(true);
+        expect(derived({ kind: 'tag' })).toBe(false);
+        expect(inputIds({ kind: 'cond', inputs: inp('p1', 'p2', 'p1') })).toEqual(['p1', 'p2']);
+        expect(inputIds({ kind: 'tag', inputs: inp('p1') })).toEqual([]);
     });
 
-    test('derivative per second and per hour, delta', () => {
-        expect(calculate('derivative({p1})', resolve)).toMatchObject({ t: [1000, 2000, 3000], v: [10, 20, 30] });
-        expect(calculate('derivative({p1}, 3600)', resolve).v).toEqual([36000, 72000, 108000]);
-        expect(calculate('delta({p1})', resolve).v).toEqual([10, 20, 30]);
+    test('an input that would make a pen use itself, also through others, is refused', () => {
+        const pens = [
+            { id: 'p1', kind: 'tag', visible: true },
+            { id: 'c1', kind: 'calc', visible: true, inputs: inp('p1') },
+            { id: 'c2', kind: 'calc', visible: true, inputs: inp('c1') },
+            { id: 'k1', kind: 'cond', visible: true, inputs: inp('c2') }
+        ];
+        expect(wouldCycle(pens, 'c1', 'c1')).toBe(true);
+        expect(wouldCycle(pens, 'c1', 'c2')).toBe(true);
+        expect(wouldCycle(pens, 'c1', 'k1')).toBe(true);
+        expect(wouldCycle(pens, 'k1', 'c1')).toBe(false);
+        expect(wouldCycle(pens, 'c2', 'p1')).toBe(false);
+    });
+});
+
+describe('the pens a chart needs', () => {
+    const pens = [
+        { id: 'p1', kind: 'tag', visible: false },
+        { id: 'p2', kind: 'tag', visible: false },
+        { id: 'c3', kind: 'calc', visible: false, inputs: inp('p1') },
+        { id: 'c4', kind: 'calc', visible: true, inputs: inp('c3', 'p2') },
+        { id: 'p5', kind: 'tag', visible: true },
+        { id: 'k6', kind: 'cond', visible: false, inputs: inp('p7') },
+        { id: 'p7', kind: 'tag', visible: false }
+    ];
+
+    test('visible pens and every input of a visible calculation, at any depth (a hidden input is still read)', () => {
+        expect([...penDependencies(pens)].sort()).toEqual(['c3', 'c4', 'p1', 'p2', 'p5']);
     });
 
-    test('offset, scale, abs, min, max, avg', () => {
-        expect(calculate('offset({p1}, -5)', resolve).v).toEqual([-5, 5, 25, 55]);
-        expect(calculate('scale({p1}, 0.1)', resolve).v.map((x) => Math.round((x as number) * 10) / 10)).toEqual([0, 1, 3, 6]);
-        expect(calculate('abs({p1} - 20)', resolve).v).toEqual([20, 10, 10, 40]);
+    test('a hidden condition a view shows is read, with its inputs', () => {
+        expect([...penDependencies(pens, ['k6'])].sort()).toEqual(['c3', 'c4', 'k6', 'p1', 'p2', 'p5', 'p7']);
     });
 
-    test('sum aligns on every timestamp of both pens, each holding its value', () => {
-        const s = calculate('sum({p1}, {p2})', resolve);
-        expect(s.t).toEqual([500, 1000, 2000, 2500, 3000]);
-        expect(s.v).toEqual([1, 11, 31, 32, 62]);
-        expect(calculate('max({p1}, {p2})', resolve).v).toEqual([1, 10, 30, 30, 60]);
-        expect(calculate('avg({p1}, {p2})', resolve).v).toEqual([0.5, 5.5, 15.5, 16, 31]);
+    test('a calculation that uses itself ends', () => {
+        const loop = [{ id: 'a', kind: 'calc', visible: true, inputs: inp('b') }, { id: 'b', kind: 'calc', visible: false, inputs: inp('a') }];
+        expect([...penDependencies(loop)].sort()).toEqual(['a', 'b']);
+    });
+});
+
+describe('what a chart reads for its pens', () => {
+    // p1 a line, p2 visible bars, p3 hidden bars, p4 hidden bars a visible calculation uses,
+    // p5 a hidden line a visible calculation uses, c6 that calculation.
+    const pens = [
+        { id: 'p1', kind: 'tag', visible: true },
+        { id: 'p2', kind: 'tag', visible: true, bars: true },
+        { id: 'p3', kind: 'tag', visible: false, bars: true },
+        { id: 'p4', kind: 'tag', visible: false, bars: true },
+        { id: 'p5', kind: 'tag', visible: false },
+        { id: 'c6', kind: 'calc', visible: true, inputs: inp('p4', 'p5') }
+    ];
+    const reads = penReads(pens, (p) => !!p.bars);
+
+    test('a pen drawn as bars reads its bars, never its history as well', () => {
+        expect(reads.bars.has('p2')).toBe(true);
+        expect(reads.history.has('p2')).toBe(false);
+        expect([...reads.history].sort()).toEqual(['c6', 'p1', 'p5']);
     });
 
-    test('references by pen name', () => {
-        expect(calculate('{Flow} * 2', resolve).v).toEqual([0, 20, 60, 120]);
+    test('a hidden bar pen is read only when a visible calculation uses it (from its bars)', () => {
+        expect(reads.bars.has('p3')).toBe(false);
+        expect(reads.history.has('p3')).toBe(false);
+        expect(reads.bars.has('p4')).toBe(true);
     });
 
-    test('gaps and division by zero become bad points, not numbers', () => {
-        const gap: PenData = { mode: 'raw', t: [0, 1000], v: [1, null] };
-        const r = calculate('{g} / {p1}', (n) => (n === 'g' ? gap : a));
-        expect(r.v[0]).toBeNull();
-        expect(r.q).toBeDefined();
-        expect(calculate('{p1} / 0', resolve).v.every((x) => x === null)).toBe(true);
-    });
-
-    test('errors say what is wrong', () => {
-        expect(() => parse('')).toThrow(CalcError);
-        expect(() => parse('{p1} +')).toThrow(/ends too early/);
-        expect(() => parse('foo({p1})')).toThrow(/Unknown function/);
-        expect(() => parse('delta({p1}, 2)')).toThrow(/takes 1/);
-        expect(() => parse('{p1')).toThrow(/closing/);
-        expect(() => calculate('1 + 2', resolve)).toThrow(/at least one pen/);
-        expect(() => calculate('{nope}', resolve)).toThrow(/No pen/);
-        expect(() => calculate('scale({p1}, {p2})', resolve)).toThrow(/must be a number/);
-        expect(() => parse('{p1} $ 2')).toThrow(/Unexpected/);
-    });
-
-    test('evaluation order puts inputs first and finds cycles', () => {
-        const refs: Record<string, string[]> = { c1: ['c2'], c2: ['p1'], c3: ['c4'], c4: ['c3'] };
-        const r = evaluationOrder(['c1', 'c2', 'c3', 'c4'], (id) => refs[id] ?? []);
-        expect(r.order).toEqual(['c2', 'c1']);
-        expect(r.cyclic.sort()).toEqual(['c3', 'c4']);
+    test('together the same pens as penDependencies, which an export reads', () => {
+        expect([...reads.history, ...reads.bars].sort()).toEqual([...penDependencies(pens)].sort());
+        const hidden = pens.map((p) => (p.id === 'c6' ? { ...p, visible: false } : p));
+        const r = penReads(hidden, (p) => !!p.bars);
+        expect([...r.history]).toEqual(['p1']);
+        expect([...r.bars]).toEqual(['p2']);
     });
 });

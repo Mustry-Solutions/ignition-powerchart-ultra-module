@@ -14,7 +14,10 @@ public final class TablePrefix {
 
     public static final String DEFAULT = "pcu_";
 
-    private static final Pattern VALID = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0," + (MAX_LENGTH - 1) + "}");
+    /** What a prefix must match (also checked by the gateway page's form). */
+    public static final String PATTERN = "^[A-Za-z][A-Za-z0-9_]{0," + (MAX_LENGTH - 1) + "}$";
+
+    private static final Pattern VALID = Pattern.compile(PATTERN);
 
     private TablePrefix() {
     }

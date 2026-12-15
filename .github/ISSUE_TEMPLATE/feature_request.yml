@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest a new feature or a change to an existing one.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [feature list](https://powerchart-ultra.mustrysolutions.com/features/) first: it may already be there, perhaps behind a prop or a configuration setting.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The task you or your users want to get done, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: How the chart, a prop or the gateway configuration could support it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do now
+      description: Workarounds you use today, or how another trend tool does it.
+    validations:
+      required: false

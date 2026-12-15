@@ -2,7 +2,6 @@ package com.mustrysolutions.powerchartultra.gateway.charts;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -46,8 +45,24 @@ public record ChartUser(String source, String userName, String displayName, Set<
         return wanted.stream().anyMatch(this::hasRole);
     }
 
-    /** Whether this user owns a chart stored with the given owner. */
+    /**
+     * The user now is still the one a request started for ({@code started}): the same identity
+     * provider and user name, signed in or not as then; else the request is refused as stale.
+     */
+    public void requireSame(ChartUser started) throws ChartException {
+        if (!source.equals(started.source) || !userName.equals(started.userName)
+                || authenticated != started.authenticated) {
+            throw new ChartException(ChartException.Code.STALE, "You signed in or out while this request waited. Try again.");
+        }
+    }
+
+    /**
+     * Whether this user owns a chart stored with the given owner. An empty identity provider name is
+     * one value, whether the session has it empty or the database gave it back as NULL (Oracle stores
+     * an empty text so), as the chart list asks for it ({@code ChartStore.candidates}) and a star is
+     * matched ({@code ChartStore.samePrincipal}).
+     */
     public boolean owns(String ownerSource, String ownerUser) {
-        return authenticated && Objects.equals(source, ownerSource) && userName.equals(ownerUser);
+        return authenticated && source.equals(ownerSource == null ? "" : ownerSource) && userName.equals(ownerUser);
     }
 }

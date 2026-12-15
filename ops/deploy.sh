@@ -13,6 +13,12 @@ if ! "${COMPOSE[@]}" ps --status running --services 2>/dev/null | grep -q '^gate
 fi
 build_and_stage_module
 info "Restarting the gateway to load the new build..."
-"${COMPOSE[@]}" restart gateway
+# A changed compose file (such as its environment) needs a new container; data stays
+# in the volumes. Otherwise a restart is enough.
+if [ -n "$("${COMPOSE[@]}" up -d --no-deps --no-start --dry-run gateway 2>&1 | grep -i 'recreate')" ]; then
+  "${COMPOSE[@]}" up -d --no-deps gateway
+else
+  "${COMPOSE[@]}" restart gateway
+fi
 wait_for_commissioned 60
 ok "Redeployed: ${GATEWAY_URL}/data/perspective/client/powerchart/trends"

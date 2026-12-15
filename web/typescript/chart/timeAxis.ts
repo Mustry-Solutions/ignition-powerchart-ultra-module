@@ -3,7 +3,7 @@
  * of the month) in the chart's time zone, with readable 24-hour labels: the date is
  * written on the first tick and wherever the day changes. Pure.
  */
-import { DAYS, fromWallTime, MONTHS, wallTime } from './format';
+import { DAYS, fromWallTime, isAmbiguous, MONTHS, offsetAt, wallInstants, wallTime } from './format';
 
 const S = 1000;
 const M = 60 * S;
@@ -58,27 +58,38 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
         const size = step.unit === 'ms' ? step.n : step.unit === 's' ? step.n * S : step.unit === 'min'
             ? step.n * M : step.n * H;
         // Align on the wall clock from local midnight, so 3 h ticks fall on 00, 03, 06 ...
-        let day = new Date(Date.UTC(w.year, w.month - 1, w.day));
-        let k = Math.ceil((w.hour * H + w.minute * M + w.second * S + w.ms) / size);
+        // Near a clock change, every wall time gives each instant it happens at (two in a
+        // fold of any size), and the walk starts early enough that a window starting inside
+        // a repeated hour still gets every tick.
+        // Only near a clock change: then the walk starts that change's size earlier.
+        const change = Math.abs(offsetAt(start - 3 * H, tz) - offsetAt(end + 3 * H, tz));
+        const LEAD = change;
+        const w0 = wallTime(start - LEAD, tz);
+        let day = new Date(Date.UTC(w0.year, w0.month - 1, w0.day));
+        let k = Math.ceil((w0.hour * H + w0.minute * M + w0.second * S + w0.ms) / size);
+        const found = new Set<number>();
+        const done = () => [...found].sort((a, b) => a - b).slice(0, max);
         for (let days = 0; days < 400; days++) {
             for (; k * size < D; k++) {
                 const off = k * size;
-                const t = fromWallTime({
+                const wall = {
                     year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate(),
                     hour: Math.floor(off / H), minute: Math.floor((off % H) / M), second: Math.floor((off % M) / S),
                     ms: off % S
-                }, tz);
-                if (t > end || out.length >= max) {
-                    return out;
+                };
+                const at = change && size <= H ? wallInstants(wall, tz) : [fromWallTime(wall, tz)];
+                const first = at.length ? at[0] : fromWallTime(wall, tz);
+                if (first - LEAD > end || found.size >= max + 2) {
+                    return done();
                 }
-                if (t >= start && (out.length === 0 || t > out[out.length - 1])) {
-                    out.push(t);
+                for (const x of at) {
+                    if (x >= start && x <= end) found.add(x);
                 }
             }
             k = 0;
             day = new Date(day.getTime() + D);
         }
-        return out;
+        return done();
     }
     // Days and up: walk the calendar.
     let y = w.year;
@@ -148,6 +159,11 @@ export function labels(tickTimes: number[], step: Step, tz: string): string[] {
             }
             if (step.unit === 'ms') {
                 time += `.${pad(w.ms, 3)}`;
+            }
+            // In the hour that happens twice, the offset tells the two apart.
+            if (isAmbiguous(t, tz)) {
+                const off = Math.round(offsetAt(t, tz) / 60_000);
+                time += ` ${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
             }
             label = i === 0 || dayKey !== lastDay ? `${time}\n${dateText}` : time;
         }

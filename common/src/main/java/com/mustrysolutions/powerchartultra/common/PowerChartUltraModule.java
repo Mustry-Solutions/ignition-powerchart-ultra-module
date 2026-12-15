@@ -34,8 +34,11 @@ public final class PowerChartUltraModule {
     /** Palette category in the Designer. */
     public static final String COMPONENT_CATEGORY = "Mustry Solutions";
 
-    /** Component id: must match COMPONENT_TYPE in web/typescript/chart/PowerChartUltra.tsx. */
+    /** Component id: must match COMPONENT_TYPE in web/typescript/component/PowerChartUltra.tsx. */
     public static final String COMPONENT_ID = "mustrysolutions.powerchartultra.chart";
+
+    /** The time range component's id: must match TIME_RANGE_TYPE in web/typescript/component/TimeRange.tsx. */
+    public static final String TIME_RANGE_ID = "mustrysolutions.powerchartultra.timerange";
 
     /** The JS and CSS bundles Perspective loads for the component. */
     public static final Set<BrowserResource> BROWSER_RESOURCES = Set.of(
@@ -60,8 +63,30 @@ public final class PowerChartUltraModule {
     /** The PowerChart Ultra component descriptor. */
     public static final ComponentDescriptor DESCRIPTOR = descriptor();
 
+    /** The time range component: the chart's time picker on its own, for the top of a dashboard. */
+    public static final ComponentDescriptor TIME_RANGE = timeRange();
+
     /** Every component this module ships: both hooks register this list. */
-    public static final List<ComponentDescriptor> COMPONENTS = List.of(DESCRIPTOR);
+    public static final List<ComponentDescriptor> COMPONENTS = List.of(DESCRIPTOR, TIME_RANGE);
+
+    private static ComponentDescriptor timeRange() {
+        BufferedImage icon = paletteIcon();
+        return ComponentDescriptorImpl.ComponentBuilder.newBuilder()
+            .setPaletteCategory(COMPONENT_CATEGORY)
+            .setId(TIME_RANGE_ID)
+            .setModuleId(MODULE_ID)
+            .setSchema(schema("/powerchartultra.timerange.props.json"))
+            .setDefaultProps(ComponentDefaults.props("/powerchartultra.timerange.props.json"))
+            .setName("PowerChart Ultra Time Range")
+            .setIcon(new ImageIcon(icon))
+            .addPaletteEntry("", "PowerChart Ultra Time Range",
+                "The chart's time picker on its own: put it at the top of a dashboard and bind the charts' "
+                    + "range prop to its value. Writes from, to, start, end, live and label.",
+                icon, null)
+            .setDefaultMetaName("timeRange")
+            .setResources(BROWSER_RESOURCES)
+            .build();
+    }
 
     private static ComponentDescriptor descriptor() {
         BufferedImage icon = paletteIcon();
@@ -70,6 +95,7 @@ public final class PowerChartUltraModule {
             .setId(COMPONENT_ID)
             .setModuleId(MODULE_ID)
             .setSchema(schema("/powerchartultra.props.json"))
+            .setDefaultProps(ComponentDefaults.props("/powerchartultra.props.json"))
             .setName("PowerChart Ultra")
             .setIcon(new ImageIcon(icon))
             .addPaletteEntry("", "PowerChart Ultra",

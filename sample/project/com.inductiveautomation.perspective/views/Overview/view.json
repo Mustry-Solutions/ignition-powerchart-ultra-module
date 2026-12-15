@@ -29,16 +29,18 @@
         },
         "position": {
           "shrink": 0,
-          "basis": "44px"
+          "basis": "auto"
         },
         "props": {
           "direction": "row",
           "alignItems": "center",
+          "wrap": "wrap",
           "style": {
-            "padding": "0 12px",
+            "padding": "6px 12px",
             "borderBottom": "1px solid #e0dfd9",
-            "gap": "10px",
-            "backgroundColor": "#ffffff"
+            "gap": "4px 12px",
+            "backgroundColor": "#ffffff",
+            "minHeight": "44px"
           }
         },
         "children": [
@@ -114,6 +116,114 @@
             }
           },
           {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "timescale"
+            },
+            "props": {
+              "text": "Timescale",
+              "url": "/timescale",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "dashboard"
+            },
+            "props": {
+              "text": "Dashboard",
+              "url": "/dashboard",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "batches"
+            },
+            "props": {
+              "text": "Batches",
+              "url": "/batches",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "pump"
+            },
+            "props": {
+              "text": "Pump",
+              "url": "/pump",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "sync"
+            },
+            "props": {
+              "text": "Synchronised",
+              "url": "/sync",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "dark"
+            },
+            "props": {
+              "text": "Dark",
+              "url": "/dark",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
             "type": "ia.container.flex",
             "version": 0,
             "meta": {
@@ -144,7 +254,7 @@
                 "binding": {
                   "type": "expr",
                   "config": {
-                    "expression": "if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName} + ' (' + stringFormat('%s', {session.props.auth.user.roles}) + ')', 'Not signed in')"
+                    "expression": "if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName}, 'Not signed in')"
                   }
                 }
               }
