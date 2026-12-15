@@ -44,6 +44,13 @@ export default defineConfig({
 				'A free, open source trend component for Ignition 8.3 Perspective: raw historian data, one time model, saved charts you can share.',
 			logo: { src: './src/assets/mustry-mark.svg', alt: 'Mustry Solutions' },
 			favicon: '/favicon.svg',
+			// The link preview card, the same as the repository's (docs/assets/social-preview.png).
+			head: [
+				{ tag: 'meta', attrs: { property: 'og:image', content: new URL('social-preview.png', SITE_URL).href } },
+				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1280' } },
+				{ tag: 'meta', attrs: { property: 'og:image:height', content: '640' } },
+				{ tag: 'meta', attrs: { name: 'twitter:image', content: new URL('social-preview.png', SITE_URL).href } },
+			],
 			customCss: ['./src/styles/mustry.css'],
 			social: [{ icon: 'github', label: 'GitHub', href: REPO_URL }],
 			editLink: { baseUrl: `${REPO_URL}/edit/${REPO_BRANCH}/site/` },
