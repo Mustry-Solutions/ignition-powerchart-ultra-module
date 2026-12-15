@@ -496,9 +496,9 @@ def switch_page():
            "children": [label("label", "Configuration:"), config_button("useDefault", "default"), config_button("useRestricted", "restricted"),
                         label("current", binding={"type": "property", "config": {"path": "view.custom.configuration"}})]}
     c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "urlKey": "sw",
-               "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"},
-                                    {"path": "[default]PowerChartDemo/Line2/Flow"},
-                                    {"path": "[default]PowerChartDemo/Line2/Pressure"}],
+               "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow", "line": "step", "color": "#f00"},
+                                    {"path": "[default]PowerChartDemo/Line2/Flow", "color": "red"},
+                                    {"path": "[default]PowerChartDemo/Line2/Pressure", "color": "#ff0000"}],
                            "span": "8h", "live": True, "stacked": False}})
     c["propConfig"]["props.configuration"] = {"binding": {"type": "property", "config": {"path": "view.custom.configuration"}}}
     return {"custom": {"configuration": "default"}, "params": {"chartId": ""},

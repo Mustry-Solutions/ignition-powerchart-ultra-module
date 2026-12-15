@@ -866,10 +866,10 @@ Perspective session.
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
-  - `multiEdit.ts`: editing several pens at once: the Pens tab's selection (`pickPen`, Ctrl toggles and
-    Shift a range from the anchor; `keptPick` drops pens that left), a field's shared value or Mixed
-    (`shared`), which pens a field applies to (`applies`: not a lane's or condition's Show as, colour or
-    axis; width and dash only on a line or area) and the change set on each (`applyToPicked`).
+  - `multiEdit.ts` holds the Pens tab selection. Ctrl or Cmd toggles a pen and Shift replaces
+    the range from the anchor in the order `groupPens` displays. `keptPick` drops removed pens.
+    `shared` finds a common value or Mixed and `applyToPicked` changes the applicable pens.
+    Both editors use `showAs.ts` for line settings and individual state colours.
   - `favourites.ts`: the words and order of favourites (`favouriteRows`), the stars Clear removed asks the
     gateway to take off (`clearable`, by what the gateway's clock said, never this one), a star change kept
     for a reload (`StarWish`).

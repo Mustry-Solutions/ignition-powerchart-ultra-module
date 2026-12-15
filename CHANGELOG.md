@@ -13,13 +13,11 @@ All notable changes to PowerChart Ultra. The format follows
   controls such as tabs, menus and editor labels. They follow the session
   locale, including when a menu is open. The [English terms](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/blob/main/docs/translation-terms.txt)
   can be translated individually. Missing translations fall back to English.
-
-- Edit several pens at once. In the Pens tab, Ctrl-click (Cmd-click on macOS) pens to select
-  them, Shift-click to select a range, or tap **Select** on a touch screen. **Edit N pens** sets
-  Show as (such as Step line), colour, line width, dash, axis or whether shown on every selected
-  pen together. A setting the pens differ in shows **Mixed**, and only what is changed is set; a
-  state lane or condition keeps its own Show as, colour and axis. Changes are kept in the link and
-  a saved chart as single edits are.
+- Edit several pens at once. In the Pens tab, Ctrl-click (Cmd-click on macOS) to select pens,
+  Shift-click to select a range in the order shown, or tap **Select** on a touch screen.
+  **Edit N pens** changes Show as, colour, line width, dash, axis or visibility on the pens
+  that support each setting. Different values appear as **Mixed**. Only settings you change
+  are applied. Links and saved charts keep the changes.
 - A view's own pens (`initial.pens`) take a `line` of `linear` or `step` to start as a line or a
   step line. Without it a pen is a line, as before.
 

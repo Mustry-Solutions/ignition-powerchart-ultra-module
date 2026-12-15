@@ -10,7 +10,7 @@ import type { NoteRow, PenRow } from '../chart/penRows';
 import type { PenPick, PickGesture } from '../chart/multiEdit';
 
 import { formatBoxTime, formatLong } from '../chart/format';
-import { NOTE_COLOR, themedCss } from '../chart/ink';
+import { cssColor, NOTE_COLOR, themedCss } from '../chart/ink';
 import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './pageCover';
 import { restoreFocusTarget, menuStep } from '../chart/focusStack';
@@ -161,7 +161,7 @@ export interface SidePanelProps {
     penPick?: PenPick;
     picking?: boolean;
     /** A pen picked or put back: Ctrl or Cmd (or a tap while picking) one, Shift a range. */
-    onPickPen?(id: string, gesture: PickGesture): void;
+    onPickPen?(id: string, gesture: PickGesture, order: string[]): void;
     /** Select on or off; off puts every pen back. */
     onPicking?(on: boolean): void;
     /** Picks every pen, or none. */
@@ -396,6 +396,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 
     componentDidUpdate(prev: SidePanelProps, prevState: State): void {
         this.readWidth();
+        // Escape or Select none can remove the focused action from the bar.
+        if ((prev.picking || prev.penPick?.ids.length) && !this.props.picking && !this.props.penPick?.ids.length
+            && document.activeElement === document.body && !this.props.hidden) {
+            this.aside.current?.querySelector<HTMLElement>('[data-testid=pcu-pens-select]')?.focus();
+        }
         if (this.moreFocus && prevState.groupRows !== this.state.groupRows) {
             const { key, from } = this.moreFocus;
             this.moreFocus = null;
@@ -639,18 +644,28 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         );
     }
 
-    private renderPen(r: PenRow) {
+    private pickHint() {
+        const tr = this.context;
+        return /^Mac|^iPhone|^iPad|^iPod/.test(navigator.platform)
+            ? tr('Cmd-click or Shift-click to select pens and edit them together')
+            : tr('Ctrl-click or Shift-click to select pens and edit them together');
+    }
+
+    private renderPen(r: PenRow, order: string[]) {
         const tr = this.context;
         const p = this.props;
         const open = p.editingPen === r.pen.id;
-        const picked = !!p.penPick?.ids.includes(r.pen.id);
+        const canPick = !p.readOnly && !!p.onPickPen && order.length >= 2;
+        const picked = canPick && !!p.penPick?.ids.includes(r.pen.id);
+        const hint = p.picking ? tr('Select {0}', r.name)
+            : tr(r.discrete ? 'Click for its settings' : 'Click for its settings; drag onto another plot to move it');
         // (Ctrl or Cmd picks one, Shift a range; while Select is on a tap picks. A plain click opens the pen's settings.)
-        const gesture = (e: React.MouseEvent): PickGesture | null => !p.onPickPen || p.readOnly ? null
+        const gesture = (e: React.MouseEvent): PickGesture | null => !canPick ? null
             : e.shiftKey ? 'range' : e.ctrlKey || e.metaKey || p.picking ? 'toggle' : null;
         return (
             <li key={r.pen.id} className={`pcu-pen${open ? ' pcu-pen--editing' : ''}${picked ? ' pcu-pen--picked' : ''}`} data-testid="pcu-pen"
                 data-id={r.pen.id} data-plot={r.plot} data-picked={picked || undefined}
-                draggable={!p.readOnly}
+                draggable={!p.readOnly && !p.picking}
                 onDragStart={(e) => {
                     setPenDrag(e, p.dragScope ?? '', r.pen.id);
                     // (Dropped into a calculation's expression: that pen, made one of its inputs there.)
@@ -660,7 +675,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <div className="pcu-pen__row">
                     {p.picking && !p.readOnly && (
                         <input type="checkbox" className="pcu-pen__pick" checked={picked} aria-label={tr('Select {0}', r.name)} data-testid="pcu-pen-pick"
-                            onChange={() => p.onPickPen?.(r.pen.id, 'toggle')} />
+                            onChange={() => p.onPickPen?.(r.pen.id, 'toggle', order)} />
                     )}
                     {/* (While Select is on, the box beside a pen is the one that picks it: no second box beside it.) */}
                     {!p.picking && (
@@ -684,14 +699,17 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         </span>
                     ) : (
                         <button type="button" className="pcu-pen__name" aria-haspopup={p.picking ? undefined : 'dialog'} data-testid="pcu-pen-edit"
-                            aria-pressed={p.picking ? picked : undefined}
-                            title={`${r.source}\n${tr(r.discrete ? 'Click for its settings' : 'Click for its settings; drag onto another plot to move it')}\n${tr('Ctrl-click or Shift-click to select pens and edit them together')}`}
+                            aria-pressed={canPick ? picked : undefined}
+                            title={`${r.source}\n${hint}${canPick && !p.picking ? '\n' + this.pickHint() : ''}`}
                             // (Shift-click picks a range: no text selected by it.)
-                            onMouseDown={(e) => { if (e.shiftKey && p.onPickPen) e.preventDefault(); }}
+                            onMouseDown={(e) => { if (e.shiftKey && canPick) e.preventDefault(); }}
                             onClick={(e) => {
                                 const g = gesture(e);
-                                if (g) p.onPickPen!(r.pen.id, g);
-                                else p.onPenEdit(r.pen.id);
+                                if (g) {
+                                    // Safari leaves focus on the page after a button click. Keep Escape in this chart.
+                                    e.currentTarget.focus({ preventScroll: true });
+                                    p.onPickPen!(r.pen.id, g, order);
+                                } else p.onPenEdit(r.pen.id);
                             }}>
                             {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
                             <span className="pcu-pen__src">{r.source}</span>
@@ -955,6 +973,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         }
         // Grouped as the chart draws them: plot by plot, then the step lanes, then hidden pens.
         const groups = groupPens(p.pens, penGroup);
+        const order = groups.flatMap(({ items }) => items.map((r) => r.pen.id));
         const grouped = showGroups(p.plotCount, groups.length);
         const notesHere = p.notes.length;
         const drop = (plot: number) => !p.readOnly && plot > 0 ? {
@@ -967,15 +986,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             }
         } : {};
         return (
-            <div className="pcu-panel__body" onKeyDown={(e) => {
-                // (Escape puts the picked pens back first; with none picked it is the panel's.)
-                if (e.key === 'Escape' && (p.penPick?.ids.length || p.picking)) {
-                    e.stopPropagation();
-                    p.onPicking?.(false);
-                }
-            }} onClick={(e) => {
+            <div className="pcu-panel__body" onClick={(e) => {
                 // (A click on no pen and no control puts the picked pens back.)
-                if (p.penPick?.ids.length && !(e.target as HTMLElement).closest('.pcu-pen, .pcu-pickbar, button, input, select, label, a')) p.onPicking?.(false);
+                if ((p.picking || p.penPick?.ids.length) && !(e.target as HTMLElement).closest('.pcu-pen, .pcu-pickbar, button, input, select, label, a')) p.onPicking?.(false);
             }}>
                 {this.renderPickBar()}
                 {notesHere > 0 && (
@@ -991,7 +1004,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             {grouped && <h4 className="pcu-h pcu-plotgroup__title">{plot ? tr('Plot {0}', plot) : tr(g.title)}
                                 {g.units && <span className="pcu-plotgroup__units"> · {g.units}</span>}</h4>}
                             <ul className="pcu-pens">
-                                {items.map((r) => this.renderPen(r))}
+                                {items.map((r) => this.renderPen(r, order))}
                             </ul>
                         </div>
                     );
@@ -1016,23 +1029,28 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const p = this.props;
         if (p.readOnly || !p.onPickPen || p.pens.length < 2) return null;
         const n = p.penPick?.ids.length ?? 0;
-        if (!p.picking && !n) {
-            return (
-                <div className="pcu-pickbar pcu-pickbar--idle">
-                    <button type="button" className="pcu-btn pcu-btn--small" data-testid="pcu-pens-select" onClick={() => p.onPicking?.(true)}
-                        title={tr('Select pens to edit them together. With a mouse: Ctrl-click or Shift-click a pen.')}>{tr('Select')}</button>
-                </div>
-            );
-        }
+        const active = p.picking || n > 0;
+        // The same button keeps focus when Select becomes Done and back again.
         return (
-            <div className="pcu-pickbar" role="toolbar" aria-label={tr('Selected pens')} data-testid="pcu-pickbar">
-                <span className="pcu-pickbar__count" data-testid="pcu-pick-count" aria-live="polite">{tr('{0} selected', n)}</span>
-                <button type="button" className="pcu-btn pcu-btn--small pcu-btn--primary" data-testid="pcu-pens-edit" disabled={n < 2}
-                    title={n < 2 ? tr('Select at least two pens') : undefined} onClick={() => p.onEditPicked?.()}>{tr('Edit {0} pens', n)}</button>
-                <button type="button" className="pcu-link pcu-small" data-testid="pcu-pick-all"
-                    onClick={() => p.onPickAll?.(n < p.pens.length)}>{tr(n < p.pens.length ? 'Select all' : 'Select none')}</button>
-                <span className="pcu-spacer" />
-                <button type="button" className="pcu-btn pcu-btn--small" data-testid="pcu-pick-done" onClick={() => p.onPicking?.(false)}>{tr('Done')}</button>
+            <div className={`pcu-pickbar${active ? '' : ' pcu-pickbar--idle'}`} role="group" aria-label={tr('Selected pens')}
+                data-testid={active ? 'pcu-pickbar' : undefined}>
+                {active && <>
+                    <span className="pcu-pickbar__count" data-testid="pcu-pick-count" aria-live="polite">{tr('{0} selected', n)}</span>
+                    <button type="button" className="pcu-btn pcu-btn--small pcu-btn--primary" data-testid="pcu-pens-edit" disabled={n < 2}
+                        title={n < 2 ? tr('Select at least two pens') : undefined}
+                        onClick={(e) => { e.currentTarget.focus(); p.onEditPicked?.(); }}>
+                        {n < 2 ? tr('Edit pens') : tr('Edit {0} pens', n)}
+                    </button>
+                    <button type="button" className="pcu-link pcu-small" data-testid="pcu-pick-all"
+                        onClick={(e) => { e.currentTarget.focus(); p.onPickAll?.(n < p.pens.length); }}>
+                        {tr(n < p.pens.length ? 'Select all' : 'Select none')}
+                    </button>
+                    <span className="pcu-spacer" />
+                </>}
+                <button type="button" className="pcu-btn pcu-btn--small" data-testid={active ? 'pcu-pick-done' : 'pcu-pens-select'}
+                    title={active ? undefined : this.pickHint()} onClick={(e) => { e.currentTarget.focus(); p.onPicking?.(!active); }}>
+                    {tr(active ? 'Done' : 'Select')}
+                </button>
             </div>
         );
     }
@@ -1676,7 +1694,8 @@ function stateStripes(colors: string[]): string {
 export function toHex(c: string): string {
     if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
     if (/^#[0-9a-f]{3}$/i.test(c)) return '#' + c.slice(1).split('').map((x) => x + x).join('').toLowerCase();
-    return '#2a78d6';
+    const color = cssColor(c);
+    return color?.startsWith('#') ? color : '#2a78d6';
 }
 
 const ICON_PROPS = { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true } as const;

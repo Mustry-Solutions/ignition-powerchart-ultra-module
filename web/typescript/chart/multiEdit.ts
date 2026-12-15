@@ -2,10 +2,11 @@
  * Editing several pens at once: which pens are picked in the Pens tab (a click with Ctrl or Cmd
  * adds or takes away one, with Shift a range from the last one picked), what the picked pens share
  * of each setting the multi-edit offers (or that they differ: Mixed), and a change made there
- * applied to every picked pen it applies to, nothing else changed. Pure.
+ * applied to every picked pen it applies to, nothing else changed.
  */
-import { PenRow } from './penRows';
-import { ShowAs, showAsPatch } from './showAs';
+import { cssColor } from './ink';
+import type { PenRow } from './penRows';
+import { hasStateColours, hasLineSettings, ShowAs, showAsPatch } from './showAs';
 import { AxisSide, DEFAULT_LINE_WIDTH, PenDash, PenState } from './state';
 
 /** The pens picked, in the order of the chart's list, and the pen a Shift-click ranges from. */
@@ -19,38 +20,32 @@ export const NO_PICK: PenPick = { ids: [], anchor: null };
 /** How a click picks: `toggle` (Ctrl, Cmd, or a tap while picking) adds or takes away one; `range` (Shift) the pens from the anchor. */
 export type PickGesture = 'toggle' | 'range';
 
-/**
- * The pick after a click on pen `id` with this gesture, its pens in the order of `order` (the
- * chart's pens). A range runs from the anchor (else the pen itself) to the pen, added to what is
- * picked; a toggle moves the anchor to the pen. Pens no longer on the chart drop out.
- */
+/** Shift replaces the range in the displayed order, keeping the anchor for the next Shift-click. */
 export function pickPen(pick: PenPick, id: string, gesture: PickGesture, order: string[]): PenPick {
-    const on = new Set(pick.ids.filter((x) => order.includes(x)));
-    if (!order.includes(id)) return { ids: order.filter((x) => on.has(x)), anchor: pick.anchor };
+    const to = order.indexOf(id);
+    if (to < 0) return keptPick(pick, order);
     if (gesture === 'range') {
-        const from = pick.anchor && order.includes(pick.anchor) ? order.indexOf(pick.anchor) : order.indexOf(id);
-        const to = order.indexOf(id);
-        for (let i = Math.min(from, to); i <= Math.max(from, to); i++) on.add(order[i]);
-        return { ids: order.filter((x) => on.has(x)), anchor: pick.anchor ?? id };
+        const from = pick.anchor === null ? -1 : order.indexOf(pick.anchor);
+        return from < 0 ? { ids: [id], anchor: id }
+            : { ids: order.slice(Math.min(from, to), Math.max(from, to) + 1), anchor: pick.anchor };
     }
+    const on = new Set(pick.ids);
     if (on.has(id)) on.delete(id);
     else on.add(id);
-    return { ids: order.filter((x) => on.has(x)), anchor: id };
+    return on.size ? { ids: order.filter((x) => on.has(x)), anchor: id } : NO_PICK;
 }
 
-/** The pick with only the pens still on the chart, in its order. */
+/** Forget removed pens before the chart can reuse their ids. */
 export function keptPick(pick: PenPick, order: string[]): PenPick {
-    const ids = order.filter((x) => pick.ids.includes(x));
-    if (ids.length === pick.ids.length && ids.every((x, i) => x === pick.ids[i])) return pick;
-    return { ids, anchor: pick.anchor && order.includes(pick.anchor) ? pick.anchor : null };
+    const remaining = new Set(order);
+    const ids = pick.ids.filter((x) => remaining.has(x));
+    if (!ids.length) return NO_PICK;
+    const anchor = pick.anchor && remaining.has(pick.anchor) ? pick.anchor : null;
+    return ids.length === pick.ids.length && anchor === pick.anchor ? pick : { ids, anchor };
 }
 
 /** The settings the multi-edit offers. */
 export type MultiField = 'showAs' | 'color' | 'width' | 'dash' | 'axis' | 'visible';
-export const MULTI_FIELDS: MultiField[] = ['showAs', 'color', 'width', 'dash', 'axis', 'visible'];
-
-/** The ways several pens can be shown at once: not a state lane, which only a pen's own values decide. */
-export const MULTI_SHOW_AS: ShowAs[] = ['line', 'step', 'area', 'bar', 'points'];
 
 /** A setting's value as the multi-edit shows it: one value, Mixed, or none (it applies to none of the pens). */
 export type Shared<T> = { value: T } | 'mixed' | null;
@@ -65,38 +60,25 @@ export interface MultiValues {
     visible: boolean;
 }
 
-/** A state lane with states of its own colour: no colour, no line, no axis of its own. */
-function lane(r: PenRow): boolean {
-    return r.discrete;
-}
-
-/** How a pen is drawn now, as its row says. */
-function shownAs(r: PenRow): ShowAs {
-    return r.showAs ?? (r.discrete ? 'lane' : 'line');
-}
-
-/**
- * Whether a setting applies to a pen: Show as, colour and axis to every pen but a step lane (a
- * boolean, text or state pen, or a condition); width and dash to a pen drawn as a line, a step
- * line or an area; whether it is shown to every pen.
- */
+/** The single editor's rules, including a lane with a colour for each state. */
 export function applies(field: MultiField, r: PenRow): boolean {
     switch (field) {
-        case 'visible': return true;
+        case 'visible':
         case 'showAs':
-        case 'color':
-        case 'axis': return !lane(r) && r.pen.kind !== 'cond';
+        case 'axis': return true;
+        case 'color': return !hasStateColours(r);
         case 'width':
-        case 'dash': return !lane(r) && r.pen.kind !== 'cond' && ['line', 'step', 'area'].includes(shownAs(r));
+        case 'dash': return hasLineSettings(r);
     }
 }
 
-/** A setting's value on one pen. */
-export function valueOf<F extends MultiField>(field: F, r: PenRow): MultiValues[F] {
+/** Compare colours as drawn, keeping alpha and leaving the stored spelling alone. */
+function valueOf<F extends MultiField>(field: F, r: PenRow): MultiValues[F] {
     const p = r.pen;
     const v: MultiValues = {
-        showAs: shownAs(r), color: p.color.toLowerCase(), width: p.width ?? DEFAULT_LINE_WIDTH,
-        dash: p.dash ?? 'auto', axis: p.axis, visible: p.visible
+        showAs: r.showAs ?? (r.discrete ? 'lane' : 'line'),
+        color: field === 'color' ? cssColor(p.color) ?? p.color.toLowerCase() : p.color,
+        width: p.width ?? DEFAULT_LINE_WIDTH, dash: p.dash ?? 'auto', axis: p.axis, visible: p.visible
     };
     return v[field];
 }
@@ -106,7 +88,7 @@ export function shared<F extends MultiField>(field: F, rows: PenRow[]): Shared<M
     const own = rows.filter((r) => applies(field, r));
     if (!own.length) return null;
     const first = valueOf(field, own[0]);
-    return own.every((r) => valueOf(field, r) === first) ? { value: first } : 'mixed';
+    return own.every((r, i) => !i || valueOf(field, r) === first) ? { value: first } : 'mixed';
 }
 
 /** The pen settings that give a pen this value of a setting (the single editor's own rules). */

@@ -518,6 +518,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.applyFocusIntent();
         this.announceAutoStack();
         const p = this.props.props;
+        const { pick, picking, dialog } = this.state;
+        if (pick.ids.length || picking || dialog?.kind === 'pens') {
+            const ids = this.state.chart.pens.map((pen) => pen.id);
+            const allowed = !p.readOnly && p.display !== 'clean' && ids.length >= 2;
+            const kept = allowed ? keptPick(pick, ids) : NO_PICK;
+            if (pick !== kept || (picking && !allowed)) this.setState({ pick: kept, picking: allowed && picking });
+            // A sheet that lost its selection must not reopen when editing is enabled or a pen id is reused.
+            if (dialog?.kind === 'pens' && (!allowed || dialog.ids.some((id) => !ids.includes(id)))) this.closeEditor();
+        }
         if (prev.props.chartId !== p.chartId) {
             // (While starting, start() opens the chart asked for once it is ready, see there. A
             // chartId beside the chart the address names already (its path, or a link's entry, an
@@ -1759,8 +1768,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     /** A pen picked or put back in the Pens tab (Ctrl or Cmd one, Shift a range). */
-    private onPick = (id: string, gesture: PickGesture) => {
-        this.setState((s) => ({ pick: pickPen(s.pick, id, gesture, s.chart.pens.map((x) => x.id)) }));
+    private onPick = (id: string, gesture: PickGesture, order: string[]) => {
+        this.setState((s) => ({ pick: pickPen(s.pick, id, gesture, order) }));
     };
 
     /** Select on, or off with every pen put back. */
@@ -3020,6 +3029,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 }}
                 onKeyDown={(e) => {
                     if (e.key !== 'Escape') return;
+                    if (!s.dialog && s.panelOpen && s.tab === 'pens' && (s.picking || s.pick.ids.length)) {
+                        e.stopPropagation();
+                        this.onPicking(false);
+                        return;
+                    }
                     if (s.noteMode) this.setState({ noteMode: false });
                     if (s.alarmList) this.setState({ alarmList: false });
                     if (s.cmpList) this.setState({ cmpList: false });
@@ -3137,7 +3151,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             capsuleColors={this.viewPlan() ? capsuleColorRows(this.viewPlan()!, real.capsuleColors) : undefined} onCapsuleColor={this.onCapsuleColor}
                             penColors={real.pens.filter((x) => x.kind !== 'cond' && x.visible).map((x) => x.color)}
                             onPenEdit={this.editFromList} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null}
-                            penPick={keptPick(s.pick, real.pens.map((x) => x.id))} picking={s.picking} onPickPen={this.onPick} onPicking={this.onPicking}
+                            penPick={s.pick} picking={s.picking && !p.readOnly} onPickPen={this.onPick} onPicking={this.onPicking}
                             onPickAll={this.onPickAll} onEditPicked={this.editPicked}
                             // (Beside a calculation's editor the pens stay in view: a row dragged into its expression is an input.)
                             hidden={!!editor && !(s.dialog?.kind === 'calc' && box.placement === 'dock')}

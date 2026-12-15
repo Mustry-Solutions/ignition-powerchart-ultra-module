@@ -2,9 +2,9 @@ import * as React from 'react';
 import { Translation } from './translation';
 import { EditorBox } from '../chart/editor';
 import { themedCss } from '../chart/ink';
-import { MULTI_SHOW_AS, MultiField, MultiValues, Shared, shared } from '../chart/multiEdit';
+import { MultiField, MultiValues, Shared, shared } from '../chart/multiEdit';
 import type { PenRow } from '../chart/penRows';
-import { SHOW_AS } from '../chart/showAs';
+import { hasStateColours, SHOW_AS } from '../chart/showAs';
 import { AxisSide, LINE_WIDTHS, PEN_DASHES, PenDash } from '../chart/state';
 import { LINE_WIDTH_WORDS } from './PenEditor';
 import { EditorSheet, SheetSection } from './Sheet';
@@ -68,12 +68,12 @@ export class MultiPenEditor extends React.Component<MultiPenEditorProps> {
                     {rows.map((r) => (
                         <li key={r.pen.id} className="pcu-multi__pen" data-testid="pcu-pens-editor-pen" data-id={r.pen.id}>
                             <span className="pcu-pened__swatch" aria-hidden="true" style={{
-                                background: r.discrete && r.states?.length ? stateStripes(r.states.map((s) => themedCss(s.color))) : r.pen.color }} />
+                                background: hasStateColours(r) ? stateStripes(r.states!.map((s) => themedCss(s.color))) : r.pen.color }} />
                             <span className="pcu-multi__name">{r.name}</span>
                         </li>
                     ))}
                 </ul>
-                <p className="pcu-pened__help">{t('Only what you change here is set on every pen. Everything else stays as each pen has it.')}</p>
+                <p className="pcu-pened__help">{t('Only the settings you change apply to each pen that supports them.')}</p>
             </div>
         );
         return (
@@ -84,7 +84,7 @@ export class MultiPenEditor extends React.Component<MultiPenEditorProps> {
                     <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pens-editor-done" onClick={p.onClose}>{t('Done')}</button>
                 </>}>
                 <SheetSection title={t('Appearance')}>
-                    <div className="pcu-pened__pair">
+                    <div className="pcu-multi__appearance">
                         {color && (
                             <label className="pcu-pened__field pcu-pened__field--color">{t('Colour')}
                                 <span className="pcu-pened__color">
@@ -105,7 +105,7 @@ export class MultiPenEditor extends React.Component<MultiPenEditorProps> {
                             <select className="pcu-input" value={value(showAs)} data-testid="pcu-pens-show-as"
                                 onChange={(e) => p.onChange('showAs', e.target.value as MultiValues['showAs'])}>
                                 {mixedOption(showAs)}
-                                {SHOW_AS.filter((o) => MULTI_SHOW_AS.includes(o.value)).map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
+                                {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
                             </select></label>
                     )}
                     {(width || dash) && (
@@ -115,7 +115,7 @@ export class MultiPenEditor extends React.Component<MultiPenEditorProps> {
                                     <select className="pcu-input" value={value(width)} data-testid="pcu-pens-width"
                                         onChange={(e) => p.onChange('width', parseInt(e.target.value, 10))}>
                                         {mixedOption(width)}
-                                        {LINE_WIDTHS.map((w) => <option key={w} value={w}>{t(LINE_WIDTH_WORDS[w])} ({w} px)</option>)}
+                                        {LINE_WIDTHS.map((w) => <option key={w} value={w}>{t('{0} ({1} px)', t(LINE_WIDTH_WORDS[w]), w)}</option>)}
                                     </select></label>
                             )}
                             {dash && (
@@ -129,8 +129,8 @@ export class MultiPenEditor extends React.Component<MultiPenEditorProps> {
                             )}
                         </div>
                     )}
-                    {rows.some((r) => r.discrete || r.pen.kind === 'cond') && (
-                        <p className="pcu-pened__help" data-testid="pcu-pens-editor-lanes">{t('State lanes and conditions keep their own Show as, colour and axis.')}</p>
+                    {rows.some(hasStateColours) && (
+                        <p className="pcu-pened__help" data-testid="pcu-pens-editor-lanes">{t('Pens with individual state colours keep those colours.')}</p>
                     )}
                 </SheetSection>
                 {axis && (

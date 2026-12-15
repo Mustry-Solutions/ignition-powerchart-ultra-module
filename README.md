@@ -1052,16 +1052,17 @@ times… or from Chart settings.
   (and its **Axis min** and **Axis max**) and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
   from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
   previous and next pen in the legend's order without closing.
-- **Several pens at once**: in the Pens tab, Ctrl-click (Cmd-click on macOS) a
-  pen's name to select it and Shift-click to select a range; on a touch screen
-  **Select** shows a box beside each pen. A plain click still opens one pen's
-  settings; Escape, a click beside the pens or **Done** ends the selection.
-  **Edit N pens** opens their shared settings, titled "Editing N pens", with the
-  pens marked in the legend: colour, whether shown, Show as, line width, dash and
-  axis. A setting the pens differ in shows **Mixed**; only what is changed is set
-  on every selected pen, the rest stays as each pen has it. A state lane or a
-  condition keeps its own Show as, colour and axis, and the width and dash only
-  go to a line or area. A read-only chart offers no selection.
+- **Several pens at once**. In the Pens tab, Ctrl-click a pen's name (Cmd-click
+  on macOS) to add it to the selection or remove it. Shift-click selects a range
+  in the order shown. Shift-click again to shorten or extend it. On a touch
+  screen, tap **Select** and tick the pens. Outside Select mode, a plain click
+  opens one pen's settings. **Done** in the selection bar, Escape or a click
+  beside the pens clears the selection.
+  **Edit N pens** opens a sheet titled "Editing N pens". You can change **Show as**,
+  colour, visibility, line width, dash and axis. **Mixed** means the pens that
+  support a setting have different values. Only settings you change are applied.
+  Pens with individual state colours keep them. Width and dash apply to lines,
+  step lines and areas. Read-only charts offer no selection.
 - **Chart settings**: plots, comparisons (with Other times…), data point
   markers, the min/max band, notes, alarms and whether a click adds a trace:
   everything that changes how the whole chart is drawn and that the Plots and

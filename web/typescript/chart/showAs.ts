@@ -1,4 +1,5 @@
 /** The ways a pen can be shown, and the pen settings for each. Pure. */
+import type { PenRow } from './penRows';
 import { PenState } from './state';
 
 /** The ways a pen can be shown, in the Pens tab's "Show as" choice. */
@@ -22,4 +23,14 @@ export function showAsPatch(v: ShowAs, kind: PenState['kind']): Partial<PenState
         case 'line': return { discrete: false, style: line, line: 'linear' };
         default: return { discrete: false, style: v, line: 'linear' };
     }
+}
+
+/** A lane with known states offers a colour per state in place of a single pen colour. */
+export function hasStateColours(row: PenRow): boolean {
+    return row.discrete && !!row.states?.length;
+}
+
+/** The styles with a line width and dash in both pen editors. */
+export function hasLineSettings(row: PenRow): boolean {
+    return !row.discrete && ['line', 'step', 'area'].includes(row.showAs ?? 'line');
 }

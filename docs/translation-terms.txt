@@ -3,6 +3,7 @@
 (gone)
 (no longer on the chart)
 (PowerChart Ultra's own: Ignition has none)
+{0} ({1} px)
 {0} (the last one so far: {1})
 {0} (the last one so far)
 {0} alarm period
@@ -202,6 +203,7 @@ Click to hide. Alt-click to show only this pen.
 Click to put {0} in at the cursor, or drag it into the expression
 Close
 Close the side panel
+Cmd-click or Shift-click to select pens and edit them together
 Colour
 Colour of {0}
 Colour of the period from {0}
@@ -269,6 +271,7 @@ Each pen's last read in the legend: the whole wait and the historian's query
 Earlier start
 Edit {0} pens
 Edit note
+Edit pens
 Edit the condition…
 Edit the expression…
 Editing {0} pens
@@ -561,7 +564,7 @@ Only its periods, end to end, the time between them cut out
 Only me (and admins)
 Only the condition's capsules, end to end, the time between them cut out
 Only the owner can change this chart. Save a copy to keep your changes.
-Only what you change here is set on every pen. Everything else stays as each pen has it.
+Only the settings you change apply to each pen that supports them.
 open
 Open another chart by its link, and star it to keep it under Favourites.
 Open the tag browser
@@ -586,6 +589,7 @@ Pen settings
 Pens
 Pens being edited
 Pens of the same unit share a plot
+Pens with individual state colours keep those colours.
 People
 periods without a bar
 Person
@@ -688,7 +692,6 @@ Select {0}
 Select all
 Select at least two pens
 Select none
-Select pens to edit them together. With a mouse: Ctrl-click or Shift-click a pen.
 Selected pens
 Sep
 September
@@ -744,7 +747,6 @@ Start from
 State colours
 State colours of {0}
 State lane (booleans, states, text)
-State lanes and conditions keep their own Show as, colour and axis.
 Std dev
 Step line (holds each value)
 Still active

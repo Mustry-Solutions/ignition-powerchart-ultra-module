@@ -54,21 +54,22 @@ Takes the pen off. For a tag pen this is the same as unticking it in the tag tre
 
 ## Several pens at once
 
-To change the same setting on several pens, select them in the **Pens** tab:
+In the **Pens** tab, Ctrl-click a pen's name (Cmd-click on macOS) to add it to the selection
+or remove it. Shift-click selects a range from the last pen you toggled, in the order shown.
+Shift-click again to extend or shorten that range. On a touch screen, tap **Select** and tick
+the pens. Outside Select mode, a plain click opens one pen's settings.
 
-- **Ctrl-click** (**Cmd-click** on macOS) a pen's name to add it or take it off; **Shift-click**
-  selects every pen from the last one picked.
-- On a touch screen, tap **Select**: a box shows beside each pen, and a tap picks it.
+With two or more pens selected, **Edit N pens** opens a sheet titled "Editing N pens".
+For example, to make all the selected pens hold each value until the next sample, change
+**Show as** to **Step line**. The chart updates as you edit.
 
-A plain click still opens one pen's settings. **Escape**, a click beside the pens, or **Done**
-puts the selection back.
+You can also change **Colour**, **Shown on the chart**, **Line width**, **Dash** and **Axis**.
+**Mixed** means the pens that support a setting have different values. Each pen keeps every
+setting you leave alone. Pens with individual state colours keep them. Width and dash apply
+to lines, step lines and areas.
 
-With two or more selected, **Edit N pens** opens their settings, titled "Editing N pens"; the
-legend marks the pens being edited. It has **Colour**, **Shown on the chart**, **Show as**, **Line
-width**, **Dash** and **Axis**. A setting the pens differ in shows **Mixed**. Only what you change
-is set on every selected pen; everything else stays as each pen has it. A state lane or a
-condition keeps its own Show as, colour and axis, and line width and dash only go to pens drawn as
-a line or area. A read-only chart offers no selection.
+**Done** in the editor returns to the selected pens. **Done** in the selection bar, **Escape**
+or a click beside the pens clears the selection. Read-only charts offer no selection.
 
 ## Saved with the chart
 
