@@ -37,8 +37,22 @@ permissions:
   checks: read      # the beta gate reads the 2027 job's result on the tagged commit
 
 jobs:
+  # The user manual as a PDF, and its pages packed for mustrysolutions.com/docs/,
+  # from docs/manual. Its own job with a read-only token and no secrets,
+  # because building it runs npm packages and Chrome.
+  manual:
+    name: User manual
+    permissions:
+      contents: read
+    uses: Mustry-Solutions/mustry-docs-kit/.github/workflows/build.yml@d5faab31122a4f3cd5139dfcd2bb0dcdf0e54cae # v0.1.0
+    with:
+      directory: docs/manual
+      version: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+      pack: true
+
   release:
     name: Build, sign & publish
+    needs: manual
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -225,6 +239,28 @@ jobs:
           unzip -l "$f" | grep -q 'project.json' || (echo "::error::sample ZIP has no project.json"; exit 1)
           echo "path=$f" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-pdf
+          path: build/manual
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-pages
+          path: build/manual
+
+      # The website takes the pages of the newest release into
+      # mustrysolutions.com/docs/powerchart-ultra/.
+      - name: Name the user manual and its pages
+        id: pdf
+        run: |
+          f="$PWD/build/PowerChart-Ultra-User-Manual-${{ steps.ver.outputs.version }}.pdf"
+          mv build/manual/*.pdf "$f"
+          echo "path=$f" >> "$GITHUB_OUTPUT"
+          p="$PWD/build/PowerChart-Ultra-Manual-Pages-${{ steps.ver.outputs.version }}.tar.gz"
+          mv build/manual/*.tar.gz "$p"
+          echo "pages=$p" >> "$GITHUB_OUTPUT"
+
       # Manual run (workflow_dispatch): keep the signed .modl as an artifact instead
       # of publishing: the way to confirm the signing secrets work.
       - name: Upload signed .modl (dry run)
@@ -235,6 +271,8 @@ jobs:
           path: |
             ${{ steps.modl.outputs.path }}
             ${{ steps.sample.outputs.path }}
+            ${{ steps.pdf.outputs.path }}
+            ${{ steps.pdf.outputs.pages }}
           if-no-files-found: error
 
       # A beta build has fixed notes instead of a CHANGELOG section: it ships what main holds,
@@ -275,5 +313,7 @@ jobs:
             --notes-file "$RUNNER_TEMP/notes.md" \
             --draft "${kind[@]}" \
             "${{ steps.modl.outputs.path }}" \
-            "${{ steps.sample.outputs.path }}"
+            "${{ steps.sample.outputs.path }}" \
+            "${{ steps.pdf.outputs.path }}" \
+            "${{ steps.pdf.outputs.pages }}"
           gh release edit "$TAG" --draft=false

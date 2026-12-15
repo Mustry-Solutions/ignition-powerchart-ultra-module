@@ -67,16 +67,16 @@ manual has every detail.
 
 <table>
   <tr>
-    <td width="50%"><img src="site/src/assets/charts-tab.png" alt="A saved chart, shared with a role and starred, with the Charts tab"></td>
-    <td width="50%"><img src="site/src/assets/comparison.png" alt="Flow and tank level against the day before"></td>
+    <td width="50%"><img src="docs/manual/assets/charts-tab.png" alt="A saved chart, shared with a role and starred, with the Charts tab"></td>
+    <td width="50%"><img src="docs/manual/assets/comparison.png" alt="Flow and tank level against the day before"></td>
   </tr>
   <tr>
     <td>Saved charts, shared with a role and starred</td>
     <td>Flow and tank level against the day before</td>
   </tr>
   <tr>
-    <td><img src="site/src/assets/dashboard.png" alt="A dashboard with a Time Range and five clean tiles"></td>
-    <td><img src="site/src/assets/bars.png" alt="Average flow per hour over the last 24 hours"></td>
+    <td><img src="docs/manual/assets/dashboard.png" alt="A dashboard with a Time Range and five clean tiles"></td>
+    <td><img src="docs/manual/assets/bars.png" alt="Average flow per hour over the last 24 hours"></td>
   </tr>
   <tr>
     <td>A dashboard: a Time Range above five clean tiles</td>
@@ -136,7 +136,7 @@ covers using the chart, integrating it and every setting. The reference topics:
 | [URL state](https://powerchart-ultra.mustrysolutions.com/reference/url-state/) | How a chart is kept in the address, and several charts on one page. |
 | [Development](https://powerchart-ultra.mustrysolutions.com/project/development/) | Build the module, run the dev stack and the tests. |
 
-The manual's source is in [`site/`](site); its pages are in `site/src/content/docs/`.
+The manual's pages are in [`docs/manual/`](docs/manual). [mustry-docs-kit](https://github.com/Mustry-Solutions/mustry-docs-kit) builds them into the site and the PDF attached to each release.
 
 ## Development
 

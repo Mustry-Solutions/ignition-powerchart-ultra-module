@@ -1,0 +1,12 @@
+{
+  "name": "powerchart-ultra-manual",
+  "private": true,
+  "description": "The PowerChart Ultra manual: its site and PDF, built by mustry-docs-kit.",
+  "scripts": {
+    "dev": "mustry-docs dev",
+    "build": "mustry-docs build"
+  },
+  "devDependencies": {
+    "mustry-docs-kit": "github:Mustry-Solutions/mustry-docs-kit#v0.1.0"
+  }
+}

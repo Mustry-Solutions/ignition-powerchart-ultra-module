@@ -1,0 +1,20 @@
+/* PowerChart Ultra's own styles, on top of mustry-docs-kit's Mustry theme. */
+
+/* Rule codes, names and option names stay on one line in tables. */
+.sl-markdown-content td:first-child code,
+.sl-markdown-content td:nth-child(2) code {
+	white-space: nowrap;
+}
+
+/* Screenshots side by side (two phone screens). */
+.sl-markdown-content .pcu-shots {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1rem;
+}
+
+.sl-markdown-content .pcu-shots > p {
+	margin: 0;
+	flex: 1 1 14rem;
+	max-width: 20rem;
+}
