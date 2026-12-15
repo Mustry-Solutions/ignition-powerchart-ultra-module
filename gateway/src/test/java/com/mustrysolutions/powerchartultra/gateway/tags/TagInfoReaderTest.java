@@ -27,8 +27,6 @@ import com.inductiveautomation.ignition.common.alarming.config.BasicAlarmDefinit
 import com.inductiveautomation.ignition.common.model.values.BasicQualifiedValue;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
-import com.inductiveautomation.ignition.common.sqltags.history.InterpolationMode;
-import com.inductiveautomation.ignition.common.sqltags.model.types.DataType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 
@@ -114,41 +112,6 @@ class TagInfoReaderTest {
         assertEquals(null, i.limits());
         assertFalse(i.toJson().has("limits"), "limits not read are not sent as none");
         assertFalse(readAlarms());
-    }
-
-    @Test
-    void aTagWhoseHistoryIsDiscreteSaysSo() throws Exception {
-        // (Ignition's rule: Discrete always, Auto on a type that is not a float; Analog never.)
-        Object[][] cases = {
-            {"Float8", "Discrete", true}, {"Float8", "Auto", false}, {"Float8", "Analog_Compressed", false},
-            {"Int4", "Auto", true}, {"Int4", "Analog_Compressed", false}, {"Int4", "Discrete", true},
-            {"Float8", "Analog", false}, {"Float8", null, false}, {"Float8", "Unheard_Of", false},
-            // (As a provider may answer them: the platform's own enums.)
-            {DataType.Float8, InterpolationMode.Discrete, true}, {DataType.Float8, InterpolationMode.Auto, false},
-            {DataType.Int4, InterpolationMode.Auto, true}, {DataType.Int4, InterpolationMode.Analog_Compressed, false},
-            // An array is never a step line by Auto; a Boolean on Auto is Discrete (its lane draws it).
-            {DataType.Int4Array, InterpolationMode.Auto, false}, {"Boolean", "Auto", true},
-        };
-        int n = 0;
-        for (Object[] c : cases) {
-            String path = "[default]Tank/T" + n;
-            tag(path, "");
-            values.put((path + ".dataType").toLowerCase(Locale.ROOT), c[0]);
-            values.put((path + ".historyEnabled").toLowerCase(Locale.ROOT), true);
-            if (c[1] != null) {
-                values.put((path + ".historicalDeadbandStyle").toLowerCase(Locale.ROOT), c[1]);
-            }
-            TagInfo i = new TagInfoReader(tags(null)).read(new TagRef("default", List.of("Tank", "T" + n)));
-            String what = c[0] + " with " + c[1];
-            assertEquals(c[2], i.historyDiscrete(), what);
-            assertEquals(c[2], i.toJson().has("historyDiscrete"), what + " (sent only when true)");
-            n++;
-        }
-        // A tag storing no history: its deadband style says nothing.
-        tag("[default]Tank/Off", "");
-        values.put("[default]tank/off.historicaldeadbandstyle", "Discrete");
-        values.put("[default]tank/off.historyenabled", false);
-        assertFalse(new TagInfoReader(tags(null)).read(new TagRef("default", List.of("Tank", "Off"))).historyDiscrete());
     }
 
     @Test

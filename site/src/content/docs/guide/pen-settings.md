@@ -26,13 +26,6 @@ closing. **Done** or **Escape** closes the settings.
 | Points | Samples without a line between them, such as lab results. |
 | State lane (booleans, states, text) | A row under the plots with each state's text and colour. |
 
-A tag whose history is stored with deadband style **Discrete** (the tag's History settings in the
-Designer) starts as a **Step line** when you add it, since its stored values hold until the next
-one. So does a tag on deadband style **Auto** whose data type is not a float, such as an integer,
-which Ignition stores as Discrete too. A float tag on Auto, or any tag on **Analog**, starts as a
-Line. This is only where a new pen starts: a pen whose Show as you, a saved chart or a link set
-keeps it.
-
 A boolean, string or state tag is drawn as a state lane by default. A lane's **State colours** can be
 set per state; unset, a boolean's True is a deep teal and False grey. The gateway configuration can
 give states colours for every chart, and a binding can give its own.
@@ -58,6 +51,24 @@ HiHi, Hi, Lo and LoLo lines and bands. See [Limits](/guide/limits/).
 ## Remove from chart
 
 Takes the pen off. For a tag pen this is the same as unticking it in the tag tree.
+
+## Several pens at once
+
+To change the same setting on several pens, select them in the **Pens** tab:
+
+- **Ctrl-click** (**Cmd-click** on macOS) a pen's name to add it or take it off; **Shift-click**
+  selects every pen from the last one picked.
+- On a touch screen, tap **Select**: a box shows beside each pen, and a tap picks it.
+
+A plain click still opens one pen's settings. **Escape**, a click beside the pens, or **Done**
+puts the selection back.
+
+With two or more selected, **Edit N pens** opens their settings, titled "Editing N pens"; the
+legend marks the pens being edited. It has **Colour**, **Shown on the chart**, **Show as**, **Line
+width**, **Dash** and **Axis**. A setting the pens differ in shows **Mixed**. Only what you change
+is set on every selected pen; everything else stays as each pen has it. A state lane or a
+condition keeps its own Show as, colour and axis, and line width and dash only go to pens drawn as
+a line or area. A read-only chart offers no selection.
 
 ## Saved with the chart
 

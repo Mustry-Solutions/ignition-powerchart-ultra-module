@@ -58,7 +58,7 @@ export interface PenEditorProps {
     onClose(): void;
 }
 
-const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'Thick', 4: 'Heavy' };
+export const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'Thick', 4: 'Heavy' };
 
 interface PenEditorState {
     stateRefusal: string | null;

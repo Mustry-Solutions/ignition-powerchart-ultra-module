@@ -47,6 +47,7 @@
 {0} points
 {0} row
 {0} rows
+{0} selected
 {0} stops following {1}
 {0} to {1}
 {0} to {1} ({2})
@@ -217,8 +218,10 @@ Copy link
 Copy link to chart
 Count
 CSV (.csv)
+Ctrl-click or Shift-click to select pens and edit them together
 Custom range
 Dash
+Dashed
 Data point markers
 Data points
 Dates and times
@@ -243,6 +246,7 @@ Discard changes
 Discard the changes since "{0}" was saved?
 Dismiss
 Done
+Dotted
 Download every stored point in the range
 Drag a pen of this pen's unit onto a level (from here or the Pens tab), or pick one: the level then follows its values over time, and the pen is hidden. A pen shown as bars per period or a step lane is none.
 Drag across the chart to measure a range.
@@ -263,9 +267,11 @@ Each comparison is the chart's span ({0}) from an earlier start, lined up with t
 Each pen in a plot of its own
 Each pen's last read in the legend: the whole wait and the historian's query
 Earlier start
+Edit {0} pens
 Edit note
 Edit the condition…
 Edit the expression…
+Editing {0} pens
 Empty folder
 End the range now and follow the clock (Live)
 engineering high
@@ -441,6 +447,7 @@ min
 Min
 Min/max band
 Minimum
+Mixed
 Mo
 More
 More chart actions
@@ -554,6 +561,7 @@ Only its periods, end to end, the time between them cut out
 Only me (and admins)
 Only the condition's capsules, end to end, the time between them cut out
 Only the owner can change this chart. Save a copy to keep your changes.
+Only what you change here is set on every pen. Everything else stays as each pen has it.
 open
 Open another chart by its link, and star it to keep it under Favourites.
 Open the tag browser
@@ -576,6 +584,7 @@ Pans in time
 Pen
 Pen settings
 Pens
+Pens being edited
 Pens of the same unit share a plot
 People
 periods without a bar
@@ -674,6 +683,13 @@ Search quick ranges
 Search tags
 Search tags by name or path
 Searching…
+Select
+Select {0}
+Select all
+Select at least two pens
+Select none
+Select pens to edit them together. With a mouse: Ctrl-click or Shift-click a pen.
+Selected pens
 Sep
 September
 Set by hand
@@ -713,6 +729,7 @@ Side panel
 Sign in to save charts.
 Sign in to star charts
 Sign in to star charts and keep them here.
+Solid
 Some opens since {0} could not be counted; a chart listed here may have been opened.
 Some opens since {0} could not be counted; this chart may have been opened.
 Sort
@@ -727,6 +744,7 @@ Start from
 State colours
 State colours of {0}
 State lane (booleans, states, text)
+State lanes and conditions keep their own Show as, colour and axis.
 Std dev
 Step line (holds each value)
 Still active

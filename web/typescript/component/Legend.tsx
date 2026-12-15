@@ -34,7 +34,7 @@ interface Props {
     /** Opens a pen's settings (none: the legend only shows and hides pens). */
     onEdit?(id: string): void;
     /** The pen whose settings are open: marked. */
-    editing?: string | null;
+    editing?: string | string[] | null;
     /** Told the legend's height when it changes (a phone's readout takes the same room, so the plot keeps its size). */
     onHeight?(px: number): void;
 }
@@ -473,7 +473,8 @@ export class Legend extends React.Component<Props, State> {
         const onEdit = this.props.onEdit;
         if (!onEdit || wide || mode === 'phone') return toggle;
         // The item and its edit button: Tab goes from the focused item to its button, then on.
-        const editing = this.props.editing === p.id;
+        const e = this.props.editing;
+        const editing = Array.isArray(e) ? e.includes(p.id) : e === p.id;
         return (
             <span key={p.id} className={`pcu-legend__cell${this.editAlways() ? ' pcu-legend__cell--always' : ''}${editing ? ' pcu-legend__cell--editing' : ''}`}
                 {...point}>

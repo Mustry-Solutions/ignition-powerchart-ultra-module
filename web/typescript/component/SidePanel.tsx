@@ -7,6 +7,7 @@ import { readableRefs, shownCapsules } from '../chart/viewData';
 import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
 import type { NoteRow, PenRow } from '../chart/penRows';
+import type { PenPick, PickGesture } from '../chart/multiEdit';
 
 import { formatBoxTime, formatLong } from '../chart/format';
 import { NOTE_COLOR, themedCss } from '../chart/ink';
@@ -156,6 +157,17 @@ export interface SidePanelProps {
     onPenEdit(id: string): void;
     /** The pen whose settings are open, marked in the list. */
     editingPen?: string | null;
+    /** The pens picked to edit together (multiEdit.ts), and whether a tap picks (Select, for touch). */
+    penPick?: PenPick;
+    picking?: boolean;
+    /** A pen picked or put back: Ctrl or Cmd (or a tap while picking) one, Shift a range. */
+    onPickPen?(id: string, gesture: PickGesture): void;
+    /** Select on or off; off puts every pen back. */
+    onPicking?(on: boolean): void;
+    /** Picks every pen, or none. */
+    onPickAll?(all: boolean): void;
+    /** Opens the settings of the picked pens together. */
+    onEditPicked?(): void;
     onPenChange(id: string, patch: Partial<PenState>): void;
     onPenRemove(id: string): void;
     onPenPlot(id: string, plot: number): void;
@@ -631,8 +643,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const tr = this.context;
         const p = this.props;
         const open = p.editingPen === r.pen.id;
+        const picked = !!p.penPick?.ids.includes(r.pen.id);
+        // (Ctrl or Cmd picks one, Shift a range; while Select is on a tap picks. A plain click opens the pen's settings.)
+        const gesture = (e: React.MouseEvent): PickGesture | null => !p.onPickPen || p.readOnly ? null
+            : e.shiftKey ? 'range' : e.ctrlKey || e.metaKey || p.picking ? 'toggle' : null;
         return (
-            <li key={r.pen.id} className={`pcu-pen${open ? ' pcu-pen--editing' : ''}`} data-testid="pcu-pen" data-id={r.pen.id} data-plot={r.plot}
+            <li key={r.pen.id} className={`pcu-pen${open ? ' pcu-pen--editing' : ''}${picked ? ' pcu-pen--picked' : ''}`} data-testid="pcu-pen"
+                data-id={r.pen.id} data-plot={r.plot} data-picked={picked || undefined}
                 draggable={!p.readOnly}
                 onDragStart={(e) => {
                     setPenDrag(e, p.dragScope ?? '', r.pen.id);
@@ -641,8 +658,15 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     e.dataTransfer.effectAllowed = 'copyMove';
                 }}>
                 <div className="pcu-pen__row">
-                    <input type="checkbox" checked={r.pen.visible} aria-label={tr('Show {0}', r.name)}
-                        onChange={(e) => p.onPenChange(r.pen.id, { visible: e.target.checked })} />
+                    {p.picking && !p.readOnly && (
+                        <input type="checkbox" className="pcu-pen__pick" checked={picked} aria-label={tr('Select {0}', r.name)} data-testid="pcu-pen-pick"
+                            onChange={() => p.onPickPen?.(r.pen.id, 'toggle')} />
+                    )}
+                    {/* (While Select is on, the box beside a pen is the one that picks it: no second box beside it.) */}
+                    {!p.picking && (
+                        <input type="checkbox" checked={r.pen.visible} aria-label={tr('Show {0}', r.name)}
+                            onChange={(e) => p.onPenChange(r.pen.id, { visible: e.target.checked })} />
+                    )}
                     {/* A step lane with states has a colour per state, not one: its swatch shows them and opens their editor. */}
                     {r.discrete && r.states && r.states.length > 0 ? (
                         <button type="button" className="pcu-pen__color pcu-pen__color--states" data-testid="pcu-pen-states-swatch"
@@ -659,9 +683,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             <span className="pcu-pen__src">{r.source}</span>
                         </span>
                     ) : (
-                        <button type="button" className="pcu-pen__name" aria-haspopup="dialog" data-testid="pcu-pen-edit"
-                            title={`${r.source}\n${tr(r.discrete ? 'Click for its settings' : 'Click for its settings; drag onto another plot to move it')}`}
-                            onClick={() => p.onPenEdit(r.pen.id)}>
+                        <button type="button" className="pcu-pen__name" aria-haspopup={p.picking ? undefined : 'dialog'} data-testid="pcu-pen-edit"
+                            aria-pressed={p.picking ? picked : undefined}
+                            title={`${r.source}\n${tr(r.discrete ? 'Click for its settings' : 'Click for its settings; drag onto another plot to move it')}\n${tr('Ctrl-click or Shift-click to select pens and edit them together')}`}
+                            // (Shift-click picks a range: no text selected by it.)
+                            onMouseDown={(e) => { if (e.shiftKey && p.onPickPen) e.preventDefault(); }}
+                            onClick={(e) => {
+                                const g = gesture(e);
+                                if (g) p.onPickPen!(r.pen.id, g);
+                                else p.onPenEdit(r.pen.id);
+                            }}>
                             {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
                             <span className="pcu-pen__src">{r.source}</span>
                         </button>
@@ -936,7 +967,17 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             }
         } : {};
         return (
-            <div className="pcu-panel__body">
+            <div className="pcu-panel__body" onKeyDown={(e) => {
+                // (Escape puts the picked pens back first; with none picked it is the panel's.)
+                if (e.key === 'Escape' && (p.penPick?.ids.length || p.picking)) {
+                    e.stopPropagation();
+                    p.onPicking?.(false);
+                }
+            }} onClick={(e) => {
+                // (A click on no pen and no control puts the picked pens back.)
+                if (p.penPick?.ids.length && !(e.target as HTMLElement).closest('.pcu-pen, .pcu-pickbar, button, input, select, label, a')) p.onPicking?.(false);
+            }}>
+                {this.renderPickBar()}
                 {notesHere > 0 && (
                     <button type="button" className="pcu-link pcu-small" data-testid="pcu-notes-jump"
                         onClick={(e) => e.currentTarget.closest('.pcu-panel__body')?.querySelector('[data-testid=pcu-notes]')?.scrollIntoView({ behavior: 'smooth' })}>
@@ -962,6 +1003,36 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 )}
                 {this.renderAdd()}
                 {this.renderNotes()}
+            </div>
+        );
+    }
+
+    /**
+     * Above the pens: Select (pick pens with a tap, for touch), and while pens are picked how many,
+     * Edit N pens, Select all and Done. Not on a read-only chart, nor with fewer than two pens.
+     */
+    private renderPickBar() {
+        const tr = this.context;
+        const p = this.props;
+        if (p.readOnly || !p.onPickPen || p.pens.length < 2) return null;
+        const n = p.penPick?.ids.length ?? 0;
+        if (!p.picking && !n) {
+            return (
+                <div className="pcu-pickbar pcu-pickbar--idle">
+                    <button type="button" className="pcu-btn pcu-btn--small" data-testid="pcu-pens-select" onClick={() => p.onPicking?.(true)}
+                        title={tr('Select pens to edit them together. With a mouse: Ctrl-click or Shift-click a pen.')}>{tr('Select')}</button>
+                </div>
+            );
+        }
+        return (
+            <div className="pcu-pickbar" role="toolbar" aria-label={tr('Selected pens')} data-testid="pcu-pickbar">
+                <span className="pcu-pickbar__count" data-testid="pcu-pick-count" aria-live="polite">{tr('{0} selected', n)}</span>
+                <button type="button" className="pcu-btn pcu-btn--small pcu-btn--primary" data-testid="pcu-pens-edit" disabled={n < 2}
+                    title={n < 2 ? tr('Select at least two pens') : undefined} onClick={() => p.onEditPicked?.()}>{tr('Edit {0} pens', n)}</button>
+                <button type="button" className="pcu-link pcu-small" data-testid="pcu-pick-all"
+                    onClick={() => p.onPickAll?.(n < p.pens.length)}>{tr(n < p.pens.length ? 'Select all' : 'Select none')}</button>
+                <span className="pcu-spacer" />
+                <button type="button" className="pcu-btn pcu-btn--small" data-testid="pcu-pick-done" onClick={() => p.onPicking?.(false)}>{tr('Done')}</button>
             </div>
         );
     }

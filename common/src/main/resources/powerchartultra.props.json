@@ -86,7 +86,7 @@
                             "line": {
                                 "type": "string",
                                 "enum": ["linear", "step"],
-                                "description": "A straight line or a step line (holds each value). Empty: a step line for a tag whose history deadband style is Discrete (or Auto on a type that is not a float), else a straight line."
+                                "description": "linear: a line; step: a step line (holds each value). Empty: a line."
                             },
                             "limits": {
                                 "type": "object",

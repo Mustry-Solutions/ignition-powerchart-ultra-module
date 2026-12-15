@@ -14,15 +14,14 @@ All notable changes to PowerChart Ultra. The format follows
   locale, including when a menu is open. The [English terms](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/blob/main/docs/translation-terms.txt)
   can be translated individually. Missing translations fall back to English.
 
-### Changed
-
-- A tag pen now starts as a **Step line** when the tag's history is stored with deadband style
-  Discrete, so a setpoint or another value that holds until it changes no longer needs its Show
-  as changed by hand. Deadband style Auto counts as Discrete on a type that is not a float (an
-  integer, say), as Ignition stores it; a float on Auto, and Analog, start as a Line as before.
-  This applies to a pen added from the Tags tab and to a view's own pens (`initial.pens`), which
-  take a new `line` (`linear` or `step`) to choose for themselves. A Show as that a person, a
-  saved chart or a link set is kept: saved charts and links open as they were.
+- Edit several pens at once. In the Pens tab, Ctrl-click (Cmd-click on macOS) pens to select
+  them, Shift-click to select a range, or tap **Select** on a touch screen. **Edit N pens** sets
+  Show as (such as Step line), colour, line width, dash, axis or whether shown on every selected
+  pen together. A setting the pens differ in shows **Mixed**, and only what is changed is set; a
+  state lane or condition keeps its own Show as, colour and axis. Changes are kept in the link and
+  a saved chart as single edits are.
+- A view's own pens (`initial.pens`) take a `line` of `linear` or `step` to start as a line or a
+  step line. Without it a pen is a line, as before.
 
 ## [1.4.0] - 2026-12-12
 

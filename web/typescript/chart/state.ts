@@ -537,8 +537,8 @@ function penLine(pen: PenState, raw: Record<string, unknown>): void {
  * A tag pen of the view's own chart (props.initial.pens) by the rules a chart state's pens follow
  * (normalizeState): its path as the gateway reads it, a name, unit and format only as text, a
  * colour only in a colour's form (else the next one free), a line width and dash as a chart keeps
- * them, and a `line` of `linear` or `step` when the view gives one (`viewLine`: else straight until
- * its tag info says, showAs.defaultLine); null without a path. Its limits are
+ * them, and a `line` of `linear` or `step` when the view gives one (`viewLine`; else straight); null
+ * without a path. Its limits are
  * the chart's to add.
  */
 export function viewPen(raw: unknown, pens: PenState[]): PenState | null {

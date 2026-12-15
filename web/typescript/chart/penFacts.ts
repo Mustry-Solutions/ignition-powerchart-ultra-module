@@ -23,11 +23,6 @@ export interface TagNodeInfo {
     discrete: boolean;
     history: boolean;
     historyProvider: string;
-    /**
-     * Whether its history holds each value until the next (deadband style Discrete, or Auto on a type
-     * that is not a float, as Ignition decides it): a new pen of it starts as a step line (showAs.defaultLine).
-     */
-    historyDiscrete?: boolean;
     /** Its engineering range (EngLow, EngHigh), when the high is above the low. */
     eng?: { low: number; high: number };
     /** The limits its alarms give (the gateway's TagLimits), by level. */

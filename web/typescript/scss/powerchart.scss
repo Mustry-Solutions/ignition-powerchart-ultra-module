@@ -403,6 +403,21 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-pen__src { display: block; font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; }
 .pcu-pen__stat { font-size: 11px; color: var(--pcu-ink-3); padding-left: 52px; }
 .pcu-pen--editing { background: var(--pcu-accent-faint); box-shadow: inset 3px 0 0 var(--pcu-accent); }
+// Pens picked to edit together: the accent's tint, a check before the name while Select is on.
+.pcu-pen--picked { background: var(--pcu-accent-faint); box-shadow: inset 3px 0 0 var(--pcu-accent); .pcu-pen__name { font-weight: 600; } }
+.pcu-pen__pick { accent-color: var(--pcu-accent); }
+.pcu-pickbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 8px; padding: 6px 8px; border-radius: 6px;
+    background: var(--pcu-accent-faint); font-size: 12px; }
+.pcu-pickbar--idle { justify-content: flex-end; padding: 0; background: none; }
+.pcu-pickbar__count { font-weight: 600; color: var(--pcu-ink); }
+.pcu-multi__who { display: grid; gap: 6px; min-width: 0; }
+.pcu-multi__pens { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.pcu-multi__pen { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 8px 2px 6px; border-radius: 10px;
+    background: var(--pcu-accent-faint); box-shadow: inset 0 0 0 1px var(--pcu-accent); font-size: 12px;
+    .pcu-pened__swatch { width: 10px; height: 10px; margin: 0; } }
+.pcu-multi__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pcu-multi__mixed { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--pcu-surface-2); color: var(--pcu-ink-2);
+    font-size: 11px; font-style: italic; }
 .pcu-panel[hidden] { display: none; }
 .pcu-check { display: flex !important; align-items: center; gap: 6px; grid-template-columns: none; }
 .pcu-notes { list-style: none; margin: 0; padding: 0;

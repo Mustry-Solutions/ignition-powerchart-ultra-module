@@ -139,10 +139,7 @@ activation, no fee per gateway.
   place. A text value of more than 256 characters (a tag's or a binding's) reaches the chart cut, with its
   length and a checksum of the whole (`… (4096 characters, #1a2b3c4d)`), so two
   long values that differ only further on stay two states; an export writes it whole.
-- **Show a pen as** a line, step line, area, bars, points or state lane, per pen. A tag pen
-  starts as a step line when the tag's history deadband style is Discrete (or Auto on a type
-  that is not a float, such as an integer, which Ignition stores as Discrete); a Show as that
-  a person, a saved chart or a link set is kept.
+- **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
 - **Limits** per pen (see [Limits](#limits)): HiHi, Hi, Lo and LoLo from the tag's alarm
   setpoints (or its engineering range), from a binding, or typed; drawn as lines, a band beyond
   them, or both. Beyond a limit the line takes the limit's colour and the x-trace says "▲ Hi".
@@ -1055,6 +1052,16 @@ times… or from Chart settings.
   (and its **Axis min** and **Axis max**) and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
   from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
   previous and next pen in the legend's order without closing.
+- **Several pens at once**: in the Pens tab, Ctrl-click (Cmd-click on macOS) a
+  pen's name to select it and Shift-click to select a range; on a touch screen
+  **Select** shows a box beside each pen. A plain click still opens one pen's
+  settings; Escape, a click beside the pens or **Done** ends the selection.
+  **Edit N pens** opens their shared settings, titled "Editing N pens", with the
+  pens marked in the legend: colour, whether shown, Show as, line width, dash and
+  axis. A setting the pens differ in shows **Mixed**; only what is changed is set
+  on every selected pen, the rest stays as each pen has it. A state lane or a
+  condition keeps its own Show as, colour and axis, and the width and dash only
+  go to a line or area. A read-only chart offers no selection.
 - **Chart settings**: plots, comparisons (with Other times…), data point
   markers, the min/max band, notes, alarms and whether a click adds a trace:
   everything that changes how the whole chart is drawn and that the Plots and
@@ -1074,7 +1081,7 @@ times… or from Chart settings.
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, width?, dash?, line?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text, `color` a colour, `width` 1 to 4 (px) and `dash` `solid`, `dashed` or `dotted`, as in a link, else left out; `line` `linear` or `step`, else a step line for a tag whose history deadband style is Discrete, or Auto on a type that is not a float, and a straight line for any other), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, width?, dash?, line?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text, `color` a colour, `width` 1 to 4 (px), `dash` `solid`, `dashed` or `dotted` and `line` `linear` or `step` (a step line), as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name), else the default. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO 8601 text (a date, midnight UTC, or a date and time with `Z` or an offset such as `+01:00`, `+0100` or `+01`; a date and time without one, and other text, is ignored). Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |

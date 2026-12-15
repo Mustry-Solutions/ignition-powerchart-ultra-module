@@ -537,8 +537,7 @@ Perspective session.
       provider could not answer (`TagAccess.unanswered`, `historianUndecided`), never an empty name; of
       several tags (`historyProviders`) null for such a one, which `ReadAuthorization` refuses so too.
     - `TagInfo`: what the chart shows of a tag (names, unit, format, data type, history, range,
-      limits once read, whether its history holds each value: deadband style Discrete, or Auto on
-      a type that is not a float, `historyDiscrete`). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
+      limits once read). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
     - `TagAccess`: whether the session may read a tag by its own read permissions, granted only
       when the tag's provider answered its name (`PROBE`) under the session's levels (`refusalOf`:
       Good allows, `Bad_AccessDenied` and `Bad_Unauthorized` refuse, as they stop a live value,
@@ -866,9 +865,11 @@ Perspective session.
     how many stored values each averages), from a pen's good and uncertain stored rows only (`storedOnly`, not those a view only draws, nor a bad value or a gap).
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
-  - `showAs.ts`: the Show as choice and the pen settings for each; the line a new tag pen starts
-    with (a step line for a tag whose history holds each value, `defaultLine`), given to a pen added
-    before its tag info was known once it is, never over a line set since (`LineDefaults`).
+  - `showAs.ts`: the Show as choice and the pen settings for each.
+  - `multiEdit.ts`: editing several pens at once: the Pens tab's selection (`pickPen`, Ctrl toggles and
+    Shift a range from the anchor; `keptPick` drops pens that left), a field's shared value or Mixed
+    (`shared`), which pens a field applies to (`applies`: not a lane's or condition's Show as, colour or
+    axis; width and dash only on a line or area) and the change set on each (`applyToPicked`).
   - `favourites.ts`: the words and order of favourites (`favouriteRows`), the stars Clear removed asks the
     gateway to take off (`clearable`, by what the gateway's clock said, never this one), a star change kept
     for a reload (`StarWish`).
@@ -1152,6 +1153,8 @@ Perspective session.
     and Max typed, applied on leaving both fields, Enter, closing or stepping to another pen by
     `axes.typedScale`, and Automatic. `PowerChartUltra` shows why a scale or limits could not be
     applied on leaving the pen (`onDiscarded`)).
+  - `MultiPenEditor.tsx`: the settings of several picked pens ("Editing N pens"), each field Mixed
+    where they differ and a change set by `multiEdit.applyToPicked` as one chart change.
   - `LimitsEditor.tsx`: a pen's limits section in it, with **From a pen**: the chart's other numeric
     pens dragged onto a level (as inputs into an expression) or picked for one (`follow`, `unfollow`;
     the component hides a pen as it starts to give a level).
@@ -1712,7 +1715,7 @@ Protocol:
   starting at the read's start, and a rollup starting at the read's end as one slice more. A
   rollup holds new values in real time, but one stored late into a refreshed bucket only after
   the next refresh (every 5 minutes, every hour).
-- The Core historian aggregates an analog tag (deadband style Analog, or Auto on a float) per slice
+- The Core historian aggregates an analog tag (deadband style Analog, or Auto on a number) per slice
   in windows on whole multiples of the slice's length since 1970 (UTC), whatever the read's start:
   Sum, Minimum, Maximum and SimpleAverage. The first window is cut at the read's start, the
   k-th is given in the k-th row (stamped with the read's own k-th slice), so the last falls off. Its
