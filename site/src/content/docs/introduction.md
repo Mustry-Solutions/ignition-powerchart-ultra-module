@@ -40,9 +40,8 @@ This manual has a part for each:
   and pages, bound pens, dashboards, synchronised charts, historians, security and troubleshooting.
 
 The **Reference** pages list every prop, every configuration setting and the exact rules for the
-legend, bars, limits, calculated pens and the URL. Most of them are copied from the
-[README](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module#readme) when the site
-is built, so the two never disagree.
+legend, bars, limits, calculated pens and the URL. The tables of props and configuration settings
+are read from the module's sources when the site is built, so they never disagree with the module.
 
 ## Requirements
 
