@@ -480,7 +480,7 @@ def labPens(output):
 		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
 			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["sampled_at", "ntu"],
 				[[system.date.fromMillis(r["t"]), r["v"]] for r in pens["Turbidity"]])},
-		# The README's Batch yield: bars unless the chart shows it otherwise.
+		# The manual's Batch yield: bars unless the chart shows it otherwise.
 		{"id": "batch-yield", "name": "Batch yield", "unit": "%", "style": "bar", "visible": False,
 			"start": long(start), "end": long(end),
 			"data": [[system.date.toMillis(r["ended_at"]), float(r["yield"])] for r in yields]},

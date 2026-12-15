@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://powerchart-ultra.mustrysolutions.com/
+    about: Using the chart, installing and configuring the module, and every prop and setting.
+  - name: FAQ
+    url: https://powerchart-ultra.mustrysolutions.com/project/faq/
+    about: Answers to common questions.

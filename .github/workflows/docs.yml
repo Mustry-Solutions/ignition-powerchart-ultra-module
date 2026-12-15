@@ -13,7 +13,6 @@ on:
     paths:
       - "site/**"
       - "docs/**"
-      - "README.md"
       - "CHANGELOG.md"
       - "common/src/main/resources/*.props.json"
       - "gateway/src/main/java/com/mustrysolutions/powerchartultra/gateway/config/ChartConfiguration.java"
@@ -44,8 +43,8 @@ jobs:
           cache: npm
           cache-dependency-path: site/package-lock.json
       - run: npm ci
-      # Copies README sections, the changelog, the props schemas and the
-      # configuration settings into pages, then builds.
+      # Copies the changelog, the props schemas and the configuration
+      # settings into pages, then builds.
       - run: npm run build
       # Every internal link and image of the built site resolves.
       - run: npm run check-links

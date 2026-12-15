@@ -2,7 +2,7 @@
 """Write the release's sample project ZIP: sample/project as the gateway's project import takes
 it, without the views that are there only for the e2e suite (each puts one edge case in front of
 a test) and without their pages. Those stay in the repository, where the dev stack and the suite
-use them; an integrator gets the example views the README describes.
+use them; an integrator gets the example views the manual describes.
 
 Usage: ops/sample-zip.py path/to/PowerChart-Ultra-Sample-Project-x.y.z.zip
 Exit 1, with why, when a view to leave out is missing, or when a page of the ZIP names a view the

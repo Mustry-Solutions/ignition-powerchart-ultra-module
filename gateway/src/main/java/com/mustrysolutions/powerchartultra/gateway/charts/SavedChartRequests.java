@@ -79,7 +79,7 @@ public final class SavedChartRequests {
     }
 
     /**
-     * The most charts one {@code charts.list} answer lists (the README's test: a user who sees 4,000
+     * The most charts one {@code charts.list} answer lists (the manual's test: a user who sees 4,000
      * of 5,000 charts gets the list in 2 s at most). Past it the newest are listed and the answer
      * says {@code truncated}.
      */

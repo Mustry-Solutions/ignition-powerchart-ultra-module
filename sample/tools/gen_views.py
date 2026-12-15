@@ -85,7 +85,7 @@ def chart(props, bound=False, chart_id=True):
         c["propConfig"]["props.chartId"] = {"binding": {"type": "property", "config": {"path": "view.params.chartId"}}}
     if bound:
         # Bound pens and annotations from PostgreSQL, re-read when the visible range moves
-        # (the component writes it to props.output). See pcudemo.labPens and the README.
+        # (the component writes it to props.output). See pcudemo.labPens and the manual.
         c["propConfig"]["props.boundPens"] = {"binding": {
             "type": "property", "config": {"path": "this.props.output"},
             "transforms": [{"type": "script", "code": "\treturn pcudemo.labPens(value)"}]}}
@@ -440,7 +440,7 @@ SESSION_THEME = 'if(indexOf({session.props.theme}, "dark") >= 0, "dark", "light"
 def dark_page():
     """The trend page in the dark theme, on a dark page: the tank level with its limits,
     temperature, flow and two step lanes, and the lab values bound as on /trends. The chart's
-    theme is bound to the session's (SESSION_THEME, as the README shows), and the page switches
+    theme is bound to the session's (SESSION_THEME, as the manual shows), and the page switches
     the session to Perspective's dark theme while it is open."""
     c = chart({
         "configuration": "default",
@@ -588,7 +588,7 @@ def listing_page():
 
 
 # The Trends page's quick ranges: the built-in twelve, two more, and an integrator's own shifts
-# (see quickRanges in the README).
+# (see quickRanges in the manual).
 TREND_RANGES = json.load(open(os.path.join(os.path.dirname(__file__), '..', '..', 'common', 'src', 'main', 'resources',
                                            'powerchartultra.quickranges.json'))) + [
     {"label": "Today", "from": "now/d", "to": "now/d"},
