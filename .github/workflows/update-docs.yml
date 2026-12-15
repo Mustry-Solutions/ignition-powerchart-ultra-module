@@ -1,0 +1,92 @@
+name: Update docs
+
+# Publishes a fix to the manual without a new release. It builds the manual's
+# pages from main and replaces the packed pages on the newest release, and the
+# website's nightly release sync then puts them on
+# mustrysolutions.com/docs/powerchart-ultra/. The PDF stays as released, the
+# same rule as the other Mustry products. Until the old address redirects to
+# the website, run the Docs workflow from main too.
+#
+# It refuses to run when the module's code or changelog has changed since that
+# release, so the manual never describes work that is not released.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check that only the manual changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the newest release and compare its code with main
+        id: find
+        run: |
+          # The newest release; a beta such as v1.5.0-beta1 is not one.
+          tag=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9.]+$' | head -n 1 || true)
+          if [[ -z $tag ]]; then
+            echo "::error::no release tag yet"
+            exit 1
+          fi
+          # What the module is built from, and what the manual's generated
+          # pages are written from (docs/manual/generate.mjs).
+          changed=$(git diff --name-only "$tag" HEAD -- common designer gateway web sample gradle \
+            build.gradle.kts settings.gradle.kts CHANGELOG.md license.html)
+          if [[ -n $changed ]]; then
+            echo "::error::The module has changed since $tag, so main's manual may describe unreleased work. Release it instead."
+            echo "$changed"
+            exit 1
+          fi
+          echo "version=${tag#v}" | tee -a "$GITHUB_OUTPUT"
+
+  manual:
+    name: Manual pages
+    needs: check
+    permissions:
+      contents: read
+    uses: Mustry-Solutions/mustry-docs-kit/.github/workflows/build.yml@d5faab31122a4f3cd5139dfcd2bb0dcdf0e54cae # v0.1.0
+    with:
+      directory: docs/manual
+      version: ${{ needs.check.outputs.version }}
+      pdf: false
+      pack: true
+
+  replace:
+    name: Replace the pages on the release
+    needs: [check, manual]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-pages
+          path: manual
+
+      - name: Upload the pages in place of the release's
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          shopt -s nullglob
+          packs=(manual/*.tar.gz)
+          if (( ${#packs[@]} != 1 )); then
+            echo "::error::expected the manual's pages in one archive, found ${#packs[@]}"
+            exit 1
+          fi
+          # The name release.yml gives them.
+          pages="$RUNNER_TEMP/PowerChart-Ultra-Manual-Pages-$VERSION.tar.gz"
+          mv "${packs[0]}" "$pages"
+          gh release upload "v$VERSION" "$pages" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Replaced the manual pages on v$VERSION. The website's nightly ingest takes them into a pull request." >> "$GITHUB_STEP_SUMMARY"
