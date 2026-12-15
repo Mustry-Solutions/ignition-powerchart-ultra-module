@@ -27,6 +27,8 @@ import com.inductiveautomation.ignition.common.alarming.config.BasicAlarmDefinit
 import com.inductiveautomation.ignition.common.model.values.BasicQualifiedValue;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
+import com.inductiveautomation.ignition.common.sqltags.history.InterpolationMode;
+import com.inductiveautomation.ignition.common.sqltags.model.types.DataType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 
@@ -121,6 +123,11 @@ class TagInfoReaderTest {
             {"Float8", "Discrete", true}, {"Float8", "Auto", false}, {"Float8", "Analog_Compressed", false},
             {"Int4", "Auto", true}, {"Int4", "Analog_Compressed", false}, {"Int4", "Discrete", true},
             {"Float8", "Analog", false}, {"Float8", null, false}, {"Float8", "Unheard_Of", false},
+            // (As a provider may answer them: the platform's own enums.)
+            {DataType.Float8, InterpolationMode.Discrete, true}, {DataType.Float8, InterpolationMode.Auto, false},
+            {DataType.Int4, InterpolationMode.Auto, true}, {DataType.Int4, InterpolationMode.Analog_Compressed, false},
+            // An array is never a step line by Auto; a Boolean on Auto is Discrete (its lane draws it).
+            {DataType.Int4Array, InterpolationMode.Auto, false}, {"Boolean", "Auto", true},
         };
         int n = 0;
         for (Object[] c : cases) {

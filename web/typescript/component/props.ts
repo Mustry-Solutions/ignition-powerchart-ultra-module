@@ -26,6 +26,8 @@ export interface InitialPen {
     /** Its line's width in pixels (1 to 4) and dash, as a chart's pen keeps them. */
     width?: number;
     dash?: string;
+    /** `linear` or `step`; unset, the line its tag info gives (showAs.defaultLine). */
+    line?: string;
     /** Its limits from the start (as a pen's limits in the chart state). */
     limits?: unknown;
 }

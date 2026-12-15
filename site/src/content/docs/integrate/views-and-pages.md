@@ -14,7 +14,7 @@ The props you set first:
 | Prop | Set it to |
 |---|---|
 | `configuration` | The name of a configuration on the gateway. Default: `default`. |
-| `initial` | The chart shown without a saved chart or link: `{"pens": [{"path": "[default]Plant/Flow"}], "span": "8h", "live": true}`. |
+| `initial` | The chart shown without a saved chart or link: `{"pens": [{"path": "[default]Plant/Flow"}], "span": "8h", "live": true}`. A pen of a tag whose history deadband style is Discrete (or Auto on a type that is not a float, such as an integer) starts as a step line; give the pen `"line": "linear"` or `"line": "step"` to choose. |
 | `timeZone` | An IANA zone such as `Europe/Brussels`, if the chart must not follow the browser's. |
 
 Every prop is listed in the [props reference](/reference/props/).

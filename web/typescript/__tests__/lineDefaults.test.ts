@@ -1,5 +1,5 @@
 import { defaultLine, LineDefaults } from '../chart/showAs';
-import { normalizeState, PenState } from '../chart/state';
+import { normalizeState, PenState, viewLine, viewPen } from '../chart/state';
 import { TagNodeInfo } from '../chart/penFacts';
 
 const info = (path: string, extra: Partial<TagNodeInfo> = {}): TagNodeInfo => ({
@@ -54,5 +54,26 @@ describe('the line a new tag pen starts with', () => {
         d.mark(sp);
         expect(d.settle([sp], { '[default]plant/setpoint': { error: 'not allowed' } })).toBeNull();
         expect(d.settle([sp], { '[default]plant/setpoint': info('[default]Plant/Setpoint', { historyDiscrete: true }) })).toBeNull();
+    });
+
+    test('settles nothing and copies no pens while none waits', () => {
+        const d = new LineDefaults();
+        const pens = [tagPen('p1', '[default]Plant/Setpoint')];
+        const known = { '[default]plant/setpoint': info('[default]Plant/Setpoint', { historyDiscrete: true }) };
+        expect(d.settle(pens, known)).toBeNull();
+        // Marked twice, settled once: nothing waits after.
+        d.mark(pens[0]);
+        d.mark(pens[0]);
+        expect(d.settle(pens, known)?.[0].line).toBe('step');
+        expect(d.settle(pens, known)).toBeNull();
+    });
+
+    test('a view pen keeps the line its view gives, linear or step; anything else is none', () => {
+        expect(viewPen({ path: '[default]Plant/Setpoint', line: 'linear' }, [])?.line).toBe('linear');
+        expect(viewPen({ path: '[default]Plant/Flow', line: 'step' }, [])?.line).toBe('step');
+        expect(viewPen({ path: '[default]Plant/Flow' }, [])?.line).toBe('linear');
+        expect(viewLine({ path: '[default]Plant/Flow', line: 'curved' })).toBeUndefined();
+        expect(viewLine({ path: '[default]Plant/Flow' })).toBeUndefined();
+        expect(viewLine({ line: 'step' })).toBe('step');
     });
 });

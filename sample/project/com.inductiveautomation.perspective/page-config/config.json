@@ -112,6 +112,10 @@
       "title": "Colours from the style",
       "viewPath": "Themed"
     },
+    "/steps": {
+      "title": "Step lines",
+      "viewPath": "Steps"
+    },
     "/late/:chartId": {
       "title": "Late chartId",
       "viewPath": "Late"

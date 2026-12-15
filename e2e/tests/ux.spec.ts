@@ -449,6 +449,36 @@ test.describe('a tag pen starts as its history is stored', () => {
         expect(await showAs(page, penOf(page, 'FlowSetpoint'))).toBe('line');
     });
 
+    test('a view\'s own pens: a Discrete tag a step line unless the view gives a line, which is kept', async ({ page }) => {
+        await page.goto('/data/perspective/client/powerchart/steps');
+        const charts = page.getByTestId('pcu-root');
+        await expect(charts).toHaveCount(2, { timeout: 60_000 });
+        await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+        /** The Show as of each pen of a chart, in the Pens tab's order. */
+        const shown = async (chart: import('@playwright/test').Locator) => {
+            if (!(await chart.getByTestId('pcu-tab-pens').isVisible())) await chart.getByTestId('pcu-panel-toggle').click();
+            await chart.getByTestId('pcu-tab-pens').click();
+            const out: string[] = [];
+            const count = await chart.getByTestId('pcu-pen').count();
+            for (let i = 0; i < count; i++) {
+                const pen = chart.getByTestId('pcu-pen').nth(i);
+                const name = (await pen.innerText()).includes('FlowSetpoint') ? 'setpoint' : 'flow';
+                await pen.getByTestId('pcu-pen-edit').click();
+                const select = chart.getByTestId('pcu-pen-editor').getByTestId('pcu-pen-show-as');
+                await expect(select).toBeVisible();
+                out.push(`${name}=${await select.inputValue()}`);
+                await page.keyboard.press('Escape');
+                await expect(chart.getByTestId('pcu-pen-editor')).toHaveCount(0);
+                await chart.getByTestId('pcu-tab-pens').click();
+            }
+            return out.sort().join(' ');
+        };
+        // No line given: the set point's tag info says step. The flow (Auto, a float) as the view asks: step.
+        await expect.poll(() => shown(charts.nth(0))).toBe('flow=step setpoint=step');
+        // A straight line asked of the set point: kept once its tag info is in.
+        await expect.poll(() => shown(charts.nth(1))).toBe('setpoint=line');
+    });
+
     test('a tag dragged onto the chart, its tag info read after it is added: a step line too', async ({ page }) => {
         await openChart(page);
         await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();

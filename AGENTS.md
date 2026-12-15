@@ -1712,7 +1712,7 @@ Protocol:
   starting at the read's start, and a rollup starting at the read's end as one slice more. A
   rollup holds new values in real time, but one stored late into a refreshed bucket only after
   the next refresh (every 5 minutes, every hour).
-- The Core historian aggregates an analog tag (deadband style Analog, or Auto on a number) per slice
+- The Core historian aggregates an analog tag (deadband style Analog, or Auto on a float) per slice
   in windows on whole multiples of the slice's length since 1970 (UTC), whatever the read's start:
   Sum, Minimum, Maximum and SimpleAverage. The first window is cut at the read's start, the
   k-th is given in the k-th row (stamped with the read's own k-th slice), so the last falls off. Its

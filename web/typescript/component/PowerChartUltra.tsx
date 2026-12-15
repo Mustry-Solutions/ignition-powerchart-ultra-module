@@ -41,7 +41,7 @@ import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenData, PenResult, previews, readTo, settledAll } from '../chart/series';
 import {
     AxisScale, ChartState, HOUR, inputName, keptView, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
-    Note, penLimit, PenLimitSource, PenState, sameChart, viewPen,
+    Note, penLimit, PenLimitSource, PenState, sameChart, viewLine, viewPen,
 } from '../chart/state';
 import { viewPropKey, viewPropOf, withViewProp } from '../chart/viewProp';
 import {
@@ -560,7 +560,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             || was.display !== p.display || was.readOnly !== p.readOnly) this.address.claim();
         this.sync.follow();
         if (this.state.phase !== 'ready') return;
-        if (this.state.tagInfo !== prevState.tagInfo || this.state.chart !== prevState.chart) this.settleLines();
+        if (this.state.tagInfo !== prevState.tagInfo || this.state.chart !== prevState.chart || prevState.phase !== 'ready') this.settleLines();
         // (Browser Back or Forward while it started: taken up now.)
         if (prevState.phase !== 'ready') this.address.started();
         if (prevState.phase !== 'ready' || was.syncGroup !== p.syncGroup) this.sync.join();
@@ -792,10 +792,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const init = this.props.props.initial;
         const pens: PenState[] = [];
         const limited: Array<[number, PenLimits]> = [];
+        const chosen = new Set<string>();
         for (const ip of init.pens) {
             // (By the rules of a chart state's pens: a name or colour of another type never reaches the chart.)
             const pen = viewPen(ip, pens);
             if (!pen) continue;
+            if (viewLine(ip)) chosen.add(pen.id);
             const limits = limitsOf(ip.limits);
             if (limits && !limits.off) limited.push([pens.length, limits]);
             pens.push(pen);
@@ -816,8 +818,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return !!q && q.kind !== 'cond' && unitsAgree(pens[i].unit, q.unit);
         })));
         for (let i = 0; i < pens.length; i++) if (followed.has(pens[i].id)) pens[i] = { ...pens[i], visible: false };
-        // (The view sets no line: each takes the one its tag info gives once known, see settleLines.)
-        for (const pen of pens) this.lineDefaults.mark(pen);
+        // (A pen the view gives no line takes the one its tag info gives once known, see settleLines.)
+        for (const pen of pens) if (!chosen.has(pen.id)) this.lineDefaults.mark(pen);
         // Bound pens marked visible start on the chart (and ones whose binding answers later
         // join it then, see componentDidUpdate).
         for (const b of this.boundPens()) {
@@ -836,7 +838,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const v = withViewProp(chart, prop);
         this.viewProblem = v.problem ?? null;
+        this.markAdded(chart.pens, v.chart.pens);
         return v.chart;
+    }
+
+    /** The tag pens the view prop added as a condition's inputs take the line their tag info gives (settleLines). */
+    private markAdded(before: PenState[], after: PenState[]): void {
+        const had = new Set(before);
+        for (const pen of after) if (!had.has(pen)) this.lineDefaults.mark(pen);
     }
 
     /** Why the view prop left the view's own chart as it is (a condition named it has not), said as it starts. */
@@ -855,6 +864,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState({ notice: { kind: 'info', text: problem } });
             return;
         }
+        this.markAdded(this.state.chart.pens, chart.pens);
         // (Within the configuration's pen limit and maximum range, as a link opens; said as the view's.)
         const { chart: fitted, notice } = this.adapted(chart, 'view');
         if (notice) this.setState({ notice });

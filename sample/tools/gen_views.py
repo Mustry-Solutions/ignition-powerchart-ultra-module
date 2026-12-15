@@ -423,6 +423,27 @@ def long_text_page():
     return view("PowerChart Ultra: long text values", c)
 
 
+def steps_page():
+    """Two charts with the line 1 flow set point (deadband style Discrete) in their initial pens: the
+    first gives no line, so it starts as a step line, and asks a step line of the flow; the second asks
+    a straight line of the set point, which it keeps."""
+    def full(name, pens):
+        c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "urlKey": name, "urlState": False,
+                   "panel": {"open": False, "width": 320},
+                   "initial": {"pens": pens, "span": "1d", "live": True, "stacked": False}}, chart_id=False)
+        c["meta"]["name"] = name
+        c["position"] = {"grow": 1, "shrink": 1, "basis": "300px"}
+        return c
+    return {"custom": {}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 1280, "height": 900}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
+                     "children": [header("PowerChart Ultra: step lines from the deadband style"),
+                                  full("defaults", [{"path": "[default]PowerChartDemo/Line1/FlowSetpoint"},
+                                                    {"path": "[default]PowerChartDemo/Line1/Flow", "line": "step"}]),
+                                  full("chosen", [{"path": "[default]PowerChartDemo/Line1/FlowSetpoint", "line": "linear"}])]}}
+
+
 def view(title, chart_component, params=None, dark=False):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -643,6 +664,7 @@ views = {
     "Late": late_page(),
     "LongText": long_text_page(),
     "Themed": themed_page(),
+    "Steps": steps_page(),
     # The line 2 pump's status beside its flow: add a condition on it (Running) for Chain View and Capsule Time.
     "Pump": view("PowerChart Ultra: pump runs", chart({
         "configuration": "default",
@@ -701,6 +723,7 @@ pages = {"pages": {
     "/late": {"title": "Late chartId", "viewPath": "Late"},
     "/longtext": {"title": "Long text values", "viewPath": "LongText"},
     "/themed": {"title": "Colours from the style", "viewPath": "Themed"},
+    "/steps": {"title": "Step lines", "viewPath": "Steps"},
     "/late/:chartId": {"title": "Late chartId", "viewPath": "Late"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)

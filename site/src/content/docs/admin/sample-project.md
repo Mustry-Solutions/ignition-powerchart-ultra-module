@@ -50,7 +50,8 @@ gateway it does nothing, so no demo user with a known password appears.
 On a demo gateway:
 
 - tags under `[default]PowerChartDemo` (Line 1 and Line 2 flow, pressure, temperature, mode and pump,
-  and a buffer tank level with four alarms), stored by the Core historian;
+  Line 1's flow set point, and a buffer tank level with four alarms), stored by the Core historian;
+  the analog tags on deadband style Auto, the set point on Discrete, so it starts as a step line;
 - users `alice` (Operator), `bob` (Engineer) and `carol` (Engineer, Lead), password
   `Trend-Demo-2026`;
 - a few notes, stored with `system.historian.storeAnnotations`;

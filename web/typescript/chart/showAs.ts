@@ -42,10 +42,18 @@ export function defaultLine(info: Pick<TagNodeInfo, 'discrete' | 'historyDiscret
  */
 export class LineDefaults {
     private open = new WeakSet<PenState>();
+    /**
+     * How many pens were marked and not settled: none, and settle reads nothing (it runs on every
+     * change of the chart, a live tick too). A marked pen taken off the chart before its info came
+     * stays counted; it only costs settle a pass over the pens.
+     */
+    private waiting = 0;
 
     /** This tag pen's line is its default until its tag info is known. */
     mark(pen: PenState): void {
-        if (pen.kind === 'tag' && pen.path) this.open.add(pen);
+        if (pen.kind !== 'tag' || !pen.path || this.open.has(pen)) return;
+        this.open.add(pen);
+        this.waiting++;
     }
 
     /**
@@ -53,18 +61,20 @@ export class LineDefaults {
      * that could not be read leaves the line as it is); null when no line changes.
      */
     settle(pens: PenState[], tagInfo: Record<string, TagNodeInfo | { error: string }>): PenState[] | null {
-        let changed = false;
-        const out = pens.map((p) => {
-            if (!this.open.has(p)) return p;
+        if (!this.waiting) return null;
+        let out: PenState[] | null = null;
+        pens.forEach((p, i) => {
+            if (!this.open.has(p)) return;
             const info = tagInfo[(p.path ?? '').toLowerCase()];
-            if (!info) return p;
+            if (!info) return;
             this.open.delete(p);
-            if ('error' in info) return p;
+            this.waiting--;
+            if ('error' in info) return;
             const line = defaultLine(info);
-            if (line === p.line) return p;
-            changed = true;
-            return { ...p, line };
+            if (line === p.line) return;
+            out = out ?? [...pens];
+            out[i] = { ...p, line };
         });
-        return changed ? out : null;
+        return out;
     }
 }
