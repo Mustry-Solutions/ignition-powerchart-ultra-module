@@ -25,3 +25,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Its reusable workflow is pinned to the same kit release as
+      # docs/manual/package-lock.json, the manual's only dependency; bump both
+      # together, by hand.
+      - dependency-name: Mustry-Solutions/mustry-docs-kit

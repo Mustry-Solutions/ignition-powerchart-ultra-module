@@ -1,0 +1,12 @@
+node_modules/
+.build/
+dist/
+dist-pdf/
+dist-pack/
+
+# Written by generate.mjs before every build, from ../../CHANGELOG.md and the
+# module's sources: edit those, never the copies.
+project/changelog.md
+reference/configuration.md
+reference/_props-types.md
+reference/_time-range-types.md

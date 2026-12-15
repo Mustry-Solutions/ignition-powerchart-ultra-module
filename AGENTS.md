@@ -197,11 +197,12 @@ A change applies without a gateway restart.
   separate action.
 - Agent instructions live in this file only; never add `CLAUDE.md`.
 - Never use em dashes or en dashes in prose.
-- The manual in `site/` (Astro Starlight) holds the full documentation; the README is a short
-  overview that links to it. Document a feature in the manual's page for it
-  (`site/src/content/docs/`), not in the README. The build copies the changelog, the props
-  schemas and `ChartConfiguration`'s annotations into pages (`site/scripts/sync-docs.mjs`).
-  `cd site && npm run build && npm run check-links`.
+- The manual in `docs/manual/` holds the full documentation; the README is a short overview that
+  links to it. Document a feature in the manual's page for it, not in the README.
+  mustry-docs-kit builds the pages into the site and the release's PDF (see its README for page
+  rules). `docs/manual/generate.mjs` writes the changelog, the props tables and the configuration
+  page from the code before each build. `cd docs/manual && npm ci && npm run build -- --pdf` builds
+  both and checks every link. The site is published from release tags only.
 
 ## Build, test and dev loop
 

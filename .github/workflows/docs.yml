@@ -1,23 +1,25 @@
 name: Docs
 
-# Builds the documentation site (site/) and deploys it to GitHub Pages at
-# https://powerchart-ultra.mustrysolutions.com/, on every push to main that
-# changes the site or the files it copies from, and when started by hand. The
-# repository's Pages settings use "GitHub Actions" as the source and hold the
-# custom domain; the site's address is set in site/site.config.mjs (SITE_URL).
+# Until powerchart-ultra.mustrysolutions.com points at the website: deploys the
+# manual (docs/manual), built with mustry-docs-kit, to GitHub Pages at that
+# address after the Release workflow has published a release vX.Y.Z, so the
+# site describes what users can download. It runs from main, which the
+# github-pages environment allows, and builds the released commit. The website
+# serves the same pages at https://mustrysolutions.com/docs/powerchart-ultra/,
+# from the archive each release attaches, and redirects this address there
+# once its DNS moves. Delete this workflow then.
+#
+# It also follows a successful Update docs run, which checked that main's
+# manual still describes the released module, and builds that commit. Run by
+# hand, it builds main without that check.
+# The repository's Pages settings use "GitHub Actions" as the source and hold
+# the custom domain.
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - "docs/**"
-      - "CHANGELOG.md"
-      - "common/src/main/resources/*.props.json"
-      - "gateway/src/main/java/com/mustrysolutions/powerchartultra/gateway/config/ChartConfiguration.java"
-      - "gateway/src/main/java/com/mustrysolutions/powerchartultra/gateway/charts/TablePrefix.java"
-      - ".github/workflows/docs.yml"
+  workflow_run:
+    workflows: [Release, Update docs]
+    types: [completed]
 
 permissions:
   contents: read
@@ -29,28 +31,39 @@ concurrency:
 jobs:
   build:
     name: build
+    # After Update docs, see above. After Release, a published release: the
+    # push of a tag vX.Y.Z succeeded. A manual Release run is a dry run and
+    # publishes nothing, and a beta (vX.Y.Z-ignition...) is a prerelease for
+    # an unreleased Ignition, so the site keeps the manual of the last release.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'Release'
+        && github.event.workflow_run.event == 'push'
+        && startsWith(github.event.workflow_run.head_branch, 'v')
+        && !contains(github.event.workflow_run.head_branch, '-'))
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'Update docs'
+        && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
-        working-directory: site
+        working-directory: docs/manual
     steps:
       - uses: actions/checkout@v7
-      # At least the `engines` version of site/package.json (Astro checks it).
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: site/package-lock.json
-      - run: npm ci
-      # Copies the changelog, the props schemas and the configuration
-      # settings into pages, then builds.
-      - run: npm run build
-      # Every internal link and image of the built site resolves.
-      - run: npm run check-links
+          cache-dependency-path: docs/manual/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # Writes the generated pages, builds and checks every internal link.
+      - run: npx --no-install mustry-docs build
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site/dist
+          path: docs/manual/dist
 
   deploy:
     name: deploy
