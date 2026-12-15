@@ -1,19 +1,24 @@
 name: Docs
 
-# Until powerchart-ultra.mustrysolutions.com points at the website: builds the
-# manual (docs/manual) with mustry-docs-kit and deploys it to GitHub Pages at
-# that address, when a release tag vX.Y.Z is pushed, so the site describes
-# what customers can download. The website serves the same pages at
-# https://mustrysolutions.com/docs/powerchart-ultra/, from the archive each
-# release attaches, and redirects this address there once its DNS moves.
-# Delete this workflow then. The repository's Pages settings use "GitHub
-# Actions" as the source and hold the custom domain.
+# Until powerchart-ultra.mustrysolutions.com points at the website: deploys the
+# manual (docs/manual), built with mustry-docs-kit, to GitHub Pages at that
+# address after the Release workflow has published a release vX.Y.Z, so the
+# site describes what users can download. It runs from main, which the
+# github-pages environment allows, and builds the released commit. The website
+# serves the same pages at https://mustrysolutions.com/docs/powerchart-ultra/,
+# from the archive each release attaches, and redirects this address there
+# once its DNS moves. Delete this workflow then.
+#
+# Run by hand, it builds main: do that only after the Update docs workflow
+# succeeded, which checks that main's manual describes the released module.
+# The repository's Pages settings use "GitHub Actions" as the source and hold
+# the custom domain.
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
 
 permissions:
   contents: read
@@ -25,6 +30,15 @@ concurrency:
 jobs:
   build:
     name: build
+    # A published release: the push of a tag vX.Y.Z succeeded. A manual
+    # Release run is a dry run and publishes nothing, and a beta
+    # (vX.Y.Z-ignition...) is a prerelease for an unreleased Ignition, so the
+    # site keeps the manual of the last release.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+        && startsWith(github.event.workflow_run.head_branch, 'v')
+        && !contains(github.event.workflow_run.head_branch, '-'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -33,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:

@@ -1,0 +1,27 @@
+name: Manual
+
+# Builds the manual on every pull request that changes it or the sources its
+# generated pages come from, which checks every internal link and image. The
+# Release workflow needs the manual, so a broken link found here does not
+# stop a release later.
+
+on:
+  pull_request:
+    paths:
+      - "docs/manual/**"
+      - "CHANGELOG.md"
+      - "common/src/main/resources/*.props.json"
+      - "gateway/src/main/java/com/mustrysolutions/powerchartultra/gateway/config/ChartConfiguration.java"
+      - "gateway/src/main/java/com/mustrysolutions/powerchartultra/gateway/charts/TablePrefix.java"
+      - ".github/workflows/manual.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  manual:
+    name: Manual
+    uses: Mustry-Solutions/mustry-docs-kit/.github/workflows/build.yml@d5faab31122a4f3cd5139dfcd2bb0dcdf0e54cae # v0.1.0
+    with:
+      directory: docs/manual
+      pdf: false

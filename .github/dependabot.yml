@@ -13,13 +13,17 @@ updates:
       # majors deliberately.
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-  # The manual's builder, mustry-docs-kit. Bumps wait two weeks after a release.
+  # The manual's builder, mustry-docs-kit, and its dependencies. Bumps wait two
+  # weeks after a release. The kit itself moves with its reusable workflow's
+  # pin in release.yml, manual.yml and update-docs.yml, so by hand.
   - package-ecosystem: npm
     directory: /docs/manual
     schedule:
       interval: weekly
     cooldown:
       default-days: 14
+    ignore:
+      - dependency-name: mustry-docs-kit
   - package-ecosystem: npm
     directory: /e2e
     schedule:
@@ -32,3 +36,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Its reusable workflow is pinned to the same kit release as
+      # docs/manual/package-lock.json; bump both together, by hand.
+      - dependency-name: Mustry-Solutions/mustry-docs-kit

@@ -32,8 +32,13 @@ run. Use **Actions > CI > Run workflow** to request a full 8.3 run.
      install-time EULA) and checks the signature is there;
    - zips `sample/project` as `PowerChart-Ultra-Sample-Project-X.Y.Z.zip`, without the
      views and pages only the e2e suite uses (`ops/sample-zip.py`);
+   - builds the user manual from `docs/manual/` in a job of its own, as a PDF
+     and as an archive of its pages that mustrysolutions.com/docs/ takes from the
+     newest release. A broken link in the manual stops the release; the Manual
+     check on pull requests catches it first;
    - creates a draft GitHub Release named after the tag with the signed `.modl`,
-     the sample project ZIP and the changelog section as notes, then publishes it.
+     the sample project ZIP, the manual's PDF and pages archive, and the
+     changelog section as notes, then publishes it.
      A tag whose version has no section (or an empty one) in `CHANGELOG.md`, or
      whose notes pass 120,000 characters (GitHub takes at most 125,000), stops the
      workflow before anything is published (`ops/changelog-notes.py`).
@@ -46,6 +51,15 @@ A manual run (Actions > Release > Run workflow) builds and signs and uploads the
 way to check the signing secrets (`x.y.z-ignition<sdk>` builds a beta one). Only a
 pushed tag that is exactly `vX.Y.Z`, or a beta build's `vX.Y.Z-ignition<sdk>` (below),
 publishes; any other push stops the workflow before it builds.
+
+## Fixing the manual between releases
+
+A fix to `docs/manual/` alone reaches the website without a release: after it
+is merged, run **Update docs** (Actions > Update docs > Run workflow, on main).
+It replaces the pages archive on the newest release, and refuses when the
+module's code or changelog has changed since, because main's manual could then
+describe unreleased work. The release's PDF keeps its text until the next
+release.
 
 ## Beta builds for a future Ignition version
 
