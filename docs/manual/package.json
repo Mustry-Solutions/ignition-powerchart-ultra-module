@@ -7,6 +7,6 @@
     "build": "mustry-docs build"
   },
   "devDependencies": {
-    "mustry-docs-kit": "github:Mustry-Solutions/mustry-docs-kit#v0.1.0"
+    "mustry-docs-kit": "github:Mustry-Solutions/mustry-docs-kit#v0.1.1"
   }
 }

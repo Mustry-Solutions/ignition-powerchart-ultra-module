@@ -44,7 +44,7 @@ jobs:
     name: User manual
     permissions:
       contents: read
-    uses: Mustry-Solutions/mustry-docs-kit/.github/workflows/build.yml@d5faab31122a4f3cd5139dfcd2bb0dcdf0e54cae # v0.1.0
+    uses: Mustry-Solutions/mustry-docs-kit/.github/workflows/build.yml@4c5bd6bc56b5f45c55312429892c753069754165 # v0.1.1
     with:
       directory: docs/manual
       version: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
