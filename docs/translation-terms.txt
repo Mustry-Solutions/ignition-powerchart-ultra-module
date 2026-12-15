@@ -3,6 +3,7 @@
 (gone)
 (no longer on the chart)
 (PowerChart Ultra's own: Ignition has none)
+{0} ({1} px)
 {0} (the last one so far: {1})
 {0} (the last one so far)
 {0} alarm period
@@ -47,6 +48,7 @@
 {0} points
 {0} row
 {0} rows
+{0} selected
 {0} stops following {1}
 {0} to {1}
 {0} to {1} ({2})
@@ -201,6 +203,7 @@ Click to hide. Alt-click to show only this pen.
 Click to put {0} in at the cursor, or drag it into the expression
 Close
 Close the side panel
+Cmd-click or Shift-click to select pens and edit them together
 Colour
 Colour of {0}
 Colour of the period from {0}
@@ -217,8 +220,10 @@ Copy link
 Copy link to chart
 Count
 CSV (.csv)
+Ctrl-click or Shift-click to select pens and edit them together
 Custom range
 Dash
+Dashed
 Data point markers
 Data points
 Dates and times
@@ -243,6 +248,7 @@ Discard changes
 Discard the changes since "{0}" was saved?
 Dismiss
 Done
+Dotted
 Download every stored point in the range
 Drag a pen of this pen's unit onto a level (from here or the Pens tab), or pick one: the level then follows its values over time, and the pen is hidden. A pen shown as bars per period or a step lane is none.
 Drag across the chart to measure a range.
@@ -263,9 +269,12 @@ Each comparison is the chart's span ({0}) from an earlier start, lined up with t
 Each pen in a plot of its own
 Each pen's last read in the legend: the whole wait and the historian's query
 Earlier start
+Edit {0} pens
 Edit note
+Edit pens
 Edit the condition…
 Edit the expression…
+Editing {0} pens
 Empty folder
 End the range now and follow the clock (Live)
 engineering high
@@ -441,6 +450,7 @@ min
 Min
 Min/max band
 Minimum
+Mixed
 Mo
 More
 More chart actions
@@ -554,6 +564,7 @@ Only its periods, end to end, the time between them cut out
 Only me (and admins)
 Only the condition's capsules, end to end, the time between them cut out
 Only the owner can change this chart. Save a copy to keep your changes.
+Only the settings you change apply to each pen that supports them.
 open
 Open another chart by its link, and star it to keep it under Favourites.
 Open the tag browser
@@ -576,7 +587,9 @@ Pans in time
 Pen
 Pen settings
 Pens
+Pens being edited
 Pens of the same unit share a plot
+Pens with individual state colours keep those colours.
 People
 periods without a bar
 Person
@@ -674,6 +687,12 @@ Search quick ranges
 Search tags
 Search tags by name or path
 Searching…
+Select
+Select {0}
+Select all
+Select at least two pens
+Select none
+Selected pens
 Sep
 September
 Set by hand
@@ -713,6 +732,7 @@ Side panel
 Sign in to save charts.
 Sign in to star charts
 Sign in to star charts and keep them here.
+Solid
 Some opens since {0} could not be counted; a chart listed here may have been opened.
 Some opens since {0} could not be counted; this chart may have been opened.
 Sort

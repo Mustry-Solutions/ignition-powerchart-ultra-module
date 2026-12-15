@@ -114,6 +114,7 @@ export function cssColor(text: string): string | null {
         return hexOrRgba([m[1], m[2], m[3]].map(Number), a);
     }
     if (/^#[0-9a-f]{6}$/i.test(t)) return t.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(t)) return t.toLowerCase().replace(/[0-9a-f]/g, '$&$&');
     if (!t || t === 'transparent') return null;
     return painted(t);
 }

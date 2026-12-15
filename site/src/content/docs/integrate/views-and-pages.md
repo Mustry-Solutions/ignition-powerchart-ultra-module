@@ -14,7 +14,7 @@ The props you set first:
 | Prop | Set it to |
 |---|---|
 | `configuration` | The name of a configuration on the gateway. Default: `default`. |
-| `initial` | The chart shown without a saved chart or link: `{"pens": [{"path": "[default]Plant/Flow"}], "span": "8h", "live": true}`. |
+| `initial` | The chart shown without a saved chart or link: `{"pens": [{"path": "[default]Plant/Flow"}], "span": "8h", "live": true}`. Give a pen `"line": "step"` to show it as a step line (holds each value); unset, it is a line. |
 | `timeZone` | An IANA zone such as `Europe/Brussels`, if the chart must not follow the browser's. |
 
 Every prop is listed in the [props reference](/reference/props/).

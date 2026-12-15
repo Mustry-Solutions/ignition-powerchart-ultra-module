@@ -1,7 +1,7 @@
 /** The component's props, read from the property tree. */
 import { PropertyTree } from '@inductiveautomation/perspective-client';
 import { BoundRange, parseQuickRanges, QuickRange } from '../chart/timeRange';
-import { StatKey, statColumnsOf } from '../chart/state';
+import { LineMode, StatKey, statColumnsOf } from '../chart/state';
 
 /**
  * Whether the component is drawn in the Designer (design mode or preview). There it writes none
@@ -26,6 +26,8 @@ export interface InitialPen {
     /** Its line's width in pixels (1 to 4) and dash, as a chart's pen keeps them. */
     width?: number;
     dash?: string;
+    /** `linear` (a line) or `step` (a step line); unset, a line. */
+    line?: LineMode;
     /** Its limits from the start (as a pen's limits in the chart state). */
     limits?: unknown;
 }

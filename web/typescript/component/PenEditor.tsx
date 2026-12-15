@@ -7,7 +7,7 @@ import { withStateColor } from '../chart/discrete';
 import { EditorBox } from '../chart/editor';
 import { themedCss } from '../chart/ink';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
-import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
+import { hasLineSettings, hasStateColours, SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
 import { AxisScale, AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, DEFAULT_LINE_WIDTH, LINE_WIDTHS, PEN_DASHES, PenDash, PenState } from '../chart/state';
 import { LimitPen, LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
@@ -58,7 +58,7 @@ export interface PenEditorProps {
     onClose(): void;
 }
 
-const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'Thick', 4: 'Heavy' };
+export const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'Thick', 4: 'Heavy' };
 
 interface PenEditorState {
     stateRefusal: string | null;
@@ -138,7 +138,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         const p = this.props;
         const r = p.row;
         const id = r.pen.id;
-        const lane = r.discrete && !!r.states?.length;
+        const lane = hasStateColours(r);
         const head = (
             <div className="pcu-pened__who" data-testid="pcu-pen-editor-who">
                 {lane
@@ -203,7 +203,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                             {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
                         </select></label>
                     {r.showAs === 'bar' && this.renderBars()}
-                    {!r.discrete && ['line', 'step', 'area'].includes(r.showAs ?? 'line') && this.renderLine()}
+                    {hasLineSettings(r) && this.renderLine()}
                     {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
                     {lane && (
                         <fieldset className="pcu-states" data-testid="pcu-pen-states">

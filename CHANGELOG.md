@@ -5,12 +5,21 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-15
+
 ### Added
 
 - PowerChart Ultra and Time Range now use Ignition's Translation Manager for
   controls such as tabs, menus and editor labels. They follow the session
-  locale, including when a menu is open. The [English terms](docs/translation-terms.txt)
+  locale, including when a menu is open. The [English terms](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/blob/main/docs/translation-terms.txt)
   can be translated individually. Missing translations fall back to English.
+- Edit several pens at once. In the Pens tab, Ctrl-click (Cmd-click on macOS) to select pens,
+  Shift-click to select a range in the order shown, or tap **Select** on a touch screen.
+  **Edit N pens** changes Show as, colour, line width, dash, axis or visibility on the pens
+  that support each setting. Different values appear as **Mixed**. Only settings you change
+  are applied. Links and saved charts keep the changes.
+- A view's own pens (`initial.pens`) take a `line` of `linear` or `step` to start as a line or a
+  step line. Without it a pen is a line, as before.
 
 ## [1.4.0] - 2026-12-12
 

@@ -30,6 +30,8 @@ import { InkFollower } from '../chart/ink';
 import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, PenLimits, ResolvedLimits, stepsOf, unitsAgree, withPenLevels } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
+import { applyToPicked, keptPick, MultiField, MultiValues, NO_PICK, PenPick, pickPen, PickGesture } from '../chart/multiEdit';
+import { MultiPenEditor } from './MultiPenEditor';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
@@ -101,6 +103,8 @@ const PANEL_DOCKS = 900;
 /** An editor: a sheet beside the chart (the whole component on a phone), not a dialog over it. */
 type Editor = (
     | { kind: 'pen'; id: string }
+    // (Several pens' settings together: the pens picked when it opened.)
+    | { kind: 'pens'; ids: string[] }
     | { kind: 'settings' }
     // (Opened from another editor: closing it goes back there.)
     | { kind: 'calc'; penKind: 'calc' | 'cond'; editId: string | null; back?: Editor }
@@ -132,7 +136,7 @@ type Dialog =
     // (The note dialog, with the chart it was opened on.)
     | NoteDialog;
 
-const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
+const EDITORS = new Set<Dialog['kind']>(['pen', 'pens', 'settings', 'calc', 'compare']);
 const isEditor = (d: Dialog | null): d is Editor => !!d && EDITORS.has(d.kind);
 
 interface Notice {
@@ -233,6 +237,9 @@ interface State {
      * chart. Only while pointed at: the pen whose settings are open is emphasised from the editor.
      */
     pointPen: string | null;
+    /** The pens picked in the Pens tab to edit together (multiEdit.ts), and whether a tap picks (Select). */
+    pick: PenPick;
+    picking: boolean;
     /** A comparison tapped (or clicked) in the legend's head: forward until tapped again. */
     cmpPinned: number | null;
     /** On a phone, the pinned trace the readout shows (else the newest). */
@@ -304,7 +311,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', dragTool: 'zoom', noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {}, exporting: null,
             hnotes: [], notesError: null, notesTruncated: false, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
-            rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }, shareRoles: null
+            pick: NO_PICK, picking: false, rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }, shareRoles: null
         };
     }
 
@@ -511,6 +518,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.applyFocusIntent();
         this.announceAutoStack();
         const p = this.props.props;
+        const { pick, picking, dialog } = this.state;
+        if (pick.ids.length || picking || dialog?.kind === 'pens') {
+            const ids = this.state.chart.pens.map((pen) => pen.id);
+            const allowed = !p.readOnly && p.display !== 'clean' && ids.length >= 2;
+            const kept = allowed ? keptPick(pick, ids) : NO_PICK;
+            if (pick !== kept || (picking && !allowed)) this.setState({ pick: kept, picking: allowed && picking });
+            // A sheet that lost its selection must not reopen when editing is enabled or a pen id is reused.
+            if (dialog?.kind === 'pens' && (!allowed || dialog.ids.some((id) => !ids.includes(id)))) this.closeEditor();
+        }
         if (prev.props.chartId !== p.chartId) {
             // (While starting, start() opens the chart asked for once it is ready, see there. A
             // chartId beside the chart the address names already (its path, or a link's entry, an
@@ -1751,6 +1767,41 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ dialog: { kind: 'pen', id, gen: this.gens.shown }, dialogError: null, pointPen: null });
     };
 
+    /** A pen picked or put back in the Pens tab (Ctrl or Cmd one, Shift a range). */
+    private onPick = (id: string, gesture: PickGesture, order: string[]) => {
+        this.setState((s) => ({ pick: pickPen(s.pick, id, gesture, order) }));
+    };
+
+    /** Select on, or off with every pen put back. */
+    private onPicking = (on: boolean) => {
+        if (on) this.setState({ picking: true });
+        else this.setState({ picking: false, pick: NO_PICK });
+    };
+
+    private onPickAll = (all: boolean) => {
+        this.setState((s) => ({ pick: all ? { ids: s.chart.pens.map((x) => x.id), anchor: null } : NO_PICK }));
+    };
+
+    /** The picked pens' settings together (two at least). */
+    private editPicked = () => {
+        const ids = keptPick(this.state.pick, this.state.chart.pens.map((x) => x.id)).ids;
+        if (ids.length < 2 || this.props.props.readOnly) return;
+        this.setState({ dialog: { kind: 'pens', ids, gen: this.gens.shown }, dialogError: null, pointPen: null });
+    };
+
+    /** One setting of the multi-edit set on every picked pen it applies to, in one change of the chart. */
+    private changePicked<F extends MultiField>(ids: string[], rows: PenRow[], field: F, value: MultiValues[F]) {
+        const pens = this.state.chart.pens;
+        const next = applyToPicked(pens, rows, ids, field, value);
+        if (next !== pens) this.updatePens(() => next);
+    }
+
+    /** A pen's own settings from its row in the Pens tab: the pens picked go back. */
+    private editFromList = (id: string) => {
+        if (this.state.pick.ids.length || this.state.picking) this.setState({ pick: NO_PICK, picking: false });
+        this.openPenEditor(id);
+    };
+
     /** The previous or next pen's settings, in the legend's order. */
     private stepPenEditor = (dir: -1 | 1) => {
         const d = this.state.dialog;
@@ -2379,6 +2430,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private afterChartChange(chart: ChartState, url = true) {
+        // (Pens picked on the chart before are not this chart's.)
+        if (this.state.pick.ids.length || this.state.picking) this.setState({ pick: NO_PICK, picking: false });
         // Series still streaming for the chart that was on screen are dropped from here on.
         this.loader.reset();
         this.bars.reset();
@@ -2950,6 +3003,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const box = editorBox(s.rootSize.w || s.size.w, p.panel.width);
         const editor = clean ? null : this.renderEditor(box, penRows, layout?.plots ?? 1);
         const editingPen = s.dialog?.kind === 'pen' && editor ? s.dialog.id : null;
+        // (Several pens' settings open: the legend marks each of them.)
+        const editingPens = s.dialog?.kind === 'pens' && editor ? s.dialog.ids : editingPen;
         // (Shown cut to the configuration's maximum range: the label says the range shown, and why.)
         const limited = this.sync.limited(real);
         const takeover = !!editor && box.placement === 'takeover';
@@ -2974,6 +3029,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 }}
                 onKeyDown={(e) => {
                     if (e.key !== 'Escape') return;
+                    if (!s.dialog && s.panelOpen && s.tab === 'pens' && (s.picking || s.pick.ids.length)) {
+                        e.stopPropagation();
+                        this.onPicking(false);
+                        return;
+                    }
                     if (s.noteMode) this.setState({ noteMode: false });
                     if (s.alarmList) this.setState({ alarmList: false });
                     if (s.cmpList) this.setState({ cmpList: false });
@@ -3090,7 +3150,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             }}
                             capsuleColors={this.viewPlan() ? capsuleColorRows(this.viewPlan()!, real.capsuleColors) : undefined} onCapsuleColor={this.onCapsuleColor}
                             penColors={real.pens.filter((x) => x.kind !== 'cond' && x.visible).map((x) => x.color)}
-                            onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null}
+                            onPenEdit={this.editFromList} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null}
+                            penPick={s.pick} picking={s.picking && !p.readOnly} onPickPen={this.onPick} onPicking={this.onPicking}
+                            onPickAll={this.onPickAll} onEditPicked={this.editPicked}
                             // (Beside a calculation's editor the pens stay in view: a row dragged into its expression is an input.)
                             hidden={!!editor && !(s.dialog?.kind === 'calc' && box.placement === 'dock')}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
@@ -3208,7 +3270,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     width={areaW - (mode === 'clean' ? 12 : 16)} expandMax={Math.round(rootH * 0.5) - 30}
                                     popMax={Math.round(rootH * 0.7)} head={head} error={error}
                                     onToggle={(id) => this.changePen(id, { visible: !chart.pens.find((x) => x.id === id)?.visible })}
-                                    onSolo={this.soloPen} editing={editingPen} onHeight={(h) => { this.legendH = h; }}
+                                    onSolo={this.soloPen} editing={editingPens} onHeight={(h) => { this.legendH = h; }}
                                     onEdit={p.readOnly || clean ? undefined : this.openPenEditor}
                                     // (The pen whose settings are open is pointed out by the editor, not by this.)
                                     onPoint={(id) => { if (id !== s.pointPen) this.setState({ pointPen: id }); }} />
@@ -3287,6 +3349,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 onMove={(dir) => live() && this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
                 onRemove={() => { if (!live()) return; this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}
                 onEditExpression={() => live() && this.setState({ dialog: { kind: 'calc', penKind: pen.kind === 'cond' ? 'cond' : 'calc', editId: d.id, back: d, gen: d.gen } })} />;
+        }
+        if (d.kind === 'pens') {
+            const picked = rows.filter((r) => d.ids.includes(r.pen.id));
+            if (picked.length < 2 || this.props.props.readOnly) return null;
+            return <MultiPenEditor rows={picked} box={box} onClose={close}
+                onChange={(field, value) => live() && this.changePicked(d.ids, rows, field, value)} />;
         }
         if (d.kind === 'settings') {
             return <ChartSettings box={box} plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} autoStacked={this.optionCache?.autoStacked}

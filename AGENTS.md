@@ -866,6 +866,10 @@ Perspective session.
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
   - `showAs.ts`: the Show as choice and the pen settings for each.
+  - `multiEdit.ts` holds the Pens tab selection. Ctrl or Cmd toggles a pen and Shift replaces
+    the range from the anchor in the order `groupPens` displays. `keptPick` drops removed pens.
+    `shared` finds a common value or Mixed and `applyToPicked` changes the applicable pens.
+    Both editors use `showAs.ts` for line settings and individual state colours.
   - `favourites.ts`: the words and order of favourites (`favouriteRows`), the stars Clear removed asks the
     gateway to take off (`clearable`, by what the gateway's clock said, never this one), a star change kept
     for a reload (`StarWish`).
@@ -1149,6 +1153,8 @@ Perspective session.
     and Max typed, applied on leaving both fields, Enter, closing or stepping to another pen by
     `axes.typedScale`, and Automatic. `PowerChartUltra` shows why a scale or limits could not be
     applied on leaving the pen (`onDiscarded`)).
+  - `MultiPenEditor.tsx`: the settings of several picked pens ("Editing N pens"), each field Mixed
+    where they differ and a change set by `multiEdit.applyToPicked` as one chart change.
   - `LimitsEditor.tsx`: a pen's limits section in it, with **From a pen**: the chart's other numeric
     pens dragged onto a level (as inputs into an expression) or picked for one (`follow`, `unfollow`;
     the component hides a pen as it starts to give a level).

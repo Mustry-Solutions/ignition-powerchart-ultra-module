@@ -479,13 +479,17 @@
           "initial": {
             "pens": [
               {
-                "path": "[default]PowerChartDemo/Line1/Flow"
+                "path": "[default]PowerChartDemo/Line1/Flow",
+                "line": "step",
+                "color": "#f00"
               },
               {
-                "path": "[default]PowerChartDemo/Line2/Flow"
+                "path": "[default]PowerChartDemo/Line2/Flow",
+                "color": "red"
               },
               {
-                "path": "[default]PowerChartDemo/Line2/Pressure"
+                "path": "[default]PowerChartDemo/Line2/Pressure",
+                "color": "#ff0000"
               }
             ],
             "span": "8h",
