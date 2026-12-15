@@ -15,7 +15,7 @@
 // The copies are gitignored: edit the sources, never the copies. Links to
 // repository files point to GitHub.
 
-import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -127,6 +127,11 @@ function schemaTable(repoPath) {
 // The props schemas' tables.
 mkdirSync(GENERATED, { recursive: true });
 for (const { schema, name } of SCHEMA_TABLES) writeFileSync(join(GENERATED, `${name}.md`), schemaTable(schema));
+
+// These pages were generated (and gitignored) before they became MDX files.
+// A checkout that built the old way still has the copies, and Astro would
+// serve them in place of the MDX pages: remove them.
+for (const old of ['reference/props.md', 'reference/time-range.md']) rmSync(join(CONTENT, old), { force: true });
 
 // CHANGELOG.md.
 {
