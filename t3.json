@@ -1,0 +1,61 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": ".t3/icon.svg",
+  "defaultThreadEnvMode": "worktree",
+  "scripts": [
+    {
+      "name": "Prepare worktree stack",
+      "command": "ops/worktree-stack.sh prepare",
+      "icon": "configure",
+      "runOnWorktreeCreate": true,
+      "async": false
+    },
+    {
+      "name": "Check",
+      "command": "./gradlew build && cd web && npx tsc --noEmit",
+      "icon": "test"
+    },
+    {
+      "name": "Fresh stack",
+      "command": "ops/setup.sh",
+      "icon": "play"
+    },
+    {
+      "name": "Deploy",
+      "command": "ops/deploy.sh",
+      "icon": "build"
+    },
+    {
+      "name": "E2E",
+      "command": "ops/e2e.sh",
+      "icon": "test"
+    },
+    {
+      "name": "Gateway status",
+      "command": "ops/status.sh",
+      "icon": "debug"
+    },
+    {
+      "name": "Gateway logs",
+      "command": "ops/logs.sh",
+      "icon": "debug",
+      "stopOnSettle": true
+    },
+    {
+      "name": "Docs site",
+      "command": "cd site && npm ci && npm run dev",
+      "icon": "play",
+      "previewUrl": "http://localhost:4321/"
+    },
+    {
+      "name": "Stop stack",
+      "command": "ops/teardown.sh",
+      "icon": "configure"
+    },
+    {
+      "name": "Remove worktree stack",
+      "command": "ops/worktree-stack.sh remove",
+      "icon": "configure"
+    }
+  ]
+}

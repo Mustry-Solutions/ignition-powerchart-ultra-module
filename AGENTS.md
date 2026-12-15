@@ -221,6 +221,11 @@ source ops/ignition-2027.env && ops/e2e.sh --fresh
 source ops/ignition-2027.env && TSDB_MODL=/path/to/its-2027.unsigned.modl PCU_TIMESCALE=required ops/e2e.sh --fresh
 ```
 
+A git worktree gets its own stack: `ops/worktree-stack.sh prepare` (T3 Code runs it for a new
+thread, `t3.json`) writes its `.env.local` with a stack name and free ports (gateway 19189 and up,
+PostgreSQL 15438 and up; the file says which), and `ops/worktree-stack.sh remove` takes that stack
+down with its volumes. Remove it before the worktree goes.
+
 JDK 17: `ops/lib.sh` uses `JAVA_HOME`, the macOS Temurin install or
 `~/.local/jdks/jdk-17*`, and gives Gradle every `~/.local/jdks/jdk-*` as a toolchain
 (JDK 25 for the 2027 build). Demo users `alice`, `bob`, `carol` (password
