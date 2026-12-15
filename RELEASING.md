@@ -58,8 +58,9 @@ A fix to `docs/manual/` alone reaches the website without a release: after it
 is merged, run **Update docs** (Actions > Update docs > Run workflow, on main).
 It replaces the pages archive on the newest release, and refuses when the
 module's code or changelog has changed since, because main's manual could then
-describe unreleased work. The release's PDF keeps its text until the next
-release.
+describe unreleased work. A successful run also updates the GitHub Pages site,
+until its address redirects to the website. The release's PDF keeps its text
+until the next release.
 
 ## Beta builds for a future Ignition version
 

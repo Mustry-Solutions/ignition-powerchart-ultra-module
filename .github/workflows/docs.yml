@@ -9,15 +9,16 @@ name: Docs
 # from the archive each release attaches, and redirects this address there
 # once its DNS moves. Delete this workflow then.
 #
-# Run by hand, it builds main: do that only after the Update docs workflow
-# succeeded, which checks that main's manual describes the released module.
+# It also follows a successful Update docs run, which checked that main's
+# manual still describes the released module, and builds that commit. Run by
+# hand, it builds main without that check.
 # The repository's Pages settings use "GitHub Actions" as the source and hold
 # the custom domain.
 
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: [Release]
+    workflows: [Release, Update docs]
     types: [completed]
 
 permissions:
@@ -30,15 +31,18 @@ concurrency:
 jobs:
   build:
     name: build
-    # A published release: the push of a tag vX.Y.Z succeeded. A manual
-    # Release run is a dry run and publishes nothing, and a beta
-    # (vX.Y.Z-ignition...) is a prerelease for an unreleased Ignition, so the
-    # site keeps the manual of the last release.
+    # After Update docs, see above. After Release, a published release: the
+    # push of a tag vX.Y.Z succeeded. A manual Release run is a dry run and
+    # publishes nothing, and a beta (vX.Y.Z-ignition...) is a prerelease for
+    # an unreleased Ignition, so the site keeps the manual of the last release.
     if: >-
       github.event_name == 'workflow_dispatch'
-      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'Release'
+        && github.event.workflow_run.event == 'push'
         && startsWith(github.event.workflow_run.head_branch, 'v')
         && !contains(github.event.workflow_run.head_branch, '-'))
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'Update docs'
+        && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:

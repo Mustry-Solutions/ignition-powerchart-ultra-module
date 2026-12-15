@@ -5,7 +5,7 @@ name: Update docs
 # website's nightly release sync then puts them on
 # mustrysolutions.com/docs/powerchart-ultra/. The PDF stays as released, the
 # same rule as the other Mustry products. Until the old address redirects to
-# the website, run the Docs workflow from main after this one succeeded.
+# the website, the Docs workflow follows a successful run with the same pages.
 #
 # It refuses to run when the module's code or changelog has changed since that
 # release, so the manual never describes work that is not released.
@@ -19,8 +19,6 @@ permissions:
 jobs:
   check:
     name: Check that only the manual changed
-    # Reviewed pages only: a branch's draft must not replace the release's.
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -34,6 +32,11 @@ jobs:
       - name: Find the newest release and compare its code with main
         id: find
         run: |
+          # Reviewed pages only: a branch's draft must not replace the release's.
+          if [[ $GITHUB_REF != refs/heads/main ]]; then
+            echo "::error::Run this from main, not $GITHUB_REF"
+            exit 1
+          fi
           # The newest release; a beta such as v1.1.2-ignition2027.2.0-beta3 is not one.
           tag=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9.]+$' | head -n 1 || true)
           if [[ -z $tag ]]; then
