@@ -139,7 +139,10 @@ activation, no fee per gateway.
   place. A text value of more than 256 characters (a tag's or a binding's) reaches the chart cut, with its
   length and a checksum of the whole (`… (4096 characters, #1a2b3c4d)`), so two
   long values that differ only further on stay two states; an export writes it whole.
-- **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
+- **Show a pen as** a line, step line, area, bars, points or state lane, per pen. A tag pen
+  starts as a step line when the tag's history deadband style is Discrete (or Auto on a type
+  that is not a float, such as an integer, which Ignition stores as Discrete); a Show as that
+  a person, a saved chart or a link set is kept.
 - **Limits** per pen (see [Limits](#limits)): HiHi, Hi, Lo and LoLo from the tag's alarm
   setpoints (or its engineering range), from a binding, or typed; drawn as lines, a band beyond
   them, or both. Beyond a limit the line takes the limit's colour and the x-trace says "▲ Hi".

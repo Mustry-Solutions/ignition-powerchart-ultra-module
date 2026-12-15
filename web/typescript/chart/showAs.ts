@@ -1,5 +1,6 @@
-/** The ways a pen can be shown, and the pen settings for each. Pure. */
-import { PenState } from './state';
+/** The ways a pen can be shown, the pen settings for each, and the line a new tag pen starts with. */
+import { TagNodeInfo } from './penFacts';
+import { LineMode, PenState } from './state';
 
 /** The ways a pen can be shown, in the Pens tab's "Show as" choice. */
 export type ShowAs = 'line' | 'step' | 'area' | 'bar' | 'points' | 'lane';
@@ -21,5 +22,49 @@ export function showAsPatch(v: ShowAs, kind: PenState['kind']): Partial<PenState
         case 'step': return { discrete: false, style: line, line: 'step' };
         case 'line': return { discrete: false, style: line, line: 'linear' };
         default: return { discrete: false, style: v, line: 'linear' };
+    }
+}
+
+/**
+ * The line a new pen of a tag starts with: a step line when its values are states (a lane draws it)
+ * or its history holds each value until the next (deadband style Discrete, or Auto on an integer,
+ * as the gateway reads it: TagInfo.historyDiscrete); else a straight line. Not known yet: straight.
+ */
+export function defaultLine(info: Pick<TagNodeInfo, 'discrete' | 'historyDiscrete'> | undefined): LineMode {
+    return info?.discrete || info?.historyDiscrete ? 'step' : 'linear';
+}
+
+/**
+ * The tag pens whose line nobody chose yet: each one added (or given by the view's own chart) before
+ * its tag info was known, until it is. A pen is kept by its object, so any change to it (Show as, its
+ * colour) or a chart opened in its place (saved, linked, a new copy of its state) leaves the line as
+ * it is: a line a chart or a person set is never replaced.
+ */
+export class LineDefaults {
+    private open = new WeakSet<PenState>();
+
+    /** This tag pen's line is its default until its tag info is known. */
+    mark(pen: PenState): void {
+        if (pen.kind === 'tag' && pen.path) this.open.add(pen);
+    }
+
+    /**
+     * The pens with the line their tag info gives each marked one whose info is known now (an info
+     * that could not be read leaves the line as it is); null when no line changes.
+     */
+    settle(pens: PenState[], tagInfo: Record<string, TagNodeInfo | { error: string }>): PenState[] | null {
+        let changed = false;
+        const out = pens.map((p) => {
+            if (!this.open.has(p)) return p;
+            const info = tagInfo[(p.path ?? '').toLowerCase()];
+            if (!info) return p;
+            this.open.delete(p);
+            if ('error' in info) return p;
+            const line = defaultLine(info);
+            if (line === p.line) return p;
+            changed = true;
+            return { ...p, line };
+        });
+        return changed ? out : null;
     }
 }

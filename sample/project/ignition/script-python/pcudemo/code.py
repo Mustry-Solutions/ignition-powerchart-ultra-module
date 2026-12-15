@@ -78,6 +78,24 @@ def pump_status(t):
 	return "Running" if PUMP_SLOTS[int(t / 1800000) % 48] == "R" else "Stopped"
 
 
+# The line 1 flow set point by the four hours (UTC, from the clock's milliseconds as the tag's
+# expression reads them): a number that holds until it is changed, stored with deadband style
+# Discrete, so a new pen of it starts as a step line.
+SETPOINTS = (110.0, 120.0, 130.0, 125.0, 120.0, 115.0)
+
+
+def flow_setpoint(t):
+	return SETPOINTS[int(t / 14400000) % 6]
+
+
+def _setpoint_tag():
+	block = "toInt(floor(toMillis(now(5000)) / 14400000.0)) % 6"
+	return {"name": "FlowSetpoint", "tagType": "AtomicTag", "valueSource": "expr", "dataType": "Float8",
+		"historyEnabled": True, "historyProvider": "Core", "historicalDeadbandStyle": "Discrete", "historicalDeadband": 0.0,
+		"expression": "case(%s, %s, %s)" % (block, ", ".join("%d, %s" % (i, v) for i, v in enumerate(SETPOINTS[:-1])), SETPOINTS[-1]),
+		"engUnit": u"m\u00b3/h", "formatString": "#,##0.0", "tooltip": "Line 1 flow set point"}
+
+
 def _pump_tag():
 	slot = "getHour24(now(5000))*2 + if(getMinute(now(5000)) >= 30, 1, 0)"
 	return {"name": "PumpStatus", "tagType": "AtomicTag", "valueSource": "expr", "dataType": "String",
@@ -95,8 +113,10 @@ def _expr_flow(line):
 
 # The demo's analog tags store a value a minute, the rate of their backfilled history: a sum of
 # stored values over an hour is then the same for the hour running as for the hours before it.
-# (The step tags store each change, as their history does.)
-PER_MINUTE = {"sampleMode": "Periodic", "historySampleRate": 1, "historySampleRateUnits": "MIN"}
+# (The step tags store each change, as their history does.) They are analog: deadband style Auto,
+# which Ignition takes as Analog for a float; the step tags are Discrete.
+PER_MINUTE = {"sampleMode": "Periodic", "historySampleRate": 1, "historySampleRateUnits": "MIN",
+	"historicalDeadbandStyle": "Auto"}
 RATE_DONE = "[default]_PowerChartDemoRate"
 
 
@@ -125,6 +145,7 @@ def _tags():
 				tooltip="Line 1 operating mode"))
 			folder.append(dict(common, name="PumpRunning", tagType="AtomicTag", valueSource="expr", dataType="Boolean",
 				expression="{[.]Mode} != 'Cleaning'", tooltip="Line 1 pump P-101 running"))
+			folder.append(_setpoint_tag())
 		if line == 2:
 			folder.append(_pump_tag())
 		tags.append({"name": "Line%d" % line, "tagType": "Folder", "tags": folder})
@@ -200,7 +221,8 @@ def _backfill(end):
 			t += step
 		_store(path, values, stamps, qualities)
 	# Discrete tags: one point per change.
-	for path, fn in (("Line1/Mode", mode), ("Line1/PumpRunning", running), ("Line2/PumpStatus", pump_status)):
+	for path, fn in (("Line1/Mode", mode), ("Line1/PumpRunning", running), ("Line2/PumpStatus", pump_status),
+			("Line1/FlowSetpoint", flow_setpoint)):
 		_store_changes(path, fn, start, end)
 
 
@@ -239,6 +261,7 @@ def setup():
 		# (The pump's status is made and backfilled with the other tags: made on its own later, the
 		# Core historian could read its text history as numbers until the gateway restarted.)
 		_mark(PUMP_DONE)
+		_mark(STYLES_DONE)
 		system.tag.writeBlocking([DONE], [VERSION])
 		LOG.info("PowerChart demo ready")
 	except Exception, e:
@@ -260,6 +283,7 @@ TS_DONE = "[default]_PowerChartDemoTimescale"
 LIMITS_DONE = "[default]_PowerChartDemoLimits"
 PUMP_DONE = "[default]_PowerChartDemoPump"
 SECURE_DONE = "[default]_PowerChartDemoSecure"
+STYLES_DONE = "[default]_PowerChartDemoStyles"
 # Read permissions: the Operator role only (alice), as Ignition's tag editor stores them.
 OPERATORS_ONLY = {"type": "AnyOf", "securityLevels": [{"name": "Authenticated", "children": [
 	{"name": "Roles", "children": [{"name": "Operator", "children": []}]}]}]}
@@ -292,7 +316,7 @@ def _secure(end):
 	tag = dict(PER_MINUTE, name="Dose", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 		expression="4.0 + 0.6*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/3.1))", engUnit="mg/l",
 		formatString="0.00", tooltip="Dosing rate (operators only)", historyEnabled=True, historyProvider="Core",
-		historicalDeadbandStyle="Discrete", historicalDeadband=0.0, readPermissions=OPERATORS_ONLY)
+		historicalDeadband=0.0, readPermissions=OPERATORS_ONLY)
 	system.tag.configure(ROOT, [{"name": "Secure", "tagType": "Folder", "tags": [tag]}], "o")
 	good = QualityCode.Good.getCode()
 	values, qualities, stamps = [], [], []
@@ -328,8 +352,7 @@ def _mark(path):
 
 
 def _ts_tags():
-	common = dict({"historyEnabled": True, "historyProvider": "Timescale", "historicalDeadbandStyle": "Discrete",
-		"historicalDeadband": 0.0}, **PER_MINUTE)
+	common = dict({"historyEnabled": True, "historyProvider": "Timescale", "historicalDeadband": 0.0}, **PER_MINUTE)
 	line = dict(common, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 		expression=_expr_flow(1), engUnit=u"m³/h", formatString="#,##0.0", tooltip="Line 1 outlet flow (Timescale)")
 	pressure = dict(common, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
@@ -408,6 +431,18 @@ def setupExtras():
 			system.tag.configure("%s/Line2" % ROOT, [_pump_tag()], "m")
 			_store_changes("Line2/PumpStatus", pump_status, now - DAYS * 86400000, now)
 			LOG.info("PowerChart demo pump status ready")
+		if not _done(STYLES_DONE):
+			# (A gateway set up before the analog tags were Auto and the set point was there.)
+			_mark(STYLES_DONE)
+			for folder, names in (("Line1", ("Flow", "Pressure", "Temperature")), ("Line2", ("Flow", "Pressure")),
+					("Tank", ("Level",)), ("Secure", ("Dose",))):
+				system.tag.configure("%s/%s" % (ROOT, folder), [{"name": n, "historicalDeadbandStyle": "Auto"} for n in names], "m")
+			system.tag.configure("%s/Line1" % ROOT, [_setpoint_tag()], "m")
+			_store_changes("Line1/FlowSetpoint", flow_setpoint, now - DAYS * 86400000, now)
+			if _done(TS_DONE):
+				for folder, names in (("Line1", ("Flow", "Pressure")), ("Tank", ("Level",))):
+					system.tag.configure("%s/%s" % (TS_ROOT, folder), [{"name": n, "historicalDeadbandStyle": "Auto"} for n in names], "m")
+			LOG.info("PowerChart demo deadband styles and flow set point ready")
 		if not _done(NOTES_DONE):
 			_mark(NOTES_DONE)
 			_notes(ROOT, now)

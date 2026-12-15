@@ -26,6 +26,13 @@ closing. **Done** or **Escape** closes the settings.
 | Points | Samples without a line between them, such as lab results. |
 | State lane (booleans, states, text) | A row under the plots with each state's text and colour. |
 
+A tag whose history is stored with deadband style **Discrete** (the tag's History settings in the
+Designer) starts as a **Step line** when you add it, since its stored values hold until the next
+one. So does a tag on deadband style **Auto** whose data type is not a float, such as an integer,
+which Ignition stores as Discrete too. A float tag on Auto, or any tag on **Analog**, starts as a
+Line. This is only where a new pen starts: a pen whose Show as you, a saved chart or a link set
+keeps it.
+
 A boolean, string or state tag is drawn as a state lane by default. A lane's **State colours** can be
 set per state; unset, a boolean's True is a deep teal and False grey. The gateway configuration can
 give states colours for every chart, and a binding can give its own.

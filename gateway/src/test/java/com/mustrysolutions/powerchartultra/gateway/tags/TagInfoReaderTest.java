@@ -115,6 +115,36 @@ class TagInfoReaderTest {
     }
 
     @Test
+    void aTagWhoseHistoryIsDiscreteSaysSo() throws Exception {
+        // (Ignition's rule: Discrete always, Auto on a type that is not a float; Analog never.)
+        Object[][] cases = {
+            {"Float8", "Discrete", true}, {"Float8", "Auto", false}, {"Float8", "Analog_Compressed", false},
+            {"Int4", "Auto", true}, {"Int4", "Analog_Compressed", false}, {"Int4", "Discrete", true},
+            {"Float8", "Analog", false}, {"Float8", null, false}, {"Float8", "Unheard_Of", false},
+        };
+        int n = 0;
+        for (Object[] c : cases) {
+            String path = "[default]Tank/T" + n;
+            tag(path, "");
+            values.put((path + ".dataType").toLowerCase(Locale.ROOT), c[0]);
+            values.put((path + ".historyEnabled").toLowerCase(Locale.ROOT), true);
+            if (c[1] != null) {
+                values.put((path + ".historicalDeadbandStyle").toLowerCase(Locale.ROOT), c[1]);
+            }
+            TagInfo i = new TagInfoReader(tags(null)).read(new TagRef("default", List.of("Tank", "T" + n)));
+            String what = c[0] + " with " + c[1];
+            assertEquals(c[2], i.historyDiscrete(), what);
+            assertEquals(c[2], i.toJson().has("historyDiscrete"), what + " (sent only when true)");
+            n++;
+        }
+        // A tag storing no history: its deadband style says nothing.
+        tag("[default]Tank/Off", "");
+        values.put("[default]tank/off.historicaldeadbandstyle", "Discrete");
+        values.put("[default]tank/off.historyenabled", false);
+        assertFalse(new TagInfoReader(tags(null)).read(new TagRef("default", List.of("Tank", "Off"))).historyDiscrete());
+    }
+
+    @Test
     void limitsAreKeyedAlikeOnAGatewayWithATurkishLocale() throws Exception {
         java.util.Locale was = java.util.Locale.getDefault();
         java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));

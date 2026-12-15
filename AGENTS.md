@@ -537,7 +537,8 @@ Perspective session.
       provider could not answer (`TagAccess.unanswered`, `historianUndecided`), never an empty name; of
       several tags (`historyProviders`) null for such a one, which `ReadAuthorization` refuses so too.
     - `TagInfo`: what the chart shows of a tag (names, unit, format, data type, history, range,
-      limits once read). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
+      limits once read, whether its history holds each value: deadband style Discrete, or Auto on
+      a type that is not a float, `historyDiscrete`). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
     - `TagAccess`: whether the session may read a tag by its own read permissions, granted only
       when the tag's provider answered its name (`PROBE`) under the session's levels (`refusalOf`:
       Good allows, `Bad_AccessDenied` and `Bad_Unauthorized` refuse, as they stop a live value,
@@ -865,7 +866,9 @@ Perspective session.
     how many stored values each averages), from a pen's good and uncertain stored rows only (`storedOnly`, not those a view only draws, nor a bad value or a gap).
   - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
   - `replyOrder.ts`: the order of replies to reads that overlap.
-  - `showAs.ts`: the Show as choice and the pen settings for each.
+  - `showAs.ts`: the Show as choice and the pen settings for each; the line a new tag pen starts
+    with (a step line for a tag whose history holds each value, `defaultLine`), given to a pen added
+    before its tag info was known once it is, never over a line set since (`LineDefaults`).
   - `favourites.ts`: the words and order of favourites (`favouriteRows`), the stars Clear removed asks the
     gateway to take off (`clearable`, by what the gateway's clock said, never this one), a star change kept
     for a reload (`StarWish`).

@@ -5,12 +5,24 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-15
+
 ### Added
 
 - PowerChart Ultra and Time Range now use Ignition's Translation Manager for
   controls such as tabs, menus and editor labels. They follow the session
   locale, including when a menu is open. The [English terms](docs/translation-terms.txt)
   can be translated individually. Missing translations fall back to English.
+
+### Changed
+
+- A tag pen now starts as a **Step line** when the tag's history is stored with deadband style
+  Discrete, so a setpoint or another value that holds until it changes no longer needs its Show
+  as changed by hand. Deadband style Auto counts as Discrete on a type that is not a float (an
+  integer, say), as Ignition stores it; a float on Auto, and Analog, start as a Line as before.
+  This applies to a pen added from the Tags tab and to a view's own pens (`initial.pens`). A
+  Show as that a person, a saved chart or a link set is kept: saved charts and links open as
+  they were.
 
 ## [1.4.0] - 2026-12-12
 

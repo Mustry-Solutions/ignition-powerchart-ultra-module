@@ -31,7 +31,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  *
  * <ul>
  *   <li>{@link #readAll}: what browsing and pens show (name, unit, format, data type, history,
- *       engineering range), one batch for the tags, kept for a minute;</li>
+ *       engineering range, deadband style), one batch for the tags, kept for a minute;</li>
  *   <li>{@link #historyProvider} and {@link #histories}: what an authorization check needs, always
  *       from the tag;</li>
  *   <li>{@link #readLimits}: the limits of tags whose pens show them, only when asked: the tags'
@@ -48,7 +48,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 public final class TagInfoReader {
 
     private static final String[] PROPS = {"engUnit", "formatString", "dataType", "historyEnabled",
-        "historyProvider", "tooltip", "documentation", "name", "engLow", "engHigh"};
+        "historyProvider", "tooltip", "documentation", "name", "engLow", "engHigh", "historicalDeadbandStyle"};
     /** The history settings that say how often a tag stores at most (see {@link StoreRate}). */
     private static final String[] STORE_PROPS = {"sampleMode", "historySampleRate", "historySampleRateUnits",
         "historicalDeadband", "historyMaxAge", "historyMaxAgeUnits", "historyTimeDeadband", "historyTimeDeadbandUnits"};
@@ -212,10 +212,13 @@ public final class TagInfoReader {
             if (name.isEmpty()) {
                 name = r.name();
             }
+            History history = history(values.get(b + 3), values.get(b + 4));
+            // (The deadband style says how its history is stored: of a tag storing none it says nothing.)
+            boolean historyDiscrete = exists && history.enabled()
+                && TagInfo.historyDiscrete(val(values.get(b + 10)), dataType.getValue());
             TagInfo info = new TagInfo(r.full(), name, tooltip.isEmpty() ? name : tooltip,
                 doc, str(values.get(b)), str(values.get(b + 1)), exists ? dataType.getValue().toString() : "",
-                history(values.get(b + 3), values.get(b + 4)), exists, num(values.get(b + 8)), num(values.get(b + 9)),
-                null, false);
+                history, exists, num(values.get(b + 8)), num(values.get(b + 9)), null, false, historyDiscrete);
             keep(infoCache, key(r), info, now, version);
             out.put(key(r), info);
         }

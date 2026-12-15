@@ -416,6 +416,48 @@ test.describe('a bound pen drawn as bars', () => {
     });
 });
 
+test.describe('a tag pen starts as its history is stored', () => {
+    const SETPOINT = '[default]PowerChartDemo/Line1/FlowSetpoint';
+    /** The Show as of the pen in the Pens tab, from its settings, closed again. */
+    const showAs = async (page: import('@playwright/test').Page, pen: import('@playwright/test').Locator) => {
+        await openTab(page, 'pens');
+        await pen.getByTestId('pcu-pen-edit').click();
+        const select = page.getByTestId('pcu-pen-editor').getByTestId('pcu-pen-show-as');
+        await expect(select).toBeVisible();
+        const value = await select.inputValue();
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('pcu-pen-editor')).toHaveCount(0);
+        return value;
+    };
+    const penOf = (page: import('@playwright/test').Page, text: string) => page.getByTestId('pcu-pen').filter({ hasText: text });
+
+    test('deadband style Discrete: a step line; analog: a line; a Show as set is kept once the link opens again', async ({ page }) => {
+        await openChart(page);
+        await toggleTag(page, SETPOINT);
+        await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+        await expect(page.getByTestId('pcu-legend')).toContainText('FlowSetpoint');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
+        expect(await showAs(page, penOf(page, 'FlowSetpoint'))).toBe('step');
+        expect(await showAs(page, penOf(page, 'Tank/Level'))).toBe('line');
+        // The view's own pens (initial.pens) follow the same rule: Line1/Flow is a float on Auto.
+        expect(await showAs(page, page.locator('[data-testid=pcu-pen][data-id=p1]'))).toBe('line');
+        // Set to Line by hand: kept, also when the chart opens again from its link.
+        await penOf(page, 'FlowSetpoint').getByTestId('pcu-pen-edit').click();
+        await page.getByTestId('pcu-pen-editor').getByTestId('pcu-pen-show-as').selectOption('line');
+        await page.keyboard.press('Escape');
+        await reloadSettled(page);
+        expect(await showAs(page, penOf(page, 'FlowSetpoint'))).toBe('line');
+    });
+
+    test('a tag dragged onto the chart, its tag info read after it is added: a step line too', async ({ page }) => {
+        await openChart(page);
+        await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();
+        await page.locator(`[data-testid=pcu-tag][data-path="${SETPOINT}"]`).dragTo(page.getByTestId('pcu-plot'));
+        await expect(page.getByTestId('pcu-legend')).toContainText('FlowSetpoint');
+        await expect.poll(() => showAs(page, penOf(page, 'FlowSetpoint'))).toBe('step');
+    });
+});
+
 test('one time range on the dashboard moves every tile', async ({ page }) => {
     await page.goto('/data/perspective/client/powerchart/dashboard');
     const charts = page.locator('[data-testid=pcu-root][data-display=clean]');

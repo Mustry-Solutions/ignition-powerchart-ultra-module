@@ -30,6 +30,7 @@ import { InkFollower } from '../chart/ink';
 import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, PenLimits, ResolvedLimits, stepsOf, unitsAgree, withPenLevels } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
+import { defaultLine, LineDefaults } from '../chart/showAs';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
@@ -559,6 +560,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             || was.display !== p.display || was.readOnly !== p.readOnly) this.address.claim();
         this.sync.follow();
         if (this.state.phase !== 'ready') return;
+        if (this.state.tagInfo !== prevState.tagInfo || this.state.chart !== prevState.chart) this.settleLines();
         // (Browser Back or Forward while it started: taken up now.)
         if (prevState.phase !== 'ready') this.address.started();
         if (prevState.phase !== 'ready' || was.syncGroup !== p.syncGroup) this.sync.join();
@@ -814,6 +816,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return !!q && q.kind !== 'cond' && unitsAgree(pens[i].unit, q.unit);
         })));
         for (let i = 0; i < pens.length; i++) if (followed.has(pens[i].id)) pens[i] = { ...pens[i], visible: false };
+        // (The view sets no line: each takes the one its tag info gives once known, see settleLines.)
+        for (const pen of pens) this.lineDefaults.mark(pen);
         // Bound pens marked visible start on the chart (and ones whose binding answers later
         // join it then, see componentDidUpdate).
         for (const b of this.boundPens()) {
@@ -1542,11 +1546,25 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (this.atPenLimit()) return;
         // (What the tree read; a tag info read on its way, or already in, says the same or newer.)
         if (node.info) this.tags.learned(path, node.info);
-        this.updatePens((pens) => [...pens, {
-            id: newPenId(pens), kind: 'tag', path, color: nextColor(pens), visible: true, axis: 'auto',
-            line: node.info?.discrete ? 'step' : 'linear'
-        }]);
+        const known = this.state.tagInfo[path.toLowerCase()];
+        const info = node.info ?? (known && !('error' in known) ? known : undefined);
+        this.updatePens((pens) => {
+            const pen: PenState = { id: newPenId(pens), kind: 'tag', path, color: nextColor(pens), visible: true, axis: 'auto',
+                line: defaultLine(info) };
+            // (Its tag info still to come says its line, see settleLines.)
+            if (!info) this.lineDefaults.mark(pen);
+            return [...pens, pen];
+        });
     };
+
+    /** The tag pens whose line is their default until their tag info is known (settleLines). */
+    private lineDefaults = new LineDefaults();
+
+    /** Each tag pen whose line nobody chose gets the one its tag info, now known, gives (showAs.defaultLine). */
+    private settleLines() {
+        const pens = this.lineDefaults.settle(this.state.chart.pens, this.state.tagInfo);
+        if (pens) this.setChart({ ...this.state.chart, pens }, { history: false });
+    }
 
     /** A tag dragged from the tag tree onto the chart: added there (a tag already on it stays). */
     private onDropTag = (e: React.DragEvent<HTMLDivElement>) => {
