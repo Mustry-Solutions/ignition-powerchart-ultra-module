@@ -3,7 +3,7 @@ import { colorFor } from '../chart/discrete';
 import { Comparison, comparisonsOf } from '../chart/compare';
 import { CalcTooLarge, coverStates, compareData, evaluateCalcs, heldTo, penData, PenDataCache, withinCover } from '../chart/penData';
 import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
-import { PenData, PenResult, previews, settledAll } from '../chart/series';
+import { BAD, PenData, PenResult, previews, sampleAt, settledAll } from '../chart/series';
 import { PenState } from '../chart/state';
 
 const H = 3_600_000;
@@ -128,7 +128,7 @@ describe('the data a chart draws per pen', () => {
         const chart = { pens: [bound('p1', 'lab'), bound('p2', 'gone')], start: T0 - 4 * H, end: T0 };
         const run = (b: ReturnType<typeof def>) => penData({ chart, facts: facts({ bound: b }), data: {}, barData: {}, coverWanted: T0 });
         // Rows for another range (the binding has not caught up yet): nothing for now.
-        expect(run(def(T0 - 10 * H, T0 - 6 * H)).p1).toEqual({});
+        expect(run(def(T0 - 10 * H, T0 - 6 * H)).p1).toEqual({ awaitingBinding: true });
         // Covering only up to an hour ago: drawn to there, not held beyond.
         const part = run(def(T0 - 4 * H, T0 - 90 * 60_000)).p1.data!;
         expect(part.heldUntil).toBe(T0 - 90 * 60_000);
@@ -138,6 +138,72 @@ describe('the data a chart draws per pen', () => {
         expect(coverStates(def(T0 - 4 * H, T0 - H), chart.start, T0)).toBe('2');
         expect(coverStates(def(T0 - 4 * H, T0), chart.start, T0)).toBe('0');
         expect(withinCover(raw([1, 2, 3], [1, 2, 3]), 2.5, 10_000)).toMatchObject({ heldUntil: 2.5 });
+    });
+
+    test('zooming out draws the old window while its binding reloads, clipped at both edges', () => {
+        const a = T0 - 3 * H, b = T0 - H;
+        const values = [[a - H, 5], [a + H, 15], [b + H, 25]];
+        const pens = [bound('p1', 'flow'), bound('p2', 'flow', { line: 'step' }), calc('c1', '{A} * 2', { A: 'p1' })];
+        const f = facts({ bound: parseBoundPens([{ id: 'flow', data: values, start: a, end: b }]) });
+        const cache = new PenDataCache();
+        const show = (start: number, end: number) => cache.penData({ chart: { pens, start, end }, facts: f, data: {}, barData: {}, coverWanted: end });
+        const full = show(a, b);
+        expect(full.p1.awaitingBinding).toBeUndefined();
+        const wide = show(a - H, b + H);
+        const line = wide.p1.data!;
+        expect(wide.p1.awaitingBinding).toBe(true);
+        expect(sampleAt(line, a - 1, true)).toBeNull();
+        expect(sampleAt(line, a, true)?.v).toBe(10);
+        expect(sampleAt(line, b, true)?.v).toBe(20);
+        expect(sampleAt(line, b + 1, true)).toBeNull();
+        expect(line.drawnOnly).toEqual([a]);
+        expect(sampleAt(wide.p2.data!, a, false)?.v).toBe(5);
+        expect(wide.c1.awaitingBinding).toBe(true);
+        expect(wide.c1.data?.heldUntil).toBe(b);
+        expect(show(a - H, b).p1.data?.heldUntil).toBeUndefined();
+        expect(show(a, b + H).p1.data?.t[0]).toBe(a - H);
+        expect(show(a - 2 * H, a - 1).p1).toEqual({ awaitingBinding: true });
+        expect(show(b + 1, b + H).c1).toEqual({ awaitingBinding: true });
+        expect(show(a, b).p1.data).toBe(full.p1.data);
+        expect(full.p1.data?.t[0]).toBe(a - H);
+    });
+
+    test('the left edge respects gaps, bad quality and a point exactly on the edge', () => {
+        const a = T0 - 2 * H;
+        const chart = { pens: [bound('p1', 'flow')], start: a - H, end: T0 };
+        const data = (rows: unknown[], gapAfter?: number) => penData({ chart, data: {}, barData: {}, coverWanted: T0,
+            facts: facts({ bound: parseBoundPens([{ id: 'flow', start: a, end: T0, data: rows, gapAfter }]) }) }).p1.data!;
+        const gap = data([[a - H, 5], [a + H, 10]], 60_000);
+        expect(sampleAt(gap, a, true)).toBeNull();
+        const bad = data([[a - H, 5], [a + H, 10, 'Bad']]);
+        expect(sampleAt(bad, a, true)).toMatchObject({ v: null, q: BAD });
+        expect(sampleAt(bad, a - 1, true)).toBeNull();
+        const exact = data([[a - H, 5], [a, 8], [a + H, 10]]);
+        expect(exact.t).toEqual([a, a + H]);
+        expect(exact.drawnOnly).toBeUndefined();
+    });
+
+    test('an empty binding waits for the wider range, then its empty answer is final', () => {
+        const chart = { pens: [bound('p1', 'lab')], start: T0 - 4 * H, end: T0 };
+        const read = (range: object) => penData({ chart, data: {}, barData: {}, coverWanted: T0,
+            facts: facts({ bound: parseBoundPens([{ id: 'lab', data: [], ...range }]) }) }).p1;
+        expect(read({ start: T0 - 2 * H, end: T0 }).awaitingBinding).toBe(true);
+        expect(read({ start: chart.start, end: T0 - H }).awaitingBinding).toBe(true);
+        expect(read({ start: chart.start, end: T0 }).awaitingBinding).toBeUndefined();
+        expect(read({}).awaitingBinding).toBeUndefined();
+        expect(read({ start: chart.start, end: null }).error?.code).toBe('badCover');
+    });
+
+    test('the earlier curve keeps only its overlap with the binding after a zoom', () => {
+        const shift = 24 * H;
+        const day: Comparison = { key: 'day', index: 0, shift, label: '1 day earlier', tag: '-1d', source: 'preset' };
+        const chart = { pens: [bound('p1', 'lab')], start: T0 - 4 * H, end: T0 };
+        const a = T0 - 3 * H - shift;
+        const b = parseBoundPens([{ id: 'lab', data: [[a - H, 5], [a + H, 15]], start: a, end: T0 }]);
+        const d = compareData({ chart, facts: facts({ bound: b }), comparisons: [day], compare: {}, compareBars: {} }).p1[0].data;
+        expect(sampleAt(d, a + shift - 1, true)).toBeNull();
+        expect(sampleAt(d, a + shift, true)?.v).toBe(10);
+        expect(d.drawnOnly).toEqual([a + shift]);
     });
 
     test('a bound pen whose range is not one shows none of its rows and says why, also in a comparison', () => {

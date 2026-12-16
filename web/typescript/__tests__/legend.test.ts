@@ -68,6 +68,18 @@ describe('the legend\'s pens', () => {
         expect(calc.find((p) => p.id === 's')!.loading).toBe(true);
     });
 
+    test('a bound pen waiting for the new range spins even when its previous answer was empty', () => {
+        const base = input();
+        const chart = { ...base.chart, pens: base.chart.pens.map((p) => p.id === 'l' ? { ...p, kind: 'bound' as const, ref: 'lab' } : p) };
+        const loading = legendPens(input({ chart, data: { ...base.data, l: { data: pts([], []), awaitingBinding: true } } }))[1];
+        expect(loading.loading).toBe(true);
+        expect(loading.noData).toBe(false);
+        expect(loading.tip).not.toContain('No data in this range');
+        const empty = legendPens(input({ chart }))[1];
+        expect(empty.loading).toBeFalsy();
+        expect(empty.noData).toBe(true);
+    });
+
     test('a pen id given to another tag or a bound pen does not take over the times or the spinner of the pen it was', () => {
         const loads = { f: { loading: true, totalMs: 420, queryMs: 350, path: '[default]Old/Tag' } };
         const out = legendPens(input({ loads, showTimes: true }));

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Translation } from './translation';
+import { BindingChoice, sourceChange, SourceChange } from '../chart/penSource';
 import { derived } from '../chart/calc';
 import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
 import { scaleText, typedScale } from '../chart/axes';
@@ -16,6 +17,10 @@ import type { PenRow } from '../chart/penRows';
 
 export interface PenEditorProps {
     row: PenRow;
+    pens: PenState[];
+    bindings: BindingChoice[];
+    checkPath(path: string): Promise<string | null>;
+    onSource(change: SourceChange): void;
     /** Where the pen is in the chart's list (the legend's order), and how many there are. */
     index: number;
     count: number;
@@ -58,9 +63,113 @@ export interface PenEditorProps {
     onClose(): void;
 }
 
+type SourceProps = Pick<PenEditorProps, 'row' | 'pens' | 'bindings' | 'checkPath' | 'onSource'> & { onDirty(dirty: boolean): void };
+interface SourceState { draft: string | null; checking: boolean; error: string | null }
+
+/** Changing the source is explicit: typing a path must never subscribe to its partial names. */
+class PenSource extends React.Component<SourceProps, SourceState> {
+    static contextType = Translation;
+    declare context: React.ContextType<typeof Translation>;
+    state: SourceState = { draft: null, checking: false, error: null };
+    private request = 0;
+    private field: HTMLTextAreaElement | HTMLSelectElement | null = null;
+
+    componentWillUnmount() { this.request++; }
+
+    private edit(draft: string | null) {
+        this.request++;
+        this.setState({ draft, checking: false, error: null });
+        const pen = this.props.row.pen;
+        this.props.onDirty(draft !== null && draft !== (pen.kind === 'tag' ? pen.path : pen.ref));
+    }
+
+    private cancel = () => {
+        this.edit(null);
+        this.field?.focus();
+    };
+
+    private apply = async () => {
+        if (this.state.checking || this.state.draft === null) return;
+        const { row, pens, bindings } = this.props;
+        const change = sourceChange(row.pen, pens, bindings, this.state.draft);
+        if (!change) return this.cancel();
+        if ('error' in change) {
+            this.setState({ error: change.error });
+            this.field?.focus();
+            return;
+        }
+        if ('path' in change) {
+            const request = ++this.request;
+            this.setState({ checking: true, error: null });
+            const error = await this.props.checkPath(change.path);
+            if (request !== this.request) return;
+            if (error) {
+                this.setState({ checking: false, error });
+                this.field?.focus();
+                return;
+            }
+        }
+        this.cancel();
+        this.props.onSource(change);
+    };
+
+    render() {
+        const t = this.context;
+        const { row: { pen }, bindings, pens } = this.props;
+        const { draft, checking, error } = this.state;
+        const tag = pen.kind === 'tag';
+        const current = (tag ? pen.path : pen.ref) ?? '';
+        const value = draft ?? current;
+        const dirty = value !== current;
+        const change = !tag && dirty && sourceChange(pen, pens, bindings, value);
+        const swap = change && 'ref' in change && change.swap;
+        const title = ({ name, id }: BindingChoice) => name && name !== id ? `${name} (${id})` : id;
+        const name = (id: string) => title(bindings.find((b) => b.id === id) ?? { id, name: '' });
+        const label = tag ? t('Tag path') : t('Bound source');
+        return (
+            <SheetSection title={label}>
+                <div className="pcu-pened__source" onKeyDown={(e) => {
+                    if (e.key === 'Escape' && dirty) { e.preventDefault(); e.stopPropagation(); this.cancel(); }
+                }}>
+                    {tag ? (
+                        <textarea className="pcu-input pcu-mono" aria-label={label} data-testid="pcu-pen-path"
+                            ref={(el) => { this.field = el; }} value={value} rows={2} spellCheck={false} aria-invalid={!!error}
+                            onChange={(e) => this.edit(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                    e.preventDefault(); e.stopPropagation(); void this.apply();
+                                }
+                            }} />
+                    ) : (
+                        <select className="pcu-input" aria-label={label} data-testid="pcu-pen-binding"
+                            ref={(el) => { this.field = el; }} value={value} title={name(value)} onChange={(e) => this.edit(e.target.value)}>
+                            {!bindings.some((b) => b.id === current) && <option value={current} disabled>{t('{0} (missing)', current)}</option>}
+                            {bindings.map((b) => <option key={b.id} value={b.id}>{title(b)}</option>)}
+                        </select>
+                    )}
+                    {!tag && !swap && <div className="pcu-pened__help">{name(value)}</div>}
+                    {swap && <div className="pcu-pened__help" data-testid="pcu-pen-source-swap">
+                        {t('These pens will swap sources.')}
+                        {[pen, swap].map((p) => <div key={p.id}>{t('Pen {0}', pens.indexOf(p) + 1)}
+                            {p.name && ` (${p.name})`}{!p.visible && ` (${t('hidden')})`} → {name(p === pen ? value : current)}</div>)}
+                    </div>}
+                    {error && <div role="alert" className="pcu-error" data-testid="pcu-pen-source-error">{t(error)}</div>}
+                    {dirty && <div className="pcu-pened__order">
+                        <span className="pcu-spacer" />
+                        <button type="button" className="pcu-btn" data-testid="pcu-pen-source-cancel" onClick={this.cancel}>{t('Cancel')}</button>
+                        <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-source-apply"
+                            onClick={this.apply} disabled={checking}>{checking ? t('Checking…') : swap ? t('Swap sources') : t('Apply')}</button>
+                    </div>}
+                </div>
+            </SheetSection>
+        );
+    }
+}
+
 export const LINE_WIDTH_WORDS: Record<number, string> = { 1: 'Thin', 2: 'Normal', 3: 'Thick', 4: 'Heavy' };
 
 interface PenEditorState {
+    sourceDirty: boolean;
     stateRefusal: string | null;
     /** The ends typed (null: the fields show the axis as it is; an end not typed keeps the axis's own, exactly). */
     scaleDraft: { min?: string; max?: string } | null;
@@ -70,7 +179,7 @@ interface PenEditorState {
 let editors = 0;
 
 /**
- * A pen's settings, every change applied at once so the chart shows it: colour, how it is shown
+ * A pen's source is applied explicitly. Other settings show at once: colour, how it is shown
  * (with its bars or state colours), its name, unit and format, its plot, axis and place in the
  * list, its limits and, for a calculated pen, its expression.
  */
@@ -78,7 +187,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
     static contextType = Translation;
     declare context: React.ContextType<typeof Translation>;
 
-    state: PenEditorState = { stateRefusal: null, scaleDraft: null, scaleRefusal: null };
+    state: PenEditorState = { sourceDirty: false, stateRefusal: null, scaleDraft: null, scaleRefusal: null };
     /** Its own ids: two charts on a page may edit a pen of the same id. */
     private readonly uid = `pcu-pened-${++editors}`;
 
@@ -94,8 +203,8 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
     }
 
     componentDidUpdate(prev: PenEditorProps) {
-        if (prev.row.pen.id !== this.props.row.pen.id && (this.state.stateRefusal || this.state.scaleDraft || this.state.scaleRefusal)) {
-            this.setState({ stateRefusal: null, scaleDraft: null, scaleRefusal: null });
+        if (prev.row.pen.id !== this.props.row.pen.id && (this.state.sourceDirty || this.state.stateRefusal || this.state.scaleDraft || this.state.scaleRefusal)) {
+            this.setState({ sourceDirty: false, stateRefusal: null, scaleDraft: null, scaleRefusal: null });
         }
     }
 
@@ -160,6 +269,7 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
         const limits = this.renderLimits();
         // Keyboard navigation can close or switch the editor without a blur on the scale fields.
         const leave = (dir?: -1 | 1) => {
+            if (this.state.sourceDirty) p.onDiscarded?.(t('Source unchanged for {0}.', r.name));
             this.applyScale(true);
             if (dir) p.onStep(dir);
             else p.onClose();
@@ -176,11 +286,15 @@ export class PenEditor extends React.Component<PenEditorProps, PenEditorState> {
                     return opener;
                 }}
                 footer={<>
-                    <button type="button" className="pcu-btn pcu-btn--quiet-danger" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>{t('Remove from chart')}</button>
+                    <button type="button" className="pcu-btn pcu-btn--quiet-danger pcu-pened__action" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>{t('Remove from chart')}</button>
                     <span className="pcu-spacer" />
-                    <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">{t('Changes show on the chart at once.')}</span>
-                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={() => leave()}>{t('Done')}</button>
+                    {!this.state.sourceDirty && <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">
+                        {t('Style changes show at once.')}</span>}
+                    <button type="button" className="pcu-btn pcu-btn--primary pcu-pened__action" data-testid="pcu-pen-editor-done" onClick={() => leave()}>
+                        {this.state.sourceDirty ? t('Discard edit') : t('Done')}</button>
                 </>}>
+                {!derived(r.pen) && <PenSource key={id} row={r} pens={p.pens} bindings={p.bindings}
+                    checkPath={p.checkPath} onSource={p.onSource} onDirty={(sourceDirty) => this.setState({ sourceDirty })} />}
                 <SheetSection title={t('Appearance')}>
                     <div className="pcu-pened__pair">
                         {!lane && (

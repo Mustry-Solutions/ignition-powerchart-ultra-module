@@ -233,6 +233,8 @@ export function previews(data: Record<string, PenResult>): Record<string, PenDat
 
 export interface PenResult {
     data?: PenData;
+    /** A binding has yet to answer for part or all of the visible range. */
+    awaitingBinding?: boolean;
     error?: { code: string; message: string };
     /** A condition: its periods (its data is then 1 inside, 0 outside). */
     capsules?: Capsule[];
