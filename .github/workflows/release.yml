@@ -9,31 +9,22 @@ name: Release
 # SDK and Java 25, labelled BETA in its file and module names, and never marked
 # as the latest release. See RELEASING.md.
 #
-# Required repo secrets (Settings -> Secrets and variables -> Actions):
-#   SIGNING_KEYSTORE_B64       base64 of the signing keystore (.p12/.jks)
-#   SIGNING_CERT_B64           base64 of the certificate chain (.pem)
-#   SIGNING_KEYSTORE_PASSWORD  keystore password
-#   SIGNING_CERT_ALIAS         key alias inside the keystore
-#   SIGNING_CERT_PASSWORD      key password (often == keystore password)
-# See RELEASING.md.
+# Only a pushed release tag uses DigiCert. Manual builds stay unsigned.
 
 on:
   push:
     tags:
       - 'v*'
-  # Manual trigger to validate signing (and the whole build+sign path): it
-  # never publishes, whatever it is given. It builds + signs and uploads the
-  # signed .modl as a workflow artifact. Only a pushed tag vX.Y.Z (or
-  # vX.Y.Z-ignition<beta sdk>) publishes.
   workflow_dispatch:
     inputs:
       version:
         description: 'Version to stamp: x.y.z, or x.y.z-ignition<beta sdk> (build only, never published; no tag involved)'
-        default: '0.0.0-test'
+        default: '0.0.0'
         type: string
 
 permissions:
   contents: write   # create the release + upload the asset
+  actions: read
   checks: read      # the beta gate reads the 2027 job's result on the tagged commit
 
 jobs:
@@ -151,61 +142,29 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'web/package-lock.json') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: Decode signing material
-        env:
-          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
-          CERT_B64: ${{ secrets.SIGNING_CERT_B64 }}
-        run: |
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$CERT_B64" ]; then
-            echo "::error::Signing secrets missing. Add SIGNING_KEYSTORE_B64, SIGNING_CERT_B64, SIGNING_KEYSTORE_PASSWORD, SIGNING_CERT_ALIAS, SIGNING_CERT_PASSWORD (see RELEASING.md)."
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keystore.p12"
-          printf '%s' "$CERT_B64" | base64 -d > "$RUNNER_TEMP/cert.pem"
-
-      # `build` runs jest via `check`; the e2e job on the tagged commit already
-      # passed on main (branch protection guarantees it), so the release build
-      # signs the artifact rather than re-booting a gateway.
-      # The secrets reach the shell as environment variables, never pasted into the script, so a
-      # quote or a dollar sign in one is passed on as it is.
-      - name: Build & sign the module
+      - name: Build and test the unsigned module
         env:
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: "false"
           RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
           SDK: ${{ steps.ver.outputs.sdk }}
           JAVA_VERSION: ${{ steps.ver.outputs.java }}
-          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
-          SIGNING_CERT_ALIAS: ${{ secrets.SIGNING_CERT_ALIAS }}
-          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
         run: |
           target=()
           if [ -n "$SDK" ]; then
             target=(-PignitionSdk="$SDK" -PignitionJava="$JAVA_VERSION")
           fi
           ./gradlew clean build --no-daemon --stacktrace "${target[@]}" \
-            -PreleaseVersion="$RELEASE_VERSION" \
-            -Pignition.signing.keystoreFile="$RUNNER_TEMP/keystore.p12" \
-            -Pignition.signing.keystorePassword="$SIGNING_KEYSTORE_PASSWORD" \
-            -Pignition.signing.certFile="$RUNNER_TEMP/cert.pem" \
-            -Pignition.signing.certAlias="$SIGNING_CERT_ALIAS" \
-            -Pignition.signing.certPassword="$SIGNING_CERT_PASSWORD"
+            -PreleaseVersion="$RELEASE_VERSION"
 
-      - name: Locate the signed .modl
+      - name: Locate the tested module
         id: modl
         run: |
-          f="$(find build -maxdepth 1 -name '*.modl' ! -name '*.unsigned.modl' | head -1)"
-          if [ -z "$f" ]; then echo "::error::no signed .modl produced"; exit 1; fi
+          shopt -s nullglob
+          files=(build/*.unsigned.modl)
+          [[ ${#files[@]} == 1 ]]
+          f=${files[0]}
           echo "path=$f" >> "$GITHUB_OUTPUT"
-
-      - name: Verify the signature
-        run: |
-          echo "Signed artifact: ${{ steps.modl.outputs.path }}"
-          # A signed Ignition .modl carries certificates.p7b + signatures.properties
-          # (an unsigned one has neither): not a JAR-style META-INF block.
-          names="$(unzip -l "${{ steps.modl.outputs.path }}")"
-          echo "$names" | grep -q 'certificates.p7b' && echo "$names" | grep -q 'signatures.properties' \
-            && echo "signature present (certificates.p7b + signatures.properties)" \
-            || (echo "::error::.modl is not signed (missing certificates.p7b / signatures.properties)"; exit 1)
+          echo "signed=${f%.unsigned.modl}.modl" >> "$GITHUB_OUTPUT"
 
       # A beta build must never reach a gateway looking like a normal release.
       - name: Verify the beta labelling
@@ -216,7 +175,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.ver.outputs.release_version }}
         run: |
           case "$MODL_PATH" in
-            *"-ignition-$SDK.modl") ;;
+            *"-ignition-$SDK.unsigned.modl") ;;
             *) echo "::error::$MODL_PATH does not carry the beta SDK in its file name"; exit 1 ;;
           esac
           xml="$(unzip -p "$MODL_PATH" module.xml)"
@@ -261,13 +220,11 @@ jobs:
           mv build/manual/*.tar.gz "$p"
           echo "pages=$p" >> "$GITHUB_OUTPUT"
 
-      # Manual run (workflow_dispatch): keep the signed .modl as an artifact instead
-      # of publishing: the way to confirm the signing secrets work.
-      - name: Upload signed .modl (dry run)
+      - name: Upload unsigned .modl (dry run)
         if: ${{ steps.ver.outputs.publish != 'true' }}
         uses: actions/upload-artifact@v7
         with:
-          name: signed-modl-${{ steps.ver.outputs.version }}
+          name: unsigned-modl-${{ steps.ver.outputs.version }}
           path: |
             ${{ steps.modl.outputs.path }}
             ${{ steps.sample.outputs.path }}
@@ -288,6 +245,17 @@ jobs:
           else
             python3 ops/changelog-notes.py "$VERSION" > "$RUNNER_TEMP/notes.md"
           fi
+
+      - name: Sign and verify the tested Ignition module
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: Mustry-Solutions/.github/actions/sign-modules@6633211d753921525c7e84656bdd46cc1554c00c
+        with:
+          directory: build
+          host: ${{ secrets.SM_HOST }}
+          api-key: ${{ secrets.SM_API_KEY }}
+          client-cert: ${{ secrets.SM_CLIENT_CERT_FILE_B64 }}
+          client-password: ${{ secrets.SM_CLIENT_CERT_PASSWORD }}
+          alias: ${{ secrets.SM_KEYPAIR_ALIAS }}
 
       - name: Publish GitHub Release
         if: ${{ github.event_name == 'push' && steps.ver.outputs.publish == 'true' }}
@@ -312,7 +280,7 @@ jobs:
             --title "$title" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --draft "${kind[@]}" \
-            "${{ steps.modl.outputs.path }}" \
+            "${{ steps.modl.outputs.signed }}" \
             "${{ steps.sample.outputs.path }}" \
             "${{ steps.pdf.outputs.path }}" \
             "${{ steps.pdf.outputs.pages }}"
