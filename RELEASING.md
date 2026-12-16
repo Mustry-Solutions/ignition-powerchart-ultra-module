@@ -74,8 +74,9 @@ To publish one:
    A successful 8.3 run alone does not qualify a commit. The workflow stops if
    the commit is not on `main`, if the job did not pass, if the tag's SDK is not the
    one in `ops/ignition-2027.env`, or if `X.Y.Z` is not higher than every published
-   release, normal or beta. If you tagged before the job finished, wait for it, then
-   re-run the failed Release run: the tag does not need replacing.
+   release, normal or beta. If the job was pending when you tagged, wait for it to pass.
+   Confirm from the failed run that signing never started, then push a fresh
+   release tag for a new build. Reruns can only restore signed artifacts.
 2. Tag that commit `vX.Y.Z-ignition<sdk>`, with `X.Y.Z` the next patch after the
    highest published release (after `v1.1.1`: `1.1.2`), and push the tag:
    ```bash
