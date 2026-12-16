@@ -46,9 +46,7 @@ run. Use **Actions > CI > Run workflow** to request a full 8.3 run.
 The tag should point at a commit on `main` that passed CI; the release build
 signs the artifact rather than running the e2e gateway again.
 
-A manual run (Actions > Release > Run workflow) builds and signs and uploads the
-`.modl` as a workflow artifact, and never publishes, whatever it is given: the
-way to check the signing secrets (`x.y.z-ignition<sdk>` builds a beta one). Only a
+A manual run builds and uploads the unsigned module for testing. Only a
 pushed tag that is exactly `vX.Y.Z`, or a beta build's `vX.Y.Z-ignition<sdk>` (below),
 publishes; any other push stops the workflow before it builds.
 
@@ -116,20 +114,14 @@ is not implemented yet because the final SDK does not exist.
 
 ## Signing secrets
 
-Signing runs only in the Release workflow, from repository secrets (Settings >
-Secrets and variables > Actions):
+Only a pushed release tag uses DigiCert KeyLocker. The release builds unsigned,
+then signs each tested `.modl` once and verifies its contents. Ignition requires
+a signature for each file inside the module. Manuals and other downloads stay
+outside this step. CI and manual dry runs use no DigiCert signatures.
 
-| Secret | What |
-|---|---|
-| `SIGNING_KEYSTORE_B64` | Base64 of the signing keystore (`.p12`/`.jks`) |
-| `SIGNING_CERT_B64` | Base64 of the certificate chain (`.pem`) |
-| `SIGNING_KEYSTORE_PASSWORD` | Keystore password |
-| `SIGNING_CERT_ALIAS` | Key alias inside the keystore |
-| `SIGNING_CERT_PASSWORD` | Key password |
-
-If any is missing, the release fails with a message naming them. Signing
-material is never committed; the dev keystore under `ops/signing/` (git-ignored,
-self-signed, made by `ops/lib.sh`) is for the dev gateway only.
+The signing action needs the organisation secrets `SM_HOST`, `SM_API_KEY`,
+`SM_CLIENT_CERT_FILE_B64`, `SM_CLIENT_CERT_PASSWORD` and `SM_KEYPAIR_ALIAS`.
+A run that already reached signing refuses another attempt for the same target.
 
 ## Local builds
 
