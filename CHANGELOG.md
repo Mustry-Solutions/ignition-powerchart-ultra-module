@@ -5,6 +5,21 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-16
+
+### Added
+
+- Change a tag path in **Pen settings**. The gateway checks the new tag before switching.
+  The pen keeps its style, custom label and references from calculations and limits.
+- For a bound pen, choose another source supplied by the view. If another pen already
+  uses it, **Swap sources** shows where both signals will go before you confirm.
+
+### Fixed
+
+- When you zoom out or pan, bound pens keep the readings that overlap the new range
+  and show a loading indicator while the view fetches more data. The chart waits for
+  the new readings before reporting an empty range.
+
 ## [1.4.1] - 2026-12-15
 
 ### Added

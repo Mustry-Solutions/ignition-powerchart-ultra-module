@@ -620,7 +620,7 @@ test.describe('a phone with something floating over the page', () => {
         await page.getByTestId('pcu-pen-edit').first().click();
         const editor = page.getByTestId('pcu-pen-editor');
         await expect(editor).toBeVisible();
-        await expect(editor.getByTestId('pcu-pen-editor-cue')).toHaveText('Changes show on the chart at once.');
+        await expect(editor.getByTestId('pcu-pen-editor-cue')).toHaveText('Style changes show at once.');
         // The footer has risen above the overlay: a finger on Done closes the editor.
         await expect.poll(async () => (await editor.getByTestId('pcu-pen-editor-done').boundingBox())!.y + 40)
             .toBeLessThanOrEqual(await page.locator('#e2e-float').evaluate((e) => e.getBoundingClientRect().top));

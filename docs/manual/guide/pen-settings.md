@@ -1,16 +1,30 @@
 ---
 title: Pen settings
-description: Change a pen's colour, name, unit, number format, how it is drawn, its plot and axis.
+description: Change a pen's source, colour, name, unit, number format, how it is drawn, its plot and axis.
 ---
 
 A pen's settings open from its name in the **Pens** tab, or from the pencil on its legend entry
 (shown when you point at it; always shown on a touch screen). On a desktop they open in the side
-panel's place, so the chart stays in view. Every change shows on the chart at once.
+panel's place, so the chart stays in view. Style changes show on the chart at once.
 
 ![Pen settings beside the chart](../assets/pen-settings-limits.png)
 
 The arrows in the header (or **Alt+↑** and **Alt+↓**) step to the previous and next pen without
-closing. **Done** or **Escape** closes the settings.
+closing. **Done** or **Escape** closes the settings. Apply a source change before moving to
+another pen or closing the editor.
+
+## Source
+
+For a tag pen, enter a full **Tag path** such as `[default]Line2/Flow` and press **Enter** or
+**Apply**. The gateway checks the tag before changing the pen. If it refuses the path or another
+pen already uses the tag, the current source stays in place. Press **Escape** in the field or
+choose **Cancel** to discard the draft.
+
+For a **Bound source**, choose one of the bindings supplied by the view. If another pen already
+uses it, check where both sources will go and choose **Swap sources**. A hidden pen stays hidden.
+
+The pen keeps its colour, style and any name, unit or format you entered. Calculations and limits
+that refer to the pen now follow its new source.
 
 ## Appearance
 

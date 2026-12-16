@@ -32,6 +32,26 @@ const settle = async () => {
 };
 
 describe('tag info', () => {
+    test('checking a typed path refreshes its info and limits and passes on a gateway refusal', async () => {
+        const h = harness();
+        const check = h.tags.checkPath('[p]A');
+        expect(h.sent[0].payload).toEqual({ paths: ['[p]A'], limits: ['[p]A'], fresh: true });
+        h.sent[0].resolve({ items: { '[p]A': { ...info('[p]A', 'bar'), limits: { hi: { value: 5, alarm: 'High' } } } } });
+        expect(await check).toBeNull();
+        expect(h.state.tagInfo['[p]a']).toEqual(info('[p]A', 'bar'));
+        expect(h.state.tagLimits['[p]a'].levels?.hi?.value).toBe(5);
+        const refused = h.tags.checkPath('[p]B');
+        h.sent[1].resolve({ items: { '[p]B': { error: 'forbidden', message: 'Not allowed.' } } });
+        expect(await refused).toBe('Not allowed.');
+        const stale = h.tags.checkPath('[p]C');
+        h.tags.reset();
+        h.sent[2].resolve({ items: { '[p]C': info('[p]C') } });
+        expect(await stale).toMatch(/could not verify/);
+        const failed = h.tags.checkPath('[p]D');
+        h.sent[3].reject(new Error('offline'));
+        expect(await failed).toMatch(/could not verify/);
+    });
+
     test('what is not known or asked yet is read once; a tag that answered with an error is not asked for its limits', async () => {
         const h = harness();
         void h.tags.read(['[p]A', '[p]B'], ['[p]A']);

@@ -1607,6 +1607,34 @@ describe('live values', () => {
         expect(h.ops('live')).toHaveLength(2);
     });
 
+    test('replacing a tag in the editor while Live drops both old history and old live messages', async () => {
+        const h = liveChart();
+        const first = h.ops('live')[0].payload.gen;
+        const old = h.ops('history')[0];
+        h.loader.reset();
+        delete h.state.data.p1;
+        h.setPens([{ id: 'p1', path: '[default]Tank/Temp', discrete: false }]);
+        h.loader.schedule(false);
+        h.loader.syncLive();
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[1];
+        const live = h.ops('live')[1];
+        expect(read.payload.pens[0].path).toBe('[default]Tank/Temp');
+        expect(live.payload.pens).toEqual([{ key: 'p1', path: '[default]Tank/Temp' }]);
+        h.loader.onSeries(old.payload.seq, 'p1', raw([T0 - 1000], [88]));
+        h.loader.onLive({ p1: raw([T0 + 1000], [99]) }, first, []);
+        old.resolve({});
+        await settle();
+        expect(h.state.data.p1).toBeUndefined();
+        h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - MIN], [20]));
+        read.resolve({});
+        await settle();
+        h.loader.onLive({ p1: raw([T0 + 2000], [21]) }, live.payload.gen, []);
+        expect(h.state.chart.live).toBe(true);
+        expect(h.state.data.p1.data!.v).toEqual([20, 21]);
+        h.loader.dispose();
+    });
+
     test('a pen moved to another tag drops what was on its way for the old tag', () => {
         const h = liveChart();
         const first = h.ops('live')[0].payload.gen;

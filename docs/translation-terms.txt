@@ -3,6 +3,7 @@
 (gone)
 (no longer on the chart)
 (PowerChart Ultra's own: Ignition has none)
+{0} (missing)
 {0} ({1} px)
 {0} (the last one so far: {1})
 {0} (the last one so far)
@@ -84,6 +85,7 @@ A reference period
 A reference period is {0} at most
 a reference period, drawn from the same start, thicker and dashed in each pen's colour
 a tag of this configuration
+A tag path can have at most 1,000 characters.
 A value worked out from other pens: a sum, a rate, a scale
 Above a value
 Active
@@ -161,6 +163,7 @@ Both
 Both true
 Bound pen
 Bound pens
+Bound source
 Box zoom
 Box zoom: drag across the plot to zoom in (Shift-drag or a middle-button drag pans)
 bridged
@@ -186,6 +189,8 @@ Chart settings
 Chart settings…
 Charts
 Charts made before {0} that nobody opened since, least recently opened first: a clean-up list read on the gateway.
+Checking…
+Choose a source supplied by the view.
 Clear all
 Clear comparisons
 Clear filters
@@ -245,6 +250,7 @@ Deleted {0}.
 Delta
 Difference
 Discard changes
+Discard edit
 Discard the changes since "{0}" was saved?
 Dismiss
 Done
@@ -279,6 +285,7 @@ Empty folder
 End the range now and follow the clock (Live)
 engineering high
 engineering low
+Enter the full tag path, for example [default]Line1/Flow.
 Equals a state
 Error
 Every pen together, an axis per unit
@@ -331,6 +338,7 @@ h
 Heavy
 Height of the range statistics: arrow keys to change it, Enter for the table's own
 Hi
+hidden
 Hidden people ({0})
 Hidden: click its legend entry or tick it to show it
 Hidden: read only as an input. Click to show it
@@ -586,6 +594,7 @@ Pan: drag the plot to move in time (Shift-drag zooms a box; a middle-button drag
 Pans in time
 Pen
 Pen settings
+Pen {0}
 Pens
 Pens being edited
 Pens of the same unit share a plot
@@ -737,6 +746,7 @@ Some opens since {0} could not be counted; a chart listed here may have been ope
 Some opens since {0} could not be counted; this chart may have been opened.
 Sort
 Sort the charts
+Source unchanged for {0}.
 span locked
 Standard deviation
 Star a chart with
@@ -752,10 +762,13 @@ Step line (holds each value)
 Still active
 still open
 Stored in the historian of {0}: every chart and script that reads its annotations sees it.
+Style changes show at once.
 Su
 Suggested tags
 Sum
+Swap sources
 Tag
+Tag path
 Tags
 Tags: {0}
 Take the stars off the charts that were deleted and can no longer be restored
@@ -786,6 +799,7 @@ The charts nobody opens are one list
 The condition has no value where this period starts or ends (bad quality or a gap): when it turned is not known
 The day; the time is the chart's start time, which you can change.
 the first value that is not null
+The gateway could not verify this tag. Try again.
 the highest of the values
 The highest value in the brush
 The journal has more alarms in this range: zoom in to see them all
@@ -826,6 +840,7 @@ the whole number at or below
 then where the condition is true, else otherwise
 There are more notes in this range than the chart shows (the newest are shown): zoom in to see them all
 There is no chart with this id here.
+These pens will swap sources.
 Thick
 Thin
 This axis
@@ -838,7 +853,9 @@ This configuration offers no tags: this chart can keep only its own.
 This configuration's tags
 This month
 This month so far
+This source is already in use and the current binding is missing. Choose an unused source.
 This tag has more alarms than are read for its limits (500): its levels come from the first 500 only.
+This tag is already on the chart. Choose another tag.
 This week
 This week so far
 This year

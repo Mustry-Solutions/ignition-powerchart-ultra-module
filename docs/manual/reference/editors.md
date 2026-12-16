@@ -18,9 +18,9 @@ times… or from Chart settings.
   (beside the sheet it could be narrow enough to become a plot per unit, and over
   it the sheet hid the edited pen's axis). Under 600 px wide (a phone) the editor
   takes the whole component, with **‹ Chart** to go back.
-- **Live**: every change applies at once, as the foot of Chart settings and a
-  pen's settings says (calculated pens apply with Add or Apply, as a half-typed
-  expression is not a pen). The pen being edited is brought forward on the chart
+- **Live**. Style changes apply at once. Confirm a [pen's source](/guide/pen-settings/#source)
+  with **Apply** or **Swap sources**, and a calculated pen with **Add** or **Apply**.
+  The pen being edited is brought forward on the chart
   and marked in the legend while its settings are open; nothing stays brought
   forward once they close.
 - **A pen's settings**: under the pen's name its tag path, or for a calculated pen its
@@ -51,5 +51,6 @@ times… or from Chart settings.
   View menus set one click at a time. The time range, zoom and the saved chart's
   actions keep their own controls, as they are things you do, not settings.
 - **Keyboard**: the focus stays in the editor (Tab wraps) and the toolbar waits
-  while it is open; Escape closes it, and the focus goes back to what opened it
+  while it is open. Escape in a source field cancels a draft first. Escape closes the editor
+  and the focus goes back to what opened it
   (the row or legend pencil of the pen last edited).

@@ -50,6 +50,7 @@ export function compareShift(start: number, c: CompareOffset, tz = 'UTC'): numbe
  */
 export function shiftForward(d: PenData, shift: number): PenData {
     return { ...d, t: d.t.map((t) => t + shift), ...(d.ends ? { ends: d.ends.map((e) => e + shift) } : {}),
+        ...(d.drawnOnly ? { drawnOnly: d.drawnOnly.map((t) => t + shift) } : {}),
         ...(d.barFlags ? { barFlags: d.barFlags.map((f) => ({ ...f, from: f.from + shift, to: f.to + shift })) } : {}) };
 }
 

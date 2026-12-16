@@ -45,18 +45,18 @@ export class TagInfoLoader {
      * Reads what the chart does not know yet: the info of the tags in `tags`, and the limits of
      * those in `limitPaths` (a tag whose info could not be read has no limits to read).
      */
-    read(tags: string[], limitPaths: string[]): Promise<void> {
+    async read(tags: string[], limitPaths: string[]): Promise<void> {
         const s = this.host.state();
         const known = (path: string) => s.tagInfo[low(path)];
         const failed = (path: string) => { const i = known(path); return !!i && 'error' in i; };
         const info = tags.filter((x) => !known(x) && !this.asking.has(`info:${low(x)}`));
         const limits = limitPaths.filter((x) => !s.tagLimits[low(x)] && !failed(x) && !this.asking.has(`limits:${low(x)}`));
-        return this.send(info, limits, false);
+        await this.send(info, limits, false);
     }
 
     /** Reads these tags' info and limits again from the tags themselves (limits that follow the tag). */
-    readAgain(paths: string[]): Promise<void> {
-        return this.send(paths, paths, true);
+    async readAgain(paths: string[]): Promise<void> {
+        await this.send(paths, paths, true);
     }
 
     /**
@@ -64,11 +64,19 @@ export class TagInfoLoader {
      * (also a tag whose read failed: it may be allowed now) with these limits. What is known
      * stays on screen until its answer replaces it; replies to reads before are dropped.
      */
-    renew(tags: string[], limitPaths: string[]): Promise<void> {
+    async renew(tags: string[], limitPaths: string[]): Promise<void> {
         this.generation++;
         this.order.reset();
         this.asking.clear();
-        return this.send(tags, limitPaths, false);
+        await this.send(tags, limitPaths, false);
+    }
+
+    /** A typed path must be readable under the current configuration before it replaces a pen. */
+    async checkPath(path: string): Promise<string | null> {
+        const items = await this.send([path], [path], true);
+        const info = items?.[path];
+        if (!info) return 'The gateway could not verify this tag. Try again.';
+        return info.error ? info.message ?? info.error : null;
     }
 
     /** A tag's info that came with a browse or search answer: kept unless the chart knows it already. */
@@ -88,7 +96,7 @@ export class TagInfoLoader {
         this.host.update((s) => (Object.keys(s.tagInfo).length || Object.keys(s.tagLimits).length ? { tagInfo: {}, tagLimits: {} } : null));
     }
 
-    private async send(infoPaths: string[], limitPaths: string[], fresh: boolean): Promise<void> {
+    private async send(infoPaths: string[], limitPaths: string[], fresh: boolean): Promise<Record<string, TagInfoItem> | undefined> {
         const paths = [...new Map([...infoPaths, ...limitPaths].map((x) => [low(x), x])).values()];
         if (!paths.length) return;
         const asked = [...infoPaths.map((x) => `info:${low(x)}`), ...limitPaths.map((x) => `limits:${low(x)}`)];
@@ -135,8 +143,10 @@ export class TagInfoLoader {
                 }
                 return changed ? { tagInfo, tagLimits } : null;
             });
+            return r.items;
         } catch {
             // Pens still show with their path; history requests report their own errors.
+            return undefined;
         } finally {
             // (After a reset these reads are no longer asked: the new configuration's are its own.)
             if (generation === this.generation) asked.forEach((k) => this.asking.delete(k));

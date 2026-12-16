@@ -11,7 +11,7 @@ import { capsulesOf, capsuleSteps } from './conditions';
 import { calculate, evaluationOrder, ExprError } from './expr';
 import { CompareCurve, Comparison, shiftForward } from './compare';
 import { PenFacts } from './penFacts';
-import { PenData, PenResult, sliceBracketed, sliceData } from './series';
+import { GAP, PenData, PenResult, sampleAt, sliceBracketed, sliceData } from './series';
 import { ChartState, PenState } from './state';
 import { EARLIEST, LATEST } from './timeModel';
 
@@ -53,18 +53,40 @@ export interface CompareInput {
     compareBars: Record<string, Record<string, CompareBars>>;
 }
 
-/** A range-bound pen's rows are for another range: it has not caught up with a move yet. */
-function boundBehind(b: BoundPenDef | undefined, start: number): boolean {
-    return !!b?.covers && (b.covers.start > start + 1000 || b.covers.end < start);
+/** The part of a range-bound pen still to come. Also part of the cache key. */
+const enum Cover { Complete, Outside, Right, Invalid, Left, Both }
+
+function coverState(b: BoundPenDef, start: number, wanted: number): Cover {
+    if (b.coverProblem) return Cover.Invalid;
+    if (!b.covers) return Cover.Complete;
+    if (b.covers.end < start || b.covers.start > wanted) return Cover.Outside;
+    const left = b.covers.start > start + 1000;
+    const right = b.covers.end < wanted - 1000;
+    return left ? (right ? Cover.Both : Cover.Left) : (right ? Cover.Right : Cover.Complete);
+}
+
+export function coverStates(bound: BoundPenDef[], start: number, coverWanted: number): string {
+    return bound.map((b) => coverState(b, start, coverWanted)).join('');
 }
 
 /**
- * Per range-bound pen, how its rows stand to the range on screen: 1 for another range, 2 for one
- * that ends before the end wanted, 3 for a range that is not one, 0 for covered. Part of what is shown, so part of the cache key.
+ * A wider range can expose rows the binding supplied before its start for drawing into it.
+ * Keep just the value at the edge, never a stored sample or a line across the unread time.
  */
-export function coverStates(bound: BoundPenDef[], start: number, coverWanted: number): string {
-    const wanted = coverWanted - 1000;
-    return bound.map((b) => (b.coverProblem ? 3 : !b.covers ? 0 : boundBehind(b, start) ? 1 : b.covers.end < wanted ? 2 : 0)).join('');
+function fromCover(d: PenData, start: number, linear: boolean): PenData {
+    if (!d.t.length || d.t[0] >= start) return d;
+    const edge = sampleAt(d, start, linear);
+    const hold = !!edge && edge.q !== GAP && (edge.interpolated || edge.t !== start);
+    const out = sliceData(d, start, Infinity, hold);
+    if (d.heldUntil !== undefined) out.heldUntil = d.heldUntil;
+    if (hold && edge) {
+        out.t[0] = start;
+        out.v[0] = edge.v;
+        if (out.q) out.q[0] = edge.q;
+        if (out.min && out.max && edge.interpolated && typeof edge.v === 'number') out.min[0] = out.max[0] = edge.v;
+        out.drawnOnly = [start];
+    }
+    return out;
 }
 
 /**
@@ -75,6 +97,19 @@ export function withinCover(d: PenData, coverEnd: number, coverWanted: number): 
     if (coverEnd >= coverWanted - 1000 || !d.t.length) return d;
     // (The row after stays, for the line up to the cover end; it is drawn only to there.)
     return { ...sliceBracketed(d, -Infinity, coverEnd), heldUntil: coverEnd };
+}
+
+/** Show the overlap while the binding follows a move. Only its answer can say the range is empty. */
+function boundResult(p: PenState, facts: PenFacts, start: number, wanted: number): PenResult {
+    const b = facts.binding(p);
+    if (!b) return { error: { code: 'notFound', message: `No bound pen '${p.ref}' in props.boundPens.` } };
+    if (b.coverProblem) return { error: { code: 'badCover', message: coverWords(b) } };
+    const state = coverState(b, start, wanted);
+    if (!b.covers || state === Cover.Complete) return { data: b.data };
+    if (state === Cover.Outside) return { awaitingBinding: true };
+    const d = withinCover(b.data, b.covers.end, wanted);
+    const linear = !facts.discrete(p) && p.line !== 'step';
+    return { awaitingBinding: true, data: state === Cover.Right ? d : fromCover(d, b.covers.start, linear) };
 }
 
 /** Data per pen id: tag pens from the gateway, bound pens from props, calculated ones over them. */
@@ -89,13 +124,7 @@ export function penData(input: PenDataInput): Record<string, PenResult> {
             const r = spec ? (b && b.spec === spec ? b : {}) : input.data[p.id];
             if (r) out[p.id] = r;
         } else if (p.kind === 'bound') {
-            const b = facts.binding(p);
-            // A binding that says its rows are for another range (it has not caught up with
-            // a move yet) shows nothing for now rather than old readings.
-            // One whose range is not one says why, and shows none of its rows.
-            out[p.id] = !b ? { error: { code: 'notFound', message: `No bound pen '${p.ref}' in props.boundPens.` } }
-                : b.coverProblem ? { error: { code: 'badCover', message: coverWords(b) } }
-                : boundBehind(b, chart.start) ? {} : { data: b.covers ? withinCover(b.data, b.covers.end, input.coverWanted) : b.data };
+            out[p.id] = boundResult(p, facts, chart.start, input.coverWanted);
         }
     }
     // (Calculated each time the pens' data changes: the cache key has every input, bars per
@@ -152,7 +181,7 @@ export function compareData(input: CompareInput): Record<string, CompareCurve[]>
                 // The part of the earlier period the binding covers (it may trail the newest
                 // part between output writes): drawn up to there, not held beyond it.
                 const coverEnd = b?.covers ? Math.min(e, b.covers.end) : e;
-                if (b && !b.coverProblem && (!b.covers || b.covers.start <= a + 1000) && coverEnd > a) {
+                if (b && !b.coverProblem && (!b.covers || b.covers.start < coverEnd) && coverEnd > a) {
                     // The earlier period's rows, with the row before it (a step or a
                     // sparse line holds its value from there, as the chart itself draws
                     // it) and, for a line, the row after it (the values in between); no
@@ -160,7 +189,9 @@ export function compareData(input: CompareInput): Record<string, CompareCurve[]>
                     const held = facts.discrete(p) || p.line === 'step';
                     const earlier = held ? sliceData(b.data, a, coverEnd, true) : sliceBracketed(b.data, a, coverEnd);
                     if (earlier.t.length) {
-                        const moved = shiftForward(earlier, shift);
+                        const overlap = b.covers && b.covers.start > a + 1000 ? fromCover(earlier, b.covers.start, !held) : earlier;
+                        if (!overlap.t.length) continue;
+                        const moved = shiftForward(overlap, shift);
                         inputs[p.id] = { data: coverEnd < e ? { ...moved, heldUntil: coverEnd + shift } : moved };
                     }
                 }
@@ -222,6 +253,11 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
     for (const id of order) {
         const pen = byId.get(id)!;
         const ids = inputIds(pen);
+        const waiting = ids.map((key) => result[key] ?? inputs[key]).filter((r) => r?.awaitingBinding);
+        if (waiting.some((r) => !r.data)) {
+            result[id] = { awaitingBinding: true };
+            continue;
+        }
         if (opts.maxValues !== undefined) {
             const most = made + ids.reduce((n, r) => n + ((result[r] ?? inputs[r])?.data?.t.length ?? 0), 0);
             if (most > opts.maxValues) throw new CalcTooLarge(id, most);
@@ -268,6 +304,7 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                 result[id] = { data };
                 made += data.t.length;
             }
+            if (waiting.length) result[id].awaitingBinding = true;
         } catch (e) {
             if (e instanceof CalcTooLarge) throw e;
             result[id] = { error: { code: 'invalid', message: e instanceof Error ? e.message : String(e) } };

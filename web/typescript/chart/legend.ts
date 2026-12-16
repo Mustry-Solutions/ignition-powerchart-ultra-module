@@ -111,7 +111,7 @@ export function legendPens(input: LegendInput): LegendPen[] {
         // (Its load, read for the tag it shows now: a pen id given to another pen does not take it over.)
         const own = st.kind === 'tag' ? loadOf(input.loads, pen.id, st.path) : undefined;
         // (Not of a pen drawn from provisional slices: its own answer is still to come.)
-        const noData = pen.visible && !!d && !pen.preview && !input.pending && !hasDataIn(d, chart.start, chart.end);
+        const noData = pen.visible && !!d && !pen.preview && !input.pending && !r.awaitingBinding && !hasDataIn(d, chart.start, chart.end);
         const bars = st.bars && input.barsShown(st) ? st.bars : undefined;
         const laneColors = pen.discrete && d
             ? [...new Set(distinctStates(d).slice(0, 4).filter((v) => v !== null).map((v) => stateColor(v, pen.states, STATE_PALETTE, pen.stateColors)))]
@@ -122,7 +122,7 @@ export function legendPens(input: LegendInput): LegendPen[] {
                     : st.name ? `${st.name}\n${input.source(st)}` : `Calculated: ${label.text}`;
         // (A calculated pen or a condition loads while a pen it is worked out from does. Its tooltip,
         // which a screen reader says too, says so, as the spinner does.)
-        const loading = st.kind === 'tag' ? !!own?.loading : !!input.loads && penLoading(input.loads, pen.id, input.inputsOf);
+        const loading = !!r?.awaitingBinding || (st.kind === 'tag' ? !!own?.loading : !!input.loads && penLoading(input.loads, pen.id, input.inputsOf));
         const tip = [source,
             friendly && friendly !== label.text ? `Tag tooltip: ${friendly}` : '',
             pen.unit && !pen.discrete && !pen.condition ? `Unit: ${pen.unit}` : '',

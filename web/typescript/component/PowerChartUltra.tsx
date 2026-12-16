@@ -29,6 +29,7 @@ import { chartModel } from '../chart/chartModel';
 import { InkFollower } from '../chart/ink';
 import { coversPast, LevelPen, limitPenIds, LimitSteps, limitsOf, markCurrent, PenLimits, ResolvedLimits, stepsOf, unitsAgree, withPenLevels } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, heldTo, PenDataCache } from '../chart/penData';
+import { SourceChange, withSource } from '../chart/penSource';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { applyToPicked, keptPick, MultiField, MultiValues, NO_PICK, PenPick, pickPen, PickGesture } from '../chart/multiEdit';
 import { MultiPenEditor } from './MultiPenEditor';
@@ -1630,6 +1631,29 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }]);
     };
 
+    /** A new path keeps the pen id. Retire its old reads before showing that id under the new path. */
+    private changeSource(pen: PenState, change: SourceChange) {
+        if ('ref' in change) {
+            this.updatePens((pens) => withSource(pens, pen, change));
+            return;
+        }
+        this.loader.reset();
+        this.bars.reset();
+        this.overlays.reset();
+        // Keep the other pens on screen. componentDidUpdate reads the new chart and follows it live.
+        const without = <T,>(values: Record<string, T>) => {
+            const kept = { ...values };
+            delete kept[pen.id];
+            return kept;
+        };
+        this.setState((s) => ({
+            chart: { ...s.chart, pens: withSource(s.chart.pens, pen, change) },
+            data: without(s.data), barData: without(s.barData), loads: without(s.loads), answered: without(s.answered ?? {}),
+            compare: Object.fromEntries(Object.entries(s.compare).map(([k, c]) => [k, { ...c, pens: without(c.pens) }])),
+            compareBars: Object.fromEntries(Object.entries(s.compareBars).map(([k, c]) => [k, without(c)]))
+        }), () => this.refreshTagInfo(this.state.chart));
+    }
+
     private changePen = (id: string, patch: Partial<PenState>) => {
         this.updatePens((pens) => {
             // (A pen a level of its limits starts to follow is hidden: the chart would show it twice.)
@@ -2974,8 +2998,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             || (x.compare ?? []).some((c) => c.data.t.length > 0));
         // (A tag pen waits for its first answer, data or an error, however the chart started.)
         const unread = visible.some((x) => !x.data && !data[x.id]?.error && chart.pens.find((c) => c.id === x.id)?.kind === 'tag');
+        const bindingPending = visible.some((x) => data[x.id]?.awaitingBinding);
         const noData = noDataShown({ ready: s.phase === 'ready', pens: chart.pens.length, visible: visible.length, anyData, unread,
-            loading: s.loading > 0, loaded: s.loaded, start: chart.start, end: chart.live ? Date.now() : chart.end, live: chart.live });
+            loading: bindingPending || s.loading > 0, loaded: s.loaded, start: chart.start, end: chart.live ? Date.now() : chart.end, live: chart.live });
         const onPaths = new Set(chart.pens.filter((x) => x.kind === 'tag').map((x) => (x.path ?? '').toLowerCase()));
         const onBound = new Set(chart.pens.filter((x) => x.kind === 'bound').map((x) => x.ref ?? ''));
         const penRows = this.penRows(data, layout);
@@ -3062,7 +3087,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     markers={real.markers} band={real.band} alarms={real.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} dragTool={s.dragTool} noteMode={s.noteMode}
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={this.viewPlan() ? this.viewCanBack(this.viewPlan()!) : s.history.stack.length > 0}
-                    tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0 || Object.values(s.loads).some((l) => l.loading)} loadingSeen={legendAway} panelOpen={s.panelOpen}
+                    tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={bindingPending || s.loading > 0 || Object.values(s.loads).some((l) => l.loading)} loadingSeen={legendAway} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
                     exporting={!!s.exporting} narrow={toolbarNarrow} medium={(s.rootSize.w || s.size.w) < 1000}
                     tight={(s.rootSize.w || s.size.w) < 760}
@@ -3333,7 +3358,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const row = rows.find((r) => r.pen.id === d.id);
             if (i < 0 || !row || this.props.props.readOnly) return null;
             const pen = chart.pens[i];
-            return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
+            return <PenEditor row={row} pens={chart.pens} bindings={this.boundPens()}
+                checkPath={(path) => this.tags.checkPath(path)} onSource={(change) => live() && this.changeSource(pen, change)}
+                index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
                 newPlotRefusal={newPlotRefusal(chart.pens, this.optionCache.layout, pen.id)}
                 limitSource={this.facts().limitSource(pen)} limits={this.facts().limitsSet(pen)} limitsInPast={this.rangeCoversPast()}
                 limitPens={this.limitPens(pen)} dragScope={this.dragScope}
