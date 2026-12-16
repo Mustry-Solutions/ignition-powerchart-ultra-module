@@ -12,6 +12,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: Mustry-Solutions/.github/actions/check-signing@7630616e9743c01f2c955c2069a969d4146ad327
+      - uses: Mustry-Solutions/.github/actions/check-signing@48cc9a4bc711d36974f5d75c150aca30f78cb051
         with:
           mode: single
