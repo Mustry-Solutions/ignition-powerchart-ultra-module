@@ -40,6 +40,11 @@ export async function openChart(page: Page, route = '/trends'): Promise<Locator>
 export async function signIn(page: Page, user: string, password = user === 'admin' ? 'password' : PASSWORD,
     shownAs = user): Promise<void> {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await finishSignIn(page, user, password, shownAs);
+}
+
+/** Complete a sign-in started by the project itself or by its Sign in button. */
+export async function finishSignIn(page: Page, user: string, password = PASSWORD, shownAs = user): Promise<void> {
     await page.waitForURL(/\/idp\//, { timeout: 30_000 });
     await page.locator('input').first().fill(user);
     await page.getByText(/^continue$/i).first().click();

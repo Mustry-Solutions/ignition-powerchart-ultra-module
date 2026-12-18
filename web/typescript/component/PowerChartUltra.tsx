@@ -408,6 +408,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private address = new Address({
         props: () => this.props.props,
         pageScope: () => this.pageScope(),
+        pages: () => this.props.store.view?.page?.parent?.mounts?.center?.mounts,
         isDesigner: () => this.isDesigner(),
         mounted: () => this.mounted,
         ready: () => this.state.phase === 'ready',
@@ -417,7 +418,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         history: () => window.history,
         storage: () => { try { return window.sessionStorage; } catch { return null; } },
         go: (to, from) => void this.go(to, from),
-        notice: (text) => this.setState({ notice: { kind: 'error', text } }),
+        notice: (text, kind = 'error') => this.setState({ notice: { kind, text } }),
         redraw: () => this.forceUpdate()
     });
 
@@ -1499,6 +1500,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private onCopyLink = async () => {
         const link = this.address.link();
+        if (!link) return this.toast('Cannot link this saved chart. No matching chart page is configured and this chart cannot use URL state.');
         const s = this.state;
         const what = this.address.urlShared() ? (s.saved ? `It opens "${s.saved.title}" as saved: another chart on this page keeps this chart's urlKey.`
             : 'It opens this page; another chart on this page keeps this chart\'s urlKey, so the link does not carry this chart.')
@@ -1518,6 +1520,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** A Charts row's Copy link to chart: a link that opens that saved chart as saved, for whoever may open it. */
     private copyChartLink = async (c: { id: string; title: string }) => {
         const link = this.address.savedLink(c.id);
+        if (!link) return this.toast('Cannot link this saved chart. No matching chart page is configured and this chart cannot use URL state.');
         try {
             await navigator.clipboard.writeText(link);
             this.toast(`Link copied. It opens "${c.title}" for whoever may open it.`);

@@ -36,9 +36,11 @@ Then:
 3. Leave `chartUrl` at `/trends/{chartId}` and `newChartUrl` at `/trends`, or change both to the
    pages you made.
 
-After Open and Save the address bar follows `chartUrl`, so the address is the chart's link. After
-**New chart** and **Delete** it goes to `newChartUrl`. Leave `chartUrl` empty and the address bar is
-left alone: a saved chart then cannot be linked or kept over a reload on that page.
+Open and Save use `chartUrl`. **New chart** and **Delete** use `newChartUrl`.
+If no Perspective page matches the destination, the chart keeps the current page path.
+With URL state on and its own key, the chart can then carry the saved id and edits after
+`#pcu=`. If sign-in drops that fragment, reopen the original link after signing in.
+Without a usable URL key, Copy leaves the clipboard unchanged when the page is missing.
 
 The full chart state is also kept in the address after `#pcu=` (`urlState`, default on), so an
 unsaved chart survives a reload and can be shared as a link.

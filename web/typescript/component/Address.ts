@@ -29,6 +29,8 @@ export interface AddressHost {
     props(): AddressProps;
     /** The page the chart is on: URL keys and the path are per page (embedded views included). */
     pageScope(): object;
+    /** Perspective's configured pages, when available in this client. */
+    pages(): { match(path: string): unknown }[] | undefined;
     isDesigner(): boolean;
     mounted(): boolean;
     /** The chart has started (its configuration and first chart are in). */
@@ -49,8 +51,8 @@ export interface AddressHost {
      * address is left as it is), or a link pasted into the tab (`paste`).
      */
     go(to: Navigation, from: 'history' | 'paste'): void;
-    /** A link that cannot be opened: why. */
-    notice(text: string): void;
+    /** A problem opening or copying a link. */
+    notice(text: string, kind?: 'error' | 'info'): void;
     /** Another chart took or left this chart's URL key: the chart is drawn again. */
     redraw(): void;
 }
@@ -214,6 +216,19 @@ export class Address {
         return base + (path.startsWith('/') ? path : `/${path}`);
     }
 
+    /** Guard only outgoing paths. Perspective matches the concrete path relative to the project. */
+    private missingPage(path: string | null): boolean {
+        if (!path) return false;
+        const pages = this.host.pages();
+        const base = this.projectBase();
+        if (!pages || !base) return false;
+        const route = path.slice(base.length);
+        return !pages.some(page => {
+            try { return !!page.match(route); }
+            catch { return false; } // A malformed escape can throw while matching a parameter.
+        });
+    }
+
     /** The saved chart id of one of this chart's page addresses, null for the new-chart page. */
     chartIdOfPath(pathname: string): string | null | undefined {
         const base = this.projectBase();
@@ -319,8 +334,8 @@ export class Address {
     private targetOf(entry: LinkEntry): string | typeof UNSAVED | null {
         if (entry.unsaved) return UNSAVED;
         // (A chart that does not own the path names its saved chart in its entry: one without is no
-        // saved chart, also in a link made before the mark. The path names the path owner's.)
-        if (this.ownsPath()) return null;
+        // saved chart, also in a link made before the mark. The path names the path owner's unless its page is missing.)
+        if (this.ownsPath()) return entry.chartId && this.missingPage(this.chartPath(entry.chartId)) ? entry.chartId : null;
         return entry.chartId ?? (entry.state ? UNSAVED : null);
     }
 
@@ -358,12 +373,14 @@ export class Address {
 
     /**
      * Whether this chart's entry carries the id of the saved chart on screen: it keeps an entry and
-     * the path is not its own. A link always carries it, and so does an entry with a state: whoever
+     * the path is not its own or its page is missing. A link always carries it, as does a state: whoever
      * opens it opens that chart with the state, whatever their own chartId binding asks for. Only
      * the address of a chart its own chartId asks for, as saved, keeps no entry.
      */
     private idInEntry(id: string, kept: ChartState | null, link: boolean): boolean {
-        return !this.ownsPath() && this.urlOn() && (link || kept !== null || id !== this.host.props().chartId);
+        if (!this.urlOn()) return false;
+        if (this.ownsPath()) return this.missingPage(this.chartPath(id));
+        return link || kept !== null || id !== this.host.props().chartId;
     }
 
     // ----- writing the address -----
@@ -518,7 +535,7 @@ export class Address {
         if (!this.ownsPath()) return;
         const path = this.chartPath(id);
         const loc = this.host.location();
-        if (!path || path === loc.pathname) return;
+        if (!path || path === loc.pathname || this.missingPage(path)) return;
         // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
         const url = path + loc.search + (this.urlOn() ? withStateInHash(loc.hash, null, this.host.props().urlKey) : loc.hash);
         this.setAddress(push, url);
@@ -553,25 +570,35 @@ export class Address {
      * one its own chartId asks for (the recipient's may ask for another); one out of the URL links
      * to its saved chart's own page.
      */
-    link(): string {
+    link(): string | null {
         const { saved } = this.host.shown();
         const loc = this.host.location();
         const encoded = this.urlOn() ? this.encoded(true) : null;
-        const inPath = saved && (this.ownsPath() || !this.urlOn());
-        const path = (inPath ? this.chartPath(saved.id) : null) ?? loc.pathname;
+        const path = saved ? this.linkPath(saved.id) : null;
+        if (path === undefined) return null;
         // (Only this chart's entry goes along, also to the same page: never another chart's state.)
-        return loc.origin + path + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
+        return loc.origin + (path ?? loc.pathname) + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
     }
 
     /**
      * A link to the saved chart `id` as saved (a Charts row's Copy link to chart): its own page where this chart
      * owns the path (or keeps out of the URL), else the page's path with an entry naming that chart alone.
      */
-    savedLink(id: string): string {
+    savedLink(id: string): string | null {
         const loc = this.host.location();
-        const own = this.ownsPath() || !this.urlOn() ? this.chartPath(id) : null;
-        const encoded = !own && this.urlOn() ? encodeEntry(null, id) : null;
-        return loc.origin + (own ?? loc.pathname) + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
+        const path = this.linkPath(id);
+        if (path === undefined) return null;
+        const encoded = !path && this.urlOn() ? encodeEntry(null, id) : null;
+        return loc.origin + (path ?? loc.pathname) + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
+    }
+
+    /** Copy to the saved page, the current page (null), or leave the clipboard alone (undefined). */
+    private linkPath(id: string): string | null | undefined {
+        const path = this.ownsPath() || !this.urlOn() ? this.chartPath(id) : null;
+        if (!this.missingPage(path)) return path;
+        if (!this.urlOn()) return undefined;
+        this.host.notice('No matching chart page. This link uses the current page and carries the chart after #.', 'info');
+        return null;
     }
 
     // ----- the address changed -----
@@ -614,15 +641,15 @@ export class Address {
             this.host.notice(linkRefused(d.reason));
             return;
         }
-        // (An unsaved chart's entry on a saved chart's page is that unsaved chart.)
-        const unsaved = !!d?.ok && d.entry.unsaved;
-        const id = unsaved ? null : pathId;
+        // A missing chart page puts the saved id in the fragment instead.
+        const target = d?.ok ? this.targetOf(d.entry) : null;
+        const id = target === UNSAVED ? null : target ?? pathId;
         const shown = this.host.shown().saved?.id ?? this.routeId ?? null;
         // Nothing to do when the address shows what is on screen already.
         if (id === shown && (encoded ?? null) === this.lastHash) return;
         const state = d?.ok ? d.entry.state : null;
         this.lastHash = encoded ?? null;
-        this.taken = unsaved ? { id: null } : null;
+        this.taken = target === null ? null : { id };
         this.routeId = id;
         // A saved chart, again with its access checked: with the entry's state, or as saved; else a
         // state as a link opens (the address stays), else the view's chart.
@@ -659,7 +686,7 @@ export class Address {
         // An unsaved chart's state opens as one. A saved chart's page (the one on screen, for the
         // chart that owns the path), or for any other chart the saved chart its entry names: the
         // state applies only once its access is checked again.
-        const id = d.entry.unsaved ? null : this.ownsPath() ? this.host.shown().saved?.id ?? this.routeId : this.taken?.id ?? null;
+        const id = this.taken ? this.taken.id : this.ownsPath() ? this.host.shown().saved?.id ?? this.routeId : null;
         this.routeId = id;
         if (id) this.host.go({ kind: 'saved', id, state }, 'paste');
         else if (state) this.host.go({ kind: 'linked', state }, 'paste');

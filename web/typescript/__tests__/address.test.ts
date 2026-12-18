@@ -36,7 +36,9 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}, store = ne
         entries.push(`${kind} ${url}`);
         go(String(url));
     };
+    const pages: { viewPath?: string; match(path: string): unknown }[] = [{ match: () => ({}) }];
     const host: AddressHost = {
+        pages: () => pages,
         props: () => props,
         pageScope: () => page,
         isDesigner: () => designer,
@@ -61,7 +63,7 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}, store = ne
     };
     const address = new Address(host);
     address.claim();
-    return { address, props, loc, entries, shown, asked, store, setReady: (r: boolean) => { ready = r; }, setRefuse: (r: boolean) => { refuse = r; } };
+    return { address, props, loc, entries, shown, asked, store, pages, setReady: (r: boolean) => { ready = r; }, setRefuse: (r: boolean) => { refuse = r; } };
 }
 
 beforeEach(() => {
@@ -98,6 +100,123 @@ describe('lining up for the address', () => {
             expect(h.address.ownsPath()).toBe(false);
             h.address.release();
         }
+    });
+});
+
+describe('Perspective page guard', () => {
+    test.each(['missing', 'malformed'])('%s destination keeps the current path and a usable saved chart entry', mode => {
+        const h = harness({ chartUrl: mode === 'malformed' ? '/%/{chartId}' : '/trends/{chartId}' });
+        h.pages[0].match = path => decodeURIComponent(path) === '/' && {};
+        h.loc.pathname = BASE + '/';
+        h.shown.saved = { id: 'A', state: h.shown.chart };
+        h.address.navigate('A', true);
+        h.address.scheduleUrl();
+        h.address.flushUrl();
+        const entry = withStateInHash('', encodeEntry(null, 'A'), 'pcu');
+        expect(h.entries).toEqual(['replace ' + BASE + '/' + entry]);
+        expect(h.address.ownsPath()).toBe(true);
+        expect(h.address.savedLink('A')).toBe('http://gw' + BASE + '/' + entry);
+        h.shown.chart = withPen(h.shown.chart);
+        const link = new URL(h.address.link()!);
+        expect(link.pathname).toBe(BASE + '/');
+        expect(h.asked).toEqual([expect.stringContaining('No matching chart page'), expect.stringContaining('No matching chart page')]);
+        h.address.navigate(null, false);
+        expect(h.loc.pathname).toBe(BASE + '/');
+
+        const back = harness(h.props);
+        back.pages[0] = h.pages[0];
+        back.loc.pathname = link.pathname;
+        back.loc.hash = link.hash;
+        expect(back.address.atStart(T0).to).toMatchObject({ kind: 'saved', id: 'A', state: { pens: [pen] } });
+        back.loc.hash = withStateInHash('', encodeEntry(null, 'B'), 'pcu');
+        back.address.onPopState();
+        back.loc.hash = entry;
+        back.address.onHashChange();
+        expect(back.asked).toEqual(['open B', 'open A']);
+        back.address.release();
+        h.address.release();
+    });
+
+    test('a missing page without URL state leaves both Copy actions without a link', () => {
+        const h = harness({ urlState: false });
+        h.pages[0].match = () => false;
+        h.shown.saved = { id: 'A', state: h.shown.chart };
+        h.address.navigate('A', true);
+        expect(h.entries).toEqual([]);
+        expect(h.address.link()).toBeNull();
+        expect(h.address.savedLink('A')).toBeNull();
+        h.loc.pathname = BASE + '/trends/A';
+        expect(h.address.atStart(T0).to).toEqual({ kind: 'saved', id: 'A', state: null });
+        h.address.release();
+    });
+
+    test('a later match still counts after a matcher throws', () => {
+        const h = harness();
+        h.pages[0].match = () => { throw new URIError('URI malformed'); };
+        h.pages.push({ match: path => path === '/trends/a%2Fb' && {} });
+        h.address.navigate('a/b', true);
+        expect(h.entries).toEqual(['push ' + BASE + '/trends/a%2Fb']);
+        expect(h.address.savedLink('a/b')).toBe('http://gw' + BASE + '/trends/a%2Fb');
+        h.address.navigate(null, false);
+        expect(h.entries).toHaveLength(1);
+        h.address.release();
+    });
+
+    // The same cases run against main. Only the match result is relevant, including an empty object.
+    test.each([
+        ['separate Trends view', '/trends', { chartId: 'B' }, 'owner'],
+        ['separate view, URL state off', '/area1/plots', { area: 'area1', chartId: 'B' }, 'off'],
+        ['separate view, duplicate key', '/area1/plots', { area: 'area1', chartId: 'B' }, 'duplicate'],
+        ['contextual custom parameter', '/area1/plots', { area: 'area1', saved: 'B' }, 'owner'],
+        ['custom parameter', '/plots', { saved: 'B' }, 'owner'],
+        ['generic page', '/trends', { section: 'trends', item: 'B' }, 'owner'],
+        ['literal page', '/trends', {}, 'owner'],
+        ['second chart with its own key', '/trends', { chartId: 'B' }, 'side'],
+        ['read-only chart', '/trends', { chartId: 'B' }, 'readOnly']
+    ] as const)('main parity for %s', (name, route, params, mode) => {
+        const scope = {};
+        const first = mode === 'side' || mode === 'duplicate' ? harness({}, scope) : null;
+        const key = mode === 'side' ? 'side' : 'pcu';
+        const h = harness({ chartUrl: route + '/{chartId}', newChartUrl: route, urlKey: key,
+            urlState: mode !== 'off', readOnly: mode === 'readOnly' }, scope);
+        const { address, loc, shown } = h;
+        h.pages[0] = { viewPath: 'Overview', match: path => path === '/overview' && {} };
+        h.pages.push({ viewPath: name === 'generic page' ? 'Other' : 'Trends',
+            match: path => path === route ? {} : path === route + '/B' && params });
+        const owner = mode === 'owner' || mode === 'off';
+        const fragment = mode !== 'duplicate' && mode !== 'off';
+        const inEntry = fragment && !owner;
+        const landing = BASE + '/overview';
+        const destination = BASE + route + '/B';
+        loc.pathname = landing;
+        shown.saved = { id: 'B', state: shown.chart };
+        address.navigate('B', true);
+        expect(h.entries).toEqual(owner ? ['push ' + destination] : []);
+        const link = 'http://gw' + (inEntry ? landing : destination);
+        const asSaved = link + (inEntry ? withStateInHash('', encodeEntry(null, 'B'), key) : '');
+        expect(address.link()).toBe(asSaved);
+        expect(address.savedLink('B')).toBe(asSaved);
+        shown.chart = withPen(shown.chart);
+        address.scheduleUrl();
+        address.flushUrl();
+        const hash = fragment ? withStateInHash('', encodeEntry(shown.chart, inEntry ? 'B' : null), key) : '';
+        expect(loc.pathname + loc.hash).toBe((owner ? destination : landing) + hash);
+        expect(address.link()).toBe(link + hash);
+        expect(address.savedLink('B')).toBe(asSaved);
+        const scope2 = {};
+        const other = mode === 'side' ? harness({}, scope2) : null;
+        const recipient = harness(inEntry ? h.props : { chartUrl: h.props.chartUrl }, scope2);
+        recipient.pages.splice(0, 1, ...h.pages);
+        const copied = new URL(address.link()!);
+        recipient.loc.pathname = copied.pathname;
+        recipient.loc.hash = copied.hash;
+        expect(recipient.address.atStart(T0).to).toMatchObject({ kind: 'saved', id: 'B', state: fragment ? { pens: [pen] } : null });
+        recipient.address.release();
+        other?.address.release();
+        address.navigate(null, true);
+        expect(loc.pathname).toBe(owner ? BASE + route : landing);
+        address.release();
+        first?.address.release();
     });
 });
 
@@ -234,7 +353,7 @@ describe('writing the address', () => {
         h.shown.saved = { id: 'c1', state };
         expect(h.address.link()).toBe(`http://gw${BASE}/trends/c1`);
         h.shown.chart = { ...state, band: false };
-        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(new URL(h.address.link()!).hash, 'pcu')).toBe(encodeState(h.shown.chart));
         h.address.release();
     });
 
@@ -276,13 +395,13 @@ describe('an unsaved chart without pens', () => {
         h.address.scheduleUrl();
         jest.advanceTimersByTime(400);
         expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
-        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(entryOf(h.shown.chart));
+        expect(stateOf(new URL(h.address.link()!).hash, 'pcu')).toBe(entryOf(h.shown.chart));
         // A fixed range picked, no pens and no notes.
         h.shown.chart = { ...defaultState(T0), start: T0 - 7_200_000, end: T0 - 3_600_000, live: false };
         h.address.scheduleUrl();
         jest.advanceTimersByTime(400);
         expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
-        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(entryOf(h.shown.chart));
+        expect(stateOf(new URL(h.address.link()!).hash, 'pcu')).toBe(entryOf(h.shown.chart));
         h.address.release();
     });
 });
@@ -419,13 +538,13 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         const theirs = withPen(defaultState(T0, 3_600_000));
         secondary.shown.chart = theirs;
         secondary.shown.saved = { id: 'secondary', state: theirs };
-        const link = new URL(secondary.address.link());
+        const link = new URL(secondary.address.link()!);
         expect(link.pathname).toBe(`${BASE}/trends/primary`);
         const entry = decodeEntry(stateOf(link.hash, 'side')!, T0);
         expect(entry).toEqual({ ok: true, entry: { chartId: 'secondary', state: null, unsaved: false } });
         // Changed since it was saved: the state on top of its id.
         secondary.shown.chart = { ...theirs, band: false };
-        const changed = decodeEntry(stateOf(new URL(secondary.address.link()).hash, 'side')!, T0);
+        const changed = decodeEntry(stateOf(new URL(secondary.address.link()!).hash, 'side')!, T0);
         expect(changed.ok && changed.entry.chartId).toBe('secondary');
         expect(changed.ok && changed.entry.state?.band).toBe(false);
         // The address keeps it the same way; the path stays the first chart's.
@@ -514,7 +633,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         secondary.props.chartId = 'secondary';
         secondary.shown.chart = theirs;
         secondary.shown.saved = { id: 'secondary', state: theirs };
-        const link = new URL(secondary.address.link());
+        const link = new URL(secondary.address.link()!);
         expect(link.pathname).toBe(`${BASE}/trends/primary`);
         expect(decodeEntry(stateOf(link.hash, 'side')!, T0)).toEqual({ ok: true, entry: { chartId: 'secondary', state: null, unsaved: false } });
         // The address of that chart as saved keeps no entry; changed, the entry names it beside the state.
@@ -535,7 +654,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         sender.secondary.props.chartId = 'mine';
         sender.secondary.shown.chart = { ...theirs, band: false };
         sender.secondary.shown.saved = { id: 'mine', state: theirs };
-        const link = new URL(sender.secondary.address.link());
+        const link = new URL(sender.secondary.address.link()!);
         sender.release();
         // The recipient's chartId binding asks for another chart: the link's entry counts first.
         const recipient = page();
@@ -558,7 +677,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         sender.secondary.props.chartId = 'mine';
         sender.secondary.shown.chart = { ...theirs, band: false };
         sender.secondary.shown.saved = { id: 'mine', state: theirs };
-        const link = new URL(sender.secondary.address.link());
+        const link = new URL(sender.secondary.address.link()!);
         sender.release();
         // The recipient's chart starts before its binding came: the link's saved chart opens with the state.
         const { secondary, release } = page();
@@ -648,7 +767,7 @@ describe('an unsaved chart\'s link to the second chart (no saved chart in its en
         sender.secondary.props.chartId = 'senders';
         sender.secondary.shown.chart = withPen(defaultState(T0, 3_600_000));
         sender.secondary.shown.saved = null;
-        const link = new URL(sender.secondary.address.link()).hash;
+        const link = new URL(sender.secondary.address.link()!).hash;
         sender.release();
         return link;
     }

@@ -29,6 +29,21 @@ wait_for_gateway 60
 wait_for_modules_registry 60
 accept_staged_module
 wait_for_commissioned 60
+# The re-login test needs a project that requires authentication and has only a landing page.
+# Reuse the sample's Trends view and identity provider without running its demo scripts twice.
+docker exec -i -u ignition "${CONTAINER_NAME}" sh -e <<'SH'
+cd /usr/local/bin/ignition/data/projects
+ps=com.inductiveautomation.perspective
+mkdir -p standalone/ignition standalone/$ps/views standalone/$ps/session-permissions
+echo '{"title":"Standalone chart","enabled":true,"inheritable":false,"parent":""}' > standalone/project.json
+cp -R powerchart/ignition/global-props powerchart/ignition/script-python standalone/ignition/
+cp -R powerchart/$ps/views/Trends standalone/$ps/views/
+cp -R powerchart/$ps/general-properties powerchart/$ps/page-config standalone/$ps/
+cd standalone/$ps
+echo '{"pages":{"/":{"title":"Trends","viewPath":"Trends"}},"sharedDocks":{}}' > page-config/config.json
+cp general-properties/resource.json session-permissions/
+echo '{"type":"AllOf","securityLevels":[{"name":"Authenticated","children":[]}]}' > session-permissions/data.bin
+SH
 seed_config_resources
 wait_for_commissioned 60
 wait_for_demo 60 || true
