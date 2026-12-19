@@ -5,6 +5,12 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-18
+
+### Fixed
+
+- Fixed **View Not Found** after signing back in when a chart page is missing.
+
 ## [1.5.0] - 2026-12-16
 
 ### Added
