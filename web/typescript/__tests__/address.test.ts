@@ -187,6 +187,21 @@ describe('Perspective page guard', () => {
         h.address.release();
     });
 
+    test('an address in another project whose name starts with this one is left as main has it', () => {
+        const other = harness({ urlState: false, chartUrl: '../demo_history/trends/{chartId}' });
+        other.pages[0].match = () => false;
+        other.shown.saved = { id: 'A', state: other.shown.chart };
+        expect(other.address.savedLink('A')).not.toBeNull();
+        other.address.release();
+
+        const h = harness({ newChartUrl: '../demo_history/trends' });
+        h.pages[0].match = path => path === '/trends/A' && {};
+        h.address.navigate('A', true);
+        h.address.navigate(null, false);
+        expect(h.entries).toHaveLength(2);
+        h.address.release();
+    });
+
     test('a later match still counts after a matcher throws', () => {
         const h = harness();
         h.pages[0].match = () => { throw new URIError('URI malformed'); };

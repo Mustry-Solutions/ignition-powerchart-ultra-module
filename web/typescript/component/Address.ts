@@ -230,7 +230,7 @@ export class Address {
         } catch {
             return true; // Perspective's router cannot decode this address either.
         }
-        if (!pathname.startsWith(base)) return false; // outside this project: left as main has it
+        if (pathname !== base && !pathname.startsWith(base + '/')) return false; // outside this project: left as main has it
         const route = pathname.slice(base.length) || '/';
         return !pages.some(page => {
             try { return !!page.match(route); }
