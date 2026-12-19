@@ -222,7 +222,8 @@ export class Address {
         const pages = this.host.pages();
         const base = this.projectBase();
         if (!pages || !base) return false;
-        const route = path.slice(base.length);
+        // Perspective matches the pathname only: a query or fragment in the template is not part of the route.
+        const route = path.slice(base.length).split(/[?#]/)[0] || '/';
         return !pages.some(page => {
             try { return !!page.match(route); }
             catch { return false; } // A malformed escape can throw while matching a parameter.

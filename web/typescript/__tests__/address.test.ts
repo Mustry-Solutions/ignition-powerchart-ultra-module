@@ -150,6 +150,21 @@ describe('Perspective page guard', () => {
         h.address.release();
     });
 
+    test('a query in a chart or new-chart address is left out when matching the page', () => {
+        const off = harness({ urlState: false, chartUrl: '/charts/{chartId}/view?mode=detail' });
+        off.pages[0].match = path => path === '/charts/A/view' && {};
+        off.shown.saved = { id: 'A', state: off.shown.chart };
+        expect(off.address.savedLink('A')).toBe('http://gw' + BASE + '/charts/A/view?mode=detail');
+        off.address.release();
+
+        const h = harness({ newChartUrl: '/trends?area=1' });
+        h.pages[0].match = path => (path === '/trends' || path === '/trends/A') && {};
+        h.address.navigate('A', true);
+        h.address.navigate(null, false);
+        expect(h.entries).toEqual(['push ' + BASE + '/trends/A', 'replace ' + BASE + '/trends?area=1']);
+        h.address.release();
+    });
+
     test('a later match still counts after a matcher throws', () => {
         const h = harness();
         h.pages[0].match = () => { throw new URIError('URI malformed'); };
