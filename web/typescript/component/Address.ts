@@ -222,8 +222,16 @@ export class Address {
         const pages = this.host.pages();
         const base = this.projectBase();
         if (!pages || !base) return false;
-        // Perspective matches the pathname only: a query or fragment in the template is not part of the route.
-        const route = path.slice(base.length).split(/[?#]/)[0] || '/';
+        // Match what Perspective will see: the browser resolves the address (dot segments, escapes),
+        // Perspective's router decodes the pathname with decodeURI, and only the pathname is matched.
+        let pathname: string;
+        try {
+            pathname = decodeURI(new URL(path, this.host.location().origin).pathname);
+        } catch {
+            return true; // Perspective's router cannot decode this address either.
+        }
+        if (!pathname.startsWith(base)) return false; // outside this project: left as main has it
+        const route = pathname.slice(base.length) || '/';
         return !pages.some(page => {
             try { return !!page.match(route); }
             catch { return false; } // A malformed escape can throw while matching a parameter.

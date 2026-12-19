@@ -165,6 +165,28 @@ describe('Perspective page guard', () => {
         h.address.release();
     });
 
+    test('relative and escaped addresses are matched as the browser and Perspective resolve them', () => {
+        const rel = harness({ urlState: false, chartUrl: './trends/{chartId}' });
+        rel.pages[0].match = path => path === '/trends/A' && {};
+        rel.shown.saved = { id: 'A', state: rel.shown.chart };
+        expect(rel.address.savedLink('A')).not.toBeNull();
+        rel.address.release();
+
+        const esc = harness({ urlState: false, chartUrl: '/My%20Plots/{chartId}' });
+        esc.pages[0].match = path => path === '/My Plots/A' && {};
+        esc.shown.saved = { id: 'A', state: esc.shown.chart };
+        expect(esc.address.savedLink('A')).toBe('http://gw' + BASE + '/My%20Plots/A');
+        esc.address.release();
+
+        const h = harness({ newChartUrl: './trends' });
+        h.pages[0].match = path => (path === '/trends' || path === '/trends/A') && {};
+        h.address.navigate('A', true);
+        h.address.navigate(null, false);
+        expect(h.entries).toHaveLength(2);
+        expect(h.loc.pathname).not.toContain('/trends/A');
+        h.address.release();
+    });
+
     test('a later match still counts after a matcher throws', () => {
         const h = harness();
         h.pages[0].match = () => { throw new URIError('URI malformed'); };
