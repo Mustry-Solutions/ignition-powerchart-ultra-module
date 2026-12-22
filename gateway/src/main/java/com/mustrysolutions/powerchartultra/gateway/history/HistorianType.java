@@ -66,6 +66,13 @@ public final class HistorianType {
     /** The least shortfall in a share of good by sample that is a sample not good, past a double's rounding. */
     static final double SAMPLE_ROUNDING = 1e-9;
 
+    /**
+     * A line's slice of a historian with rollups is made one whole fine rollup from this fraction of
+     * it: from a minute for 5-minute rollups, so that a day on a plot up to 1440 px wide reads them
+     * rather than every stored row, its points at most 5 px apart (at a slice per pixel).
+     */
+    private static final int ROLLUP_FROM = 5;
+
     private final boolean percent;
     /** Its Count counts every stored sample, as its Sum, Minimum and Maximum take them. */
     private final boolean countsEvery;
@@ -90,7 +97,8 @@ public final class HistorianType {
      * The slices a line over [start, end] is read in, about {@code buckets} of them: each one the
      * historian aggregates whole (see {@link #aligned}), so on the Core historian slices on whole
      * multiples of their length since 1970, and on the TimescaleDB historian slices of whole
-     * rollups once they are long enough for them. The two edge slices are whole too: the first
+     * rollups from {@link #ROLLUP_FROM a fifth} of the finest one: fewer, longer slices than asked
+     * for there, as shorter ones have it read every stored row. The two edge slices are whole too: the first
      * starts at or before {@code start}, the last ends at or after {@code end}. A value stored anywhere
      * in [start, end] is thus in the slice of its own time, the first and the last slice's too,
      * where a read from {@code start} itself would have had the Core historian give a window of its
@@ -98,7 +106,7 @@ public final class HistorianType {
      */
     Slices lineSlices(long start, long end, int buckets) {
         long slice = Math.max(1, (end - start) / Math.max(1, buckets));
-        if (fine != 0 && slice >= fine) {
+        if (fine != 0 && slice >= fine / ROLLUP_FROM) {
             long rollup = slice >= coarse ? coarse : fine;
             slice = (slice + rollup - 1) / rollup * rollup;
         }

@@ -13,6 +13,13 @@ A pen reads every stored value in the range, not a resampled grid. When a range 
 the chart is wide, the gateway asks the historian for one slice per pixel, with its mean, minimum and
 maximum, and draws a line with a min/max band. Zoom in and the raw points come back.
 
+On the TimescaleDB historian, a slice of a minute or longer is rounded up to whole 5-minute rollups
+(whole hours from an hour), which are much faster to read than every stored value. A day on a plot up
+to 1440 pixels wide is then 5-minute slices. A spike still shows in its slice's minimum or maximum, but
+a bad-quality period or gap shorter than about 5 minutes may only show once you zoom in. A value that
+arrives late (after a lost connection, for example) shows in such slices once the historian has
+refreshed its rollups, every 5 minutes for the 5-minute ones.
+
 The read starts with the last value stored before the range, so a line or step starts at the left edge
 (the gateway looks it up itself on historians that do not return it).
 

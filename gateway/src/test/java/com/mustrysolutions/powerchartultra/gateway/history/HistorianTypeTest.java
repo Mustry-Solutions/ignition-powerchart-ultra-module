@@ -125,7 +125,25 @@ class HistorianTypeTest {
         assertEquals(UTC_HOUR, ts.from());
         assertTrue(ts.to() >= UTC_HOUR + 72 * M);
         assertTrue(HistorianType.TIMESCALEDB.aligned(ts.from(), ts.slice()));
-        assertEquals(M, HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR + 30_000, UTC_HOUR + 30_000 + 10 * M, 10).slice());
+        assertEquals(30_000, HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR + 30_000, UTC_HOUR + 30_000 + 10 * M, 20).slice());
+    }
+
+    @Test
+    void aDayOnTheTimescaleDbHistorianIsReadInItsFiveMinuteRollups() {
+        // (A slice per pixel of a day is 86.4 s at 1000 px and a minute at 1440 px: raw rows there.)
+        for (int width : new int[] {580, 1000, 1440}) {
+            assertEquals(new HistorianType.Slices(UTC_HOUR, UTC_HOUR + 24 * H, 5 * M, 288),
+                HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR, UTC_HOUR + 24 * H, width), width + " px");
+        }
+        // Off their grid: whole rollups at both edges.
+        assertEquals(new HistorianType.Slices(UTC_HOUR, UTC_HOUR + 24 * H + 5 * M, 5 * M, 289),
+            HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR + 2 * M, UTC_HOUR + 24 * H + 2 * M, 1000));
+        // A slice under a minute would be drawn more than five times as wide: read as asked.
+        assertEquals(59_999, HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR, UTC_HOUR + 599_990, 10).slice());
+        assertEquals(5 * M, HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR, UTC_HOUR + 600_000, 10).slice());
+        // Historians without rollups keep a slice per pixel.
+        assertEquals(86_400, HistorianType.CORE.lineSlices(UTC_HOUR, UTC_HOUR + 24 * H, 1000).slice());
+        assertEquals(86_400, HistorianType.UNKNOWN.lineSlices(UTC_HOUR, UTC_HOUR + 24 * H, 1000).slice());
     }
 
     @Test
