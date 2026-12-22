@@ -5,6 +5,15 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- On the TimescaleDB historian, a chart of about a day loads faster when its pens hold too many
+  values to draw one by one. It is read from the historian's 5-minute rollups, in 5-minute slices
+  instead of one slice per pixel. Each slice keeps its minimum and maximum, so spikes stay visible.
+  Zoom in for short events: a gap or bad-quality period under about 10 minutes may not show as a
+  gap on such a chart, and a condition's periods start and end less exactly. A value that arrives
+  late shows after the historian's next rollup refresh (every 5 minutes).
+
 ## [1.5.1] - 2026-12-18
 
 ### Fixed

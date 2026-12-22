@@ -484,7 +484,8 @@ Perspective session.
       number is values the Count left out, which a line tells by their stored values and an
       average takes from the historian's own average of a period read as one slice; and the
       slices its aggregates fit (its rollups, or slices on their own grid since 1970), so it plans
-      every aggregate read's slices, a line's on that grid with whole edge slices (`lineSlices`)
+      every aggregate read's slices, a line's on that grid with whole edge slices (`lineSlices`;
+      one of a fifth of the finest rollup or longer, a minute, made a whole rollup, `ROLLUP_FROM`)
       and bars' (`periodSlices`); whether it leaves a slice with nothing stored out
       (`omitsEmptySlices`, the TimescaleDB historian's), so that no Count row is an empty range; and
       whether a raw read gives the last value before its start as a bounding value

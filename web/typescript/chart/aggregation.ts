@@ -52,8 +52,9 @@ export interface Loaded {
 
 /**
  * Whether the visible range needs a new query: it leaves what is loaded, or it zoomed in
- * on aggregated data far enough that slices get wider than about two pixels, or the chart
- * got much wider. A small pan inside the loaded data does not query.
+ * on aggregated data far enough that slices get wider than about two pixels (wider already
+ * where the gateway rounds them up to a historian's rollups), or the chart got much wider.
+ * A small pan inside the loaded data does not query.
  */
 export function needsQuery(loaded: Loaded | null, start: number, end: number, width: number,
     live = false): boolean {
