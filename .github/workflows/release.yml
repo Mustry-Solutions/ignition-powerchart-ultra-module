@@ -46,7 +46,7 @@ jobs:
     needs: manual
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Derive version + publish flag
         id: ver

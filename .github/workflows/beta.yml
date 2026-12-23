@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       # 2027's SDK is Java 25 bytecode: a Java 17 compiler cannot read it.
       - name: Set up JDK 25
