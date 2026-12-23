@@ -21,7 +21,7 @@ jobs:
       tree: ${{ steps.plan.outputs.tree }}
       base: ${{ steps.plan.outputs.base }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 2
       - run: python3 -B ops/test_ci_plan.py
@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - &jdk
         name: Set up JDK 17
         uses: actions/setup-java@v6
@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - *jdk
       - *gradle
       - name: Test against the minimum SDK and run Jest
@@ -120,11 +120,11 @@ jobs:
       HAS_TSDB_KEY: ${{ secrets.TIMESCALEDB_HISTORIAN_DEPLOY_KEY != '' }}
       TSDB_HISTORIAN_REF: 99f24b52bde76990d671ab9170300913af9d3c54 # v1.0.21
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Check out the TimescaleDB historian
         if: env.HAS_TSDB_KEY == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           repository: Mustry-Solutions/timescaledb-historian-module
           ref: ${{ env.TSDB_HISTORIAN_REF }}
