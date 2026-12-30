@@ -28,7 +28,7 @@ dependencies {
     testImplementation(project(":common"))
     // A real JDBC database for the persistence tests (in memory, no server).
     testImplementation("org.xerial:sqlite-jdbc:3.55.0.0")
-    testImplementation("com.h2database:h2:2.5.252")
+    testImplementation("com.h2database:h2:2.6.260")
 }
 
 tasks.test {
