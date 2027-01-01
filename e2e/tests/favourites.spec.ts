@@ -258,7 +258,7 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     // Two removed rows are told apart by when they were deleted and starred; nothing of the chart.
     const whenA = await gone(aId).getByTestId('pcu-fav-gone-when').innerText();
     const whenB = await gone(bId).getByTestId('pcu-fav-gone-when').innerText();
-    expect(whenA).toMatch(/^Deleted \w{3} \d+ \w{3} \d\d:\d\d(:\d\d)?\. Starred \w{3} \d+ \w{3} \d\d:\d\d(:\d\d)?\.$/);
+    expect(whenA).toMatch(/^Deleted \w{3} \d+ \w{3}(?: \d{4})? \d\d:\d\d(:\d\d)?\. Starred \w{3} \d+ \w{3}(?: \d{4})? \d\d:\d\d(:\d\d)?\.$/);
     expect(whenB).not.toBe(whenA);
     await expect(gone(keptId)).toHaveAttribute('data-status', 'noAccess');
     await expect(gone(keptId).getByTestId('pcu-fav-gone-when')).toHaveText(/^Starred /);

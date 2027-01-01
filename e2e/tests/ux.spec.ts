@@ -2,6 +2,8 @@ import { expect, expressionMode, fromText, openChart, openTab, plots, preset, se
 
 test.describe('time picker', () => {
     test('quick ranges, relative expressions, a calendar, the arrows and zoom out', async ({ page }) => {
+        // January puts the previous December on the left of the two-month calendar.
+        await page.clock.setFixedTime(new Date('2027-01-05T12:00:00Z'));
         await openChart(page);
         await expect(page.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
         // A named day is a fixed range, shown by its name.
@@ -34,14 +36,14 @@ test.describe('time picker', () => {
         await expect(page.getByTestId('pcu-tp-span')).toHaveText('2 d');
         await page.getByTestId('pcu-tp-apply').click();
         expect(await spanMs(page)).toBe(2 * 86_400_000);
-        await expect(page.getByTestId('pcu-range-label')).toHaveText(/^10 \w{3} 00:00 to 12 \w{3} 00:00$/);
+        await expect(page.getByTestId('pcu-range-label')).toHaveText('10 Dec 2026 00:00 to 12 Dec 2026 00:00');
         // A time of day typed in the fields, Enter applies.
         await page.getByTestId('pcu-range').click();
         await page.getByTestId('pcu-tp-from-time').fill('06:00');
         await page.getByTestId('pcu-tp-to-time').fill('14:00');
         await page.getByTestId('pcu-tp-to-time').press('Enter');
         await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
-        await expect(page.getByTestId('pcu-range-label')).toHaveText(/^10 \w{3} 06:00 to 11 \w{3} 14:00$/);
+        await expect(page.getByTestId('pcu-range-label')).toHaveText('10 Dec 2026 06:00 to 11 Dec 2026 14:00');
         // Now on To: the range follows the clock from the From typed.
         await page.getByTestId('pcu-range').click();
         await page.getByTestId('pcu-tp-now').click();
@@ -564,16 +566,15 @@ test.describe('time picker on a phone', () => {
     });
 
     test('a fixed range across two days is said whole in the range button, on two lines', async ({ page }) => {
-        // (21:50 two days ago to 02:10 yesterday: the end has its own date.)
-        const end = new Date();
-        end.setDate(end.getDate() - 1);
-        end.setHours(2, 10, 0, 0);
-        const start = end.getTime() - (4 * 60 + 20) * 60_000;
+        // Last December keeps the longer label with a year on each line.
+        const year = new Date().getFullYear() - 1;
+        const start = new Date(year, 11, 30, 21, 50).getTime();
+        const end = new Date(year, 11, 31, 2, 10).getTime();
         const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: '[default]PowerChartDemo/Line1/Flow' }],
-            live: false, start, end: end.getTime() };
+            live: false, start, end };
         await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
         const label = page.getByTestId('pcu-range-label');
-        await expect(label).toHaveText(/^\d+ \w{3} 21:50 to \d+ \w{3} 02:10$/);
+        await expect(label).toHaveText(`30 Dec ${year} 21:50 to 31 Dec ${year} 02:10`);
         const parts = label.locator('> span');
         await expect(parts).toHaveCount(2);
         // Neither line is cut, and the end is under the start.

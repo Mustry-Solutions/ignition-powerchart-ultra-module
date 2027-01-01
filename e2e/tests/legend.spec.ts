@@ -310,7 +310,7 @@ test('a phone readout: a bar\'s whole value, with what it is, its period and its
     await expect(value).toHaveText(/^\d{1,3}(,\d{3})+\.\d$/, { timeout: 30_000 });
     expect(await value.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     // What the bar is and its period under it (a touch screen has no tooltip).
-    await expect(flow.getByTestId('pcu-readout-detail')).toHaveText(/^sum of stored values \w{3} \d+ \w{3} \d\d:\d\d to (\d\d:\d\d|now)/);
+    await expect(flow.getByTestId('pcu-readout-detail')).toHaveText(/^sum of stored values \w{3} \d+ \w{3}(?: \d{4})? \d\d:\d\d to (\d\d:\d\d|now)/);
     // The line pen has no second line.
     await expect(page.getByTestId('pcu-readout-row').filter({ hasText: 'Line1/Pressure' }).getByTestId('pcu-readout-detail')).toHaveCount(0);
     for (const r of await page.getByTestId('pcu-readout-row').all()) expect((await r.boundingBox())!.x + (await r.boundingBox())!.width).toBeLessThanOrEqual(390.5);

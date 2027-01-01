@@ -119,7 +119,7 @@ test('comparisons from the view: compareTo bound to earlier batches', async ({ p
     // Three earlier batches, each from the same point in its batch as the chart's start.
     const legend = page.getByTestId('pcu-legend-compare');
     await expect(legend).toHaveCount(3);
-    await expect(legend.first()).toHaveText(/^From \d+ \w{3} \d\d:\d\d/);
+    await expect(legend.first()).toHaveText(/^From \d+ \w{3}(?: \d{4})? \d\d:\d\d/);
     await expect(page.getByTestId('pcu-compare-chip')).toHaveText('vs 3 periods');
     await page.getByTestId('pcu-view').click();
     await page.getByTestId('pcu-compare-other').click();
@@ -135,7 +135,7 @@ test('comparisons from the view: compareTo bound to earlier batches', async ({ p
     await page.setViewportSize({ width: 900, height: 900 });
     const more = page.getByTestId('pcu-legend-compare-more');
     await expect(more).toBeVisible();
-    await expect(more).toHaveAttribute('title', /From \d+ \w{3} \d\d:\d\d: the same pens from /);
+    await expect(more).toHaveAttribute('title', /From \d+ \w{3}(?: \d{4})? \d\d:\d\d: the same pens from /);
     const head = (await page.locator('.pcu-legend__head').boundingBox())!;
     const box = (await more.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(head.x + head.width + 1);
@@ -191,7 +191,7 @@ test.describe('earlier batches on a phone', () => {
         const pen = (await flow.getAttribute('data-id'))!;
         const earlier = page.locator(`[data-testid=pcu-readout-compare][data-id^="${pen}:"]`);
         await expect.poll(() => earlier.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
-        await expect(earlier.first()).toHaveText(/^\w{3} \d+ \w{3} \d\d:\d\d[\d,.]+ m³\/h$/);
+        await expect(earlier.first()).toHaveText(/^\w{3} \d+ \w{3}(?: \d{4})? \d\d:\d\d[\d,.]+ m³\/h$/);
         await expect(earlier.first().locator('svg line')).toHaveAttribute('stroke-dasharray', /\d/);
         // Each right under its pen: the rows in order, the pen's first.
         const ids = await page.locator('.pcu-readout__rows > *').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')));
@@ -212,7 +212,7 @@ test.describe('earlier batches on a phone', () => {
         await expect(list).toBeVisible();
         const rows = list.getByTestId('pcu-compare-list-row');
         await expect(rows).toHaveCount(3);
-        await expect(rows.first()).toHaveText(/^From \d+ \w{3} \d\d:\d\d/);
+        await expect(rows.first()).toHaveText(/^From \d+ \w{3}(?: \d{4})? \d\d:\d\d/);
         // Each with its dash.
         await expect(rows.nth(2).locator('svg line')).toHaveAttribute('stroke-dasharray', /\d/);
         // A tap brings that batch forward on the plot; another lets go.

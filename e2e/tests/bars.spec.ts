@@ -27,10 +27,10 @@ test('a pen as bars per hour: the period and what a bar is, kept in the link', a
     // in one format for every bar, on a second line under the value and the pen's whole name.
     await expect(box).toHaveAttribute('data-lines', '2');
     await expect(box).toContainText(/^[\d,.]+( \(so far\))?Line1\/Flow/);
-    await expect(box.getByTestId('pcu-trace-sub')).toHaveText(/^sum of stored values \w{3} \d+ \w{3} \d\d:\d\d to (\w{3} \d+ \w{3} )?(\d\d:\d\d|now)$/);
+    await expect(box.getByTestId('pcu-trace-sub')).toHaveText(/^sum of stored values \w{3} \d+ \w{3}(?: \d{4})? \d\d:\d\d to (\w{3} \d+ \w{3}(?: \d{4})? )?(\d\d:\d\d|now)$/);
     await expect(box).not.toContainText('m³/h');
     await expect(box).not.toContainText('outside the view');
-    await expect(box).toHaveAttribute('title', /\nSum of \w{3} \d+ \w{3} \d\d:\d\d to (\w{3} \d+ \w{3} )?(\d\d:\d\d|now, so far: the period has not ended yet)$/);
+    await expect(box).toHaveAttribute('title', /\nSum of \w{3} \d+ \w{3}(?: \d{4})? \d\d:\d\d to (\w{3} \d+ \w{3}(?: \d{4})? )?(\d\d:\d\d|now, so far: the period has not ended yet)$/);
     await page.mouse.move(1, 1);
     // Every 15 minutes, the median.
     await bars.getByTestId('pcu-bars-every').fill('15');
@@ -84,7 +84,7 @@ test('a comparison of bars per hour is the bars of the earlier hours, said with 
     await page.mouse.move(plot.x + plot.width * 0.45, plot.y + plot.height * 0.5);
     const box = page.locator('[data-testid=pcu-trace-box][data-id$=":cmp"]').filter({ hasText: 'Line1/Flow' });
     await expect(box).toHaveCount(1, { timeout: 30_000 });
-    await expect(box).toHaveAttribute('title', /^1 day earlier, \w{3} \d+ \w{3} \d\d:00 to \d\d:00 · .*Line1\/Flow: [\d,.]+$/);
+    await expect(box).toHaveAttribute('title', /^1 day earlier, \w{3} \d+ \w{3}(?: \d{4})? \d\d:00 to \d\d:00 · .*Line1\/Flow: [\d,.]+$/);
     await expect(box).not.toContainText('m³/h');
 });
 
